@@ -3,47 +3,93 @@
 Developed against one game build: GTA VI Xbox Series 1.0.2.1, build `1794606036`. Everything that touches engine
 internals checks the build and the first bytes of each routine before use and reports itself unavailable otherwise.
 
+## What is checked where
+
+"In the game" means the check passed in the last run against the live game recorded in
+`mcp/data/verified-1794606036.json` (December 2026), unless the row says otherwise. "Simulator" means only
+`node tools\verify.mjs --sim` has exercised it. Rows marked "earlier live runs" come from `tools/verify-live.mjs`
+and runs before that record. The record is local: `node tools\verify.mjs` and the `capabilities` tool say what holds
+on the machine and build in front of you.
+
 | Capability | Status |
 |---|---|
-| Pipe protocol 4, capabilities, leases, stats, session ledger | Checked in the game |
-| Direct ped spawning, formations, grounded calm formations | Checked in the game |
-| MetaPed inspection and strip, appearance-preserving heal | Checked in the game |
-| Looks (enumeration, model-level, streamed wear), body controls | Checked in the game |
-| World discovery, entity pools, ground probe | Checked in the game |
-| Camera director | Checked in the game |
-| Native hooks, direct native calls, memory workbench | Checked in the game |
-| Script threads and type reflection, script and clip search | Checked in the game |
-| Protagonist switch, suspicion inspector and stealth level | Checked in the game |
-| Animation dictionary loading, AnimScene creation and pinning | Checked in the game; `bind`, `start`, `stop` and `PLAY_ENTITY_SCRIPTED_ANIM` report `unsupported` |
-| Ground-aware teleport with rollback | Simulator only |
-| Per-vehicle mods, presets, paint, snapshot and restore | Simulator only |
-| Giving a weapon | Not simulated; `tools\verify.mjs --all` checks it against the game |
-
-`node tools\verify.mjs` and the `capabilities` tool say what holds on the machine and build in front of you.
+| Pipe protocol 4, status, clock, notify, game log, conditions, parallel waits, jobs and the HUD | In the game |
+| Reload through the Auteur pipe | Three successive reloads returned new instances in the same game process. External reloads have a different cleanup path. |
+| Natives by name, as entity methods, in batches; refusals visible before dispatch | In the game |
+| Spawning vehicles, peds and props; seats; handing a driver the wheel; per-frame holds | In the game |
+| Teleport and `me.goto` by layer: inside the VCIA terminal, on a floor that holds, the street under its roof, a fall after landing reported, `air` | In the game |
+| `world.surfaces`, `world.raycast` (material and entity), `world.interior` | In the game |
+| `world.pools` over a whole pool; `world.scan` | In the game |
+| `world.listBlips` (the radar's lists) | In the game |
+| Stills through the capture helper, HUD text in the picture, HDR tone-mapping, focus through the camera, contact sheets, clips with the game's sound, sound alone | In the game |
+| Timeline camera travel (0.028 m worst error, 19 µs/frame), `cam.orbit` (10 s filmed), attachment re-offset without jitter | In the game |
+| Timeline cuts, cues, loops, restore, bounds, path avoidance (`timeline.probe` / `avoid`), per-frame controllers, scene state (weather/snapshot/restore) | Simulator (weather read-back by name & restore also verified in the game) |
+| Garage: customs, paint by colour, window tint, fitting and removing parts, presets, snapshot and restore | In the game |
+| Vehicle dirt | Dispatched only: the game has no getter |
+| Assemblies: the owner's example (hidden drivable car carrying scaled building walls, per-instance pink glass tower, and cone ring) | In the game |
+| Entity controls (scale, alpha, tint) on a prop, a glass facade and a vehicle, and a lamp's light colour; attach rotation, offset frame, flags and a scaled parent | In the game; the light colour has no getter, so the check shows it in pictures rather than reading it |
+| Assembly part changes, clone, hide; refusal of a bad tree; bones | Simulator |
+| `ped.speak`: a line the voice has is spoken, one it lacks is declined | In the game |
+| Typed native arguments: structs, named buffers, readback, refusal by id | Simulator |
+| Inventory grants, ammo readback, drawing on foot, seated refusal, three consecutive grants and swaps with all body slots full | In the game on build 1794606036 |
+| `ped.hold`, `ped.calm`, `ped.behavior`, `ped.stop` with read-back | Simulator |
+| Names, tags, `world.find`, `state` across scripts | In the game |
+| `ext.define` kept for later scripts | Simulator |
+| `world.clear`, `entity.delete` with what stayed | In the game |
+| Runtime materials: inspecting shaders, emissive recolour, per-instance glass recolour (`setMaterial`) and restore | In the game |
+| Knowledge index: 1,972,337 map placements (`placement`), 1,117 features (runways, cranes, piers), interior rooms, 327/327 vehicle & 5,106 object skeletons | Built from game files |
+| Wardrobe (what is worn) | In the game |
+| MetaPed inspection and strip, appearance-preserving heal; Looks; body controls | Earlier live runs |
+| Script threads and type reflection, script and clip search, native hooks, memory workbench | Earlier live runs |
+| Protagonist switch, suspicion inspector and stealth level | Earlier live runs |
+| Animation dictionary loading, AnimScene creation and pinning | Earlier live runs; `bind`, `start`, `stop` and `PLAY_ENTITY_SCRIPTED_ANIM` report `unsupported` |
 
 ## Limits
 
-- Goal reading uses field names, units, catalog vocabulary and a small English grammar. Examples include
-  “vehicles between 120 and 200 km/h”, “cars under $100000 with at least four seats” and “interiors near Vice Beach”.
-  Ambiguous origins show candidate IDs. A partial query names gaps. Check those before acting. Repeated bounds,
-  alternatives, secondary rankings and arbitrary descriptions can require a hand-written query.
-- `node tools/check-help.mjs` compares the printed query's IDs, groups, matched and ranked counts against
-  execution. For live-only fields help defers the answer to the query and the test compares it with cached
-  observations. Seat slots can include unusable seats.
-- Models are never loaded in bulk to measure them. Explicit single-model measurement and its retry path have only
-  been exercised in the simulator.
-- The verification file records successful invocations inside passing checks. Some operations confirm only a return
-  shape or dispatch. A HUD job cannot prove its text was visible. A notification cannot prove anyone saw it.
-  `check` and `expect` should assert the particular outcome requested.
+- **Vehicle paint.** The game has no free RGB paint: a colour is matched to the nearest paint of the game's catalogue
+  for that layer, and the answer says which paint and how far off it is.
+- **Window tint.** The game's tints carry no colour value: their colour and darkness are what their names say
+  ("Pink", "20% Black"), and a requested colour is matched to those.
+- **Speech.** Only the game's recorded lines can be played, by hash. Whether the voice accepted the line and is
+  speaking is read back; which line was said is not (`capture.sound()` records it). Text of your own cannot be
+  spoken.
+- **A dialog or the pause menu stops everything.** A modal dialog of the game (for example "Couldn't autosave") or
+  the pause menu stops its script thread, so nothing is served until it is dismissed. `status` says the game is
+  running but not answering and shows a picture of its window.
+- **Settings with no getter.** An object's scale is confirmed only when a probe from above can measure it; a light
+  colour and shader vectors (`appearance({ lights, material })`) cannot be read back at all. Such settings answer
+  `confirmed: null` and the whole answer is `partial`. Scale works on objects only and must stay under 2 (from 2 up a
+  prop vanishes). `appearance` itself does not recolour glass; use `entity.setMaterial({ shader: "glass", color })`
+  instead, which clones the model's shader group per instance and swaps in the nearest game colour swatch (opaque, not
+  arbitrary RGB; models that cannot be cloned fall back to shared scope and say so).
+- **Hidden vehicles.** A player sitting in a vehicle made invisible stays visible, sitting in the air.
+- **Inventory.** The game chooses which item leaves a full slot. Auteur checks the carried set after a swap.
+  Swimming blocks drawing, and a seated player cannot draw a long gun. A successful grant in those conditions
+  can report `partial` with the carry and ammo readbacks and the reason the item stayed holstered.
+- **Blips.** A blip's sprite and the entity it follows cannot be read on this build; blips outside the radar's lists,
+  `world.blips.add` ones among them, are not listed by the game.
+- **Ped tasks.** Keeping a task, resisting knockdown, combat ability and target loss have no getter: those parts are
+  named as unconfirmed and the answer is `partial` at best.
+- **Animation.** Scripted clip playback (`PLAY_ENTITY_SCRIPTED_ANIM`) and AnimScene `bind`, `start` and `stop` report
+  `unsupported`; scenarios are the verified way to animate a ped.
+- Goal reading uses field names, units, catalog vocabulary and a small English grammar. Ambiguous origins show
+  candidate IDs; a partial query names its gaps. Repeated bounds, alternatives, secondary rankings and arbitrary
+  descriptions can require a hand-written query. `node tools/check-help.mjs` compares what help prints with what
+  running its query returns.
+- Models are never loaded in bulk to measure them. Seat slots can include unusable seats.
+- Arrival points come from the game's files; that a portal's bottom is walkable floor on the outside, and that an
+  `opening` is a doorway and not a tall window, is not yet proven for every place (see [knowledge.md](knowledge.md)).
 - Driving checks speed, with one retry for a stalled car if the driver is still seated and the vehicle is intact.
-  Speed does not prove a route exists. Check arrival separately.
-- A plane near the ground is lifted 900 m before handoff. Boats and helicopters remain unverified.
-  Scans cover AI lists and their neighbours, which can miss entities. ViceHook's mission commands are unavailable.
-- Shop items and engine weapon definitions stay separate. The local catalogs have no verified common ID.
-- The catalog names fewer ped models than the game has, and gives clothing no readable category
-  (see [knowledge.md](knowledge.md)).
-- Nothing in the game switches the addon off: it serves any local client while the game runs. Take `Auteur.asi`
-  out of the mods folder to stop it.
-- Stopping a script cancels its parked requests. It cannot undo completed actions or interrupt a single native
-  call. Independent game jobs continue until their own deadline, condition or stop. A JavaScript loop that blocks
-  the worker can force a thread restart and end other routines.
+  Speed does not prove a route exists: check arrival separately. A plane near the ground is lifted 900 m before
+  handoff. The live checks confirmed a boat and helicopter each closed at least 25 m toward a waypoint,
+  with altitude gain for the helicopter. They do not test docking or landing.
+- The verification file records successful invocations inside passing checks. Some operations confirm only a return
+  shape or dispatch. `check` and `expect` should assert the particular outcome requested.
+- Shop items and engine weapon definitions stay separate. The catalog names fewer ped models than the game has, and
+  gives clothing no readable category.
+- Nothing in the game switches the addon off: it serves any local client while the game runs. Take `Auteur.asi` out
+  of the mods folder to stop it.
+- Stopping a script cancels its parked requests. It cannot undo completed actions or interrupt a single native call.
+  Independent game jobs continue until their own deadline, condition or stop; a timeline ends with the connection
+  that started it. A JavaScript loop that blocks the worker
+  can force a thread restart and end other routines.

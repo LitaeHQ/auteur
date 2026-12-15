@@ -4,6 +4,7 @@
 // Usage: node tools/verify-regressions.mjs --sim
 import * as K from '../mcp/knowledge/index.mjs';
 import { decomposeGoal } from '../mcp/knowledge/intents.mjs';
+import { Natives } from '../mcp/natives.mjs';
 
 const isSim = process.argv.includes('--sim');
 let pass = 0, fail = 0;
@@ -13,6 +14,12 @@ function check(label, ok, detail = '') {
 }
 
 await K.ready();
+
+const catalog = new Natives();
+const known = catalog.load(1794606036) && catalog.list.length > 0;
+const missing = !catalog.load(4294967295) && !catalog.list.length && !catalog.byName.size;
+check('reconnect discards bindings for another build and can recover',
+  known && missing && catalog.load(1794606036) && Number(catalog.dbBuild) === 1794606036);
 
 // 1. A story character is found by its everyday name, as a model that can be spawned and worn
 const mandy = K.get('ped', 'cs_mandy');
@@ -100,6 +107,59 @@ if (isSim) {
       return res.ok && d < 0.05;
     `);
     check('20-ped strip never teleports player', rLine.ok && rLine.value === true, rLine.error || '');
+
+    // 8b. A script that fails part-way says what it left in the world, by id and name, so the next one can use it.
+    const rLeft = await host.run(`
+      const car = await spawn.vehicle("emerus", { inside: false });
+      await car.name("regression leftover");
+      throw new Error("stops here");
+    `);
+    check('a failed script says what it left behind',
+      !rLeft.ok && Array.isArray(rLeft.left) && rLeft.left.some(l => /regression leftover/.test(l) && /^veh:/.test(l)), (rLeft.left || []).join(' | ').slice(0, 90));
+    const rUse = await host.run('const car = await entity("regression leftover"); const d = await car.delete(); return d.deleted === true');
+    check('the next script picks it up by name', rUse.ok && rUse.value === true, rUse.error || '');
+
+    // 8c. Scripts share one set of globals: one that assigns to a name of the language by accident must not
+    // change the language for the next script, and what it leaves behind as its own global must not leak either.
+    await host.run('spawn = null; world = 7; leaked = 42; return 1');
+    const rScope = await host.run('return [typeof spawn.vehicle, typeof world.scan, typeof leaked]');
+    check('a script cannot overwrite the language for the next one',
+      rScope.ok && rScope.value.join() === 'function,function,undefined', rScope.error || JSON.stringify(rScope.value));
+
+    // 8d. What the game does by itself reaches the script that runs when it happens: here the police take an
+    // interest in the player (the simulator reads the wanted level from a file) while a script is waiting.
+    const fsMod = await import('node:fs');
+    const wantedFile = (await import('node:path')).join(sim.dir, 'wanted');
+    fsMod.writeFileSync(wantedFile, '0');
+    await host.run('await sleep(600); return 1');
+    setTimeout(() => fsMod.writeFileSync(wantedFile, '3'), 300);
+    const rNotice = await host.run('await sleep(1500); return await me.health()');
+    fsMod.writeFileSync(wantedFile, '0');
+    check('a script is told what the game did by itself',
+      rNotice.ok && Array.isArray(rNotice.notices) && rNotice.notices.some(n => /wanted level 3/.test(n)), JSON.stringify(rNotice.notices || null).slice(0, 110));
+
+    // 9. The game dying in the middle of a script (it crashed during a weapon grant in real use): what was answered
+    // before stands, the request on its way is "unknown", and the reason is not "the addon is not installed".
+    // Last, because it ends the simulated game.
+    const lost = host.run(`
+      log("health", await me.health());
+      await until.any({ never: cond.gone(me) }, { timeout: 20000 });
+      return "the wait ended";
+    `);
+    await new Promise(r => setTimeout(r, 900));
+    sim.kill();
+    const rLost = await lost;
+    const trail = rLost.trail || [];
+    check('a game lost mid-script: answered stands, in-flight is unknown',
+      !rLost.ok && /went away/.test(rLost.error) && !/mods folder/.test(rLost.error) && trail.some(l => /^UNKNOWN/.test(l)) && trail.some(l => /^answered/.test(l)) && rLost.logs.some(l => /health/.test(l)),
+      (rLost.error || 'no error').slice(0, 90) + ' | ' + trail.length + ' trail line(s)');
+    const rAfter = await host.run('return await me.health()');
+    check('after the game is gone the reason is "gone", not "not installed"',
+      !rAfter.ok && /is gone/.test(rAfter.error) && !/mods folder/.test(rAfter.error), (rAfter.error || '').slice(0, 90));
+    // 10. With the game gone, status reads its journal and says what it had been asked and never answered.
+    const gone = await host.ask('status');
+    check('status of a dead game names the request it never answered',
+      /ended with work under way/.test(gone) && /unanswered: until/.test(gone), gone.split('\n').find(l => /ended with/.test(l))?.slice(0, 110) || gone.slice(0, 110));
   } finally {
     await sim?.stop();
   }

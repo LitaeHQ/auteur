@@ -25,7 +25,7 @@ parentPort.on('message', async msg => {
       case 'inspect': return reply(await assist.inspect(engine, msg.args || {}));
       case 'probe': return reply(await assist.probe(engine, msg.args || {}));
       case 'record': return reply(await assist.record(engine, msg.args || {}));
-      case 'requests': return reply(engine.bridge.nextId - 1);
+      case 'requests': return reply(engine.bridge.sent);
       default: return reply(null, `unknown command ${msg.cmd}`);
     }
   } catch (e) {

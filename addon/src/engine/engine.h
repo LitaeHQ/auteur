@@ -80,6 +80,9 @@ uint64_t modelKey(const std::string& name);
 // ---- Marker & Journal (shared with auteur.cpp) -------------------------------------------
 void setMarkerContext(const char* op, const char* phase, const char* target);
 void clearMarkerContext();
+// The operations running across frames right now ("ped.giveWeapon ped:3, world.teleport"), or "" for none. Kept in
+// the marker file, so the next start can say what was in flight when a game process ended without unloading.
+void setMarkerFlight(const std::string& text);
 void journalWrite(const char* mark, uint64_t seq, const std::string& text);
 
 // ---- Build & SEH-guarded memory / native calls ----------------------------------------------
@@ -89,7 +92,8 @@ bool checkBuild1794606036(std::string* why = nullptr);
 bool readable(uint64_t p, size_t n = 1);
 bool readMem(uint64_t p, void* out, size_t n);
 bool checkSig(uint64_t rva, const uint8_t* sig, size_t len);
-unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16);
+unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe = false);
+bool isNativeRefused(uint64_t id);
 bool hasNative(uint64_t id);
 
 // Convenience typed native calls (all SEH-guarded via rawCall)

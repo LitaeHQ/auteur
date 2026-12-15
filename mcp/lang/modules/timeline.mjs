@@ -1,0 +1,886 @@
+import { buildCalls } from '../../natives.mjs';
+
+// What timeline status() and the end state (the answer of stop(), and status() after the end) hold, field by field.
+// One text, used by the timeline entry and by timeline.status, so they cannot drift apart.
+const STATUS_FIELDS =
+  'Fields: id; playback "starting"|"playing"|"paused"|"completed"|"stopped"|"failed"; seconds (playhead) and duration; loop, cycles; ' +
+  'ok (false when any problem below, or failed); problems: one sentence per thing that did not happen as asked (a track that stopped having its effect, ended early, a blocked view, an entity not put back); ' +
+  'endedBy "completed"|"stop"|"failed"|"client disconnected"|"addon unloaded" once ended; error (the failure, if any); ' +
+  'frames (sampled frames), skipped (frames left out to stay inside the frame budget), meanUs, peakUs (addon time per frame); ' +
+  'clock: { nowMs, requestedMs, playingMs (when second 0 played), endedMs, cameraReleasedMs } on the monotonic clock of capture frames\' clockMs, so a frame shows timeline second (clockMs - playingMs) / 1000; ' +
+  'hold, holding (a completed shot still holding the camera on its last pose until stop); ' +
+  'camera: fresh camera readback while playing or holding (rendering, pos, rot, fov, camId, mode); ' +
+  'tracks[]: { name, kind, at (playhead of its last write), last ("pending"|"dispatched"|"computed"|"failed"|"restore dispatched"|"restore failed"), failed, error?, endedAtS?, writes, values (the channels it last wrote: x y z pitch roll yaw tx ty tz fov value), fovClamped, ' +
+  'effect: { measured, method, toleranceM, samples, worstM, worstAtS, finalM, finalAtS, meanM, held (true: within toleranceM the whole time), lostAtS (first second it stopped having its effect, null if never), offForS, offSpans [[fromS, toS]], notRenderingSamples (camera: frames the script camera was not on screen) } ' +
+  'or { measured: false, why } for tracks with no readback (attachment, native, value, rotation-only); the camera is read back as the RENDERED camera (GET_FINAL_RENDERED_CAM_COORD) one frame after each pose, an entity as GET_ENTITY_COORDS; ' +
+  'view (with watchView): { checks, blocked, everyFrames, spans [{ fromS, toS, kind, by?, pos }] }; restoredM (after the end, entity tracks: how far from its start position the entity now is) }; ' +
+  'cues[]: { count (times fired), at (playhead second it last fired), pending (an operation cue still running), failed, error?, result (what its calls or operation returned) }. ' +
+  'The answer\'s state is "verified" when every measurable track held, "partial" (with the problems as warnings) when not.';
+
+const PRESET_COMMON =
+  'Common options: probe: true checks the path against the world first (handle.pathCheck), avoid: "lift" | "widen" | true (tries both) moves the path clear of what it meets, keeping the attempt that meets least (passing through something counts above a blocked view), ' +
+  'watchView: true probes the camera\'s line to the target while it plays, hold: true keeps the last pose after the end until stop(), ' +
+  'sheet: n (or { frames, columns, width }) films a contact sheet of the shot, waits for the end, stops and returns it in handle.sheet with every frame\'s timeline second and the end state in handle.final, ' +
+  'restoreScene: true takes game.snapshot() first and stop() puts it back. Returns the timeline handle (status(), pause(), resume(), seek(), stop(), ...), with handle.shot saying what was built.';
+
+export const api = [
+  {
+    name: 'timeline',
+    sig: 'await timeline.start({ duration, tracks, inputs?, params?, cues?, loop?, hold?, sheet?, restoreScene? })',
+    returns: 'handle { id, initial (the first status, read back), pathCheck?, sheet?, final?, status(), pause(), resume(), seek(seconds), loop(bool), setParams(obj), stop(), timeAt(clockMs) }',
+    tags: ['camera', 'sequence', 'motion', 'cue', 'timeline', 'animation', 'flyby', 'orbit', 'pan', 'dolly', 'camera move', 'camera path', 'cinematic', 'cutscene', 'keyframe', 'scripted', 'choreography', 'seconds', 'timed', 'follow', 'spin', 'animate'],
+    summary:
+      'Runs one bounded timed sequence inside the addon frame loop (no pipe round trips per frame; skips frames rather than exceeding frame budget). For the common camera shots use the presets: cam.orbit, cam.push, cam.flyover, cam.establish. ' +
+      'Units: seconds in (0, 3600], world metres, rotations [pitch, roll, yaw] in degrees (order 2; yaw 0 = +Y north, positive counter-clockwise toward -X west; pitch + up; roll + counter-clockwise). ' +
+      'Limits: 1 active sequence, <= 16 tracks (distinct names), <= 128 keyframes per track with strictly increasing "at" times, <= 32 cues. ' +
+      'Keys: { at, pos?, offset?, rot?, target?, fov?, roll?, value?, ease?: "linear"|"smooth"|"in"|"out", cut?: bool }. cut:true jumps without blending; spline:true uses Catmull-Rom smooth positions. ' +
+      'Track kinds: ' +
+      '(1) camera: needs pos; accepts target [x,y,z] or rot (not both), fov (10-130 deg), roll (deg), follow:entity (+ optional followBone) making pos a world-metre offset, aim:entity (+ optional bone) making target a world-metre offset; probe/avoid/watchView as in the presets; ' +
+      '(2) entity: needs entity and pos and/or rot (degrees); ' +
+      '(3) attachment: needs already-attached entity, to:parent, restore:{ offset, rot } in parent space (+X right, +Y forward, +Z up; rot degrees [pitch,roll,yaw]), optional bone/flags/rotOrder, keys with offset and/or rot; ' +
+      '(4) native: generic scalar native call:["SET_ENTITY_ALPHA", obj, "$value", false] or ["_SET_OBJECT_SCALE", obj, "$value"], numeric restore, value keys in native units; ' +
+      '(5) value: computed scalar readable by later tracks as trackName.value. ' +
+      'Cues: { at?, when?: cond.*, calls: [[NAME, ...args]] } (1-8 ordinary calls) or { at?, when?, op, args } (registered non-async op), firing once per loop including crossed times on seek; cue effects persist. ' +
+      'start answers once the sequence plays and its first writes were read back a frame later ("verified"); stop answers two frames later with the end state (restoration read back). ' +
+      'Completion releases the camera to the game\'s own camera at once (hold: true keeps the last pose until stop()); stop, completion or client disconnect dispatch restoration of animated tracks. ' +
+      'Every frame the camera track reads back the RENDERED camera and an entity track its entity: a track that stops having its effect (the game took the camera, physics moved the entity) shows in status().problems and tracks[].effect, and the answer is "partial", not "verified". ' +
+      'Seeing it: capture.sheet/clip take their first frame 1-3 s after a script\'s FIRST capture call (later calls start at once), so a sheet started together with a timeline can show frames after its end (the game\'s camera, not the shot). Use sheet: n here (it warms the capture first and labels each frame with its timeline second) or map frame clockMs with handle.timeAt(clockMs). ' +
+      STATUS_FIELDS,
+    example:
+      'const shot = await timeline.start({ duration: 3, tracks: [{ name: "cam", kind: "camera", follow: me, aim: me, spline: true, keys: [{ at: 0, pos: [0, -6, 2], fov: 50 }, { at: 3, pos: [3, -3, 1.5], fov: 45, ease: "smooth" }] }], cues: [{ at: 1, calls: [["GET_CLOCK_HOURS"]] }] }); try { await sleep(1500); const st = await shot.status(); return { playback: st.playback, held: st.tracks[0].effect.held, worstM: st.tracks[0].effect.worstM, cueFired: st.cues[0].count, problems: st.problems }; } finally { await shot.stop(); }',
+  },
+  {
+    name: 'timeline.status',
+    sig: 'await timeline.status(handle) (the same as handle.status()); await handle.stop() returns the end state',
+    returns: 'the status object below, with .state "verified" | "partial"',
+    tags: ['timeline status', 'cue fired', 'cue count', 'did the camera move', 'readback', 'effect', 'problems', 'end state', 'completed', 'track error'],
+    summary: 'What a running or ended timeline reports, every field. A cue fired when cues[i].count > 0 (there is no "fired" field). ' + STATUS_FIELDS,
+    example:
+      'const h = await timeline.start({ duration: 2, tracks: [{ name: "cam", kind: "camera", follow: me, aim: me, keys: [{ at: 0, pos: [0, -5, 2] }, { at: 2, pos: [5, 0, 2] }] }], cues: [{ at: 1, calls: [["GET_GAME_TIMER"]] }] }); await sleep(2300); const end = await h.stop(); return { endedBy: end.endedBy, ok: end.ok, problems: end.problems, effect: end.tracks[0].effect, cueFired: end.cues[0].count > 0, playingMs: end.clock.playingMs };',
+  },
+  {
+    name: 'timeline.probe',
+    sig: 'await timeline.probe({ duration, tracks, inputs?, params? }, { perSecond?: 4, path?: false })',
+    returns: '{ clear, hits: [{ kind: "path" | "view", fromS, toS, what: "map" | "vehicle" | "object" | "ped", by?, pos }], samples, stepS, segments, views, rays, frames, relativeTo, path? }',
+    tags: ['camera path', 'collision', 'clip through', 'occlusion', 'obstacle', 'camera blocked', 'line of sight', 'raycast path', 'probe'],
+    summary:
+      'Checks a timeline\'s camera track against the world before it plays: samples it perSecond times a second (at least 8, at most 120 segments) with its follow/aim entities where they stand now, and casts a line probe between consecutive samples (kind "path": the camera would pass through it) and from each sample to the aim point (kind "view": something stands between the camera and the target). Probes are spread over frames within the frame budget; nothing runs per frame while playing. ' +
+      'Hits over consecutive samples merge into one span fromS..toS (seconds of the timeline); by is the entity id when it is one. A follow camera\'s path moves with its entity: the check holds for where it stands now. ' +
+      'The same check runs from a camera track with probe: true (handle.pathCheck), and avoid: "lift" | "widen" | true moves the keys near each hit up 1 m (or out 25% from the target) and checks again, up to 4 times per way, keeping the attempt that meets least (pathCheck.used, adjustments, stillBlocked when none is clear).',
+    example:
+      'const keys = [0, 1, 2, 3, 4].map(i => ({ at: i, pos: [6 * Math.sin(i * 1.57), -6 * Math.cos(i * 1.57), 1.5] })); return await timeline.probe({ duration: 4, tracks: [{ name: "cam", kind: "camera", follow: me, aim: me, spline: true, keys }] });',
+  },
+  {
+    name: 'cam.orbit',
+    sig: 'await cam.orbit(target = me, { seconds = 10, radius = 6, height = 2, degrees = 360, direction = "ccw" | "cw", startDeg?, bone?, lookHeight = 0, fov = 50, bob = 0, follow = true, ...common })',
+    returns: 'timeline handle (status(), stop(), ...) with shot { kind: "orbit", keys, startDeg, ... }, pathCheck?, sheet?, final?',
+    tags: ['camera flyby around me', 'flyby', 'fly around', 'orbit', 'circle around', 'around me', 'spin around', '360', 'turntable', 'revolve', 'camera circle', 'slow orbit', 'cinematic', 'camera preset', 'show me'],
+    summary:
+      'One call for a camera circling a target (an entity, a ped bone with bone: "head", or [x, y, z]): radius metres out, height metres above it, degrees round (360 a full turn, 90 a quarter) in seconds, direction "ccw" (counter-clockwise seen from above) or "cw", looking at the target (+ lookHeight metres). ' +
+      'startDeg is the angle round the target where it starts, 0 = north of it, + counter-clockwise; default: behind an entity (its heading + 180), south of a point. bob: metres of gentle up-and-down. follow: the circle moves with a moving entity. ' +
+      'Builds a spline camera track of about 24 keys a turn and plays it as timeline.start does. ' + PRESET_COMMON,
+    example: 'const h = await cam.orbit(me, { seconds: 4, radius: 7, height: 2.2, degrees: 180, probe: true }); try { await sleep(2000); const st = await h.status(); return { problems: st.problems, held: st.tracks[0].effect.held, pathClear: h.pathCheck.clear }; } finally { await h.stop(); }',
+  },
+  {
+    name: 'cam.push',
+    sig: 'await cam.push(target = me, { seconds = 4, from = 8, to = 2.5, direction = "in" | "out", height = 1, angleDeg = 0, bone?, lookHeight = 0, fov = 45, ease = "smooth", ...common })',
+    returns: 'timeline handle with shot { kind: "push", ... }',
+    tags: ['push in', 'pull out', 'dolly in', 'dolly out', 'zoom in on', 'move closer', 'reveal', 'camera push', 'track in', 'camera preset'],
+    summary:
+      'One call for a straight camera move toward (direction "in") or away from ("out") a target, from metres to metres away along one line, height metres above it, angleDeg round it (0 = in front of an entity, looking back at it; + counter-clockwise), looking at it (or its bone) the whole time, eased. Follows a moving entity. ' + PRESET_COMMON,
+    example: 'const h = await cam.push(me, { seconds: 3, from: 9, to: 2.5, bone: "head" }); try { await sleep(3200); return (await h.status()).tracks[0].effect; } finally { await h.stop(); }',
+  },
+  {
+    name: 'cam.flyover',
+    sig: 'await cam.flyover(from, to, { lookAt = me, seconds = 8, height = 0, arc = 0, fov = 55, ease = "smooth", ...common })',
+    returns: 'timeline handle with shot { kind: "flyover", from, to, ... }',
+    tags: ['fly over', 'flyover', 'fly past', 'fly by', 'camera between two points', 'aerial pass', 'drone shot', 'crane shot', 'camera preset'],
+    summary:
+      'One call for a camera travelling from one point to another (each [x, y, z], an entity or a place name, read once at the start; height metres added to both, arc metres of extra height at the middle) while looking at a third thing (an entity, followed as it moves, or a point). ' + PRESET_COMMON,
+    example: 'const p = await me.pos(); const h = await cam.flyover([p[0] - 20, p[1] - 10, p[2] + 12], [p[0] + 20, p[1] - 10, p[2] + 12], { lookAt: me, seconds: 5, arc: 4 }); try { await sleep(2500); return (await h.status()).problems; } finally { await h.stop(); }',
+  },
+  {
+    name: 'cam.establish',
+    sig: 'await cam.establish(region, { seconds = 6, fov = 60, elevationDeg = 20, angleDeg?, sky = 0, drift = 8, distance?, ...common })',
+    returns: 'timeline handle with shot { kind: "establish", center, radius, distanceM, ... }',
+    tags: ['establishing shot', 'wide shot', 'overview', 'show the area', 'frame a region', 'whole scene', 'skyline', 'sky', 'storm', 'explosions in the sky', 'aerial view', 'landscape', 'camera preset'],
+    summary:
+      'One call for a static wide shot of a REGION rather than of the player: region is { center, radius } (metres), an entity or point (radius 30), or a list of points/entities (their bounds). The camera stands far enough back to fit the region in fov, elevationDeg above it, from angleDeg round it (0 = north of it, + counter-clockwise; default: from the player\'s side), and looks at its centre raised by sky metres (raise it to see what happens above: explosions, weather, the sky). drift: degrees it slowly arcs over the shot (0: locked off). ' + PRESET_COMMON,
+    example: 'const p = await me.pos(); const h = await cam.establish({ center: p, radius: 60 }, { seconds: 5, sky: 25 }); try { await sleep(2500); return { shot: h.shot, problems: (await h.status()).problems }; } finally { await h.stop(); }',
+  },
+  {
+    name: 'controller',
+    sig: 'await controller.start({ duration, inputs?, params?, tracks, cues?, loop? })',
+    returns: 'timeline handle with async status(), pause(), resume(), seek(seconds), loop(bool), setParams(obj), stop()',
+    tags: ['expression', 'controller', 'camera', 'frame', 'chase', 'spin', 'every frame', 'follow', 'orbit', 'behind', 'per frame', 'compute'],
+    summary:
+      'Per-frame computed behaviour running inside the addon with zero pipe round trips (same bounded scheduler, handle and status as timeline, see timeline.status). ' +
+      'Put channels directly on a track (pos, offset, rot, target, fov, roll, value) for continuous control, or use expression strings inside any keyframe component. ' +
+      'Bounds per expression: <= 256 chars, <= 256 bytecode ops, 64-slot operand stack, strictly forward branches (always terminates). ' +
+      'inputs: { alias: entity } exposes alias.x/y/z (metres), alias.heading (degrees, 0 = +Y north, + counter-clockwise), alias.speed (m/s), alias.speedKmh, alias.fx/fy (unit forward XY), alias.rx/ry (unit right XY), alias.alive (0 or 1). ' +
+      'params: { name: number } exposes name / params.name and can be updated live with handle.setParams({ name: val }). ' +
+      'Earlier tracks are readable as trackName.x/y/z/pitch/roll/yaw/fov/value (or bare trackName for .value). ' +
+      'Built-ins: t, dt (seconds), frame, progress (0..1), pi, tau, deg2rad, rad2deg; ops + - * / % ^ < <= > >= == != ?:; ' +
+      'funcs sin/cos/tan/asin/acos (radians), sind/cosd (degrees), atan2(y,x), abs, sqrt, floor, ceil, round, wrap360, wrap180, deg, rad, sign, exp, log, min, max, mod, pow, clamp(x,lo,hi), lerp(a,b,u), smoothstep(e0,e1,x). ' +
+      'Division by zero gives 0; non-finite values or vanished entities end only the affected track with a reason. Example: attachment rot:[0, 0, "90*t"] spins at 90 deg/s.',
+    example:
+      'const chase = await controller.start({ duration: 5, inputs: { car: me }, params: { dist: 6, height: 2 }, tracks: [{ name: "wave", kind: "value", value: "sin(t)" }, { name: "cam", kind: "camera", pos: ["car.x - dist*car.fx", "car.y - dist*car.fy", "car.z + height"], aim: me, fov: "50 + 2*wave.value" }] }); try { await sleep(500); return await chase.status(); } finally { await chase.stop(); }',
+  },
+  {
+    name: 'cam',
+    sig: 'cam.acquire({ owner }?) | cam.lookAt(target, opts?) | cam.closeup(ped, "face"|"body", opts?) | cam.set(opts) | cam.frame(target) | cam.status() | cam.release() | cam.orbit | cam.push | cam.flyover | cam.establish',
+    returns: 'envelope with .value (fresh native readback)',
+    tags: ['camera', 'focus', 'shot', 'framing', 'view', 'angle', 'look at', 'fov', 'zoom', 'on screen', 'occluded'],
+    summary:
+      'Persistent leased script camera modified in place (same camId across moves; never moves the player; destroys every created camera on release, disconnect, or shutdown). Moving shots: cam.orbit, cam.push, cam.flyover, cam.establish (timeline presets). ' +
+      'Creating a camera waits across frames until IS_CAM_RENDERING is true before answering and reports rendering, waitedFrames, reused, ownedCamCount, pos, rot, fov, roll read fresh from natives. ' +
+      'target accepts an entity, [x, y, z] (world metres), or { entity, bone?: "head"|"neck"|"chest"|"pelvis"|id, offset?: [x,y,z] }. ' +
+      'cam.lookAt(target, opts): pos:[x,y,z] places the camera in absolute world metres and overrides distance (default 3.5 m, clamped 0.3-200 m), height (default 0.6 m above target), and angleDeg (default 0 = in front of target heading or +Y north for a point, positive counter-clockwise / to the left). Entity lookZOffset defaults to 0.4 m; fov defaults to 50 deg (clamped 10-130 deg); roll in degrees. ' +
+      'cam.set({ pos?, target?, rot?, fov?, roll?, frame? }) updates the live camera in place: rot is [pitch, roll, yaw] degrees (order 2, yaw 0 = +Y north toward -X west); give target or rot, not both. ' +
+      'cam.frame(target) projects the target and bounding corners to screen (0..1 from top-left) and runs world.raycast when available: reports onScreen, center, positionLabel, approximate frameCoverage, bounds, occlusionChecked, occluded (null if unchecked), occlusionNote. Always release in finally.',
+    example:
+      'try { await cam.lookAt(me, { distance: 4, height: 0.8, angleDeg: 30 }); await cam.set({ fov: 45, roll: 5 }); return await cam.frame(me); } finally { await cam.release(); }',
+  },
+];
+
+const RAD = Math.PI / 180;
+const r3 = n => Math.round(n * 1000) / 1000;
+const num = (v, name, lo, hi) => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw Error(`${name} must be a number from ${lo} to ${hi} (got ${JSON.stringify(v)})`);
+  return v;
+};
+
+export function install({ Entity, handleOf, req, point, op, E, me, sleep, globals }) {
+  const ref = async x => (x instanceof Entity ? handleOf(x) : x);
+  const target = async x => (x instanceof Entity ? ref(x) : x?.entity ? { ...x, entity: await ref(x.entity) } : point(x));
+  const wire = async x => {
+    if (x instanceof Entity) return ref(x);
+    if (Array.isArray(x)) return Promise.all(x.map(wire));
+    if (x && typeof x === 'object') {
+      return Object.fromEntries(await Promise.all(Object.entries(x).map(async ([k, v]) => [k, await wire(v)])));
+    }
+    return x;
+  };
+  const key = k => {
+    const { at = 0, ease, cut, pos, offset, rot, target: tgt, fov, roll, value } = k;
+    const out = { at, ease, cut, fov, value };
+    for (const [v, fields] of [
+      [pos ?? offset, ['x', 'y', 'z']],
+      [rot, ['pitch', 'roll', 'yaw']],
+      [tgt, ['tx', 'ty', 'tz']],
+    ]) {
+      if (v === undefined) continue;
+      if (!Array.isArray(v) || v.length !== 3) throw Error(fields[0] + ' needs a three-component vector');
+      fields.forEach((f, i) => { out[f] = v[i]; });
+    }
+    if (roll !== undefined) out.roll = roll;
+    return out;
+  };
+  const compileCalls = list => buildCalls(E.natives, list.map(([name, ...args]) => ({ name, args }))).steps;
+  const track = async t => {
+    const { keys = [t], kind, name, spline, entity, follow, aim, bone, followBone, to, restore, call, watchView } = t;
+    const out = await wire({ kind, name, spline, entity, follow, aim, bone, followBone, to, watchView, keys: keys.map(key) });
+    if (kind === 'attachment') {
+      if (!restore?.offset || !restore?.rot) throw Error('attachment needs restore:{offset,rot} in parent space');
+      Object.assign(out, { offset: restore.offset, rotDeg: restore.rot, flags: t.flags, rotOrder: t.rotOrder });
+    }
+    if (kind === 'native') {
+      if (!Number.isFinite(restore) || !Array.isArray(call) || call.filter(a => a === '$value').length !== 1) {
+        throw Error('native needs a call with one "$value" and a numeric restore');
+      }
+      const watchEntities = [];
+      for (const a of call) {
+        if (a instanceof Entity) watchEntities.push(await ref(a));
+      }
+      const args = await wire(call);
+      const arg = args.indexOf('$value');
+      const encode = v => compileCalls([args.map((a, i) => (i === arg ? v : a))]);
+      const steps = encode(0);
+      const alt = encode(1);
+      const slot = steps[0].args.findIndex((a, i) => JSON.stringify(a) !== JSON.stringify(alt[0].args[i]));
+      if (slot < 0 || steps.length !== 1) throw Error('use an explicit entity handle and a numeric argument');
+      Object.assign(out, { steps, slot, restore, integer: typeof steps[0].args[slot] === 'number', watchEntities });
+    }
+    return out;
+  };
+  const bodyOf = async ({ duration, tracks = [], inputs = {}, params, loop = false, hold = false, cues = [] }) => ({
+    duration,
+    loop,
+    hold,
+    inputs: await wire(inputs),
+    ...(params ? { params } : {}),
+    tracks: await Promise.all(tracks.map(track)),
+    cues: await Promise.all(
+      cues.map(async ({ at, when, calls, op: cueOp, args }) => ({
+        at,
+        when,
+        op: cueOp,
+        args: await wire(args),
+        steps: calls ? compileCalls(await wire(calls)) : undefined,
+      }))
+    ),
+  });
+
+  // ---- the path check, and moving a path clear of what it meets ----
+  const sameEnt = (a, b) => a instanceof Entity && b instanceof Entity && a.handle === b.handle;
+  const adjustTrack = async (t, hits, how, stepS) => {
+    if (!Array.isArray(t.keys) || t.keys.length < 2) return { changed: false, why: 'the track has no keys to move' };
+    const keys = t.keys.map(k => ({ ...k }));
+    const posOf = k => k.pos ?? k.offset;
+    const field = k => (k.pos !== undefined ? 'pos' : 'offset');
+    const near = new Set();
+    for (const h of hits) {
+      const from = h.fromS - stepS, to = h.toS + stepS;
+      let lo = keys.findLastIndex(k => k.at <= from), hi = keys.findIndex(k => k.at >= to);
+      if (lo < 0) lo = 0;
+      if (hi < 0) hi = keys.length - 1;
+      for (let i = lo; i <= hi; i++) near.add(i);
+    }
+    let center = null;
+    if (how === 'widen') {
+      if (t.follow && (!t.aim || sameEnt(t.follow, t.aim))) center = [0, 0];
+      else if (!t.follow && t.aim instanceof Entity) center = (await t.aim.pos()).slice(0, 2);
+      else if (!t.follow && keys.every(k => Array.isArray(k.target) && typeof k.target[0] === 'number')) center = null;
+      else return { changed: false, why: 'widen needs the camera to follow and aim at one entity, aim at an entity, or have point targets' };
+    }
+    let moved = 0, skipped = 0;
+    for (const i of near) {
+      const k = keys[i];
+      const p = posOf(k);
+      if (!Array.isArray(p) || p.some(v => typeof v !== 'number')) { skipped++; continue; }
+      const q = [...p];
+      if (how === 'lift') q[2] += 1;
+      else {
+        const c = center || k.target;
+        q[0] = c[0] + (q[0] - c[0]) * 1.25;
+        q[1] = c[1] + (q[1] - c[1]) * 1.25;
+      }
+      k[field(k)] = q;
+      moved++;
+    }
+    return { changed: moved > 0, track: { ...t, keys }, moved, skipped, why: moved ? '' : 'the keys near the hits are expressions, which are not moved' };
+  };
+  // How bad a probe answer is: any passage through something counts far more than seconds of blocked view.
+  const badness = r => r.hits.reduce((n, h) => n + (h.kind === 'path' ? 1000 : 1 + (h.toS - h.fromS) / (r.stepS || 0.25)), 0);
+  const checkPath = async (opts, tracks) => {
+    const i = tracks.findIndex(t => t.kind === 'camera');
+    const cam = tracks[i];
+    const how = cam.avoid === true ? 'auto' : cam.avoid;
+    if (how && how !== 'lift' && how !== 'widen' && how !== 'auto') throw Error('avoid must be "lift", "widen" or true (tries both)');
+    const probe = async trs => op('timeline.probe', await bodyOf({ ...opts, tracks: trs }));
+    const first = await probe(tracks);
+    let rays = first.rays;
+    let best = { tracks, res: first, how: null, steps: [] };
+    const why = [];
+    for (const way of how === 'auto' ? ['lift', 'widen'] : how ? [how] : []) {
+      let cur = tracks, last = first;
+      const steps = [];
+      for (let n = 0; !last.clear && n < 4; n++) {
+        const a = await adjustTrack(cur[i], last.hits, way, last.stepS || 0.25);
+        if (!a.changed) { why.push(`${way}: ${a.why}`); break; }
+        cur = cur.map((t, k) => (k === i ? a.track : t));
+        steps.push(`${way === 'lift' ? 'lifted 1 m' : 'widened 25%'}: ${a.moved} key(s)${a.skipped ? `, ${a.skipped} expression key(s) left` : ''}`);
+        last = await probe(cur);
+        rays += last.rays;
+        if (badness(last) < badness(best.res)) best = { tracks: cur, res: last, how: way, steps: [...steps] };
+      }
+      if (best.res.clear) break;
+    }
+    const last = best.res;
+    const summary = {
+      clear: last.clear,
+      hits: last.hits,
+      ...(how ? {
+        avoid: how, firstHits: first.hits, used: best.how || 'none (no attempt was better than the path as given)', adjustments: best.steps,
+        ...(last.clear ? {} : { stillBlocked: why.length ? why.join('; ') : 'the best attempt still meets something (hits): the shot plays with it' }),
+      } : {}),
+      samples: last.samples, stepS: last.stepS, rays, relativeTo: last.relativeTo,
+    };
+    if (best.how === 'lift') {
+      const z = k => { const p = k.pos ?? k.offset; return Array.isArray(p) && typeof p[2] === 'number' ? p[2] : 0; };
+      summary.maxLiftM = r3(Math.max(...best.tracks[i].keys.map((k, j) => z(k) - z(tracks[i].keys[j]))));
+    }
+    return { tracks: best.tracks, summary };
+  };
+
+  // ---- filming a shot: warm the capture, then a sheet spread over what is left of it ----
+  const capture = () => {
+    const c = globals.capture;
+    if (!c || typeof c.sheet !== 'function') throw Error('sheet needs capture.sheet (the capture module and its helper)');
+    return c;
+  };
+  const timeAt = (st, clockMs) => {
+    const c = st && st.clock;
+    if (!c || c.playingMs == null) return { timelineS: null, where: 'before it played' };
+    const t = (clockMs - c.playingMs) / 1000;
+    if (t < 0) return { timelineS: r3(t), where: 'before it played' };
+    if (c.endedMs != null && clockMs > c.endedMs) return { timelineS: r3(t), where: st.holding || st.hold ? 'after the end (camera held on the last pose)' : 'after the end (the game\'s own camera)' };
+    return { timelineS: r3(Math.min(t, st.duration)), where: 'during' };
+  };
+  const film = async (h, duration, opt) => {
+    const o = typeof opt === 'number' ? { frames: opt } : { ...opt };
+    const n = Math.max(2, Math.min(64, o.frames | 0 || 8));
+    const st = await h.status();
+    const left = Math.max(0.2, duration - (st.seconds || 0));
+    const everyMs = Math.max(30, Math.floor((left * 1000 - 120) / (n - 1)));
+    const sh = await capture().sheet({ frames: n, everyMs, ...(o.columns ? { columns: o.columns } : {}), ...(o.width ? { width: o.width } : {}) });
+    const later = await h.status();
+    const frames = (sh.frames || []).map(f => ({ i: f.i, clockMs: f.clockMs, ...timeAt(later, f.clockMs), repeated: f.repeated }));
+    const outside = frames.filter(f => f.where !== 'during').length;
+    return { path: sh.path, attached: sh.attached, everyMs, frames, stats: sh.stats, ...(outside ? { note: `${outside} frame(s) fell outside the shot` } : {}) };
+  };
+  const waitEnd = async (h, duration) => {
+    const until = Date.now() + duration * 1000 + 4000;
+    for (;;) {
+      const st = await h.status();
+      if (!['playing', 'starting', 'paused'].includes(st.playback) || Date.now() > until) return st;
+      await sleep(Math.min(250, Math.max(20, (st.duration - st.seconds) * 1000 + 30)));
+    }
+  };
+
+  const start = async (opts = {}) => {
+    const { sheet, restoreScene } = opts;
+    let tracks = opts.tracks || [];
+    let pathCheck;
+    const cam = tracks.find(t => t.kind === 'camera');
+    if (cam && (cam.probe || cam.avoid)) {
+      const r = await checkPath(opts, tracks);
+      tracks = r.tracks;
+      pathCheck = r.summary;
+    }
+    if (sheet) await capture().sheet({ frames: 1, everyMs: 0, width: 320, attach: false });
+    const snapshot = restoreScene ? await globals.game.snapshot() : null;
+    let initial;
+    try {
+      initial = await op('timeline.start', await bodyOf({ ...opts, tracks }));
+    } catch (e) {
+      if (snapshot) await globals.game.restore(snapshot).catch(() => {});
+      throw e;
+    }
+    const id = initial.id;
+    const run = (action, extra = {}) => op('timeline.control', { timelineId: id, action, ...extra });
+    let restored = null;
+    const h = {
+      id,
+      initial,
+      ...(pathCheck ? { pathCheck } : {}),
+      status: () => run('status'),
+      pause: () => run('pause'),
+      resume: () => run('resume'),
+      seek: seconds => run('seek', { seconds }),
+      loop: (enabled = true) => run('loop', { enabled }),
+      setParams: nextParams => run('params', { params: nextParams }),
+      stop: async () => {
+        const end = await run('stop');
+        if (snapshot && !restored) restored = await globals.game.restore(snapshot);
+        return snapshot ? { ...end, sceneRestored: restored } : end;
+      },
+      // A capture frame's clockMs as a second of this timeline (and whether it was before, during or after it).
+      timeAt: async clockMs => timeAt(await run('status'), clockMs),
+    };
+    if (sheet) {
+      try {
+        h.sheet = await film(h, opts.duration, sheet);
+        await waitEnd(h, opts.duration);
+      } finally {
+        h.final = await h.stop();
+      }
+    }
+    return h;
+  };
+
+  // ---- presets: one call builds the keys and plays them ----
+  const passOn = o => {
+    const { probe, avoid, watchView, hold, sheet, restoreScene, cues, inputs, params } = o;
+    return { trackOpts: { probe, avoid, watchView }, startOpts: { hold, sheet, restoreScene, cues, inputs, params } };
+  };
+  const play = async (shot, seconds, camTrack, o) => {
+    const { trackOpts, startOpts } = passOn(o);
+    const h = await start({ duration: seconds, ...startOpts, tracks: [{ name: shot.kind, kind: 'camera', ...camTrack, ...trackOpts }] });
+    h.shot = shot;
+    return h;
+  };
+  const splitArgs = (t, o) => (t && !(t instanceof Entity) && !Array.isArray(t) && typeof t === 'object' && !t.entity && o === undefined ? [me, t] : [t ?? me, o || {}]);
+  const aimAt = async (t, bone, lookHeight) => {
+    if (t instanceof Entity) return { ent: t, center: await t.pos(), heading: await t.heading(), track: { aim: t, ...(bone ? { bone } : {}) }, look: [0, 0, lookHeight] };
+    const c = await point(t);
+    return { ent: null, center: c, heading: null, track: {}, look: [c[0], c[1], c[2] + lookHeight] };
+  };
+
+  const orbit = async (t, o) => {
+    [t, o] = splitArgs(t, o);
+    const { seconds = 10, radius = 6, height = 2, degrees = 360, direction = 'ccw', bone, lookHeight = 0, fov = 50, bob = 0, follow = true, keysPerTurn = 24 } = o;
+    num(seconds, 'seconds', 0.1, 3600); num(radius, 'radius', 0.5, 500); num(degrees, 'degrees', -3600, 3600); num(height, 'height', -50, 500);
+    if (!degrees) throw Error('degrees must not be 0');
+    if (direction !== 'ccw' && direction !== 'cw') throw Error('direction must be "ccw" or "cw"');
+    const a = await aimAt(t, bone, lookHeight);
+    const startDeg = o.startDeg ?? (a.heading != null ? a.heading + 180 : 180);
+    const sign = direction === 'cw' ? -1 : 1;
+    const n = Math.min(127, Math.max(4, Math.ceil(keysPerTurn * Math.abs(degrees) / 360)));
+    const rel = a.ent && follow;
+    const keys = [];
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, ang = (startDeg + sign * Math.abs(degrees) * u) * RAD;
+      const off = [-radius * Math.sin(ang), radius * Math.cos(ang), height + bob * Math.sin(2 * Math.PI * u)];
+      const pos = rel ? off : [a.center[0] + off[0], a.center[1] + off[1], a.center[2] + off[2]];
+      const k = { at: i === n ? seconds : r3(seconds * u), pos: pos.map(r3), fov };
+      if (!a.ent || lookHeight) k.target = a.look;
+      keys.push(k);
+    }
+    const track = { spline: true, keys, ...(rel ? { follow: a.ent } : {}), ...a.track };
+    return play({ kind: 'orbit', seconds, radius, height, degrees: Math.abs(degrees), direction, startDeg: r3(((startDeg % 360) + 360) % 360), endDeg: r3((((startDeg + sign * Math.abs(degrees)) % 360) + 360) % 360), keys: keys.length, follow: !!rel }, seconds, track, o);
+  };
+
+  const push = async (t, o) => {
+    [t, o] = splitArgs(t, o);
+    const { seconds = 4, from = 8, to = 2.5, direction = 'in', height = 1, angleDeg = 0, bone, lookHeight = 0, fov = 45, ease = 'smooth', follow = true } = o;
+    num(seconds, 'seconds', 0.1, 3600); num(from, 'from', 0.3, 2000); num(to, 'to', 0.3, 2000);
+    if (direction !== 'in' && direction !== 'out') throw Error('direction must be "in" or "out"');
+    const [d0, d1] = direction === 'in' ? [Math.max(from, to), Math.min(from, to)] : [Math.min(from, to), Math.max(from, to)];
+    const a = await aimAt(t, bone, lookHeight);
+    const ang = ((a.heading ?? 0) + angleDeg) * RAD;
+    const dir = [-Math.sin(ang), Math.cos(ang)];
+    const rel = a.ent && follow;
+    const at = d => {
+      const off = [dir[0] * d, dir[1] * d, height];
+      return (rel ? off : [a.center[0] + off[0], a.center[1] + off[1], a.center[2] + off[2]]).map(r3);
+    };
+    const look = rel ? (lookHeight ? { target: a.look } : {}) : { target: a.look };
+    const keys = [{ at: 0, pos: at(d0), fov, ...look }, { at: seconds, pos: at(d1), fov, ease, ...look }];
+    return play({ kind: 'push', seconds, direction, fromM: d0, toM: d1, angleDeg, follow: !!rel }, seconds, { keys, ...(rel ? { follow: a.ent } : {}), ...a.track }, o);
+  };
+
+  const flyover = async (from, to, o = {}) => {
+    const { lookAt = me, seconds = 8, height = 0, arc = 0, fov = 55, ease = 'smooth', bone, lookHeight = 0 } = o;
+    num(seconds, 'seconds', 0.1, 3600);
+    const p0 = await point(from), p1 = await point(to);
+    const a = await aimAt(lookAt, bone, lookHeight);
+    const mid = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2 + arc];
+    const look = a.ent ? (lookHeight ? { target: a.look } : {}) : { target: a.look };
+    const keys = [
+      { at: 0, pos: [p0[0], p0[1], p0[2] + height].map(r3), fov, ...look },
+      { at: seconds / 2, pos: [mid[0], mid[1], mid[2] + height].map(r3), fov, ...look },
+      { at: seconds, pos: [p1[0], p1[1], p1[2] + height].map(r3), fov, ease, ...look },
+    ];
+    if (ease !== 'linear') {
+      keys[1].ease = ease === 'smooth' ? 'in' : ease;
+      keys[2].ease = ease === 'smooth' ? 'out' : ease;
+    }
+    return play({ kind: 'flyover', seconds, from: keys[0].pos, to: keys[2].pos, arc, lookAt: a.ent ? 'entity' : a.look }, seconds, { spline: true, keys, ...a.track }, o);
+  };
+
+  const establish = async (region, o = {}) => {
+    const { seconds = 6, fov = 60, elevationDeg = 20, sky = 0, drift = 8, distance } = o;
+    num(seconds, 'seconds', 0.1, 3600); num(fov, 'fov', 10, 130); num(elevationDeg, 'elevationDeg', -10, 89);
+    let center, radius;
+    if (Array.isArray(region) && region.length && typeof region[0] !== 'number') {
+      const pts = await Promise.all(region.map(p => point(p)));
+      center = [0, 1, 2].map(i => pts.reduce((s, p) => s + p[i], 0) / pts.length);
+      radius = Math.max(5, ...pts.map(p => Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]))) + 5;
+    } else if (region && !(region instanceof Entity) && !Array.isArray(region) && typeof region === 'object' && region.center !== undefined) {
+      center = await point(region.center);
+      radius = num(region.radius ?? 30, 'radius', 1, 5000);
+    } else {
+      center = await point(region);
+      radius = 30;
+    }
+    const d = distance ?? radius / Math.sin((fov / 2) * RAD) * 1.05;
+    let angleDeg = o.angleDeg;
+    if (angleDeg === undefined) {
+      const p = await me.pos();
+      const dx = p[0] - center[0], dy = p[1] - center[1];
+      angleDeg = Math.hypot(dx, dy) > 1 ? Math.atan2(-dx, dy) / RAD : 180;
+    }
+    const at = deg => {
+      const ang = deg * RAD, el = elevationDeg * RAD;
+      return [center[0] - Math.sin(ang) * d * Math.cos(el), center[1] + Math.cos(ang) * d * Math.cos(el), center[2] + d * Math.sin(el)].map(r3);
+    };
+    const look = [center[0], center[1], center[2] + sky].map(r3);
+    const keys = [{ at: 0, pos: at(angleDeg - drift / 2), target: look, fov }, { at: seconds, pos: at(angleDeg + drift / 2), target: look, fov, ease: 'smooth' }];
+    return play({ kind: 'establish', seconds, center: center.map(r3), radius: r3(radius), distanceM: r3(d), angleDeg: r3(angleDeg), elevationDeg, aimAt: look }, seconds, { keys }, o);
+  };
+
+  const cam = {
+    lookAt: async (x, opts = {}) => req('camera.lookAt', { ...opts, target: await target(x) }),
+    set: async opts => req('camera.set', opts.target == null ? opts : { ...opts, target: await target(opts.target) }),
+    frame: async x => req('camera.frame', { target: await target(x) }),
+    orbit, push, flyover, establish,
+  };
+  const probe = async (body, { perSecond, path } = {}) => op('timeline.probe', { ...(await bodyOf(body)), ...(perSecond ? { perSecond } : {}), ...(path ? { path } : {}) });
+  const status = async h => op('timeline.control', { timelineId: h && typeof h === 'object' ? h.id : h, action: 'status' });
+  return { into: { cam }, globals: { timeline: { start, probe, status }, controller: { start } } };
+}
+
+export const checks = [
+  {
+    name: 'timeline spline, cuts, cues and clock',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const h = await timeline.start({
+        duration: 5,
+        tracks: [{
+          name: 'shot',
+          kind: 'camera',
+          spline: true,
+          keys: [
+            { pos: [0, 0, 10], target: [0, 4, 10], fov: 50 },
+            { at: 2, pos: [4, 0, 10], target: [4, 4, 10], fov: 70, ease: 'smooth' },
+            { at: 3, pos: [20, 0, 10], cut: true }
+          ]
+        }],
+        cues: [{ at: 0.5, calls: [['GET_CLOCK_HOURS']] }]
+      });
+      try {
+        await sleep(120);
+        const moving = await h.status();
+        await h.pause();
+        await h.seek(1);
+        await sleep(60);
+        const a = await h.status();
+        await h.seek(2.5);
+        await sleep(50);
+        const b = await h.status();
+        await h.seek(3);
+        await sleep(50);
+        const c = await h.status();
+        log(moving.seconds, moving.camera.pos, a.camera.pos, b.camera.pos, c.camera.pos, a.cues[0].count);
+        return moving.seconds > 0 && moving.camera.pos[0] > 0 &&
+          Math.abs(a.camera.pos[0] - 2) < 0.01 && Math.abs(a.camera.fov - 60) < 0.1 &&
+          a.cues[0].count === 1 && Math.abs(b.camera.pos[0] - 4) < 0.01 &&
+          Math.abs(c.camera.pos[0] - 20) < 0.01 && c.cues[0].count === 1;
+      } finally { await h.stop(); }`,
+  },
+  {
+    name: 'timeline start and stop are read back; effect held; clock fields',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const h = await timeline.start({ duration: 0.6, tracks: [{ name: 'cam', kind: 'camera', follow: me, aim: me, keys: [{ at: 0, pos: [0, -5, 2] }, { at: 0.6, pos: [5, 0, 2] }] }] });
+      const i = h.initial;
+      await sleep(800);
+      const done = await timeline.status(h);
+      const end = await h.stop();
+      const e = done.tracks[0].effect;
+      log({ start: i.state, playback: done.playback, e, problems: done.problems, end: [end.state, end.endedBy], clock: done.clock });
+      return i.state === 'verified' && i.playback === 'playing' && i.tracks[0].effect.samples >= 1 &&
+        done.playback === 'completed' && done.ok === true && done.state === 'verified' &&
+        e.measured && e.held && e.worstM < 0.05 && e.lostAtS === null &&
+        typeof done.clock.playingMs === 'number' && done.clock.endedMs > done.clock.playingMs &&
+        typeof done.clock.cameraReleasedMs === 'number' && done.endedBy === 'completed' &&
+        end.state === 'verified' && end.playback === 'completed';`,
+  },
+  {
+    name: 'timeline says when a camera track stops having its effect',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const h = await timeline.start({ duration: 2, tracks: [{ name: 'cam', kind: 'camera', follow: me, aim: me, spline: true, keys: [{ at: 0, pos: [0, -6, 2] }, { at: 1, pos: [6, 0, 2] }, { at: 2, pos: [0, 6, 2] }] }] });
+      try {
+        await sleep(500);
+        const before = await h.status();
+        // What the game does when it takes the screen back: the script camera stops rendering, the writes go on.
+        await native.call('RENDER_SCRIPT_CAMS', [false, false, 0, true, false, 0]);
+        await sleep(400);
+        const mid = await h.status();
+        await sleep(1400);
+        const end = await h.status();
+        const e = end.tracks[0].effect;
+        log({ before: before.tracks[0].effect.held, mid: mid.problems, e, playback: end.playback, state: end.state });
+        return before.tracks[0].effect.held === true && before.state === 'verified' &&
+          mid.ok === false && mid.state === 'partial' && mid.problems.length > 0 &&
+          end.playback === 'completed' && end.ok === false && end.state === 'partial' &&
+          e.held === false && e.lostAtS > 0.3 && e.lostAtS < 1.2 && e.offForS > 0.8 && e.notRenderingSamples > 3 &&
+          /not rendering|was not where/.test(end.problems.join(' '));
+      } finally { await h.stop(); }`,
+  },
+  {
+    name: 'cam.orbit builds a full turn and the presets put the camera where asked',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const p = await me.pos();
+      const heading = await me.heading();
+      const ang = (x, y) => (Math.atan2(-(x - p[0]), y - p[1]) * 180 / Math.PI + 360) % 360;
+      const dAng = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+      const at = async (h, t) => { await h.pause(); await h.seek(t); await sleep(40); return (await h.status()).camera.pos; };
+      const results = {};
+      let h = await cam.orbit(me, { seconds: 4, radius: 5, height: 2, degrees: 360 });
+      try {
+        const s0 = await at(h, 0), s1 = await at(h, 1), s2 = await at(h, 2), s4 = await at(h, 4);
+        results.orbit = { keys: h.shot.keys, s0, s1, s2, s4, start: h.shot.startDeg };
+        const r = q => Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (!(h.shot.keys >= 24 && [s0, s1, s2, s4].every(q => Math.abs(r(q) - 5) < 0.1 && Math.abs(q[2] - p[2] - 2) < 0.05))) return log('orbit radius', results) && false;
+        if (!(dAng(ang(s0[0], s0[1]), (heading + 180) % 360) < 1 && dAng(ang(s1[0], s1[1]), (heading + 270) % 360) < 2 &&
+              dAng(ang(s2[0], s2[1]), heading % 360) < 2 && dAng(ang(s4[0], s4[1]), (heading + 180) % 360) < 1)) return log('orbit angles', results) && false;
+      } finally { await h.stop(); }
+      h = await cam.orbit(me, { seconds: 2, radius: 4, height: 1, degrees: 90, direction: 'cw', startDeg: 0 });
+      try {
+        const e = await at(h, 2);
+        results.cw = e;
+        if (dAng(ang(e[0], e[1]), 270) > 1) return log('cw', results) && false;
+      } finally { await h.stop(); }
+      h = await cam.push(me, { seconds: 2, from: 8, to: 3, height: 1.5, angleDeg: 0 });
+      try {
+        const a = await at(h, 0), b = await at(h, 2);
+        const d = q => Math.hypot(q[0] - p[0], q[1] - p[1]);
+        results.push = [a, b];
+        if (!(Math.abs(d(a) - 8) < 0.05 && Math.abs(d(b) - 3) < 0.05 && dAng(ang(a[0], a[1]), heading) < 1)) return log('push', results) && false;
+      } finally { await h.stop(); }
+      h = await cam.flyover([p[0] - 10, p[1], p[2] + 5], [p[0] + 10, p[1], p[2] + 5], { lookAt: me, seconds: 2, arc: 3 });
+      try {
+        const a = await at(h, 0), m = await at(h, 1), b = await at(h, 2);
+        results.flyover = [a, m, b];
+        if (!(Math.abs(a[0] - p[0] + 10) < 0.05 && Math.abs(b[0] - p[0] - 10) < 0.05 && Math.abs(m[2] - p[2] - 8) < 0.1)) return log('flyover', results) && false;
+      } finally { await h.stop(); }
+      h = await cam.establish({ center: p, radius: 40 }, { seconds: 2, fov: 60, elevationDeg: 20, sky: 20, angleDeg: 90, drift: 0 });
+      try {
+        const a = await at(h, 1);
+        const st = await h.status();
+        results.establish = { a, shot: h.shot, rot: st.camera.rot };
+        const dist = Math.hypot(a[0] - p[0], a[1] - p[1], a[2] - p[2]);
+        if (!(Math.abs(dist - 84) < 1 && a[0] < p[0] - 70 && Math.abs(a[1] - p[1]) < 0.5 && a[2] > p[2] + 25)) return log('establish', results) && false;
+      } finally { await h.stop(); }
+      log(results);
+      return true;`,
+  },
+  {
+    name: 'timeline.probe finds a vehicle on the camera path and avoid lifts it clear',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const p = await me.pos();
+      const car = await spawn.vehicle('emerus', { at: [p[0], p[1] - 5, p[2]], inside: false, keepPrevious: true });
+      try {
+        const keys = [{ at: 0, pos: [-6, -5, 0.2] }, { at: 2, pos: [6, -5, 0.2] }];
+        const pr = await timeline.probe({ duration: 2, tracks: [{ name: 'cam', kind: 'camera', follow: me, aim: me, keys }] });
+        const h = await cam.orbit(me, { seconds: 2, radius: 5, height: 0.2, degrees: 360, startDeg: 90, avoid: 'lift' });
+        let st;
+        try { await sleep(200); st = await h.status(); } finally { await h.stop(); }
+        log({ probe: pr.hits, pc: h.pathCheck });
+        return pr.clear === false && pr.hits.some(x => x.kind === 'path' && x.what === 'vehicle' && x.fromS < 1.1 && x.toS > 0.9) &&
+          h.pathCheck.firstHits.some(x => x.what === 'vehicle') && h.pathCheck.clear === true && h.pathCheck.adjustments.length >= 1 &&
+          st.playback === 'playing';
+      } finally { await car.delete(); }`,
+  },
+  {
+    name: 'controller follows an entity, reads earlier tracks and measures frame cost',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const p = await me.pos();
+      const prop = await spawn.model('mint_am_junction_box', { at: [p[0] + 5, p[1], p[2]] });
+      let h;
+      try {
+        h = await controller.start({
+          duration: 10,
+          inputs: { car: me },
+          params: { dist: 6, height: 2 },
+          tracks: [
+            { kind: 'value', name: 'wave', value: 'sin(t) + car.speed * 0' },
+            { kind: 'camera', name: 'chase', pos: ['car.x - dist*car.fx', 'car.y - dist*car.fy', 'car.z + height'], aim: me, fov: '50 + wave.value' },
+            { kind: 'entity', name: 'propMove', entity: prop, pos: ['car.x + 5', 'car.y', 'car.z + 0.5*wave.value'], rot: [0, 0, '90*t'] },
+            { kind: 'native', name: 'fade', call: ['SET_ENTITY_ALPHA', prop, '$value', false], value: '180 + 40*wave.value', restore: 255 }
+          ],
+          cues: [{ when: cond.near(me, p, 1), op: 'runtime.stats' }]
+        });
+        await sleep(800);
+        const a = await h.status();
+        await h.setParams({ dist: 8 });
+        await sleep(120);
+        const b = await h.status();
+        log({ meanUs: Number(a.meanUs.toFixed(2)), peakUs: Number(a.peakUs.toFixed(2)), frames: a.frames, skipped: a.skipped, effects: a.tracks.map(t => [t.name, t.effect.measured, t.effect.held]) });
+        const [x, y, z] = a.camera.pos;
+        const [bx, by] = b.camera.pos;
+        return a.frames > 2 && a.camera.rendering &&
+          Math.abs(Math.hypot(x - p[0], y - p[1]) - 6) < 0.02 &&
+          Math.abs(Math.hypot(bx - p[0], by - p[1]) - 8) < 0.02 &&
+          Math.abs(z - p[2] - 2) < 0.02 &&
+          Math.abs(a.camera.fov - 50 - Math.sin(a.seconds)) < 0.05 &&
+          a.cues[0].count === 1 && a.meanUs < 500 &&
+          a.tracks[1].effect.held === true && a.tracks[2].effect.held === true && a.tracks[3].effect.measured === false;
+      } finally { if (h) await h.stop(); await prop.delete(); }`,
+  },
+  {
+    name: 'timeline restores entity, rotation and native channels, loops then ends',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const box = await spawn.model('mint_am_junction_box');
+      let h;
+      try {
+        await box.setHeading(30);
+        const [x, y, z] = await box.pos();
+        const h0 = await box.heading();
+        h = await timeline.start({
+          duration: 0.25,
+          loop: true,
+          tracks: [
+            { name: 'move', kind: 'entity', entity: box, pos: [x + 3, y, z], rot: [0, 0, 120] },
+            { name: 'alpha', kind: 'native', call: ['SET_ENTITY_ALPHA', box, '$value', false], value: 125, restore: 255 },
+            { name: 'scale', kind: 'native', call: ['_SET_OBJECT_SCALE', box, '$value'], value: 2.0, restore: 1.0 }
+          ]
+        });
+        await sleep(450);
+        const a = await h.status();
+        const moved = await box.pos();
+        const midHeading = await box.heading();
+        const alpha = await box.$.GET_ENTITY_ALPHA();
+        await h.loop(false);
+        await sleep(400);
+        const b = await h.status();
+        const back = await box.pos();
+        const backHeading = await box.heading();
+        log(a.cycles, alpha, midHeading, backHeading, b.playback, b.tracks[0].restoredM, { meanUs: Number(b.meanUs.toFixed(2)), peakUs: Number(b.peakUs.toFixed(2)), frames: b.frames });
+        return a.cycles >= 1 && Math.abs(moved[0] - x - 3) < 0.05 && Math.abs(midHeading - 120) < 1 &&
+          alpha === 125 && b.playback === 'completed' &&
+          Math.abs(back[0] - x) < 0.05 && Math.abs(backHeading - h0) < 1 &&
+          b.tracks[0].restoredM < 0.05 &&
+          await box.$.GET_ENTITY_ALPHA() === 255;
+      } finally { if (h) await h.stop(); await box.delete(); }`,
+  },
+  {
+    name: 'timeline bounds and vanished entity ends track cleanly',
+    in: ['sim'],
+    changes: true,
+    code: `
+      let rejected = false;
+      try {
+        await controller.start({ duration: 2, tracks: [{ kind: 'value', name: 'bad', value: '1+'.repeat(150) + '1' }] });
+      } catch (e) { rejected = /256|exceeds|stack|too deeply/.test(e.message); }
+      const box = await spawn.model('mint_am_junction_box');
+      let h;
+      try {
+        const [x, y, z] = await box.pos();
+        h = await controller.start({
+          duration: 5,
+          tracks: [
+            { name: 'clock', kind: 'value', value: 't' },
+            { name: 'vanish', kind: 'entity', entity: box, pos: [x, y, String(z) + ' + 0.1*t'] }
+          ]
+        });
+        await sleep(100);
+        await box.delete();
+        await sleep(120);
+        const s1 = await h.status();
+        const tVanish1 = s1.tracks.find(t => t.name === 'vanish');
+        const tClock1 = s1.tracks.find(t => t.name === 'clock');
+        await sleep(120);
+        const s2 = await h.status();
+        const tVanish2 = s2.tracks.find(t => t.name === 'vanish');
+        const tClock2 = s2.tracks.find(t => t.name === 'clock');
+        log({ rejected, vanishFailed: tVanish1.failed, err: tVanish1.error, writes: [tVanish1.writes, tVanish2.writes], clockWrites: [tClock1.writes, tClock2.writes], problems: s2.problems });
+        return rejected && tVanish1.failed === true && /disappeared/.test(tVanish1.error || '') &&
+          tVanish2.writes === tVanish1.writes && tClock2.writes > tClock1.writes && s2.playback === 'playing' &&
+          s2.ok === false && s2.problems.some(p => /vanish: stopped at/.test(p));
+      } finally { if (h) await h.stop(); await box.delete().catch(() => {}); }`,
+  },
+  {
+    name: 'camera smooth travel and native readback',
+    in: ['game'],
+    changes: true,
+    code: `
+      const [x, y, z] = await me.pos();
+      const h = await timeline.start({
+        duration: 5,
+        tracks: [{
+          name: 'dolly',
+          kind: 'camera',
+          aim: me,
+          keys: [{ pos: [x - 3, y - 6, z + 2] }, { at: 5, pos: [x + 3, y - 6, z + 2] }]
+        }]
+      });
+      try {
+        let worst = 0, samples = 0, prev = -1, id;
+        for (let i = 0; i < 30; i++) {
+          await sleep(90);
+          const a = await h.status();
+          if (!a.camera?.rendering || (id && a.camera.camId !== id)) return false;
+          id = a.camera.camId;
+          const t = a.seconds;
+          if (t <= prev) return false;
+          worst = Math.max(worst, Math.abs(a.camera.pos[0] - (x - 3 + 1.2 * t)));
+          prev = t;
+          samples++;
+          if (t > 4) break;
+        }
+        const s = await h.status();
+        log({ samples, worstErrorM: Number(worst.toFixed(3)), skipped: s.skipped, meanUs: Number(s.meanUs.toFixed(1)), peakUs: Number(s.peakUs.toFixed(1)), effect: s.tracks[0].effect });
+        return samples >= 10 && worst < 0.1 && s.skipped === 0 && h.initial.state === 'verified' && s.tracks[0].effect.held && s.tracks[0].effect.worstM < 0.1;
+      } finally { await h.stop(); }`,
+  },
+  {
+    // Settles whether a full 10 s preset orbit is read back as held all the way round, and that a sheet filmed with
+    // it has every frame inside the shot (the trial's "freeze" was frames taken after the end).
+    name: 'cam.orbit full 10 s turn, filmed',
+    in: ['game'],
+    changes: true,
+    image: true,
+    code: `
+      const h = await cam.orbit(me, { seconds: 10, radius: 7, height: 2.2, sheet: 10, probe: true });
+      const e = h.final.tracks[0].effect;
+      log({ pathCheck: h.pathCheck, effect: e, frames: h.sheet.frames.map(f => [f.timelineS, f.where]), problems: h.final.problems });
+      return h.initial.state === 'verified' && e.held && e.worstM < 0.35 && h.sheet.frames.every(f => f.where === 'during') &&
+        h.final.endedBy === 'completed';`,
+  },
+  ...['sim', 'game'].map(where => ({
+    name: 'attachment re-offset and jitter ' + where,
+    in: [where],
+    changes: true,
+    code: `
+      const car = await spawn.vehicle('emerus', { inside: false, keepPrevious: true });
+      let box, h;
+      try {
+        await car.setHeading(0);
+        const [x, y, z] = await car.pos();
+        box = await spawn.model('mint_am_junction_box', { at: [x + 4, y, z] });
+        await box.attachTo(car, { offset: [0, 0, 2] });
+        h = await controller.start({
+          duration: 6,
+          tracks: [{
+            name: 'spinner',
+            kind: 'attachment',
+            entity: box,
+            to: car,
+            restore: { offset: [0, 0, 2], rot: [0, 0, 0] },
+            offset: ['sin(t)', 0, 2],
+            rot: [0, 0, '90*t']
+          }]
+        });
+        let worst = 0;
+        for (let i = 0; i < 18; i++) {
+          await sleep(95);
+          const s = await h.status();
+          const p = await box.pos();
+          const base = await car.pos();
+          worst = Math.max(worst, Math.abs(p[0] - base[0] - Math.sin(s.seconds)));
+          if (s.error || !(await box.attachments()).value.attached) return false;
+        }
+        const a = await h.stop();
+        await sleep(80);
+        const restored = Math.abs((await box.pos())[0] - (await car.pos())[0]);
+        log({ worstErrorM: Number(worst.toFixed(3)), restored: Number(restored.toFixed(3)), skipped: a.skipped, frames: a.frames, meanUs: Number(a.meanUs.toFixed(1)) });
+        return worst < 0.2 && restored < 0.1 && a.frames > 5;
+      } finally { if (h) await h.stop(); if (box) await box.delete(); await car.delete(); }`,
+  })),
+  {
+    name: 'timeline camera persists, settles, frames and releases',
+    in: ['sim'],
+    changes: true,
+    code: `
+      try {
+        const a = (await cam.lookAt([0, 5, 10], { pos: [0, 0, 10] })).value;
+        const b = (await cam.set({ pos: [1, 0, 10], rot: [0, 0, 0], fov: 48 })).value;
+        const c = (await cam.set({ roll: 12 })).value;
+        const front = (await cam.frame([1, 4, 10])).value;
+        const back = (await cam.frame([1, -4, 10])).value;
+        const d = (await cam.lookAt({ entity: me, bone: 'head' }, { roll: 0 })).value;
+        if (!(a.rendering && a.waitedFrames >= 1 && b.reused && b.camId === a.camId &&
+            b.pos[0] === 1 && b.fov === 48 && c.roll === 12 &&
+            front.onScreen && !back.onScreen && front.occlusionChecked !== undefined &&
+            d.framing.frameCoverage > 0 && d.ownedCamCount === 1)) return false;
+      } finally { await cam.release(); }
+      const after = (await cam.status()).value;
+      return after.ownedCamCount === 0 && after.rendering === false;`,
+  },
+];

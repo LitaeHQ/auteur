@@ -68,6 +68,8 @@ struct Ent {
     uint32_t vehPaint[3] = {0, 0, 0};
     bool animSceneActive = false;
     std::string animSceneName;
+    // State of simulator extensions (tools/sim/ext/*.inc), by name: ext["alpha"], ext["scale"]...
+    std::map<std::string, double> ext;
 };
 
 struct Blip {
@@ -231,23 +233,141 @@ Ent& make(int kind, uint64_t model, float x, float y, float z, float heading = 0
     return g_world[e.id] = e;
 }
 
+// ---- the ground: stacked surfaces, collision that streams in, interiors, a floor that gives way ------------
+// The game has many walkable layers over one (x, y): a roof over a floor inside an interior over the street. Its
+// collision arrives some time after it is asked for, an interior's floors only once the interior is loaded, and
+// a floor can hold for a moment and then let a ped through. These sites reproduce each, so a landing that picks
+// the roof, reports before a fall, or ignores streaming fails here as it would in the game:
+//   VCIA terminal  (-2337.4, -763.5): street 5, interior 7001 floor 10.1, roof 31; collision streams in 700 ms
+//                  after it is asked for, and the interior floor exists only once 7001 is pinned and ready.
+//   Transport Security (-1860.3, -1001.5): interior 7002 floor 4.7 (its only floor) under a roof at 12.5.
+//   Deck (3500, 3500): a deck at 20 over the street at 5 that a ped falls through 0.2 s after standing on it.
+//   Runway (-1234, 5678): ground 14.5. Water (4500, 4500): sea bed -8 under sea level 0. Void (-9999, -9999):
+//   nothing at all. Everywhere else: ground 5.
+// Every slab (roof, interior floor, deck) has an underside 0.4 m below its top, which only an upward probe hits.
+struct SimSurface {
+    float z;
+    int kind;          // 0 ground, 1 roof, 2 interior floor, 3 sea bed, 4 deck that gives way
+    int interior;      // the interior this floor belongs to (0: none)
+    uint32_t material;
+};
+struct SimSite {
+    float cx, cy, hx, hy;  // centre and half extents; hy == 0: a circle of radius hx
+    bool ownGround;        // the default ground at 5 does not reach under it
+    int zone;              // streaming zone, -1: always loaded
+    float water;           // water surface height, or NAN
+    std::vector<SimSurface> surfaces;
+    bool covers(float x, float y) const {
+        return hy <= 0 ? std::hypot(x - cx, y - cy) < hx : std::fabs(x - cx) <= hx && std::fabs(y - cy) <= hy;
+    }
+};
+struct SimZone { float cx, cy, r; double delayMs; double requestedMs = -1, lastRequestMs = -1; };
+struct SimInterior { int id; float cx, cy, hx, hy, zLo, zHi, ax, ay, az; uint32_t nameHash; double pinnedMs = -1; double readyAfterMs = 500; };
+
+constexpr uint32_t kMatAsphalt = 0x10DD5498u, kMatConcrete = 0x46CA81E8u, kMatTile = 0x3ECFC5B7u, kMatSand = 0x8388FA6Cu, kMatWood = 0x3A6F1E9Bu;
+uint32_t simJoaat(const char* s) {
+    uint32_t h = 0;
+    for (; *s; ++s) { h += uint8_t(*s >= 'A' && *s <= 'Z' ? *s + 32 : *s); h += h << 10; h ^= h >> 6; }
+    h += h << 3; h ^= h >> 11; h += h << 15;
+    return h;
+}
+std::vector<SimZone> g_zones = {{-2337.4f, -763.5f, 150.0f, 700.0}};
+std::vector<SimInterior> g_interiors = {
+    {7001, -2337.4f, -763.5f, 60.0f, 40.0f, 8.0f, 29.5f, -2337.4f, -763.5f, 10.1f, simJoaat("int_ter_2_gfa_bespoke")},
+    {7002, -1860.3f, -1001.5f, 15.0f, 15.0f, 3.0f, 12.0f, -1861.1f, -1011.8f, 4.6f, simJoaat("ap14_lok_1_gfa")},
+};
+const std::vector<SimSite> g_sites = {
+    {-2337.4f, -763.5f, 60.0f, 40.0f, true, 0, NAN, {{31.0f, 1, 0, kMatConcrete}, {10.1f, 2, 7001, kMatTile}, {5.0f, 0, 0, kMatAsphalt}}},
+    {-1860.3f, -1001.5f, 15.0f, 15.0f, true, -1, NAN, {{12.5f, 1, 0, kMatConcrete}, {4.7f, 2, 7002, kMatTile}}},
+    {3500.0f, 3500.0f, 10.0f, 10.0f, false, -1, NAN, {{20.0f, 4, 0, kMatWood}}},
+    {-1234.0f, 5678.0f, 100.0f, 0.0f, true, -1, NAN, {{14.5f, 0, 0, kMatAsphalt}}},
+    {4500.0f, 4500.0f, 100.0f, 0.0f, true, -1, 0.0f, {{-8.0f, 3, 0, kMatSand}}},
+    {-9999.0f, -9999.0f, 50.0f, 0.0f, true, -1, NAN, {}},
+};
+double simNowMs() { return double(GetTickCount64()); }
+
+bool simZoneLoaded(int zone) {
+    if (zone < 0 || zone >= int(g_zones.size())) return true;
+    const SimZone& z = g_zones[size_t(zone)];
+    return z.requestedMs >= 0 && simNowMs() - z.requestedMs >= z.delayMs;
+}
+// REQUEST_COLLISION_AT_COORD and the player's own presence ask for it; it is dropped again 5 s after the last ask.
+void simRequestCollision(float x, float y) {
+    for (SimZone& z : g_zones) {
+        if (std::hypot(x - z.cx, y - z.cy) > z.r) continue;
+        if (z.requestedMs < 0) z.requestedMs = simNowMs();
+        z.lastRequestMs = simNowMs();
+    }
+}
+void simStreamTick(float px, float py) {
+    for (SimZone& z : g_zones) {
+        if (std::hypot(px - z.cx, py - z.cy) <= z.r) {
+            if (z.requestedMs < 0) z.requestedMs = simNowMs();
+            z.lastRequestMs = simNowMs();
+        } else if (z.requestedMs >= 0 && simNowMs() - z.lastRequestMs > 5000.0) {
+            z.requestedMs = z.lastRequestMs = -1;
+        }
+    }
+}
+SimInterior* simInteriorById(int id) {
+    for (SimInterior& i : g_interiors) if (i.id == id) return &i;
+    return nullptr;
+}
+int simInteriorAt(float x, float y, float z) {
+    for (const SimInterior& i : g_interiors)
+        if (std::fabs(x - i.cx) <= i.hx && std::fabs(y - i.cy) <= i.hy && z >= i.zLo && z <= i.zHi) return i.id;
+    return 0;
+}
+bool simInteriorReady(int id) {
+    const SimInterior* i = simInteriorById(id);
+    return i && i->pinnedMs >= 0 && simNowMs() - i->pinnedMs >= i->readyAfterMs;
+}
+// Every surface over (x, y), top first, and whether each has collision now.
+struct SimLayer { SimSurface s; bool loaded; int zone; };
+std::vector<SimLayer> simLayersAt(float x, float y, float* waterOut = nullptr) {
+    std::vector<SimLayer> out;
+    bool ownGround = false;
+    if (waterOut) *waterOut = NAN;
+    for (const SimSite& site : g_sites) {
+        if (!site.covers(x, y)) continue;
+        ownGround = ownGround || site.ownGround;
+        if (waterOut && !std::isnan(site.water)) *waterOut = site.water;
+        for (const SimSurface& s : site.surfaces)
+            out.push_back({s, simZoneLoaded(site.zone) && (s.interior == 0 || simInteriorReady(s.interior)), site.zone});
+    }
+    if (!ownGround) out.push_back({{5.0f, 0, 0, kMatAsphalt}, true, -1});
+    std::sort(out.begin(), out.end(), [](const SimLayer& a, const SimLayer& b) { return a.s.z > b.s.z; });
+    return out;
+}
+bool simCollisionLoadedAt(float x, float y) {
+    for (const SimSite& site : g_sites)
+        if (site.covers(x, y) && !simZoneLoaded(site.zone)) return false;
+    return true;
+}
+// The highest surface with collision at or below fromZ (skipDeck: a deck that has given way for this ped).
+bool simSupportBelow(float x, float y, float fromZ, float& zOut, int* kindOut = nullptr, bool skipDeck = false) {
+    for (const SimLayer& l : simLayersAt(x, y)) {
+        if (!l.loaded || l.s.z > fromZ || (skipDeck && l.s.kind == 4)) continue;
+        zOut = l.s.z;
+        if (kindOut) *kindOut = l.s.kind;
+        return true;
+    }
+    return false;
+}
+
+// What a probe straight down from far above finds: the highest surface with collision (a roof, when there is one),
+// or the water above it.
 bool simGroundAt(float x, float y, float& zOut, int& waterOut) {
     waterOut = 0;
-    // Dedicated fault zone for testing teleport rollback when collision never resolves
-    if (std::hypot(x - (-9999.0f), y - (-9999.0f)) < 50.0f) return false;
-    // Runway test zone
-    if (std::hypot(x - (-1234.0f), y - 5678.0f) < 100.0f) {
-        zOut = 14.5f;
+    float water = NAN;
+    const std::vector<SimLayer> layers = simLayersAt(x, y, &water);
+    for (const SimLayer& l : layers) {
+        if (!l.loaded) continue;
+        zOut = l.s.z;
+        if (!std::isnan(water) && water > l.s.z) { zOut = water; waterOut = 1; }
         return true;
     }
-    // Water test zone
-    if (std::hypot(x - 4500.0f, y - 4500.0f) < 100.0f) {
-        zOut = 0.0f;
-        waterOut = 1;
-        return true;
-    }
-    zOut = 5.0f;
-    return true;
+    return false;
 }
 
 std::wstring g_dir;
@@ -600,11 +720,41 @@ void nearList(const uint64_t* a, bool peds) {
 
 void kill(Ent& e) { e.health = 0; e.speed = 0; e.hasDest = e.wander = false; }
 
+// ---- simulator extensions --------------------------------------------------------------------------------
+// A file tools/sim/ext/<name>.inc adds natives and per-frame behaviour without editing this file:
+//
+//   SIM_NATIVE(SET_ENTITY_ALPHA) { if (e) e->ext["alpha"] = double(int32_t(a[2])); }
+//   SIM_NATIVE(GET_ENTITY_ALPHA) { r[0] = e ? uint64_t(e->ext.count("alpha") ? e->ext["alpha"] : 255) : 0; }
+//   SIM_FRAME(spin) { for (auto& [id, x] : g_world) ... }          // runs every simulated frame, dt in seconds
+//
+// Inside a SIM_NATIVE body: a = the argument cells, r = the 16 result cells (zeroed), argc, and e = the entity in
+// the first two cells (or null). Everything above this point of the file is in reach: find(a + n), g_world, Ent,
+// putEnt / putVec / putFloat, asFloat, simGroundAt, make. gen.mjs reads the names and writes their ids and the
+// include list; a native named here replaces the built-in one below.
+using SimNativeFn = void (*)(const uint64_t* a, uint64_t* r, int argc, Ent* e);
+std::map<uint64_t, SimNativeFn>& simExtNatives() { static std::map<uint64_t, SimNativeFn> m; return m; }
+std::vector<void (*)(double)>& simExtFrames() { static std::vector<void (*)(double)> v; return v; }
+struct SimNativeReg { SimNativeReg(uint64_t id, SimNativeFn fn) { simExtNatives()[id] = fn; } };
+struct SimFrameReg { SimFrameReg(void (*fn)(double)) { simExtFrames().push_back(fn); } };
+#define SIM_NATIVE(NAME) \
+    static void simNative_##NAME(const uint64_t* a, uint64_t* r, int argc, Ent* e); \
+    static SimNativeReg simNativeReg_##NAME(N_##NAME, simNative_##NAME); \
+    static void simNative_##NAME(const uint64_t* a, uint64_t* r, int argc, Ent* e)
+#define SIM_FRAME(NAME) \
+    static void simFrame_##NAME(double dt); \
+    static SimFrameReg simFrameReg_##NAME(simFrame_##NAME); \
+    static void simFrame_##NAME(double dt)
+#include "sim_ext.h"
+
 void runNative() {
     const uint64_t* a = g_args;
     uint64_t* r = g_ret;
     memset(g_ret, 0, sizeof g_ret);
     Ent* e = g_argc >= 2 ? find(a) : nullptr;
+    {
+        auto ext = simExtNatives().find(g_id);
+        if (ext != simExtNatives().end()) { ext->second(a, r, g_argc, e); return; }
+    }
     switch (g_id) {
     case N_PLAYER_PED_ID: putEnt(r, &g_world[kPlayer]); break;
     case N_GET_ENTITY_COORDS: if (e) putVec(r, e->x, e->y, e->z); break;
@@ -830,8 +980,10 @@ void runNative() {
     case N_SET_ENTITY_COORDS_NO_OFFSET:
         if (e) {
             getVec(a + 2, e->x, e->y, e->z);
-            float gz = 5.0f; int w = 0;
-            e->inAir = !simGroundAt(e->x, e->y, gz, w) || (e->z - gz > 2.5f);
+            float gz = 5.0f;
+            e->inAir = !simSupportBelow(e->x, e->y, e->z + 0.5f, gz) || (e->z - gz > 2.5f);
+            e->ext.erase("deckMs");
+            e->ext.erase("deckGone");
             for (auto& [id, p] : g_world) if (p.inVeh == e->id) { p.x = e->x; p.y = e->y; p.z = e->z; p.inAir = e->inAir; }
             if (e->kind == 1 && e->inVeh) { e->inVeh = 0; e->seat = -2; }
         }
@@ -920,11 +1072,38 @@ void runNative() {
 }
 
 void physics(double dt) {
+    for (auto fn : simExtFrames()) fn(dt);
     g_clockAcc += dt;
     if (g_clockAcc >= 2) { g_clockAcc = 0; if (++g_minutes >= 60) { g_minutes = 0; g_hours = (g_hours + 1) % 24; } }
+    if (g_world.count(kPlayer)) simStreamTick(g_world[kPlayer].x, g_world[kPlayer].y);
     for (auto& [id, e] : g_world) {
-        // Void fall simulation for teleport rollback verification (only when ground collision is missing)
-        if (!e.frozen && e.inVeh == 0) {
+        if (e.frozen) {
+            e.ext.erase("deckMs");
+            e.ext.erase("deckGone");
+        }
+        // A ped stands on the highest surface with collision under its feet (its position is 1 m above them) and
+        // falls onto it when it is higher; with none under it, it falls through the world. A deck holds a ped for
+        // 0.2 s and then lets it through. Anything else only falls where there is no collision at all.
+        if (!e.frozen && e.inVeh == 0 && e.kind == 1 && !e.attachedTo) {
+            const float feet = e.z - 1.0f;
+            float gz = 0; int kind = 0;
+            const bool gone = e.ext.count("deckGone") != 0;
+            // Anything under its middle holds it: a ped whose feet sit a little in the ground stays where it is.
+            bool support = simSupportBelow(e.x, e.y, e.z + 0.5f, gz, &kind, gone);
+            if (support && kind == 4 && feet - gz < 0.1f && (e.ext["deckMs"] += dt * 1000.0) > 200.0) {
+                e.ext["deckGone"] = 1;
+                support = simSupportBelow(e.x, e.y, e.z + 0.5f, gz, &kind, true);
+            }
+            if (!support) {
+                e.z -= float(25.0 * dt);
+                e.inAir = true;
+            } else if (feet > gz + 0.02f) {
+                e.z -= std::min(feet - gz, float(15.0 * dt));
+                e.inAir = e.z - 1.0f - gz > 0.3f;
+            } else {
+                e.inAir = false;
+            }
+        } else if (!e.frozen && e.inVeh == 0) {
             float gz = 5.0f; int w = 0;
             if (!simGroundAt(e.x, e.y, gz, w)) {
                 e.z -= float(25.0 * dt);

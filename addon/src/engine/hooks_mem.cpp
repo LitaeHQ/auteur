@@ -1192,6 +1192,13 @@ Json opNativeCallDirect(const Json& req, std::string& err) {
         return {};
     }
 
+    const Json* uv = req.get("unsafe");
+    const bool unsafe = uv && uv->t == Json::Bool && uv->b;
+    if (hasId && !unsafe && isNativeRefused(natId)) {
+        return envelope("refused", "engine.hooks", hex(natId), {}, {}, {},
+                        "native " + hex(natId) + " refused: see native.refusals or explicitly set unsafe:true on this call");
+    }
+
     std::vector<uint64_t> args;
     if (const Json* a = req.get("args"); a && a->isArr()) {
         for (const auto& item : a->a) {
@@ -1206,7 +1213,7 @@ Json opNativeCallDirect(const Json& req, std::string& err) {
 
     if (simAdapter()) {
         uint64_t out[16] = {};
-        const unsigned code = rawCall(natId, args.data(), args.size(), out);
+        const unsigned code = rawCall(natId, args.data(), args.size(), out, unsafe);
         Json rArr = Json::array();
         for (int i = 0; i < retc; ++i) rArr.push(hex(out[i]));
         return envelope(code == 0 ? "verified" : "failed", "engine.hooks", hex(natId),
@@ -1233,6 +1240,13 @@ Json opNativeCallDirect(const Json& req, std::string& err) {
             return {};
         }
         rva = static_cast<uint32_t>(rvaArg);
+        for (const auto& sl : g_slots) {
+            if (sl.rva == rva) { natId = sl.nativeId; break; }
+        }
+        if (!unsafe && natId && isNativeRefused(natId)) {
+            return envelope("refused", "engine.hooks", hex(natId), {}, {}, {},
+                            "native " + hex(natId) + " refused: see native.refusals or explicitly set unsafe:true on this call");
+        }
     }
 
     uint8_t* tls = findGameTlsBlock();

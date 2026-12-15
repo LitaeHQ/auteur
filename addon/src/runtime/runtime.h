@@ -14,7 +14,7 @@ namespace ks {
 
 constexpr const char* kRuntimeVersion = "1.0.0";
 constexpr int kProtocolVersion = 4;
-constexpr int kCapabilityRevision = 4;  // 4: VM hooks, direct native SEH, mem workbench, real entity pools, suspicion/stealth, AnimScene/script VM
+constexpr int kCapabilityRevision = 5;  // 5: typed native buffers and persistent native refusals
 
 // ---- Standard Protocol 4 Envelope -----------------------------------------------------------
 // States: verified, dispatched, partial, unsupported, unavailable, refused, timed_out, failed
@@ -38,6 +38,27 @@ bool ledgerLookup(const std::string& idOrHandle, Ent& out);
 std::string ledgerIdOf(Ent e);
 void ledgerMarkGone(Ent e, const std::string& reason);
 std::vector<Ent> ledgerActive(const std::string& kindFilter = "");
+// Names and tags: how a later script finds what an earlier one made. A name is unique (giving it to another entity
+// moves it, previousHolder says from which); ledgerLookup resolves an id or a name.
+bool ledgerSetName(Ent e, const std::string& name, std::string& previousHolder, std::string& err);
+bool ledgerTag(Ent e, const std::vector<std::string>& add, const std::vector<std::string>& remove);
+struct LedgerView {
+    const std::string& id;
+    Ent ent;
+    const std::string& kind;
+    uint64_t model;
+    const std::string& source;
+    const std::string& owner;
+    const std::string& name;
+    const std::vector<std::string>& tags;
+    bool alive;
+    double createdAtMs;
+};
+void ledgerForEach(const std::function<void(const LedgerView&)>& fn);
+// The ledger's file (Auteur.ledger): kept across a reload of the plugins, for the same game process.
+void ledgerRestore();
+void ledgerTick();
+void ledgerFlush();
 
 // ---- Resource Leases & Appearance Policies --------------------------------------------------
 bool leaseAcquire(const std::string& key, int connId, uint64_t connGen, const std::string& ownerLabel, std::string& conflictErr);
@@ -80,9 +101,44 @@ std::string operationStart(AsyncOp op);
 // Ends an operation with an envelope, from inside its step: returns true. An operation knows fewer states than an
 // envelope does, so "dispatched" (sent, not confirmed) ends it as partial and anything not ok as failed.
 bool finishOperation(AsyncOp& self, Json env);
+// Answers a request `frames` game frames from now, with the envelope `verify` builds then. For an operation whose
+// effect cannot be told on the frame that asked for it (the game applies a heading, a position, a camera on a later
+// frame, and a running task may undo it): the handler applies the change and returns this. The pipe holds the
+// request meanwhile; nothing else waits.
+Json settleLater(const std::string& op, const std::string& provider, const std::string& target, int connId, uint64_t connGen,
+                 int frames, std::function<Json()> verify);
 Json operationGet(const std::string& id, std::string& err);
 Json operationCancel(const std::string& id, std::string& err);
 Json operationList();
+
+// ---- Op registry: an engine module adds its operations from its own file --------------------
+// A module is one .cpp under engine/ or runtime/ that declares a static OpModule. Nothing else has to be edited:
+// build.bat compiles every .cpp in those folders, and the operations appear in `capabilities` and `describe`.
+//
+//   static Json opThingDo(const Json& req, int connId, uint64_t connGen, std::string& err) { ... return envelope(...); }
+//   static const OpModule kThing{"engine.thing", thingAvailable, {
+//       {"thing.do", opThingDo, "entity: handle; amount: number", "reads the amount back one frame later", false},
+//   }};
+//
+// An operation that takes frames starts an AsyncOp (operationStart) and returns {"_asyncOpId": id}, or the
+// "dispatched" envelope with the id when the request says "async": true; mark it mayPark so the pipe waits for it.
+using OpFn = Json (*)(const Json& req, int connId, uint64_t connGen, std::string& err);
+struct OpInfo {
+    const char* name;
+    OpFn fn;
+    const char* params = "";        // one line for `describe`: "field: what; field: what"
+    const char* verification = "";  // how the answer is confirmed, or "none: dispatch only"
+    bool mayPark = false;           // can answer with an async operation
+};
+struct OpHooks {
+    void (*tick)(double deadlineMs) = nullptr;                    // every game frame, inside the frame budget
+    void (*disconnect)(int connId, uint64_t connGen) = nullptr;   // a client went away: release what it held
+    void (*shutdown)() = nullptr;                                 // the addon unloads (plugins reload, the game quits)
+};
+struct OpModule {
+    OpModule(const char* provider, bool (*available)(std::string* why), std::initializer_list<OpInfo> ops, OpHooks hooks = {});
+};
+const OpInfo* findRegisteredOp(const std::string& op);
 
 // ---- Protocol 4 Pipe Op Dispatch ------------------------------------------------------------
 // Returns true if `op` was handled by the Protocol 4 runtime (sync result in `out` or error in `err`).
@@ -115,8 +171,13 @@ Json opEntityInspectMany(const Json& req, std::string& err);
 Json opEntityTrack(const Json& req, std::string& err);
 Json opEntityRelease(const Json& req, std::string& err);
 Json opEntityDelete(const Json& req, std::string& err);
+Json opEntityDeleteSettled(const Json& req, int connId, uint64_t connGen, std::string& err);
 Json opEntityMove(const Json& req, std::string& err);
 Json opEntityFace(const Json& req, std::string& err);
+// The same, answered a frame later: what a client gets. (Callers inside the addon that place many entities in one
+// frame use the immediate forms above and verify as a whole.)
+Json opEntityMoveSettled(const Json& req, int connId, uint64_t connGen, std::string& err);
+Json opEntityFaceSettled(const Json& req, int connId, uint64_t connGen, std::string& err);
 Json opEntityFreeze(const Json& req, std::string& err);
 Json opEntityHeal(const Json& req, std::string& err);
 Json opLedgerList(const Json& req);

@@ -13,7 +13,7 @@
 
 const RANGE_GUARD = /\b(?:between|from)\s+[^\s,.;]+\s+and\s+[^\s,.;]+/gi;
 const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12, twenty: 20, thirty: 30, forty: 40, fifty: 50, hundred: 100 };
-const VEHICLE_WORDS = /\b(?:car|cars|vehicle|vehicles|bike|bikes|motorcycle|motorcycles|truck|trucks|plane|planes|jet|jets|airliner|helicopter|helicopters|chopper|boat|boats|tank|tanks|van|vans|bus|buses|ride)\b/;
+const VEHICLE_WORDS = /\b(?:car|cars|vehicle|vehicles|bike|bikes|motorcycle|motorcycles|truck|trucks|plane|planes|jet|jets|airliner|helicopter|helicopters|chopper|boat|boats|tank|tanks|van|vans|bus|buses|ride|scooters?|scootmobiles?|mopeds?|quads?|atv|bicycles?|cranes?|trailers?|trains?|jet ?skis?|yachts?|limos?|taxis?|cabs?)\b/;
 const PEOPLE_WORDS = /\b(?:ped|peds|people|person|npc|npcs|dancers?|strippers?|guards?|bodyguards?|cops?|girls?|guys?|men|women|man|woman|characters?|actors?|crowd|cast|animals?|dogs?|cats?|mandys?|jasons?|lucias?|clones?|copies)\b/;
 
 // One entry per label. re: what in the goal means it. apis: the calls that do it. hint: one line, engine first.
@@ -27,11 +27,14 @@ const TAGS = [
     hint: () => 'To look like someone: me.wearLook(index, donorModel) wears that model\'s Look on the player directly (looks.list(model) lists them); facts.query("ped", { query }) finds the model. me.switchTo() is for Jason/Lucia themselves.' },
   { tag: 'teleport', re: /\b(?:teleport|tp|warp|goto|go to|take me to|bring me to|put me (?:at|on top of|back at))\b/,
     apis: ['me.goto', 'me.teleport'],
-    hint: () => 'me.goto(placeName) or me.teleport([x, y]) (ground found, world streamed, rolled back if it fails); a vehicle you are in comes along.' },
+    hint: () => 'me.goto(placeName, { arrive: "auto" | "inside" | "street" | "roof" }) lands at the place\'s entrance by default and says which surface it chose; me.teleport([x, y, z?], { layer }) picks a layer by height (world.surfaces(pos) lists the layers there). Both hold until the world is loaded, report a fall and roll back; a vehicle you are in comes along.' },
   { tag: 'spawn', re: /\b(?:spawn(?:ing|ed)?|summon|create|bring in|populate|generate|place \d+|put \d+|add \d+|line up|get me (?:all|every|\d+)|give me \d+)\b/,
-    apis: c => (c.subject === 'vehicle' ? ['spawn.vehicle'] : c.count > 1 || c.formation || c.plural ? ['spawn.peds'] : ['spawn.ped', 'spawn.peds']),
+    apis: c => (c.subject === 'vehicle' ? ['spawn.vehicle'] : c.count > 1 || c.formation || c.plural ? ['spawn.peds'] : c.subject === 'ped' ? ['spawn.ped', 'spawn.peds'] : ['spawn.vehicle', 'spawn.ped', 'spawn.model']),
     hint: c => (c.subject === 'vehicle'
       ? 'spawn.vehicle(what, { at, heading, inside }) creates it through the engine; facts.query("vehicle", ...) picks the model.'
+      // What is to be spawned was not said in a word this knows: it can be any of the three, and the data says which.
+      : c.subject !== 'ped' && !(c.count > 1 || c.formation || c.plural)
+      ? 'spawn.vehicle(what) for a vehicle, spawn.ped(what) for a person or animal, spawn.model(name) for a prop: facts.find(words) says which kind the thing is (it takes partial matches) and gives the record to pass. With no at, a spawn is put where there is room near the player.'
       : `spawn.peds(modelOrList, ${c.count || 'count'}, { formation, spacing, facing, hold }) creates the whole cast in one call and returns a Group${c.count > 64 ? ' (' + c.count + ' is fine: created in batches, laid out as one formation)' : ''}; facts.query("ped", { query }) finds models.`) },
   { tag: 'formation', re: /\b(?:in a (?:line|row|grid|circle|ring|arc|semicircle|queue)|line|row|rows|grid|circle|ring|arc|semi-?circle|formation|shoulder to shoulder|side by side|single[- ]file|lined? up|queue|spaced|apart)\b/,
     apis: ['spawn.peds', 'Group'],
@@ -57,19 +60,40 @@ const TAGS = [
   { tag: 'stats', re: /\b(?:max(?:ed)? stats|stats|stamina|god ?mode|invincib\w+|abilities|unlimited (?:ammo|stamina|focus))\b/,
     apis: ['Entity'],
     hint: () => 'entity.invincible(true) / setHealth work on any entity by handle, the player included (me). GTA VI has no skill-stat sliders.' },
-  { tag: 'weapons', re: /\b(?:weapons?|guns?|loadout|ammo|explosives?|rifle|pistol|shotgun|smg|sniper|launcher|rpg|armed)\b/,
+  { tag: 'weapons', re: /\b(?:weapons?|guns?|loadout|ammo|explosives?|rifles?|pistols?|shotguns?|smgs?|snipers?|launchers?|rpg|armed|bombs?|grenades?|stick(?:y|ies)|molotovs?|kni(?:fe|ves)|throwables?|\bar\b)\b/,
     apis: ['me.give', 'facts.query'],
-    hint: () => 'me.give(weapon) by name or record; facts.query("weapon", ...) lists shop items and "weapontype" the engine figures. The player carries at most two long guns.' },
-  { tag: 'activity', re: /\b(?:lap ?dance|private dance|dance|dancing|animations?|anim|anims|animscenes?|scenes?|cutscenes?|emotes?|scenarios?|pose|posing|sequence|clips?|activity|activities|perform\w*|sit(?:ting)?|lean(?:ing)?)\b/,
+    hint: () => 'me.give(weapon) / ped.give(weapon) by name or record answers with what was read back (carried, equipped, ammo before and after, what was swapped out); me.ammo(weapon) reads it again; facts.query("weapon", ...) lists shop items and "weapontype" the engine figures. The player carries at most two long guns: a third replaces one.' },
+  { tag: 'activity', re: /\b(?:lap ?dance|private dance|dance|dancing|animations?|anim|anims|animscenes?|anim ?scenes?|emotes?|scenarios?(?! scripted)|pose|posing|activity|activities|perform\w*|sit(?:ting)?|lean(?:ing)?)\b/,
     apis: ['anim', 'scripts.search'],
     hint: () => 'anim.resolve(query) says what it is: a scenario (ped.scenario(hash)), an AnimScene (anim.scene.*), or only a clip dictionary. anim.clips(query) lists dictionaries with their clips: a dictionary is an asset, not something a ped plays by name. scripts.search(words) finds the game script that runs it.' },
   { tag: 'camera', re: /\b(?:screenshot|shot|picture|photo|camera|close-?up|zoom|focus on|film|frame)\b/,
     apis: ['shot', 'cam'],
-    hint: () => 'shot({ focus: entityOrGroup, distance }) frames it with a leased camera and restores the view; cam.closeup(ped, "face") / cam.lookAt for more. The player is never moved for a picture.' },
+    hint: () => 'shot({ focus: entityOrGroup, distance }) frames it with a leased camera, restores the view and says how the picture was taken; cam.set / cam.lookAt / cam.closeup place the camera and cam.frame(target) says whether the target is on screen and what is in the way. The player is never moved for a picture. A camera that moves is a timeline.' },
+  { tag: 'sequence', re: /\b(?:fly-?by|fly-?through|fly (?:around|over|past)|orbit(?:s|ing)?|pan(?:s|ning)?|dolly|tracking shot|camera (?:move|path|sweep|pan|orbit|follow)\w*|move the camera|cinematic|cut-?scenes?|sequence|timeline|key-?frames?|scripted (?:scene|scenario|sequence|event)|choreograph\w*|slow(?:ly)? (?:circle|rotate|zoom|move)\w*|over \d+ (?:s|sec|seconds?)|\d+[- ]?(?:s|sec|seconds?)\b(?: long)?|every frame|spin(?:s|ning)?|follow(?:s|ing)? (?:me|the|it|him|her))\b/,
+    apis: ['timeline', 'controller', 'cam'],
+    hint: () => 'Anything timed is one timeline(...) the game plays by itself: camera tracks (keyframed position, target or rotation, field of view, with easing, cuts, following an entity), entity tracks (position, rotation, attachment offset, any number a native takes such as scale or alpha), cues at a time or on a condition, and it restores what it took over. controller(...) is a behaviour computed every frame ("6 m behind the car and 2 m up"). Never drive a camera or a motion with sleep loops from outside.' },
+  { tag: 'record', re: /\b(?:video|record(?:s|ed|ing)?|clip|film(?:ed|ing)?|footage|mp4|movie|sound|audio|listen|contact sheet|show me (?:how|what) it (?:looked|looks)|what (?:it|that) looked like)\b/,
+    apis: ['capture.clip', 'capture.sheet', 'capture.sound', 'shot'],
+    hint: () => 'capture.clip({ seconds }) records the game window as an MP4 with the game\'s own sound and answers with the file and a contact sheet; capture.sheet({ count, everyMs }) shows a few seconds of motion as one picture; capture.sound() records sound alone; shot() is one still. Start the clip, then the action (or capture.clip.start / stop around it).' },
+  { tag: 'build', re: /\b(?:made (?:out )?of|out of|build(?:ing)? (?:me )?(?:a|an|the)\b|construct\w*|assembl\w+|contraption|attach(?:ed|ing|es)?|mount(?:ed|ing)?|stick (?:it|them|a|an)|weld\w*|stack(?:ed|ing)?|on top of (?:the|a|my|each)|scal(?:e|ed|ing)(?: (?:it|them|down|up))?|bigger|smaller|giant|huge|tiny|miniature|shrink\w*|enlarge\w*|transparent|see-?through|invisible|ghost(?:ly)?)\b/,
+    apis: ['prefab.build', 'Assembly', 'Entity.attachTo', 'Entity.appearance'],
+    hint: () => 'prefab.build({ root, parts }) makes a whole thing in one call: a root (a vehicle, ped, prop or hidden anchor) and a tree of parts, each a model with offset and rot in metres and degrees relative to its parent, scale, alpha, tint, a bone, or a layout (against a face of the parent, stack, ring). It answers with one Assembly that moves, changes, clones and is deleted as a whole, and says per setting whether it was confirmed. For one entity: entity.attachTo(parent, { offset, rot, bone }) and entity.appearance({ scale, alpha, visible, collision, tint }). facts.query("object" | "building", { where: { glass, heightM, ... } }) finds models by what they are and how big.' },
+  { tag: 'paint', re: /\b(?:paint(?:ed|ing|job)?|respray|recolou?r\w*|colou?r(?:ed|s)?|tint(?:ed|s|ing)?|(?:hot |neon |bright |dark |light )?(?:pink|red|blue|green|yellow|orange|purple|black|white|gold|silver|chrome)\b(?= |$)|wheels|rims|spoiler|livery|liveries|bodykit|body kit|customi[sz]e\w*|mod(?:s|ded|ify)? (?:the|my|a|this) (?:car|vehicle|bike))\b/,
+    apis: ['Vehicle.paint', 'Vehicle.windowTint', 'Vehicle.customs', 'Entity.appearance'],
+    hint: () => 'On a vehicle: vehicle.paint(colour) takes a name, hex or RGB and fits the nearest paint of the game\'s catalogue (it says which and how far off: this game has no free RGB paint), vehicle.windowTint(...), vehicle.wheels / fit / applyPreset, and vehicle.customs() lists everything that can be changed on that vehicle. On props and other entities: entity.appearance({ tint, alpha, lights }) is what the game offers, and its answer says what took.' },
+  { tag: 'again', re: /\b(?:the (?:car|ped|one|thing|vehicle|bike|guy|girl|npc|prop|object)s? (?:i|we|you) (?:just )?(?:spawned|made|created|built|placed|had)|(?:i|we|you) (?:spawned|made|created|built) (?:earlier|before)|earlier|previous(?:ly)?|from before|that (?:same )?(?:car|ped|vehicle|one)|the same (?:car|ped|vehicle|one)|my last (?:car|vehicle|spawn)|still there|what did (?:i|we|you) (?:spawn|make))\b/,
+    apis: ['entity', 'world.find', 'state'],
+    hint: () => 'A script\'s variables end with it, the world does not: world.find({ kind: "vehicle", limit: 1 }) is the newest thing of that kind Auteur created, world.find({ tag }) / entity("name") find what a script named or tagged (await car.name("getaway") when you make it), state.get / state.set keep values between scripts. Never spawn a replacement for something that still exists.' },
+  { tag: 'speech', re: /\b(?:say(?:s|ing)?|speak(?:s|ing)?|talk(?:s|ing)?|voice(?: lines?)?|speech|dialogue|shout(?:s|ing)?|yell(?:s|ing)?|scream(?:s|ing)?|greet(?:s|ing)?|insult(?:s|ing)?)\b/,
+    apis: ['Ped.speak', 'capture.sound'],
+    hint: () => 'ped.speak(cue) plays one of the game\'s own recorded lines (a cue is a hash; scripts.callers("PLAY_PED_AMBIENT_SPEECH_NATIVE") shows which the game uses where) and says whether the voice has it and whether the ped spoke. Text of your own cannot be spoken: only recorded lines exist. capture.sound() records what was said.' },
+  { tag: 'surface', re: /\b(?:roof(?:top)?s?|inside|interior|indoors|entrance|entry|front door|lobby|floor|storey|story|level \d+|street level|ground level|top of|on top|upstairs|downstairs|basement)\b/,
+    apis: ['me.goto', 'world.surfaces', 'world.interior'],
+    hint: () => 'Which layer matters: me.goto(place, { arrive: "inside" | "street" | "roof" }) chooses it (the default is the place\'s entrance), world.surfaces(pos) lists every layer over a point (roof, floors of an interior, street, water) with heights, and place records carry entrance, inside and floors where the game\'s files gave them.' },
   { tag: 'everyone', re: /\b(?:every(?:one|body)|every (?:ped|person|car|vehicle|npc)|all (?:the )?(?:peds|people|cars|vehicles|npcs|objects|entities)|whole (?:map|city|world)|entire (?:map|city|world)|pools?|around me|nearby)\b/,
     apis: ['world.scan', 'world.pools'],
     hint: () => 'world.scan({ radius }) reads everything the AI knows nearby in one frame; world.pools() walks the engine\'s own entity pools when the addon has them (it says so when it does not). Act on many with native.batch([...]).' },
-  { tag: 'discovery', re: /\b(?:hooks?|hooking|wiretap|intercept|trace|tracing|record(?:ing)?|capture|watch what|(?:what|which) (?:natives? )?(?:does|did|do) the game (?:call|do|run|use)|(?:which|what) natives?|reverse|sniff|log (?:the )?(?:calls|natives))\b/,
+  { tag: 'discovery', re: /\b(?:native hooks?|hook(?:ing)? (?:the |a |into |up )?(?:game|natives?|functions?|scripts?)|hooks\.watch|wiretap|intercept|trace (?:the|what|which|natives?|calls?)|tracing|watch what|(?:what|which) (?:natives? )?(?:does|did|do) the game (?:call|do|run|use)|(?:which|what) natives?|reverse[- ]engineer\w*|sniff|log (?:the )?(?:calls|natives))\b/,
     apis: ['hooks', 'trace', 'scripts.source'],
     hint: () => 'hooks.watch(namespacesOrNatives, { for }) records the natives the game itself calls, with arguments, while the thing happens (hooks.read() returns them); then scripts.callers(native) and scripts.source(name, { search }) show the game\'s own code for it.' },
   { tag: 'scripts', re: /\b(?:scripts?|decompil\w+|missions?|triggers?|how (?:does|do|is|are) (?:the game|gta|it|missions?)|game logic|source code|script (?:thread|vm)|threads?|what calls|callers?)\b/,
@@ -84,7 +108,7 @@ const BY_TAG = new Map(TAGS.map(t => [t.tag, t]));
 const BRIEF = {
   switch: "me.switchTo(\"Jason\" | \"Lucia\"): the real protagonist switch, not a model change.",
   become: "me.wearLook(index, donorModel) wears another model's Look on the player; facts.query(\"ped\", { query }) finds the model.",
-  teleport: "me.goto(place) / me.teleport([x, y]): ground found, world streamed, rolled back on failure.",
+  teleport: "me.goto(place, { arrive }) lands at the entrance (or inside / street / roof) and says the surface; me.teleport([x, y, z?], { layer }); a fall is reported and rolled back.",
   spawn: "spawn.peds(models, count, opts) -> Group: any count in one call (batches of 64, one formation); models from facts.query(\"ped\", { query }).",
   formation: "formation / spacing / at are spawn.peds options; group.layout({ ... }) rearranges peds that exist.",
   looks: "ped.looks() lists a model's Looks, ped.wearLook(index) wears one; looks.query(ped, { has, lacks }) filters where parts are known, else read ped.metaped().",
@@ -92,7 +116,14 @@ const BRIEF = {
   body: "ped.body() reads and ped.setBody({ control: value }) sets the body shape of any ped.",
   calm: "hold: true at spawn, ped.hold() / group.hold(): stays put, never flees or fights; release() undoes it.",
   face: "facing: me at spawn, ped.face(target | degrees) / group.face(): the language speaks DEGREES; raw heading natives are RADIANS (native.info).",
-  camera: "shot({ focus: entityOrGroup, distance }) frames it with a leased camera; the player is never moved.",
+  camera: "shot({ focus: entityOrGroup, distance }) frames it with a leased camera; the player is never moved. A moving camera is a timeline.",
+  sequence: "timeline({ tracks, cues }) plays a timed sequence inside the game (camera and entity keyframes, cues, restore); controller(...) computes a behaviour every frame.",
+  record: "capture.clip({ seconds }) records video with the game's sound; capture.sheet() shows motion as one picture; shot() is one still.",
+  build: "prefab.build({ root, parts }) makes a whole assembly in one call (offset, rot in degrees, scale, alpha, tint per part); entity.attachTo / entity.appearance for one entity.",
+  paint: "vehicle.paint(colour) fits the nearest catalogue paint and says how far off; vehicle.windowTint, vehicle.customs() lists what can change; entity.appearance({ tint, alpha }) on props.",
+  again: "world.find({ kind, tag, limit }) / entity(\"name\") find what earlier scripts made; state.get / set keep values; never spawn a replacement.",
+  speech: "ped.speak(cueHash) plays a recorded line and says whether the voice has it; capture.sound() records it.",
+  surface: "me.goto(place, { arrive: \"inside\" | \"street\" | \"roof\" }); world.surfaces(pos) lists the layers over a point.",
   activity: "anim.resolve(query): scenario, AnimScene or only a clip dictionary; anim.clips(query) lists clips; scripts.search(words) finds the game script behind it.",
   discovery: "hooks.watch(natives, { for }) then hooks.read(): what the game itself calls; scripts.callers(native) shows its source.",
   scripts: "scripts.search(words) / scripts.source(name, { search }) / scripts.callers(NATIVE) read the game's decompiled scripts.",
@@ -210,7 +241,7 @@ export function planFor(goal) {
 export function withoutActions(goal, tags = readIntents(goal).tags) {
   let s = String(goal || '');
   for (const tag of tags) {
-    if (['weapons', 'activity', 'scripts', 'everyone', 'stats', 'body', 'looks', 'memory', 'heal'].includes(tag)) continue;  // their words name things the data has
+    if (['weapons', 'activity', 'scripts', 'everyone', 'stats', 'body', 'looks', 'memory', 'heal', 'build', 'paint', 'surface', 'speech', 'again', 'sequence', 'record'].includes(tag)) continue;  // their words name things the data has
     s = s.replace(new RegExp(BY_TAG.get(tag).re.source, 'gi'), ' ');
   }
   return s.replace(/\b(?:in a|me|them|her|him)\b\s*(?=[,.;]|$)/gi, ' ').replace(/\s*,\s*(?=,|$)/g, ' ').replace(/\s{2,}/g, ' ').trim();

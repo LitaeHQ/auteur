@@ -32,6 +32,23 @@ for (const [, cname, hexId] of ids) {
 }
 check(`b1794606036.h native IDs (${ids.length})`, missingIds.length === 0, missingIds.length ? `missing: ${missingIds.join(', ')}` : 'all present in natives-1794606036.json');
 
+// 1b. Native ids a module declares in its own file: `constexpr uint64_t kNatX = 0x...ull;  // NATIVE_NAME`.
+// The id must exist in this build, and a name in the comment must be that id's name in the database (where the
+// database has one), so an id cannot drift from what the code says it is.
+const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(dir, e.name)) : /\.(cpp|h)$/.test(e.name) ? [path.join(dir, e.name)] : []));
+const local = [], localIssues = [];
+for (const file of walk(path.join(root, 'addon', 'src'))) {
+  if (/builds[\\/]/.test(file)) continue;
+  for (const m of fs.readFileSync(file, 'utf8').matchAll(/constexpr\s+uint64_t\s+(kNat\w+)\s*=\s*(0x[0-9A-Fa-f]+)ull;[ \t]*(?:\/\/[ \t]*(\w+))?/g)) {
+    local.push(m[1]);
+    const rec = byId.get(m[2].toLowerCase());
+    if (!rec) localIssues.push(`${path.basename(file)} ${m[1]}=${m[2]}: not in the database`);
+    // The database names a native it has no name for "_0x<id>": there the comment's name is the only one there is.
+    else if (m[3] && !/^_0x/i.test(rec.name) && m[3] !== rec.name) localIssues.push(`${path.basename(file)} ${m[1]}: comment says ${m[3]}, the id is ${rec.name}`);
+  }
+}
+check(`native IDs declared in modules (${local.length})`, localIssues.length === 0, localIssues.slice(0, 8).join('; ') || 'each id matches the name beside it');
+
 // 2. Verify SIGNATURE_OVERRIDES names and parameter counts
 const overrideIssues = [];
 for (const [name, ov] of Object.entries(SIGNATURE_OVERRIDES)) {
@@ -45,7 +62,7 @@ for (const [name, ov] of Object.entries(SIGNATURE_OVERRIDES)) {
 check(`SIGNATURE_OVERRIDES parameter audit (${Object.keys(SIGNATURE_OVERRIDES).length})`, overrideIssues.length === 0, overrideIssues.join('; ') || 'all parameter counts match');
 
 // 3. Verify Auteur.asi PE header
-const asiPath = path.join(root, 'addon', 'build', 'Auteur.asi');
+const asiPath = path.join(root, 'addon', process.env.AUTEUR_SLOT ? 'build-' + process.env.AUTEUR_SLOT : 'build', 'Auteur.asi');
 if (fs.existsSync(asiPath)) {
   const buf = fs.readFileSync(asiPath);
   const mz = buf.toString('ascii', 0, 2) === 'MZ';

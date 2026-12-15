@@ -10,6 +10,17 @@ import { modelKey, hex } from './natives.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export function logPath(h) { return path.join(h.mods_dir, 'ViceHook.log'); }
+// The mods folder of the configured game (auteur.local.json), for when no game has answered yet in this session.
+export function configuredModsDir() {
+  try {
+    const { gameDir } = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'auteur.local.json'), 'utf8'));
+    for (const sub of ['mods', path.join('runtime', 'mods')]) {
+      const dir = path.join(gameDir, sub);
+      if (fs.existsSync(path.join(dir, 'ViceHook.dll'))) return { mods_dir: dir };
+    }
+  } catch { /* not configured */ }
+  return null;
+}
 export function logSize(h) { try { return fs.statSync(logPath(h)).size; } catch { return 0; } }
 
 function tail(file, from, cap) {
@@ -124,6 +135,97 @@ export function diedInside(h) {
       return match ? [{ at: l.at, pid: Number(match[1]), native: match[2], build: match[3] }] : [];
     });
   } catch { return []; }
+}
+
+// "ended process N with operations in flight: a x, b build B": written by the addon at its next start when the
+// marker shows the process before it ended without unloading while operations that take frames were running.
+export function endedInFlight(h) {
+  try {
+    return journalLines(h).filter(l => l.mark === '#').flatMap(l => {
+      const m = /^ended process (\d+) with operations in flight: (.*) build (\d+)$/i.exec(l.text);
+      return m ? [{ at: l.at, pid: Number(m[1]), ops: m[2].split(', ').filter(x => x && x !== '...'), build: m[3] }] : [];
+    });
+  } catch { return []; }
+}
+
+// The launcher's own crash log, where there is one. Vodka writes blocks of
+//   unix time <seconds>, process <pid>
+//   larp: unhandled exception 0xc0000005 at <module>+0x<rva> (read 0x8: nothing mapped there)
+// AUTEUR_CRASH_LOG names another file; auteur.local.json may hold "crashLog".
+function crashLogFiles() {
+  const out = [];
+  if (process.env.AUTEUR_CRASH_LOG) out.push(process.env.AUTEUR_CRASH_LOG);
+  try { const local = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'auteur.local.json'), 'utf8')); if (local.crashLog) out.push(local.crashLog); } catch { /* no local file */ }
+  for (const base of [process.env.APPDATA && path.join(process.env.APPDATA, 'app.skuza.vodka', 'data'), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'larp', 'data')]) {
+    if (!base) continue;
+    try { for (const title of fs.readdirSync(base)) out.push(path.join(base, title, 'crashes.log')); } catch { /* not this launcher */ }
+  }
+  return out.filter(f => { try { return fs.statSync(f).isFile(); } catch { return false; } });
+}
+export function crashes() {
+  const out = [];
+  for (const file of crashLogFiles()) {
+    try {
+      const text = tail(file, Math.max(0, fs.statSync(file).size - 256 * 1024), 256 * 1024);
+      for (const m of text.matchAll(/^unix time (\d+), process (\d+)\r?\n([^\r\n]*)/gm)) out.push({ atMs: Number(m[1]) * 1000, pid: Number(m[2]), what: m[3].trim().slice(0, 200), file });
+    } catch { /* unreadable: no crash known from it */ }
+  }
+  return out;
+}
+
+// What is known of game processes that are gone: the requests the journal shows unanswered, the operations the
+// marker had in flight, and the launcher's crash entry for that process when there is one. Newest last.
+// h needs mods_dir (a hello, or what the bridge kept of the last game that answered).
+export function deadProcesses(h, { exceptPid } = {}) {
+  let lines;
+  try { lines = journalLines(h); } catch { return []; }
+  const procs = new Map();
+  const of = pid => { if (!procs.has(pid)) procs.set(pid, { pid, lastAt: '', open: new Map(), inFlight: [] }); return procs.get(pid); };
+  for (const l of lines) {
+    if (l.mark === '#') continue;
+    const p = of(Number(l.pid));
+    p.lastAt = l.at;
+    if (l.mark === '>') p.open.set(l.seq, { at: l.at, request: l.text });
+    else p.open.delete(l.seq);
+  }
+  for (const e of endedInFlight(h)) of(e.pid).inFlight = e.ops;
+  // "started process N addon built <stamp>": which build of the addon each process ran (older journals have none).
+  for (const l of lines) {
+    const m = l.mark === '#' && /^started process (\d+) addon built (\S+)/.exec(l.text);
+    if (m && procs.has(Number(m[1]))) procs.get(Number(m[1])).built = m[2];
+  }
+  const crashed = crashes();
+  const out = [];
+  for (const p of procs.values()) {
+    if (p.pid === exceptPid) continue;
+    const crash = crashed.filter(c => c.pid === p.pid).pop() || null;
+    const unfinished = [...p.open.values()];
+    if (!unfinished.length && !p.inFlight.length && !crash) continue;
+    out.push({ pid: p.pid, lastAt: p.lastAt, unfinished, inFlight: p.inFlight, crash, built: p.built || null });
+  }
+  return out.sort((a, b) => (a.lastAt < b.lastAt ? -1 : 1));
+}
+// The operation a journaled request names, with the few parameters that tell one from another.
+export function requestOp(text) {
+  try {
+    const r = JSON.parse(text);
+    if (!r || typeof r.op !== 'string') return null;
+    const brief = {};
+    for (const k of ['weapon', 'model', 'kind', 'name', 'what']) if (r[k] !== undefined) brief[k] = r[k];
+    return { op: r.op, brief: Object.keys(brief).length ? JSON.stringify(brief) : '' };
+  } catch { return null; }
+}
+
+// The game process the marker file names, when it is still running: for looking at the window of a game that does
+// not answer (h needs mods_dir). null when there is no such process.
+export function markedProcess(h) {
+  try {
+    const b = fs.readFileSync(path.join(h.mods_dir, 'Auteur.now'));
+    if (b.length < 28 || b.readUInt32LE(0) !== 0x574E534B) return null;
+    const pid = b.readUInt32LE(4);
+    process.kill(pid, 0);  // throws when no such process
+    return pid;
+  } catch { return null; }
 }
 
 // The marker (Auteur.now): the native this game process is inside right now, or null when it is between calls.

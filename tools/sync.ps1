@@ -90,9 +90,13 @@ function Request-Reload {
         $p.Close()
     } catch { $pipeAlive = $false }
     if (-not $running -and -not $pipeAlive) { Say "The game isn't running (launcher excluded): the new files load at its next start."; return }
-    # ViceHook runs the lines of ViceConsole.run whenever the file changes.
-    Set-Content -LiteralPath (Join-Path $Mods 'ViceConsole.run') -Value "reload`n# auteur sync $(Get-Date -Format o)" -Encoding ascii
-    Say "Asked the running game to reload its plugins (a few seconds)."
+    if ($pipeAlive -and (Get-Command node -ErrorAction SilentlyContinue)) {
+        $options = if ($RemoveAddon) { @('--remove') } else { @() }
+        $r = Invoke-Native { & node (Join-Path $Root 'tools\reload.mjs') $Mods @options }
+        if ($r.Code -eq 0) { Say "Auteur reload requested. $($r.Out -join ' ')"; return }
+        Say ($r.Out -join ' ')
+    }
+    Say "Live reload unconfirmed. Press Insert in the game to reload plugins, or restart the game."
 }
 
 $addonTarget = Join-Path $Mods 'Auteur.asi'
@@ -117,3 +121,14 @@ if ($Force -or -not (Test-Path -LiteralPath $addonTarget) -or (Sha $addonTarget)
     Say "Installed Auteur.asi."
     Request-Reload
 } else { Say "Auteur.asi is up to date. Nothing changed." }
+
+# ---- 3. The capture helper ---------------------------------------------------------------------
+# Pictures, clips and sound of the game window come from a small program of their own (capture\). Without it the
+# language falls back to the slower PowerShell screenshot and has no video or sound: worth saying, not worth failing.
+$capture = Join-Path $Root 'capture\build.bat'
+if (Test-Path -LiteralPath $capture) {
+    Say "Building the capture helper..."
+    $r = Invoke-Native { & cmd.exe /d /c "`"$capture`" < NUL" }
+    if ($r.Code -ne 0) { Say "The capture helper didn't build (stills fall back to the slower path; no clips or sound):`n$($r.Out | Select-Object -Last 5 | Out-String)" }
+    else { Say "Capture helper ready." }
+}

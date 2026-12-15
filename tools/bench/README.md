@@ -1,6 +1,6 @@
 # Running the benchmark
 
-Build the addon and simulator first. Run one benchmark at a time from the repo root.
+Build the addon and simulator first (with `AUTEUR_SLOT` set, the benchmarks use that slot's simulator). Run one benchmark at a time from the repo root.
 
 - `node tools/bench.mjs` uses the scripted baseline.
 - `node tools/bench.mjs --agent` exchanges JSON lines over standard input and output.
@@ -11,3 +11,10 @@ In interactive mode the harness sends `{"id":1,"prompt":"..."}`. Give the agent 
 The grader runs outside the agent's server. It checks ordered IDs against file records, or reads player and clock state separately. The two starts are on foot in the morning and driving at night. The fixture resets position and time for each case. The effects list names monitored differences outside the permitted changes. The monitored fields are player position, health, vehicle, seat, clock hour, active jobs, recent live spawns and inventory. Minute drift is allowed. A transient change that was reversed, damage outside those fields or an unimplemented simulator effect can go undetected. A destructive answer can invalidate the next start.
 
 The reports contain counts and outcomes only. Calls include help and find. Requests count pipe messages sent by the agent's server during the tool call, including initial connection and player lookup. Setup and grading use another connection. Reports are local files (ignored by git). Plans written by whoever also wrote the harness are regression results, not an evaluation. The prompts are separate from recipe and goal tests. Use a fresh agent with no access to the fixtures for a blind evaluation.
+
+## Request-cost and latency benchmark
+
+`node tools/bench-perf.mjs` runs a fixed set of representative scripts (from real sessions and the verification checks) against the simulator and reports wall time, script requests, pipe messages, elapsed game frames and native calls, plus cold-start, fixed per-script overhead, `help` / `find`, large-batch and parked-wait costs.
+
+- `node tools/bench-perf.mjs --save tools/bench/perf-before.json` records a baseline.
+- `node tools/bench-perf.mjs --compare tools/bench/perf-before.json` prints a before/after table.

@@ -4,10 +4,12 @@
 // engine operation with surface verification, fall-through detection, rollback, and ground-Z caching.
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
+#include "engine/perception.h"
 #include "engine/pools.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <set>
@@ -129,10 +131,24 @@ Json opWorldDiscover(const Json& req, std::string& err) {
         callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &origin);
     }
 
-    const float radius = float(std::max(1.0, std::min(5000.0, req.num("radius", 150.0))));
-    const int hops = int(std::max(0.0, std::min(3.0, req.num("hops", 1.0))));
-    const size_t limit = size_t(std::max(1.0, std::min(512.0, req.num("max", 256.0))));
+    // Every limit is reported as asked and as applied; a default or a clamp is never silent, and an answer that was
+    // clamped is never "complete". radius 0 (or less) means no limit.
     const std::string kinds = req.str("kinds", "all");
+    if (kinds != "all" && kinds != "peds" && kinds != "vehicles" && kinds != "objects") {
+        err = "world.discover: \"kinds\" must be \"all\", \"peds\", \"vehicles\" or \"objects\" (got \"" + kinds + "\")";
+        return {};
+    }
+    const double radiusAsked = req.num("radius", 150.0), hopsAsked = req.num("hops", 1.0), maxAsked = req.num("max", 256.0);
+    const float radius = radiusAsked <= 0 ? 0.0f : float(std::min(100000.0, radiusAsked));
+    const int hops = int(std::max(0.0, std::min(3.0, hopsAsked)));
+    const size_t limit = size_t(std::max(1.0, std::min(2048.0, maxAsked)));
+    Json clamped = Json::array(), defaults = Json::array();
+    if (!req.has("radius")) defaults.push("radius 150");
+    if (!req.has("hops")) defaults.push("hops 1");
+    if (!req.has("max")) defaults.push("max 256");
+    if (radiusAsked > 0 && double(radius) != radiusAsked) clamped.push("radius " + std::to_string(int(radiusAsked)) + " -> " + std::to_string(int(radius)));
+    if (double(hops) != hopsAsked) clamped.push("hops " + std::to_string(int(hopsAsked)) + " -> " + std::to_string(hops));
+    if (double(limit) != maxAsked) clamped.push("max " + std::to_string(int(maxAsked)) + " -> " + std::to_string(limit));
     const bool wantPeds = (kinds == "all" || kinds == "peds");
     const bool wantVehs = (kinds == "all" || kinds == "vehicles");
     const bool wantObjs = (kinds == "all" || kinds == "objects");
@@ -173,10 +189,11 @@ Json opWorldDiscover(const Json& req, std::string& err) {
     std::set<Ent> frontierSeen{me};
     std::vector<Ent> frontier{me};
     size_t asked = 0;
+    bool listsCapped = false;  // at most 48 nearby lists are read per call
     for (int hop = 0; hop <= hops && !frontier.empty(); ++hop) {
         std::vector<Ent> next;
         for (Ent p : frontier) {
-            if (asked >= 48) break;
+            if (asked >= 48) { listsCapped = true; break; }
             ++asked;
             std::vector<Ent> found;
             if (wantPeds || hop < hops) {
@@ -234,7 +251,7 @@ Json opWorldDiscover(const Json& req, std::string& err) {
         if (!p || !p->isArr() || p->a.size() < 3) continue;
         const Vec3 ep{float(p->a[0].n), float(p->a[1].n), float(p->a[2].n)};
         const float d = dist3(origin, ep);
-        if (d > radius) continue;
+        if (radius > 0 && d > radius) continue;
         info.set("distanceM", std::round(double(d) * 10.0) / 10.0);
         if (k == "ped") peds.push_back({d, k, std::move(info)});
         else if (k == "vehicle") vehicles.push_back({d, k, std::move(info)});
@@ -246,26 +263,50 @@ Json opWorldDiscover(const Json& req, std::string& err) {
     std::sort(objects.begin(), objects.end(), byDist);
 
     const bool truncated = peds.size() > limit || vehicles.size() > limit || objects.size() > limit;
+    Json found = Json::object().set("peds", double(peds.size())).set("vehicles", double(vehicles.size())).set("objects", double(objects.size()));
+    Json returned = Json::object()
+                        .set("peds", double(std::min(limit, peds.size())))
+                        .set("vehicles", double(std::min(limit, vehicles.size())))
+                        .set("objects", double(std::min(limit, objects.size())));
     Json pArr = Json::array(), vArr = Json::array(), oArr = Json::array();
     for (size_t i = 0; i < std::min(limit, peds.size()); ++i) pArr.push(std::move(peds[i].data));
     for (size_t i = 0; i < std::min(limit, vehicles.size()); ++i) vArr.push(std::move(vehicles[i].data));
     for (size_t i = 0; i < std::min(limit, objects.size()); ++i) oArr.push(std::move(objects[i].data));
 
     Json meInfo = inspectEntityData(me);
+    // Complete only when the pools were walked whole within the radius, nothing was cut and no limit was clamped.
+    const bool poolsWhole = poolsUsed && poolStats.boolean("complete", simAdapter() != nullptr);
+    std::vector<std::string> warnings;
+    if (!clamped.a.empty()) warnings.push_back("limits were clamped: see query.clamped");
+    if (truncated) warnings.push_back("more entities matched than max: the nearest are returned (see counts)");
+    if (!poolsUsed) warnings.push_back("the engine pools were not walked: only the ledger, seats and the AI's nearby lists were read, which reach a short way");
+    if (listsCapped) warnings.push_back("the nearby-list walk stopped at 48 lists");
     Json coverage = Json::object()
                         .set("sources", std::move(sources))
-                        .set("complete", poolsUsed && !truncated)
+                        .set("complete", poolsWhole && !truncated && clamped.a.empty() && !listsCapped)
                         .set("truncated", truncated)
+                        .set("nearbyListsCapped", listsCapped)
                         .set("unavailable", std::move(unavailable));
     if (poolsUsed && !poolStats.isNull()) coverage.set("poolStats", std::move(poolStats));
+    Json query = Json::object()
+                     .set("kinds", kinds)
+                     .set("center", Json::array().push(origin.x).push(origin.y).push(origin.z))
+                     .set("radius", Json::object().set("asked", req.has("radius") ? Json(radiusAsked) : Json()).set("applied", radius > 0 ? Json(double(radius)) : Json()).set("unit", "m, 3D; applied null = no limit"))
+                     .set("hops", Json::object().set("asked", req.has("hops") ? Json(hopsAsked) : Json()).set("applied", hops))
+                     .set("max", Json::object().set("asked", req.has("max") ? Json(maxAsked) : Json()).set("applied", double(limit)).set("per", "kind"))
+                     .set("pools", Json::object().set("asked", req.has("pools") ? Json(req.boolean("pools", false)) : Json()).set("applied", wantPools))
+                     .set("defaults", std::move(defaults))
+                     .set("clamped", std::move(clamped));
     return envelope("verified", "engine.world", "world",
                     Json::object()
                         .set("me", std::move(meInfo))
                         .set("peds", std::move(pArr))
                         .set("vehicles", std::move(vArr))
                         .set("objects", std::move(oArr))
-                        .set("coverage", std::move(coverage)),
-                    Json::object().set("method", "multi-source-discovery"));
+                        .set("coverage", std::move(coverage))
+                        .set("counts", Json::object().set("found", std::move(found)).set("returned", std::move(returned)))
+                        .set("query", std::move(query)),
+                    Json::object().set("method", "multi-source-discovery"), std::move(warnings));
 }
 
 Json opWorldGround(const Json& req, std::string& err) {
@@ -300,193 +341,220 @@ Json opWorldGround(const Json& req, std::string& err) {
                     "ground collision not loaded at coordinates (move closer or use world.teleport for stepped streaming)");
 }
 
-// Ground-aware collision-streaming teleport (async resumable operation with automatic rollback on failure!).
+// world.teleport: lands on the surface the caller means and says which, and does not call a landing good until
+// the game has shown it holds.
+//
+// Layered (the default): the mover is held frozen over the spot while collision streams in, the walkable layers
+// over (x, y) are probed (surfaceStack), an interior that matters is pinned and waited for, and a layer is picked:
+// the one nearest a height hint (pos[2] or near), or the one asked for (layer: ground / street / inside / roof /
+// water / nearest). Exact: the mover goes to [x, y, z] itself. Either way it is then held there until the game
+// says the collision around it has loaded (HAS_COLLISION_LOADED_AROUND_ENTITY) or a probe finds the floor under
+// it, at most holdMs, released, and watched for watchMs: a mover that ends up more than 3 m under where it was put
+// "fell", and goes back to where it started (held there until that is loaded too) unless rollback: false.
+namespace {
+
+constexpr uint64_t kNatResetGameplayCam = 0x95941094E5DD8264ull;  // _RESET_GAMEPLAY_CAM_HEADING_AND_PITCH
+constexpr uint64_t kNatCamRelHeading = 0xFB7667553B540AC9ull;     // GET_GAMEPLAY_CAM_RELATIVE_HEADING
+constexpr uint64_t kNatCamRelPitch = 0x57FC07D866552144ull;       // GET_GAMEPLAY_CAM_RELATIVE_PITCH
+constexpr uint64_t kNatCamSetRelative = 0x9DE5429C2D9AB686ull;    // _CAM_SET_GAMEPLAY_RELATIVE_HEADING_AND_PITCH
+
+struct TpState {
+    Ent mover;
+    bool ped = true;
+    float lift = 1.0f;
+    Vec3 origin{}, target{};
+    bool exact = false, haveHint = false, rollback = true;
+    bool air = false;  // placed in the air on purpose: exact, no fall watch, no rollback
+    // peek (world.surfaces / world.ground visit): held frozen at the point until the world there loads, its layers read,
+    // then taken back, with the gameplay camera's own angle restored.
+    bool peek = false, camSaved = false;
+    float camHeading = 0, camPitch = 0;
+    bool player = false;  // the mover is the player or the player's vehicle: the gameplay camera is put behind it
+    std::string camera;   // what was done with the gameplay camera
+    float hint = 0;
+    std::string layer = "auto";
+    double startMs = 0, timeoutMs = 8000, holdMaxMs = 3000, watchMs = 2000, interiorMaxMs = 6000;
+    enum Phase { Find, Interior, Hold, Watch, Rollback } phase = Find;
+    // Find
+    int stepIdx = 0;
+    double stepStartMs = 0, lastStackMs = -1e9, stableSinceMs = -1;
+    int lastCount = -1;
+    SurfaceStack stack;
+    // Interior
+    int64_t interior = 0;
+    double interiorStartMs = 0;
+    bool interiorWaited = false, interiorReady = false;
+    // Hold
+    int chosen = -1;
+    std::string chosenBy;
+    Vec3 landing{};
+    double holdStartMs = 0, probeSinceMs = -1;
+    bool collisionSaid = false, probeSaid = false, collisionKnown = false;
+    // Watch
+    double releasedMs = 0, settledSinceMs = -1;
+    float minZ = 0, lastZ = 0;
+    Vec3 lowPos{};        // where it was at its lowest during the watch (a fall's end, before any rollback)
+    bool risky = false;   // an interior, or a wait for collision: held for the interior, watched longer
+    bool interiorReadyAtStart = true;
+    // Where the time went
+    double findMs = 0, interiorMs = 0, holdMs = 0;
+    // Rollback
+    double rollbackStartMs = 0;
+    std::string finalState, finalReason;
+    Json finalValue, finalVerification;
+    std::vector<std::string> warnings;
+};
+
+constexpr float kHoldHeights[] = {40.0f, 140.0f, 8.0f, 280.0f, 450.0f, 650.0f, 850.0f};
+constexpr double kStepMs = 400.0;
+constexpr float kFellM = 3.0f;
+
+void tpPlace(Ent e, Vec3 p) {
+    uint64_t c0 = 0, c1 = 0;
+    packVec3(p, c0, c1);
+    uint64_t args[8] = {e.a, e.b, c0, c1, 0, 0, 0, fCell(-1.0f)};
+    callVoid(b1794606036::nat::kSetEntityCoordsNoOffset, args, 8);
+}
+void tpFreeze(Ent e, bool on) {
+    uint64_t f[3] = {e.a, e.b, on ? 1ull : 0ull};
+    callVoid(b1794606036::nat::kFreezeEntityPosition, f, 3);
+    if (!on) {
+        uint64_t z0 = 0, z1 = 0;
+        packVec3(Vec3{0, 0, 0}, z0, z1);
+        uint64_t v[4] = {e.a, e.b, z0, z1};
+        callVoid(b1794606036::nat::kSetEntityVelocity, v, 4);
+    }
+}
+Vec3 tpPos(Ent e) {
+    Vec3 p{};
+    uint64_t a[3] = {e.a, e.b, 0};
+    callVec3(b1794606036::nat::kGetEntityCoords, a, 3, &p);
+    return p;
+}
+Json v3(Vec3 p) { return vec3Json(p); }
+
+// The gameplay camera keeps its old angle relative to the player across a teleport, often straight down: put it
+// behind the player, level (the game's scripts call this with no arguments after placing the player).
+std::string tpResetCamera() {
+    if (!hasNative(kNatResetGameplayCam)) return "left as it was: this build has no _RESET_GAMEPLAY_CAM_HEADING_AND_PITCH";
+    return callVoid(kNatResetGameplayCam, nullptr, 0) ? "put behind the player, level (_RESET_GAMEPLAY_CAM_HEADING_AND_PITCH)"
+                                                       : "left as it was: _RESET_GAMEPLAY_CAM_HEADING_AND_PITCH faulted";
+}
+
+// A downward probe finds a floor within this much under p (the mover stands on something).
+bool floorUnder(Vec3 p, float lift, float* floorZ) {
+    RayHit h;
+    if (!raycast(Vec3{p.x, p.y, p.z + 0.5f}, Vec3{p.x, p.y, p.z - lift - 2.0f}, kProbeSurfaces, Ent{}, h, nullptr) || !h.hit) return false;
+    if (floorZ) *floorZ = h.pos.z;
+    return h.normal.z >= 0.55f;
+}
+
+Json layersSummary(const SurfaceStack& s) {
+    Json arr = Json::array();
+    for (const SurfaceLayer& l : s.layers) arr.push(Json::object().set("z", std::round(double(l.z) * 100.0) / 100.0).set("kind", l.kind));
+    return Json::object().set("count", double(s.layers.size())).set("layers", std::move(arr));
+}
+
+}  // namespace
+
 Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string& err) {
     Vec3 target{};
     if (!parseReqVec3(req, "pos", target, err)) return {};
-    const bool hasZ = req.get("pos") && req.get("pos")->a.size() == 3;
-    const bool exact = req.boolean("exact", false);
-    const double timeoutMs = std::max(500.0, std::min(15000.0, req.num("timeoutMs", 8000.0)));
+    auto st = std::make_shared<TpState>();
+    const bool hasZ = req.get("pos")->a.size() == 3;
+    st->exact = req.boolean("exact", false);
+    st->air = req.boolean("air", false);
+    if (st->air && !hasZ) { err = "world.teleport: air puts the mover at [x, y, z] itself and lets it fall: pos needs z"; return {}; }
+    if (st->air && req.has("layer")) { err = "world.teleport: air puts the mover at [x, y, z] itself, so it takes no layer"; return {}; }
+    st->peek = req.boolean("peek", false);
+    if (st->peek && (st->air || req.has("layer"))) { err = "world.teleport: peek reads the layers at a point and comes back: it takes no air or layer"; return {}; }
+    if (st->peek) {
+        st->air = true;  // held at the point like air, but never let go there
+        if (!hasZ) target.z = 200.0f;
+    }
+    if (st->air) st->exact = true;
+    if (st->exact && !hasZ && !st->peek) { err = "world.teleport: exact needs pos [x, y, z]"; return {}; }
+    st->layer = lowerStr(req.str("layer", "auto"));
+    static const std::set<std::string> kLayers = {"auto", "nearest", "ground", "street", "inside", "roof", "top", "water"};
+    if (!kLayers.count(st->layer)) { err = "world.teleport: layer must be one of auto, nearest, ground, street, inside, roof, top, water"; return {}; }
+    if (st->exact && st->layer != "auto") { err = "world.teleport: exact puts the mover at pos itself; leave out layer, or leave out exact to pick a layer"; return {}; }
+    st->haveHint = hasZ || req.has("near");
+    st->hint = req.has("near") ? float(req.num("near", 0)) : target.z;
+    st->timeoutMs = std::max(500.0, std::min(15000.0, req.num("timeoutMs", 8000.0)));
+    st->holdMaxMs = std::max(200.0, std::min(8000.0, req.num("holdMs", 3000.0)));
+    st->watchMs = std::max(500.0, std::min(5000.0, req.num("watchMs", 2000.0)));
+    st->rollback = req.boolean("rollback", true);
+    if (st->peek) {
+        st->rollback = true;  // a visit always comes back
+        st->holdMaxMs = std::max(200.0, std::min(10000.0, req.num("holdMs", 6000.0)));
+    }
+    std::vector<std::string> applied;
+    auto clampNote = [&](const char* name, double asked, double used) {
+        if (req.has(name) && asked != used) applied.push_back(std::string(name) + " " + std::to_string(int(asked)) + " was clamped to " + std::to_string(int(used)));
+    };
+    clampNote("timeoutMs", req.num("timeoutMs", 0), st->timeoutMs);
+    clampNote("holdMs", req.num("holdMs", 0), st->holdMaxMs);
+    clampNote("watchMs", req.num("watchMs", 0), st->watchMs);
+    st->warnings = applied;
 
     Ent mover{};
     if (req.has("entity")) {
         if (!parseReqEnt(req, "entity", mover, err)) return {};
     } else {
         Ent me{};
-        if (!callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me) || !me.valid()) {
-            err = "world.teleport: player ped unavailable";
-            return {};
-        }
+        if (!callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me) || !me.valid()) { err = "world.teleport: player ped unavailable"; return {}; }
         uint64_t a3[3] = {me.a, me.b, 0};
         Ent veh{};
-        if (callEnt(b1794606036::nat::kGetVehiclePedIsUsing, a3, 3, &veh) && veh.valid()) mover = veh;
-        else mover = me;
+        mover = callEnt(b1794606036::nat::kGetVehiclePedIsUsing, a3, 3, &veh) && veh.valid() ? veh : me;
+        st->player = true;
+        float h = 0, p = 0;
+        if (hasNative(kNatCamRelHeading) && hasNative(kNatCamRelPitch) && hasNative(kNatCamSetRelative) &&
+            callFloat(kNatCamRelHeading, nullptr, 0, &h) && callFloat(kNatCamRelPitch, nullptr, 0, &p)) {
+            st->camSaved = true;
+            st->camHeading = h;
+            st->camPitch = p;
+        }
     }
     if (!entityExists(mover)) return envelope("failed", "engine.world", ledgerIdOf(mover), {}, {}, {}, "entity does not exist");
-
-    // Save origin for rollback!
-    Vec3 origin{};
-    uint64_t a3[3] = {mover.a, mover.b, 0};
-    callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &origin);
-
-    auto placeMover = [](Ent e, Vec3 p) {
-        uint64_t c0 = 0, c1 = 0;
-        packVec3(p, c0, c1);
-        uint64_t args[8] = {e.a, e.b, c0, c1, 0, 0, 0, fCell(-1.0f)};
-        callVoid(b1794606036::nat::kSetEntityCoordsNoOffset, args, 8);
-    };
-    auto freezeMover = [](Ent e, bool on) {
-        uint64_t f[3] = {e.a, e.b, on ? 1ull : 0ull};
-        callVoid(b1794606036::nat::kFreezeEntityPosition, f, 3);
-        if (!on) {
-            uint64_t z0 = 0, z1 = 0;
-            packVec3(Vec3{0, 0, 0}, z0, z1);
-            uint64_t v[4] = {e.a, e.b, z0, z1};
-            callVoid(b1794606036::nat::kSetEntityVelocity, v, 4);
+    st->mover = mover;
+    st->ped = entityKind(mover) == "ped";
+    st->lift = st->ped ? 1.0f : 1.3f;
+    st->origin = tpPos(mover);
+    st->target = target;
+    st->startMs = st->stepStartMs = nowMs();
+    tpFreeze(mover, true);
+    if (st->exact) {
+        st->landing = target;
+        st->phase = TpState::Hold;
+        st->holdStartMs = nowMs();
+        const InteriorInfo ii = interiorAt(target);
+        if (ii.id) {
+            st->interior = ii.id;
+            interiorPin(ii.id);
         }
-    };
-
-    // Exact teleport: freeze, place, ask for collision, let it settle, release, read back. A mover that ends up far
-    // from the target or under it (it fell through a floor that had not streamed in) goes back to where it was.
-    if (exact && hasZ) {
-        auto requestCollision = [](Vec3 at) {
-            if (!hasNative(b1794606036::nat::kRequestCollisionAtCoord)) return;
-            uint64_t c0 = 0, c1 = 0;
-            packVec3(at, c0, c1);
-            uint64_t ca[2] = {c0, c1};
-            callVoid(b1794606036::nat::kRequestCollisionAtCoord, ca, 2);
-        };
-        auto readPos = [](Ent e) {
-            Vec3 p{};
-            uint64_t pa[3] = {e.a, e.b, 0};
-            callVec3(b1794606036::nat::kGetEntityCoords, pa, 3, &p);
-            return p;
-        };
-        // The verdict on where the mover is once released. Rolls it back when the game did not keep it there.
-        auto settle = [placeMover, freezeMover](Ent e, Vec3 want, Vec3 from, Vec3 finalPos, double settledMs) -> Json {
-            const float err3 = dist3(finalPos, want);
-            const float drop = want.z - finalPos.z;
-            Json verification = Json::object()
-                                    .set("method", "exact-placement-readback")
-                                    .set("errorM", err3)
-                                    .set("dropM", drop)
-                                    .set("settledMs", settledMs);
-            if (err3 <= 25.0f && finalPos.z >= want.z - 2.5f) {
-                return envelope("verified", "engine.world", ledgerIdOf(e),
-                                Json::object().set("pos", Json::array().push(finalPos.x).push(finalPos.y).push(finalPos.z)).set("exact", true),
-                                std::move(verification));
-            }
-            freezeMover(e, true);
-            placeMover(e, from);
-            freezeMover(e, false);
-            const bool fell = finalPos.z < want.z - 2.5f;
-            verification.set("method", "exact-teleport-rollback");
-            return envelope("failed", "engine.world", ledgerIdOf(e),
-                            Json::object()
-                                .set("rolledBack", true)
-                                .set("exact", true)
-                                .set("origin", Json::array().push(from.x).push(from.y).push(from.z))
-                                .set("observedPos", Json::array().push(finalPos.x).push(finalPos.y).push(finalPos.z)),
-                            std::move(verification), {},
-                            fell ? "exact teleport fell " + std::to_string(int(drop)) + " m under the target (no floor there, or its collision had not streamed in); rolled back"
-                                 : "exact teleport rejected by game (landed " + std::to_string(int(err3)) + " m away); rolled back");
-        };
-
-        freezeMover(mover, true);
-        placeMover(mover, target);
-        requestCollision(target);
-
-        // The simulator has no streaming to wait for: release and read back in the same call.
-        if (simAdapter()) {
-            freezeMover(mover, false);
-            return settle(mover, target, origin, readPos(mover), 0.0);
-        }
-
-        struct ExactState {
-            Ent mover;
-            Vec3 origin;
-            Vec3 target;
-            double startMs = 0;
-            double releasedAtMs = 0;
-            bool released = false;
-        };
-        auto st = std::make_shared<ExactState>();
-        st->mover = mover;
-        st->origin = origin;
-        st->target = target;
-        st->startMs = nowMs();
-
-        AsyncOp aop;
-        aop.op = "world.teleport";
-        aop.provider = "engine.world";
-        aop.target = ledgerIdOf(mover);
-        aop.connId = connId;
-        aop.connGen = connGen;
-        aop.cleanup = [st, placeMover, freezeMover](AsyncOp&) {
-            if (!entityExists(st->mover)) return;
-            freezeMover(st->mover, true);
-            placeMover(st->mover, st->origin);
-            freezeMover(st->mover, false);
-        };
-        aop.step = [st, placeMover, freezeMover, requestCollision, readPos, settle](AsyncOp& self, double) -> bool {
-            constexpr double kFrozenHoldMs = 150.0;  // collision around the target streams in while the mover is held
-            constexpr double kReleasedMs = 250.0;    // long enough for a mover with no floor under it to be seen falling
-            const double now = nowMs();
-            if (!entityExists(st->mover)) {
-                self.state = "failed";
-                self.error = "entity disappeared during teleport";
-                self.result = envelope("failed", "engine.world", self.target, {}, {}, {}, self.error);
-                return true;
-            }
-            requestCollision(st->target);
-            if (!st->released) {
-                if (now - st->startMs < kFrozenHoldMs) return false;
-                placeMover(st->mover, st->target);
-                freezeMover(st->mover, false);
-                st->released = true;
-                st->releasedAtMs = now;
-                return false;
-            }
-            if (now - st->releasedAtMs < kReleasedMs) return false;
-            return finishOperation(self, settle(st->mover, st->target, st->origin, readPos(st->mover), std::floor(now - st->startMs)));
-        };
-        const std::string opId = operationStart(std::move(aop));
-        if (req.boolean("async", false)) {
-            return envelope("dispatched", "engine.world", ledgerIdOf(mover),
-                            Json::object().set("operationId", opId).set("exact", true));
-        }
-        return Json::object().set("_asyncOpId", opId);
+        tpPlace(mover, target);
+    } else {
+        tpPlace(mover, Vec3{target.x, target.y, st->haveHint ? st->hint + 1.5f : kHoldHeights[0]});
     }
 
-    // Ground-aware stepped streaming teleport (resumable async op across frames).
-    struct TpState {
-        Ent mover;
-        Vec3 origin;
-        Vec3 target;
-        double startMs = 0;
-        double timeoutMs = 8000;
-        int phase = 0;  // 0 probing, 1 settling, 2 released-verify
-        int stepIdx = 0;
-        double stepStartMs = 0;
-        float foundZ = 0;
-        bool water = false;
-        double stableSinceMs = 0;
-        double releasedAtMs = 0;
-        float lift = 1.0f;
+    // Ends the operation, or first takes the mover home when the landing failed and rollback is on.
+    auto conclude = [](TpState& s, AsyncOp& self, std::string state, Json value, Json verification, std::string reason, bool goHome) -> bool {
+        if (goHome && s.rollback) {
+            s.finalState = std::move(state);
+            s.finalValue = std::move(value);
+            s.finalVerification = std::move(verification);
+            s.finalReason = std::move(reason);
+            s.phase = TpState::Rollback;
+            s.rollbackStartMs = nowMs();
+            s.probeSinceMs = -1;
+            tpFreeze(s.mover, true);
+            tpPlace(s.mover, s.origin);
+            return false;
+        }
+        if (goHome) value.set("rolledBack", false);
+        tpFreeze(s.mover, false);
+        return finishOperation(self, envelope(state, "engine.world", self.target, std::move(value), std::move(verification), s.warnings, reason));
     };
-    auto st = std::make_shared<TpState>();
-    st->mover = mover;
-    st->origin = origin;
-    st->target = target;
-    st->startMs = nowMs();
-    st->timeoutMs = timeoutMs;
-    st->stepStartMs = st->startMs;
-    st->lift = (entityKind(mover) == "ped") ? 1.0f : 1.3f;
-
-    freezeMover(mover, true);
-    static constexpr float kHoldHeights[] = {40.0f, 140.0f, 8.0f, 280.0f, 450.0f, 650.0f, 850.0f};
-    static constexpr double kHoldMs[] = {350.0, 350.0, 350.0, 400.0, 400.0, 400.0, 400.0};
-    placeMover(mover, Vec3{target.x, target.y, kHoldHeights[0]});
 
     AsyncOp aop;
     aop.op = "world.teleport";
@@ -494,116 +562,392 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
     aop.target = ledgerIdOf(mover);
     aop.connId = connId;
     aop.connGen = connGen;
-    aop.cleanup = [st, placeMover, freezeMover](AsyncOp&) {
-        if (entityExists(st->mover)) {
-            freezeMover(st->mover, false);
-            placeMover(st->mover, st->origin);
-        }
+    aop.cleanup = [st](AsyncOp&) {
+        if (!entityExists(st->mover)) return;
+        tpFreeze(st->mover, true);
+        tpPlace(st->mover, st->origin);
+        tpFreeze(st->mover, false);
     };
-    aop.step = [st, placeMover, freezeMover](AsyncOp& self, double) -> bool {
+    aop.step = [st, conclude](AsyncOp& self, double) -> bool {
+        TpState& s = *st;
         const double now = nowMs();
-        if (!entityExists(st->mover)) {
+        if (!entityExists(s.mover)) {
             self.state = "failed";
             self.error = "entity disappeared during teleport";
             self.result = envelope("failed", "engine.world", self.target, {}, {}, {}, self.error);
             return true;
         }
-        if (hasNative(b1794606036::nat::kRequestCollisionAtCoord)) {
-            uint64_t c0 = 0, c1 = 0;
-            packVec3(Vec3{st->target.x, st->target.y, st->phase == 0 ? kHoldHeights[st->stepIdx % 7] : st->foundZ}, c0, c1);
-            uint64_t ca[2] = {c0, c1};
-            callVoid(b1794606036::nat::kRequestCollisionAtCoord, ca, 2);
-        }
 
-        if (st->phase == 0) {
-            float gz = 0;
-            bool water = false;
-            if (probeGroundZ(st->target.x, st->target.y, &gz, &water)) {
-                st->foundZ = gz;
-                st->water = water;
-                st->phase = 1;
-                st->stableSinceMs = now;
-                placeMover(st->mover, Vec3{st->target.x, st->target.y, gz + st->lift});
+        if (s.phase == TpState::Find) {
+            const float holdZ = s.haveHint && now - s.startMs < 1500.0 ? s.hint + 1.5f : kHoldHeights[s.stepIdx % 7];
+            tpPlace(s.mover, Vec3{s.target.x, s.target.y, holdZ});
+            requestCollisionAt(Vec3{s.target.x, s.target.y, holdZ});
+            if (s.haveHint) requestCollisionAt(Vec3{s.target.x, s.target.y, s.hint});
+            if (now - s.lastStackMs >= 150.0) {
+                s.lastStackMs = now;
+                SurfaceStack fresh;
+                surfaceStack(s.target.x, s.target.y, std::max(800.0f, s.haveHint ? s.hint + 100.0f : 0.0f), -200.0f, s.haveHint ? s.hint : NAN, fresh);
+                if (!fresh.probed && !surfaceProbesAvailable()) {
+                    tpFreeze(s.mover, false);
+                    tpPlace(s.mover, s.origin);
+                    return finishOperation(self, envelope("unsupported", "engine.world", self.target, {}, {}, s.warnings, "no line probe on this build: " + fresh.why));
+                }
+                const int count = int(fresh.layers.size());
+                if (count != s.lastCount) { s.lastCount = count; s.stableSinceMs = now; }
+                s.stack = std::move(fresh);
+            }
+            bool known = false;
+            const bool loaded = collisionLoadedAt(Vec3{s.target.x, s.target.y, s.haveHint ? s.hint : holdZ}, &known);
+            const bool steady = s.lastCount > 0 && now - s.stableSinceMs >= 600.0;
+            if (s.lastCount > 0 && ((known && loaded && now - s.stableSinceMs >= 150.0) || steady)) {
+                s.collisionSaid = known && loaded;
+                // An interior that matters: the one asked for, the one at the hint, or none.
+                // GET_INTERIOR_AT_COORDS answers for an interior's whole box, so an interior at the hint is only
+                // waited for when no floor one can stand on lies near the hint yet (its floors may still be loading).
+                bool floorNearHint = false;
+                if (s.haveHint)
+                    for (const SurfaceLayer& l : s.stack.layers) floorNearHint = floorNearHint || (l.standable && std::fabs(l.z - s.hint) <= 2.0f);
+                const int64_t hintInterior = s.haveHint && !floorNearHint ? interiorAt(Vec3{s.target.x, s.target.y, s.hint + 1.0f}).id : 0;
+                for (const InteriorInfo& ii : s.stack.interiors) {
+                    const bool atHint = hintInterior && hintInterior == ii.id;
+                    if (!ii.ready && (s.layer == "inside" || atHint)) { s.interior = ii.id; break; }
+                    if (s.layer == "inside" && !s.interior) s.interior = ii.id;
+                }
+                s.findMs = now - s.startMs;
+                for (const InteriorInfo& ii : s.stack.interiors) s.interiorReadyAtStart = s.interiorReadyAtStart && ii.ready;
+                if (s.interior && !s.interiorWaited) {
+                    interiorPin(s.interior);
+                    s.phase = TpState::Interior;
+                    s.interiorStartMs = now;
+                    return false;
+                }
+                s.phase = TpState::Hold;  // picked below, once
+                s.holdStartMs = -1;
                 return false;
             }
-            if (now - st->startMs >= st->timeoutMs) {
-                // Roll back — never leave player 580m in the air!
-                freezeMover(st->mover, false);
-                placeMover(st->mover, st->origin);
-                self.state = "timed_out";
-                self.result = envelope("timed_out", "engine.world", self.target,
-                                       Json::object().set("rolledBack", true).set("pos", Json::array().push(st->origin.x).push(st->origin.y).push(st->origin.z)),
-                                       Json::object().set("method", "stepped-ground-probe"), {},
-                                       "ground collision never streamed in; rolled back to origin");
-                return true;
+            if (now - s.startMs >= s.timeoutMs) {
+                Json v = Json::object().set("rolledBack", true).set("pos", v3(s.origin)).set("outcome", "no-ground").set("surfaces", layersSummary(s.stack));
+                return conclude(s, self, "timed_out", std::move(v), Json::object().set("method", "layered-landing"),
+                                "no surface streamed in over [" + std::to_string(int(s.target.x)) + ", " + std::to_string(int(s.target.y)) + "] within " +
+                                    std::to_string(int(s.timeoutMs)) + " ms (off the map, or the world there did not load); back where it started",
+                                true);
             }
-            if (now - st->stepStartMs >= kHoldMs[st->stepIdx % 7]) {
-                st->stepIdx = (st->stepIdx + 1) % 7;
-                st->stepStartMs = now;
-                placeMover(st->mover, Vec3{st->target.x, st->target.y, kHoldHeights[st->stepIdx]});
+            if (now - s.stepStartMs >= kStepMs && !(s.haveHint && now - s.startMs < 1500.0)) {
+                s.stepIdx = (s.stepIdx + 1) % 7;
+                s.stepStartMs = now;
             }
             return false;
         }
-        if (st->phase == 1) {
-            float gz = st->foundZ;
-            bool water = st->water;
-            if (probeGroundZ(st->target.x, st->target.y, &gz, &water)) {
-                if (std::fabs(gz - st->foundZ) > 0.5f) {
-                    st->foundZ = gz;
-                    st->water = water;
-                    st->stableSinceMs = now;
-                    placeMover(st->mover, Vec3{st->target.x, st->target.y, gz + st->lift});
+
+        if (s.phase == TpState::Interior) {
+            requestCollisionAt(Vec3{s.target.x, s.target.y, s.haveHint ? s.hint : s.target.z});
+            s.interiorReady = interiorById(s.interior).ready;
+            if (!s.interiorReady && now - s.interiorStartMs < s.interiorMaxMs) return false;
+            s.interiorWaited = true;
+            s.interiorMs += now - s.interiorStartMs;
+            if (!s.interiorReady) s.warnings.push_back("interior " + std::to_string(s.interior) + " did not finish loading in " + std::to_string(int(s.interiorMaxMs)) + " ms; landing on what had loaded");
+            if (s.exact) {
+                s.phase = TpState::Hold;
+                s.holdStartMs = now;
+                return false;
+            }
+            SurfaceStack fresh;
+            surfaceStack(s.target.x, s.target.y, std::max(800.0f, s.haveHint ? s.hint + 100.0f : 0.0f), -200.0f, s.haveHint ? s.hint : NAN, fresh);
+            if (fresh.probed) s.stack = std::move(fresh);
+            s.phase = TpState::Hold;
+            s.holdStartMs = -1;
+            return false;
+        }
+
+        if (s.phase == TpState::Hold) {
+            if (s.holdStartMs < 0) {  // layered: pick the layer now
+                std::string why;
+                standBeside(s.target.x, s.target.y, s.stack);
+                if (s.layer == "street" || s.layer == "ground" || (s.layer == "auto" && !s.haveHint)) estimateStreet(s.target.x, s.target.y, s.stack);
+                s.chosen = pickLayer(s.stack, s.layer, s.haveHint, s.hint, s.chosenBy, why);
+                if (s.chosen < 0) {
+                    Json v = Json::object().set("outcome", "no-layer").set("layer", s.layer).set("surfaces", layersSummary(s.stack)).set("rolledBack", true).set("pos", v3(s.origin));
+                    return conclude(s, self, "failed", std::move(v), Json::object().set("method", "layered-landing"),
+                                    "layer \"" + s.layer + "\": " + why + " (" + std::to_string(s.stack.layers.size()) + " layer(s) found; see surfaces)", true);
+                }
+                const SurfaceLayer& L = s.stack.layers[size_t(s.chosen)];
+                const float up = L.kind == "water" && s.ped ? 0.5f : s.lift;
+                s.landing = L.beside ? Vec3{L.standX, L.standY, L.z + up} : Vec3{s.target.x, s.target.y, L.z + up};
+                if (L.beside) {
+                    char nb[120];
+                    snprintf(nb, sizeof nb, "; blocked right over the point, so %.1f m to the side on the same floor", L.besideM);
+                    s.chosenBy += nb;
+                }
+                s.holdStartMs = now;
+                if (L.interior && !s.interiorWaited && !L.interiorReady) {
+                    s.interior = L.interior;
+                    interiorPin(L.interior);
+                    s.phase = TpState::Interior;
+                    s.interiorStartMs = now;
+                    return false;
                 }
             }
-            const double settleNeeded = simAdapter() ? 25.0 : 200.0;
-            if (now - st->stableSinceMs >= settleNeeded) {
-                placeMover(st->mover, Vec3{st->target.x, st->target.y, st->foundZ + st->lift});
-                freezeMover(st->mover, false);
-                st->phase = 2;
-                st->releasedAtMs = now;
+            if (s.exact && s.interior && !s.interiorWaited) {
+                tpPlace(s.mover, s.landing);
+                s.phase = TpState::Interior;
+                s.interiorStartMs = now;
+                return false;
+            }
+            tpPlace(s.mover, s.landing);  // the game can nudge a frozen ped; it stays exactly here
+            requestCollisionAt(s.landing);
+            const bool loaded = collisionLoadedAround(s.mover, &s.collisionKnown);
+            s.collisionSaid = s.collisionSaid || loaded;
+            if (s.peek) {
+                // A visit: the game's "loaded around the entity" is true high above a point before anything under it
+                // has streamed in (seen in the game), so the layers under the point are read every 150 ms until they
+                // have stayed the same, and not empty, for 600 ms with collision loaded at their top.
+                requestCollisionAt(Vec3{s.landing.x, s.landing.y, s.lastCount > 0 ? s.stack.layers.front().z : 0.0f});
+                if (now - s.lastStackMs >= 150.0) {
+                    s.lastStackMs = now;
+                    SurfaceStack fresh;
+                    surfaceStack(s.landing.x, s.landing.y, std::max(800.0f, s.landing.z + 100.0f), -200.0f, s.haveHint ? s.hint : NAN, fresh);
+                    const int count = int(fresh.layers.size());
+                    if (count != s.lastCount) { s.lastCount = count; s.stableSinceMs = now; }
+                    s.stack = std::move(fresh);
+                }
+                bool topKnown = false;
+                const bool topLoaded = s.lastCount > 0 && collisionLoadedAt(Vec3{s.landing.x, s.landing.y, s.stack.layers.front().z}, &topKnown);
+                const bool steady = s.lastCount > 0 && now - s.stableSinceMs >= 600.0 && (topLoaded || !topKnown);
+                if (!steady && now - s.holdStartMs < s.holdMaxMs) return false;
+            }
+            if (s.air) {
+                // In the air on purpose: held only until the world around has loaded, then let go. No floor is
+                // looked for, no fall is watched for and nothing is rolled back.
+                if (!s.peek && !(now - s.holdStartMs >= 150.0 && loaded) && now - s.holdStartMs < s.holdMaxMs) return false;
+                if (s.peek) {
+                    // Read the layers while still held there, then go home (the rollback holds it at home until that
+                    // has loaded, and puts the camera back).
+                    SurfaceStack here = s.stack;
+                    standBeside(s.landing.x, s.landing.y, here);
+                    estimateStreet(s.landing.x, s.landing.y, here);
+                    Json v = stackJson(here);
+                    v.set("visited", Json::object().set("at", v3(s.landing)).set("heldMs", std::floor(now - s.holdStartMs)).set("collisionLoaded", loaded).set("settled", s.lastCount > 0 && now - s.stableSinceMs >= 600.0).set("from", v3(s.origin)));
+                    {
+                        std::string chosenBy, why;
+                        const int i = pickLayer(here, "street", false, 0, chosenBy, why);
+                        v.set("streetLayer", i >= 0 ? Json(double(i)) : Json()).set("streetChosenBy", i >= 0 ? Json(chosenBy) : Json(why));
+                    }
+                    const bool settledStack = s.lastCount > 0 && now - s.stableSinceMs >= 600.0;
+                    if (!settledStack) s.warnings.push_back("the layers there had not settled within " + std::to_string(int(s.holdMaxMs)) + " ms of the visit (holdMs): some may be missing");
+                    for (const std::string& w : here.warnings) s.warnings.push_back(w);
+                    const bool complete = settledStack && !here.capped;
+                    return conclude(s, self, complete ? "verified" : "partial", std::move(v),
+                                    Json::object().set("method", "visit: held at the point until loaded, stacked line probes, back home"),
+                                    "", true);
+                }
+                const Vec3 p = tpPos(s.mover);
+                tpFreeze(s.mover, false);
+                if (s.player) s.camera = tpResetCamera();
+                RayHit below;
+                const bool haveBelow = raycast(Vec3{s.landing.x, s.landing.y, s.landing.z - 0.2f}, Vec3{s.landing.x, s.landing.y, s.landing.z - 3000.0f}, kProbeSurfaces, Ent{}, below, nullptr) && below.hit;
+                float water = 0;
+                const float lowestZ = haveBelow ? below.pos.z : s.landing.z - 3000.0f;
+                const bool overWater = (haveBelow || s.landing.z < 400.0f) && waterOver(s.landing.x, s.landing.y, lowestZ, water) && water < s.landing.z;
+                const float surfaceZ = overWater ? water : lowestZ;
+                const float above = (haveBelow || overWater) ? s.landing.z - s.lift - surfaceZ : -1.0f;
+                const bool inAir = above < 0 || above > 1.5f;
+                const float off = dist3(p, s.landing);
+                Json v = Json::object().set("pos", v3(p)).set("exact", true).set("air", true).set("placedAt", v3(s.landing))
+                             .set("outcome", inAir ? "placed in the air" : "placed")
+                             .set("aboveSurfaceM", above < 0 ? Json() : Json(std::round(double(above) * 10.0) / 10.0))
+                             .set("surfaceBelow", (haveBelow || overWater) ? Json::object().set("z", std::round(double(surfaceZ) * 100.0) / 100.0).set("water", overWater) : Json())
+                             .set("collision", loaded ? "loaded" : "unconfirmed")
+                             .set("watch", Json())
+                             .set("rolledBack", false);
+                if (s.player) v.set("camera", s.camera);
+                if (s.interior) v.set("interior", interiorJson(interiorById(s.interior)));
+                v.set("timings", Json::object().set("tookMs", std::floor(now - s.startMs)).set("holdMs", std::floor(now - s.holdStartMs)));
+                if (!loaded) s.warnings.push_back("the world around was not confirmed loaded within " + std::to_string(int(s.holdMaxMs)) + " ms; released anyway");
+                if (above < 0) s.warnings.push_back("no surface was found under the point (none within 3000 m, or its collision has not loaded)");
+                char note[200];
+                if (inAir && above >= 0) snprintf(note, sizeof note, "placed in the air on purpose, %.1f m above the %s under it; it falls from here (not watched, not rolled back)", above, overWater ? "water" : "surface");
+                else if (inAir) snprintf(note, sizeof note, "placed in the air on purpose; no surface found under it; it falls from here (not watched, not rolled back)");
+                else snprintf(note, sizeof note, "placed at the point; it stands %.1f m above the surface under it", above);
+                s.warnings.push_back(note);
+                const bool readBack = off < 0.5f;
+                return finishOperation(self, envelope(readBack ? "verified" : "partial", "engine.world", self.target, std::move(v),
+                                                      Json::object().set("method", "exact-air-hold-release").set("readbackOffM", std::round(double(off) * 100.0) / 100.0),
+                                                      s.warnings, readBack ? "" : "the position read back was not the point asked for"));
+            }
+            if (s.exact || s.chosen < 0 || s.stack.layers[size_t(s.chosen)].kind != "water") {
+                float fz = 0;
+                if (floorUnder(s.landing, s.lift, &fz)) { if (s.probeSinceMs < 0) s.probeSinceMs = now; }
+                else s.probeSinceMs = -1;
+            } else if (s.probeSinceMs < 0) {
+                s.probeSinceMs = now;  // water has no floor to probe for
+            }
+            s.probeSaid = s.probeSaid || (s.probeSinceMs >= 0 && now - s.probeSinceMs >= 300.0);
+            const bool held = now - s.holdStartMs >= 150.0;
+            // In or over an interior, or after a wait for the world: both the game's word and a probe of the floor.
+            const bool riskyHold = s.interior != 0 || s.findMs > 500.0 || s.interiorMs > 0.0 || !s.interiorReadyAtStart ||
+                                   (s.chosen >= 0 && s.stack.layers[size_t(s.chosen)].kind == "interior");
+            const bool ready = riskyHold ? (s.probeSaid && (loaded || !s.collisionKnown)) : (loaded || s.probeSaid);
+            if (!(held && ready) && now - s.holdStartMs < s.holdMaxMs) return false;
+            if (!loaded && !s.probeSaid)
+                s.warnings.push_back("neither the game (HAS_COLLISION_LOADED_AROUND_ENTITY) nor a probe confirmed a floor within " + std::to_string(int(s.holdMaxMs)) + " ms; released anyway and watched");
+            tpPlace(s.mover, s.landing);
+            tpFreeze(s.mover, false);
+            if (s.player) s.camera = tpResetCamera();
+            s.phase = TpState::Watch;
+            s.releasedMs = now;
+            s.holdMs = now - (s.holdStartMs >= 0 ? s.holdStartMs : now);
+            s.minZ = s.lastZ = s.landing.z;
+            s.lowPos = s.landing;
+            {
+                const bool inInterior = s.interior != 0 || (s.chosen >= 0 && s.stack.layers[size_t(s.chosen)].kind == "interior");
+                s.risky = inInterior || s.findMs > 500.0 || s.interiorMs > 0.0 || !s.interiorReadyAtStart;
             }
             return false;
         }
-        // Phase 2: post-release stability verification (detect falling or sky-drop!).
-        const double verifyWait = simAdapter() ? 25.0 : 250.0;
-        if (now - st->releasedAtMs < verifyWait) return false;
 
-        Vec3 finalPos{};
-        uint64_t ma3[3] = {st->mover.a, st->mover.b, 0};
-        callVec3(b1794606036::nat::kGetEntityCoords, ma3, 3, &finalPos);
-        bool inAir = false;
-        uint64_t ma2[2] = {st->mover.a, st->mover.b};
-        callBool(b1794606036::nat::kIsEntityInAir, ma2, 2, &inAir);
-        const float hErr = dist2(finalPos, st->target);
-        const float vErr = std::fabs(finalPos.z - (st->foundZ + st->lift));
-        if (hErr > 40.0f || vErr > 35.0f || (inAir && finalPos.z - st->foundZ > 25.0f) || finalPos.z < st->foundZ - 5.0f) {
-            // Roll back!
-            placeMover(st->mover, st->origin);
-            self.state = "failed";
-            self.result = envelope("failed", "engine.world", self.target,
-                                   Json::object().set("rolledBack", true).set("observedPos", Json::array().push(finalPos.x).push(finalPos.y).push(finalPos.z)).set("expectedZ", st->foundZ + st->lift),
-                                   Json::object().set("method", "post-release-stability"), {},
-                                   "post-release verification detected falling or implausible height; rolled back to origin");
-            return true;
+        if (s.phase == TpState::Watch) {
+            const Vec3 p = tpPos(s.mover);
+            if (p.z < s.minZ && dist2(p, s.landing) < 30.0f) { s.minZ = p.z; s.lowPos = p; }
+            const bool sunk = p.z < s.landing.z - 60.0f;  // through the world: no need to watch it any longer
+            // Standing: barely moving up or down, with a floor just under it. Standing for 250 ms (and 300 ms since
+            // the release) ends the watch early; a fall is watched until it ends or the watch runs out.
+            const bool stillZ = std::fabs(p.z - s.lastZ) < 0.03f;
+            s.lastZ = p.z;
+            float fz = 0;
+            const bool onFloor = stillZ && floorUnder(p, s.lift, &fz) && p.z - fz < s.lift + 0.6f;
+            if (onFloor) { if (s.settledSinceMs < 0) s.settledSinceMs = now; }
+            else s.settledSinceMs = -1;
+            // A landing in an interior, or one that waited for the world, stands for 1 s (1.5 s after the release): a
+            // floor that is not there to stay shows in that time. Elsewhere 250 ms (300 ms).
+            const double needStand = s.risky ? 1000.0 : 250.0, needSince = s.risky ? 1500.0 : 300.0;
+            const bool settled = s.settledSinceMs >= 0 && now - s.settledSinceMs >= needStand && now - s.releasedMs >= needSince;
+            const bool fellSoFar = s.landing.z - s.minZ > kFellM;
+            const bool settledAfterFall = fellSoFar && s.settledSinceMs >= 0 && now - s.settledSinceMs >= 300.0;
+            if (now - s.releasedMs < s.watchMs && !sunk && !(settled && !fellSoFar) && !settledAfterFall) return false;
+            const float drop = s.landing.z - s.minZ;
+            const float off = dist2(p, s.landing);
+            const bool fell = drop > kFellM;
+            const bool moved = off > (s.exact ? 5.0f : 8.0f);
+            // Verified means standing on the surface now: its feet at that height and a probe from them meeting it. A
+            // ped put inside a slab sinks into it (seen in the game: 0.7 m into a terminal floor, then a storey down).
+            bool standing = true;
+            float underZ = NAN;
+            std::string standWhy;
+            if (s.ped && !fell && !moved) {
+                float fz2 = 0;
+                const bool hasFloor = floorUnder(p, s.lift, &fz2);
+                if (hasFloor) underZ = fz2;
+                const float expect = (!s.exact && s.chosen >= 0) ? s.stack.layers[size_t(s.chosen)].z : (hasFloor ? fz2 : p.z - s.lift);
+                const bool water = !s.exact && s.chosen >= 0 && s.stack.layers[size_t(s.chosen)].kind == "water";
+                if (!water) {
+                    char sb[200];
+                    if (!hasFloor) {
+                        standing = false;
+                        snprintf(sb, sizeof sb, "no floor answers a probe under its feet at [%.1f, %.1f, %.1f]", p.x, p.y, p.z);
+                        standWhy = sb;
+                    } else if (!s.exact && p.z - s.lift < expect - 0.35f) {  // exact: the point is the caller's
+                        standing = false;
+                        snprintf(sb, sizeof sb, "it sank %.1f m into the surface at %.1f (its feet at %.1f): it is inside the floor, not on it", expect - (p.z - s.lift), expect, p.z - s.lift);
+                        standWhy = sb;
+                    } else if (!s.exact && std::fabs(fz2 - expect) > 0.35f) {
+                        standing = false;
+                        snprintf(sb, sizeof sb, "it stands on something at %.1f, not on the surface chosen at %.1f", fz2, expect);
+                        standWhy = sb;
+                    }
+                }
+            }
+            Json v = Json::object().set("pos", v3(p)).set("exact", s.exact).set("placedAt", v3(s.landing));
+            if (!s.exact && s.chosen >= 0) {
+                const SurfaceLayer& L = s.stack.layers[size_t(s.chosen)];
+                v.set("surface", layerJson(L)).set("chosenBy", s.chosenBy).set("layer", s.layer).set("groundZ", std::round(double(L.z) * 100.0) / 100.0);
+                if (L.kind == "water") v.set("water", true);
+            }
+            if (s.haveHint) v.set("hint", std::round(double(s.hint) * 100.0) / 100.0);
+            if (s.exact) {
+                SurfaceStack here;
+                surfaceStack(s.landing.x, s.landing.y, std::max(800.0f, s.landing.z + 100.0f), -200.0f, s.landing.z, here);
+                if (here.probed) s.stack = std::move(here);
+            }
+            v.set("surfaces", layersSummary(s.stack));
+            if (s.interior) v.set("interior", interiorJson(interiorById(s.interior)));
+            v.set("watch", Json::object().set("ms", std::floor(now - s.releasedMs)).set("droppedM", std::round(double(drop) * 100.0) / 100.0).set("offM", std::round(double(off) * 100.0) / 100.0));
+            const std::string collision = s.collisionSaid ? "loaded" : s.probeSaid ? "probe" : "unconfirmed";
+            v.set("collision", collision);
+            if (s.player && !s.camera.empty()) v.set("camera", s.camera);
+            Json ver = Json::object()
+                           .set("method", s.exact ? "exact-hold-release-watch" : "layered-landing")
+                           .set("collision", collision)
+                           .set("watchedMs", std::floor(now - s.releasedMs))
+                           .set("tookMs", std::floor(now - s.startMs));
+            v.set("timings", Json::object()
+                                 .set("tookMs", std::floor(now - s.startMs))
+                                 .set("findMs", std::floor(s.findMs))
+                                 .set("interiorMs", std::floor(s.interiorMs))
+                                 .set("holdMs", std::floor(s.holdMs))
+                                 .set("watchMs", std::floor(now - s.releasedMs)));
+            if (s.stack.haveStreet) v.set("streetZ", std::round(double(s.stack.streetZ) * 100.0) / 100.0);
+            if (std::isfinite(underZ)) v.set("floorUnderFeetZ", std::round(double(underZ) * 100.0) / 100.0);
+            v.set("watchedLonger", s.risky);
+            if (!fell && !moved && !standing) {
+                v.set("outcome", "not standing").set("landedPos", v3(p)).set("rolledBack", s.rollback).set("origin", v3(s.origin));
+                return conclude(s, self, "failed", std::move(v), std::move(ver), standWhy + (s.rollback ? "; taken back to where it started" : ""), true);
+            }
+            if (fell || moved) {
+                v.set("outcome", fell ? "fell" : "moved").set("landedPos", v3(p)).set("fellTo", v3(s.lowPos)).set("rolledBack", s.rollback).set("origin", v3(s.origin));
+                char buf[360];
+                if (fell && dist2(p, s.lowPos) > 20.0f)
+                    snprintf(buf, sizeof buf, "fell %.1f m under where it was put within %d ms (no floor there, or its collision had not loaded): lowest seen at [%.1f, %.1f, %.1f], then the game itself put it at [%.1f, %.1f, %.1f]",
+                             drop, int(now - s.releasedMs), s.lowPos.x, s.lowPos.y, s.lowPos.z, p.x, p.y, p.z);
+                else if (fell)
+                    snprintf(buf, sizeof buf, "fell %.1f m under where it was put within %d ms (no floor there, or its collision had not loaded) and ended at [%.1f, %.1f, %.1f]",
+                             drop, int(now - s.releasedMs), s.lowPos.x, s.lowPos.y, s.lowPos.z);
+                else
+                    snprintf(buf, sizeof buf, "the game moved it %.1f m away from where it was put (ended at [%.1f, %.1f, %.1f])", off, p.x, p.y, p.z);
+                return conclude(s, self, "failed", std::move(v), std::move(ver),
+                                std::string(buf) + (s.rollback ? "; taken back to where it started" : "") +
+                                    (fell && s.exact ? ". If the air was intended (a drop, a skydive, a fixed test point), pass air: true: placed exactly, not watched, not rolled back" : ""),
+                                true);
+            }
+            v.set("outcome", "landed");
+            const bool confirmed = s.collisionSaid || s.probeSaid;
+            return conclude(s, self, confirmed ? "verified" : "partial", std::move(v), std::move(ver),
+                            confirmed ? "" : "it stood for the whole watch, but the collision there was never confirmed", false);
         }
-        const auto cell = std::make_pair(int(std::floor(st->target.x / 8.0f)), int(std::floor(st->target.y / 8.0f)));
-        g_groundCache[cell] = GroundCacheEntry{st->foundZ, st->water, gameBuild(), now};
-        self.state = "verified";
-        self.result = envelope("verified", "engine.world", self.target,
-                               Json::object()
-                                   .set("pos", Json::array().push(finalPos.x).push(finalPos.y).push(finalPos.z))
-                                   .set("groundZ", st->foundZ)
-                                   .set("water", st->water)
-                                   .set("exact", false),
-                               Json::object().set("method", "collision-streamed-landing").set("verticalDeltaM", vErr));
-        return true;
+
+        // Rollback: held at the origin until the world there is loaded too, then let go.
+        tpPlace(s.mover, s.origin);
+        requestCollisionAt(s.origin);
+        const bool loaded = collisionLoadedAround(s.mover, nullptr);
+        if (floorUnder(s.origin, s.lift, nullptr)) { if (s.probeSinceMs < 0) s.probeSinceMs = now; }
+        else s.probeSinceMs = -1;
+        const bool probe = s.probeSinceMs >= 0 && now - s.probeSinceMs >= 300.0;
+        const bool held = now - s.rollbackStartMs >= 150.0;
+        if (!(held && (loaded || probe)) && now - s.rollbackStartMs < 3000.0) return false;
+        tpFreeze(s.mover, false);
+        if (s.peek && s.camSaved) {
+            uint64_t c[3] = {0, 0, 0};
+            std::memcpy(&c[0], &s.camHeading, 4);
+            std::memcpy(&c[1], &s.camPitch, 4);
+            s.finalValue.set("camera", callVoid(kNatCamSetRelative, c, 3) ? "restored to its angle before the visit" : "could not be restored (_CAM_SET_GAMEPLAY_RELATIVE_HEADING_AND_PITCH faulted)");
+        } else if (s.player) s.finalValue.set("camera", tpResetCamera());
+        s.finalValue.set("rolledBack", true).set("rollback", Json::object().set("pos", v3(s.origin)).set("confirmed", loaded || probe).set("ms", std::floor(now - s.rollbackStartMs)));
+        if (!(loaded || probe)) s.warnings.push_back("the world at the starting point was not confirmed loaded within 3000 ms of the rollback");
+        {
+            const Vec3 now3 = tpPos(s.mover);
+            char nb[120];
+            if (s.peek) {
+                s.finalValue.set("back", Json::object().set("pos", v3(now3)).set("offM", std::round(double(dist3(now3, s.origin)) * 100.0) / 100.0));
+            } else {
+                snprintf(nb, sizeof nb, "; it is now at [%.1f, %.1f, %.1f]", now3.x, now3.y, now3.z);
+                s.finalValue.set("pos", v3(now3));
+                s.finalReason += nb;
+            }
+        }
+        return finishOperation(self, envelope(s.finalState, "engine.world", self.target, std::move(s.finalValue), std::move(s.finalVerification), s.warnings, s.finalReason));
     };
 
     const std::string opId = operationStart(std::move(aop));
-    if (req.boolean("async", false)) {
-        return envelope("dispatched", "engine.world", ledgerIdOf(mover),
-                        Json::object().set("operationId", opId));
-    }
+    if (req.boolean("async", false)) return envelope("dispatched", "engine.world", ledgerIdOf(mover), Json::object().set("operationId", opId).set("exact", st->exact));
     return Json::object().set("_asyncOpId", opId);
 }
 

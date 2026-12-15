@@ -9,6 +9,7 @@
 // This file is only the tools' faces. The language, the game connection and the knowledge base live in the
 // language's own thread (lang/worker.mjs), so nothing a script does can hang the server.
 import { LanguageHost } from './lang/host.mjs';
+import { instructions } from './instructions.mjs';
 
 const VERSION = '1.0.0';
 const SERVER_NAME = 'auteur';  // what MCP clients have this server registered as
@@ -17,29 +18,9 @@ const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const lang = new LanguageHost();
 class ToolError extends Error {}
 
-const INSTRUCTIONS = `Auteur (GTA VI Engine Cockpit) puts you in the cockpit of a running GTA VI (story mode, offline): a programmable runtime inside the game process, with the engine's own primitives in your hands. Use it whenever the user wants something to happen in the game, or asks about the game.
-
-The game is a language you write in. The run tool executes a script (the body of an async JavaScript function) whose globals are the engine: me, entity, spawn, group, scene, world, looks, metaped, cam, anim, scripts, hooks, trace, mem, native, game, facts, wiki, plus until / cond / check / log / shot. Entities are addressed by handle: nothing has to be "selected", near the player, or clicked. One script does a whole request: look things up, act, wait for the outcome, check it, return what happened.
-
-  const [model] = await facts.query("ped", { where: { tag: "dancer" }, limit: 1 });
-  const cast = await spawn.peds(model, 12, { formation: "line", spacing: 0.8, facing: me, hold: true });  // one call: a Group
-  await check("all 12 exist", () => cast.length === 12);
-  await shot({ focus: cast, distance: 8 });
-  return cast.report();
-
-How to work:
-1. help and run are all you need. Call help with the goal in the user's words: one answer gives where the player is now, a plan (every part of the request with the engine call that does it, and a script sketch), the answer itself when the game's data holds it (the fastest, the cheapest, the nearest), the things the goal names, the current calls, the game's own scripts about it, a written recipe, and known limits. help("name") prints one call in full; help with no goal prints the whole language. If help says its reading is partial, resolve the gaps before acting.
-2. Then write ONE run script for the whole request. Loops are fine. Return or log what the user should hear.
-3. Engine first. Act by handle with the language's own calls: spawn.peds / spawn.ped / spawn.vehicle, ped.hold() / face() / wearLook() / setBody() / scenario(), group.*, looks.*, metaped.*, me.switchTo(), me.teleport(), cam.*, anim.*. Headings are DEGREES everywhere in the language; the game's raw heading natives are RADIANS, and native.info(name) states a native's unit and the call to prefer.
-4. Knowledge before experiments: facts.query() returns available figures and records. Use explain: true for coverage and compatibility warnings. facts.schema(kind) shows the fields. Model sizes and seat slots are cached and can be missing. Never spawn things to measure them and never answer from other GTA games.
-5. How does the game itself do it? Read its own scripts before guessing: scripts.search(words) finds them, scripts.source(name, { search }) shows the lines, scripts.callers(NATIVE) shows the exact arguments the game passes. hooks.watch(natives) records what the game calls live. anim.clips(words) lists animation dictionaries and their clips; a dictionary is an asset, not a playable scenario.
-6. Perception is one call: world.scan() returns every vehicle and person around with position, speed, health and driver; world.pools() the engine's own pools where this build has them. Act on many with native.batch([...]) in one frame.
-7. Waiting belongs in the game: until.near(), until.native(), until.any({ arrived: cond.near(...), wrecked: cond.dead(...) }) are checked inside the game subject to the frame budget and cost one request. Never loop with sleep to watch something. For a recurring task within the frame budget, game.every(); for text on the player's screen, game.hud().
-8. Say what should be true afterwards with check("label", fn): the result lists each check as passed or failed, and that is what you report. A call that returns without an error has been verified by the language itself where it could be (a seat, a teleport, a switch); an error says what to use instead. An answer of unsupported, failed, decided: false or supported: false is the truth about this build: report it, never present it as done.
-9. Any native: every entity has the game's natives as methods (car.$.SET_VEHICLE_DOORS_LOCKED(2), ped.task.WANDER_STANDARD(10, 10)), and native.NAME(...) reaches all 6,829. native.find() shows each one's trust; one that never ran here is a guess: say so before relying on it and never try one while the player is flying or falling. The game remembers natives it stopped inside and refuses them.
-10. A script the user should not wait for (a long drive, "tell me when") is run with background: true; routines lists and stops those.
-
-Be direct: do what was asked and report what the game answered, checks included. This is a single-player game; most changes are undone by the same call. Say so when something is not easily undone (deleting vehicles or peds, mem.write).`;
+// What an agent reads first: written in instructions.mjs around the capability card, which is generated from the
+// reference, so it never names a call this build of the language does not have.
+const INSTRUCTIONS = instructions();
 
 // A value as one readable line of JSON, or a few when it is long.
 function compact(v) {
@@ -53,13 +34,13 @@ function compact(v) {
 const TOOLS = [
   {
     name: 'help',
-    description: 'Auteur (GTA VI Engine Cockpit). Start here: with run, this is all you need. Give the goal in the user\'s words ("spawn 20 dancers in a line facing me, never flee", "switch to Jason", "fastest motorcycle", "how does the game start a lap dance") and get, in one answer: where the player is and what is around right now; a plan that covers every part of the request (what to spawn, how to arrange it, which look, how it should behave) with the engine call for each part and a script sketch; the answer itself when the game\'s data holds it; the things the goal names with the call for each; the current calls with their signatures; the game\'s own decompiled scripts about it; a written recipe; and known limits. A name of the language ("spawn.peds", "wearLook", "hooks", "until") gives that entry in full. No goal: the whole language reference. Works with the game closed for everything that is knowledge.',
+    description: 'Auteur (GTA VI Engine Cockpit). Two uses. (1) A name of the language ("prefab.build", "me.goto", "timeline", "until") prints that entry in full: options, units, what the answer holds, an example. Do this for a call you are about to use and have not read. (2) A goal in the user\'s words ("fastest motorcycle", "glass buildings taller than 50 m", "how does the game start a lap dance") answers with where the player is and what is around, the records and figures the game\'s data holds about it, the calls that fit, the game\'s own scripts about it, and known limits. With no goal: the whole language reference. Works with the game closed for everything that is knowledge.',
     inputSchema: { type: 'object', properties: { goal: { type: 'string', description: 'What the user wants, in plain words; or a name of the language.' } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'run',
-    description: 'Run a script in the GTA language against the game engine: the body of an async JavaScript function whose globals are me (the player, a Ped), entity, spawn (spawn.peds for a whole cast), group, scene, world, looks, metaped, cam, anim, scripts (the game\'s live threads and its decompiled sources), hooks, trace, mem, native, game, facts, wiki, until, cond, check, expect, sleep, log, shot, wardrobe. Entities are acted on by handle (ped.hold(), ped.face(me), ped.wearLook(i), ped.setBody({...}), me.switchTo("Jason")); headings are degrees. Returns the script\'s return value, its log lines, each check as passed or failed, the game\'s own messages and any pictures. One script does a whole request: look up, act, wait for the outcome, check. Example: const cast = await spawn.peds("cs_mandy", 5, { formation: "line", facing: me, hold: true }); await check("five exist", () => cast.length === 5); return cast.report(); Knowledge calls (facts.*, wiki.*, scripts.search / source / callers, anim.clips, native.find / info) also run with the game closed.',
+    description: 'Run a script in the GTA language against the game: the body of an async JavaScript function whose globals are the game (the server\'s instructions list them: the player, entities, spawning and prefabs, the world, camera and timelines, capture, the game\'s natives and scripts, what is known). One script does a whole request: look up, act, wait for the outcome, check it, return what happened. It answers with the return value, the log lines, each check(label, fn) as passed or failed, what was sent but not confirmed, the game\'s own messages and any pictures; when it fails part-way, also what the game had already been asked and what the script left in the world. A script\'s variables end with it: name what you will want again (await car.name("getaway"), later await entity("getaway")) or keep values with state.set. Angles are degrees and distances metres. Knowledge calls (facts.*, wiki.*, scripts.search / source / callers, native.find / info) also run with the game closed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -86,13 +67,13 @@ const TOOLS = [
   },
   {
     name: 'status',
-    description: 'Is the game reachable and what is going on in it: the player (where, in what, health), what is around, the game clock, the engine addon\'s version, game-side jobs and background routines running, what an earlier game session was doing if it stopped, and what the knowledge base holds (records, decompiled scripts, animation clips) with build compatibility warnings.',
+    description: 'Is the game reachable and what is going on in it: the player (where, in what, health), what is around, the game clock, the engine addon\'s version, game-side jobs and background routines, and what the knowledge base holds. When the game is gone or was gone: what its journal says it had been asked and never answered, what was running across frames, and whether the launcher logged a crash.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'screenshot',
-    description: 'A picture of the game window as it is now, to see the result of what you did. Don\'t take one only to confirm what a return value or a check already says.',
+    description: 'A picture of the game window as it is now, overlay text included. In a script, shot() does the same and capture.sheet() shows a few seconds of motion as one picture. Look when the result is visual; don\'t take one only to confirm what a return value or a check already says.',
     inputSchema: { type: 'object', properties: { max_width: { type: 'integer', minimum: 320, maximum: 2560, default: 1280 } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -169,10 +150,14 @@ function runResult(r) {
   if (r.logs && r.logs.length) parts.push(r.logs.join('\n'));
   if (r.ok) parts.push(r.value === undefined ? '=> done' : '=> ' + compact(r.value));
   else parts.push('ERROR: ' + r.error);
+  if (!r.ok && r.trail && r.trail.length) parts.push('What the game was asked before that, in order (what was answered has happened and stands):\n' + r.trail.map(l => '  ' + l).join('\n'));
   if (r.checks && r.checks.length) {
     const failed = r.checks.filter(c => !c.ok).length;
     parts.push(`Checks (${r.checks.length - failed} passed, ${failed} FAILED):\n` + r.checks.map(c => `  ${c.ok ? 'passed' : 'FAILED'}: ${c.label}${c.got !== undefined ? `  (got ${JSON.stringify(c.got)})` : ''}`).join('\n'));
   }
+  if (r.notices && r.notices.length) parts.push('The game, by itself (not this script\'s doing; check what you rely on):\n' + r.notices.map(l => '  ' + l).join('\n'));
+  if (r.left && r.left.length) parts.push('Created by this script before it failed, and still in the world (use them with entity("id"), or delete them):\n' + r.left.map(l => '  ' + l).join('\n'));
+  if (r.unconfirmed && r.unconfirmed.length) parts.push('Not fully read back from the game (each says what was left open; the rest of it was confirmed):\n' + r.unconfirmed.map(l => '  ' + l).join('\n'));
   if (r.said && r.said.length) parts.push('The game log said:\n' + r.said.map(l => '  ' + l).join('\n'));
   parts.push(`(${r.ms} ms; ${r.calls} request(s) to the game carrying ${r.natives ?? 0} native call(s))`);
   const content = (r.images || []).map(im => ({ type: 'image', data: im.data, mimeType: im.mimeType }));
@@ -204,7 +189,11 @@ const handlers = {
     return await lang.ask('find', { args });
   },
 
-  async status() { return await lang.ask('status', {}, 45000); },
+  async status() {
+    const r = await lang.ask('status', {}, 90000);
+    if (typeof r === 'string') return r;
+    return [...(r.images || []).map(im => ({ type: 'image', data: im.data, mimeType: im.mimeType })), { type: 'text', text: r.text }];
+  },
 
   async screenshot({ max_width = 1280 } = {}) {
     const r = await lang.run(`await shot({ maxWidth: ${Number(max_width) || 1280} })`, { timeoutMs: 40000 });

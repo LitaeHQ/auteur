@@ -10,11 +10,19 @@ if(all||args.includes('--wiki')||args.includes('--wiki-limit')){
   try{await crawl(n)}catch(e){problems.push(e.message);process.exitCode=1}
   console.log('wiki',buildWiki())
 }
-if(all||args.includes('--natives')||args.includes('--facts')){
+// The game's own asset files (interiors, doors, floors, model materials), read out of the installed game into
+// raw/game/ by tools/extract-assets.mjs. Not part of --all: a first run takes about 45 minutes; later runs read only
+// what their cache lacks. --facts lays whatever raw/game/ holds over the records.
+if(args.includes('--assets')){
+  const {spawnSync}=await import('node:child_process')
+  const r=spawnSync(process.execPath,[new URL('../../tools/extract-assets.mjs',import.meta.url).pathname.replace(/^\/(\w:)/,'$1'),'all'],{stdio:'inherit'})
+  if(r.status)problems.push('tools/extract-assets.mjs ended with '+r.status+': the asset fields are what raw/game/ already held')
+}
+if(all||args.includes('--natives')||args.includes('--facts')||args.includes('--assets')){
   const {buildNatives}=await import('./sources.mjs')
   console.log('natives named',await buildNatives(problems))
 }
-if(all||args.includes('--facts')){
+if(all||args.includes('--facts')||args.includes('--assets')){
   const {buildFacts}=await import('./facts.mjs')
   await buildFacts(problems)
 }

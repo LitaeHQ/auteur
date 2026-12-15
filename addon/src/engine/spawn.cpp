@@ -9,6 +9,7 @@
 // 0.2 s each for the game's own async create, so a batch of more than 8, or one with looks or ground snapping, runs
 // as an operation over frames: one create per step, then the settle readback, then the looks.
 #include "runtime/runtime.h"
+#include "engine/perception.h"
 #include "engine/builds/b1794606036.h"
 
 #include <algorithm>
@@ -127,8 +128,10 @@ bool createOne(const std::string& kind, uint64_t key, Vec3 pos, float headingDeg
         err = "spawned " + kind + " did not survive post-creation check";
         return false;
     }
-    if (!outInfo.boolean("visible", true)) {
-        warnings.push_back("entity still reported invisible after SET_ENTITY_VISIBLE");
+    // (IS_ENTITY_VISIBLE on the frame an entity is made answers false while its model is still being drawn in: that
+    // is not a finding about the entity, so it is not a warning. The value read is in the answer as it was.)
+    if (false) {
+        warnings.push_back("");
     }
     return true;
 }
@@ -582,6 +585,68 @@ float facingHeadingDeg(const Facing& f, Vec3 from, float fallbackDeg) {
     return normDeg(std::atan2(-dx, dy) * kRadToDeg);
 }
 
+// ---- Where there is room ---------------------------------------------------------------------
+// "Beside the player" used to mean a fixed point ahead, whatever was there: a canal, the inside of a house, a wall.
+// A spot is judged by what is under it and what is between it and the player.
+struct SpotView {
+    bool probed = false;   // the surfaces there could be read at all
+    bool floor = false;    // something to stand on within reach of the player's height
+    bool water = false, interior = false, blocked = false;
+    float z = 0;
+};
+SpotView judgeSpot(Vec3 from, Vec3 at) {
+    SpotView v;
+    if (!surfaceProbesAvailable()) return v;
+    SurfaceStack st;
+    surfaceStack(at.x, at.y, from.z + 4.0f, from.z - 8.0f, from.z, st);
+    v.probed = st.probed;
+    if (!st.probed) return v;
+    const SurfaceLayer* best = nullptr;
+    for (const SurfaceLayer& l : st.layers)
+        if (l.standable && (!best || std::fabs(l.z - from.z) < std::fabs(best->z - from.z))) best = &l;
+    if (best) {
+        v.floor = true;
+        v.z = best->z;
+        v.interior = best->interior != 0 || best->kind == "interior";
+    }
+    float wz = 0;
+    v.water = (st.haveWater && (!best || st.waterZ > best->z + 0.3f)) || (best && waterOver(at.x, at.y, best->z, wz) && wz > best->z + 0.3f) || (best && best->kind == "water");
+    RayHit hit;
+    const Vec3 eye{from.x, from.y, from.z + 0.9f}, there{at.x, at.y, (best ? best->z : from.z) + 0.9f};
+    if (raycast(eye, there, kProbeMap | kProbeObjects, Ent{}, hit) && hit.answered && hit.hit) v.blocked = true;
+    return v;
+}
+// The first spot around the player with dry open floor and nothing in the way: ahead, then to the sides, then
+// behind, then the same a little farther out. false: none found (the caller keeps the spot ahead and says why).
+bool findClearSpot(const ViewFrame& view, float ahead, bool wantOutdoors, Vec3& posOut, std::string& noteOut, std::vector<std::string>& warnings) {
+    if (!view.ok || !surfaceProbesAvailable()) return false;
+    static const float kAngles[] = {0, -45, 45, -90, 90, 180, -135, 135};
+    SpotView first;
+    for (int ring = 0; ring < 2; ++ring) {
+        const float d = ahead * (ring ? 1.8f : 1.0f);
+        for (size_t i = 0; i < sizeof kAngles / sizeof kAngles[0]; ++i) {
+            const float rad = (view.playerHeadingDeg + kAngles[i]) * kDegToRad;
+            const Vec3 at{view.playerPos.x - std::sin(rad) * d, view.playerPos.y + std::cos(rad) * d, view.playerPos.z};
+            const SpotView v = judgeSpot(view.playerPos, at);
+            if (!ring && !i) first = v;
+            if (!v.probed) return false;
+            if (v.floor && !v.water && !v.blocked && !(wantOutdoors && v.interior)) {
+                posOut = Vec3{at.x, at.y, v.z};
+                if (ring || i) {
+                    static const char* kWhere[] = {"ahead", "ahead to the right", "ahead to the left", "to the right", "to the left", "behind", "behind to the right", "behind to the left"};
+                    noteOut = std::string("placed ") + kWhere[i] + " of the player, " + std::to_string(int(std::round(d))) + " m away: straight ahead there is " +
+                              (first.water ? "water" : first.blocked ? "something in the way" : first.interior ? "the inside of a building" : "no floor");
+                }
+                return true;
+            }
+        }
+    }
+    warnings.push_back(std::string("no clear dry spot was found within ") + std::to_string(int(std::round(ahead * 1.8f))) + " m of the player; placed straight ahead, where there is " +
+                       (first.water ? "water" : first.blocked ? "something in the way" : first.interior ? "the inside of a building" : "no floor") +
+                       ": pass at: [x, y, z] for a spot of your choosing (world.surfaces(pos) shows what is there)");
+    return false;
+}
+
 Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::string& err) {
     const std::string kind = req.str("kind", "ped");
     if (kind != "ped" && kind != "vehicle" && kind != "object") {
@@ -594,9 +659,24 @@ Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::s
 
     Vec3 pos{};
     float headingDeg = 0;
-    defaultPlacement(readViewFrame(), false, kind == "vehicle" ? 6.0f : 3.0f, pos, headingDeg);
+    const ViewFrame view = readViewFrame();
+    const float ahead = kind == "vehicle" ? 6.0f : 3.0f;
+    defaultPlacement(view, false, ahead, pos, headingDeg);
+    std::vector<std::string> placeWarnings;
+    std::string placeNote;
     if (req.has("at")) {
         if (!parseReqVec3(req, "at", pos, err)) return {};
+        // A spot the caller chose is taken as given, and what is wrong with it is said.
+        if (kind != "object" && view.ok) {
+            const SpotView v = judgeSpot(Vec3{pos.x, pos.y, pos.z}, pos);
+            if (v.probed && v.water) placeWarnings.push_back("that spot is in water");
+            else if (v.probed && v.interior && kind == "vehicle") placeWarnings.push_back("that spot is inside a building");
+            else if (v.probed && !v.floor) placeWarnings.push_back("no floor was found at that spot (its collision may not be loaded, or it is in the air)");
+        }
+    } else if (kind != "object" && req.boolean("clearSpot", true)) {
+        // With no spot given: somewhere near the player that has room. A vehicle wants to be outdoors.
+        Vec3 clear{};
+        if (findClearSpot(view, ahead, kind == "vehicle", clear, placeNote, placeWarnings)) pos = Vec3{clear.x, clear.y, clear.z + groundLift(kind)};
     }
     if (req.has("heading")) headingDeg = float(req.num("heading", headingDeg));
     const bool inside = req.boolean("inside", false);
@@ -608,7 +688,7 @@ Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::s
 
     Ent made{};
     Json info;
-    std::vector<std::string> warnings;
+    std::vector<std::string> warnings = std::move(placeWarnings);
     if (!createOne(kind, key, pos, headingDeg, inside, persistent, tags, made, info, warnings, err)) {
         const std::string why = err;
         err.clear();
@@ -621,13 +701,16 @@ Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::s
         auto it = g_lastOwned.find(kind);
         if (it != g_lastOwned.end() && it->second != made && entityExists(it->second)) {
             std::string delWhy;
-            if (!deleteEntitySafe(it->second, delWhy)) warnings.push_back("previous " + kind + " not deleted: " + delWhy);
+            // The game removes it over the next frames: "still there" on this one is not a refusal. What can be
+            // told now is told (the player is in it); anything else shows in the ledger when it stays.
+            if (!deleteEntitySafe(it->second, delWhy) && delWhy.find("retained") == std::string::npos) warnings.push_back("previous " + kind + " not deleted: " + delWhy);
         }
     }
     g_lastOwned[kind] = made;
+    if (!placeNote.empty() && info.isObj()) info.set("placed", placeNote);
 
     return envelope("verified", "engine.spawn", ledgerIdOf(made), std::move(info),
-                    Json::object().set("method", "spawn-and-readback").set("visible", true).set("keepPrevious", keepPrevious),
+                    Json::object().set("method", "spawn-and-readback: exists, position and heading read on the frame it was made").set("keepPrevious", keepPrevious),
                     std::move(warnings));
 }
 

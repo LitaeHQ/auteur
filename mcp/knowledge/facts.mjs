@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import {candidates,norm} from './wiki.mjs'
 import {headers} from './network.mjs'
 import {applyGameData,viData} from './sources.mjs'
+import {applyAssets} from './assets.mjs'
+import {applyInstances,applyBones} from './instances.mjs'
 const path=f=>new URL(f,import.meta.url)
 const read=f=>fs.readFileSync(path(f),'utf8')
 async function dump(name){
@@ -241,9 +243,22 @@ export async function buildFacts(problems){
   // The game's own definitions (handling, performance, catalog, interiors, areas, places, radio, weather) over all of it.
   const game=await applyGameData(records,problems)
   for(const r of records.filter(r=>r.kind==='place'))enrich(r,wiki)
+  // Entrances, floors and materials, from the asset files tools/extract-assets.mjs read out of the game.
+  game.counts.assets=applyAssets(records,problems)
+  console.log('assets',JSON.stringify(game.counts.assets))
+  // Where buildings and props stand (data/instances.bin, read on demand), rooms with names and centres, and the
+  // runways, cranes, piers and bridges the placements make up.
+  game.counts.instances=applyInstances(records,problems)
+  console.log('instances',JSON.stringify(game.counts.instances))
+  game.counts.bones=applyBones(records,problems)
+  console.log('bones',JSON.stringify(game.counts.bones))
   for(const k of ['vehicle','ped','weapon','clothing','place','animation'])console.log(k,records.filter(r=>r.kind===k).length,'wiki',records.filter(r=>r.kind===k&&r.wikiTitle).length)
   console.log('seats',vehicles.filter(r=>r.seats).length)
   console.log('game data',game)
   if(!vehicles.some(r=>r.topSpeedKmh))problems.push('No top speeds in the sources: vehicle rankings by speed ask the running game.')
-  fs.writeFileSync(path('data/facts.json'),JSON.stringify({records,problems,meta:{gameData:game,built:new Date().toISOString()}}))
+  // The model records (props and map pieces, two thirds of the bytes) go to a file of their own: readers that want
+  // vehicles, peds and weapons (mcp/gamefiles.mjs) parse only facts.json; index.mjs reads both.
+  const MODEL=new Set(['object','building'])
+  fs.writeFileSync(path('data/facts-models.json'),JSON.stringify({records:records.filter(r=>MODEL.has(r.kind))}))
+  fs.writeFileSync(path('data/facts.json'),JSON.stringify({records:records.filter(r=>!MODEL.has(r.kind)),problems,meta:{gameData:game,built:new Date().toISOString(),models:'data/facts-models.json'}}))
 }

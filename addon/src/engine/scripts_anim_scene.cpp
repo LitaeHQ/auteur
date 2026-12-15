@@ -500,6 +500,8 @@ void scanTypes(uint64_t prog, const TypeFilter& f, size_t offset, size_t limit, 
                 if (out.matched++ < offset) continue;
                 out.types.push(Json::object()
                                    .set("token", hex32(e.firstToken + first + k))
+                                   // Where the record is in memory: what an object of this type holds at +0x00.
+                                   .set("record", hex(records + uint64_t(first + k) * kTypeRecordSize))
                                    .set("typeIndex", double(first + k))
                                    .set("moduleIndex", int(i))
                                    .set("moduleHash", hex32(e.nameHash))

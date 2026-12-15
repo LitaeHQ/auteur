@@ -9,16 +9,18 @@ You can also [run scripts from the terminal](docs/language.md) without an agent.
 
 ![An AI agent communicates with Auteur over MCP. A local pipe connects Auteur to the ViceHook add-on inside GTA VI.](branding/auteur-flow.svg)
 
-One `run` call executes a script that looks things up, acts, waits for the outcome and checks it:
+One `run` call executes a script that acts in the game, lets the game play it out and checks the result. This one
+films the player with a timed camera move, played inside the game frame by frame, and records it with the game's
+sound:
 
 ```js
-const [bike] = await facts.query("vehicle", { where: { class: "motorcycle" }, sort: "-topSpeedKmh", limit: 1 });
-const ride = await spawn.vehicle(bike);
-const guard = await spawn.bodyguard({ toughness: "Invincible" });
-const trip = await guard.drive(ride, { to: "VCIA" });          // you are moved to the passenger seat
-await check("I am a passenger", async () => (await me.seat()) === 0);
-const there = (await facts.get("place", "VCIA")).pos;
-return await until.any({ arrived: cond.near(ride, there, 60), wrecked: cond.dead(ride) }, { timeout: 600000 });
+const take = await capture.start({ maxSeconds: 30 });          // the game window as MP4, with its own sound
+const move = await timeline.start({ duration: 3, tracks: [{ name: "cam", kind: "camera", follow: me, aim: me, spline: true,
+  keys: [{ at: 0, pos: [0, -6, 2], fov: 50 }, { at: 3, pos: [3, -3, 1.5], fov: 45, ease: "smooth" }] }] });
+try { await sleep(3200); } finally { await move.stop(); }      // only the camera moves, never the player
+const clip = await capture.stop(take.clip);
+await check("the clip has the game's sound", clip.sound.present);
+return [clip.path, clip.file.videoFrames];
 ```
 
 ## Install
@@ -41,12 +43,12 @@ claude mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
 | | |
 |---|---|
 | [docs/install.md](docs/install.md) | Requirements, installing, configuration, registering with an agent, updating, uninstalling. |
-| [docs/language.md](docs/language.md) | The MCP tools and the GTA language, and what keeps it general. |
+| [docs/language.md](docs/language.md) | The MCP tools, the GTA language by area, what keeps it general, and what happens when the game goes away. |
 | [docs/knowledge.md](docs/knowledge.md) | Where the data comes from and what stays on your machine. |
-| [docs/testing.md](docs/testing.md) | The simulator, the checks and the benchmark. |
+| [docs/testing.md](docs/testing.md) | The simulator, the checks, the capture helper's test and the benchmarks. |
 | [docs/status.md](docs/status.md) | What is checked in the game, what only in the simulator, and the known limits. |
-| [docs/protocol.md](docs/protocol.md) | The pipe protocol between the MCP server and the addon. |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Working on it: layout, checks, conventions, what never goes into a commit. |
+| [docs/protocol.md](docs/protocol.md) | The pipe protocol between the MCP server and the addon, and the addon's files beside ViceHook. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Working on it: layout, adding capability, checks, conventions, what never goes into a commit. |
 
 ## License
 

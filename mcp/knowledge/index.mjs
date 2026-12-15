@@ -2,7 +2,8 @@
 // one filter over any of it, a schema that says what can be asked, and orientation: a goal in plain words in, the
 // calls, facts, limits and written examples for it out.
 //
-// Kinds: vehicle, weapon, weapontype, place, interior, area, ped, clothing, animation, object, blip, radio, weather
+// Kinds: vehicle, weapon, weapontype, place, interior, area, ped, clothing, animation, object, building, feature, blip, radio, weather
+// (placement: every placement of a building or prop in the map, read from data/instances.bin when asked for)
 // (things of the game, built by build.mjs into data/facts.json); api (the language, lang/api.mjs); native (the
 // game's script functions, attached by the server); example (the scripts in guide/recipes). Nothing in this file
 // names a vehicle, a weapon or a feature.
@@ -10,14 +11,27 @@ import fs from 'node:fs';
 import { planFor, withoutActions } from './intents.mjs';
 import { API, operations } from '../lang/api.mjs';
 import { FIELDS, KIND_USE } from './fields.mjs';
-import { norm, localSearch, wikiInfo, wikiPage, wikiSearch } from './wiki.mjs';
+import { norm as normText, localSearch, wikiInfo, wikiPage, wikiSearch } from './wiki.mjs';
+// The same as wiki.mjs's norm, faster: plain ASCII (nearly every name, tag and category) skips Unicode
+// decomposition, which gives the same result for it, and answers are remembered. A cold help() normalises the
+// words of some 60,000 records, most of them the same few hundred categories and tags.
+const normed = new Map();
+const norm = s => {
+  const k = typeof s === 'string' ? s : String(s ?? '');
+  let v = normed.get(k);
+  if (v !== undefined) return v;
+  v = /^[\x00-\x7f]*$/.test(k) ? k.toLowerCase().replace(/[^a-z\d]+/g, ' ').trim() : normText(k);
+  if (normed.size < 300000) normed.set(k, v);
+  return v;
+};
 import { bounds, NUMBER } from './constraints.mjs';
+import { placements, hasInstances, modelsMatching } from './instances.mjs';
 export { wikiPage, wikiSearch, FIELDS };
 
 const at = f => new URL(f, import.meta.url);
 const json = f => JSON.parse(fs.readFileSync(at(f), 'utf8'));
-const THINGS = ['vehicle', 'weapon', 'weapontype', 'place', 'interior', 'area', 'ped', 'clothing', 'animation', 'object', 'blip', 'radio', 'weather'];
-const KINDS = [...THINGS, 'api', 'native', 'example'];
+const THINGS = ['vehicle', 'weapon', 'weapontype', 'place', 'interior', 'area', 'ped', 'clothing', 'animation', 'object', 'building', 'feature', 'blip', 'radio', 'weather'];
+const KINDS = [...THINGS, 'api', 'native', 'example', 'placement'];
 const groups = Object.fromEntries(KINDS.map(k => [k, []]));
 const problems = [];
 let loaded = false, built = false, dicts, meta = null, wiki = { mirrored: 0, total: 0, at: null };
@@ -26,7 +40,7 @@ let nativesDb = null, trustOf = () => '';
 // Words a kind goes by in a request, where the kind's own name is not the word people use.
 const KIND_WORDS = {
   vehicle: ['car','ride','wheels'], weapon: ['gun','firearm'], ped: ['person','npc','character','animal','people'],
-  place: ['location','spot','where'], interior: ['inside','building','room'], area: ['neighborhood','neighbourhood','district'],
+  place: ['location','spot','where'], interior: ['inside','room'], building: ['tower','skyscraper','facade','structure'], feature: ['runway','pier','helipad','hangar','marina','lighthouse','landmark'], area: ['neighborhood','neighbourhood','district'],
   clothing: ['clothes','outfit','wear','dress'], animation: ['emote','scenario'], radio: ['station','song','music','track'], object: ['prop'],
 };
 // Grammar and polite requests have no representation in the records.
@@ -42,6 +56,7 @@ export async function ready() {
   attempt(() => {
     const data = json('data/facts.json');
     for (const r of data.records) (groups[r.kind] ??= []).push(r);
+    if (data.meta?.models) for (const r of json(data.meta.models).records) (groups[r.kind] ??= []).push(r);
     for (const r of groups.place) if (!r.pos && Array.isArray(r.coords)) r.pos = r.coords;
     problems.push(...data.problems);
     meta = data.meta || null;
@@ -86,11 +101,16 @@ function sharedWords(kind) {
   sharedBy.set(kind, counts);
   return counts;
 }
+const AGE_WORDS = { AGE_OLD: 'old elderly senior aged', AGE_YOUNG: 'young child kid teen', AGE_ADULT: 'adult' };
+const GENDER_WORDS = { female: 'woman women lady female', male: 'man men guy male' };
 function fields(r) {
   if (cache.has(r)) return cache.get(r);
   const name = norm(r.name), id = norm(r.id), aliases = (r.aliases ?? r.tags ?? []).map(norm);
-  const all = [name, id, ...aliases, norm(r.category), norm(r.district), norm(r.type), norm(r.class), norm(r.make), norm(r.region), norm(r.key), norm(r.hash)].join(' ');
-  const text = r.kind === 'api' || r.kind === 'example' ? ' ' + norm(r.summary) : r.description ? ' ' + norm(r.description) : '';
+  // A ped's age group and gender in the words people use for them ("old woman" is AGE_OLD and female).
+  const who = r.kind === 'ped' ? [AGE_WORDS[r.ageGroup], GENDER_WORDS[r.gender]].filter(Boolean).join(' ') : '';
+  const all = [name, id, ...aliases, norm(r.category), norm(r.district), norm(r.type), norm(r.class), norm(r.make), norm(r.region), norm(r.key), norm(r.hash), who, r.kind === 'feature' ? norm(r.featureType) : ''].join(' ');
+  // An interior's room names count as its description: "security" finds the terminal whose room is room_security_1.
+  const text = r.kind === 'api' || r.kind === 'example' ? ' ' + norm(r.summary) : r.description ? ' ' + norm(r.description) : r.kind === 'interior' && r.rooms ? ' ' + norm(r.rooms.join(' ')) : '';
   // A word many things of the kind share (a category, a district, a class) says which group a thing is in; it is
   // not another name for it. Only a word few of them carry counts as a name ("rpg", "private jet").
   const shared = sharedWords(r.kind);
@@ -100,6 +120,38 @@ function fields(r) {
 }
 // A word matches when a token starts with it, or with its singular.
 const hasAll = (hay, ws) => ws.every(w => hay.includes(' ' + w) || hay.includes(' ' + stem(w)));
+// The records of a large kind that score() can give a nonzero score: those with, for every word, a token that starts
+// with it or its singular (what hasAll tests), and those named by the query's initials. Built once per kind from the
+// same fields() text, so it finds exactly what a scan would; a scan of 24,000 objects per query is what it saves.
+const tokenIndex = new Map();
+function candidates(kind, ws, acr) {
+  const rows = groups[kind] || [];
+  if (rows.length < 3000) return rows;
+  let ix = tokenIndex.get(kind);
+  if (!ix) {
+    const post = new Map();
+    rows.forEach((r, i) => { const f = fields(r); for (const t of new Set((f.all + f.description).split(' '))) if (t) (post.get(t) || post.set(t, []).get(t)).push(i); });
+    ix = { post, tokens: [...post.keys()].sort() };
+    tokenIndex.set(kind, ix);
+  }
+  const withPrefix = p => {
+    const out = new Set();
+    let lo = 0, hi = ix.tokens.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; ix.tokens[m] < p ? (lo = m + 1) : (hi = m); }
+    for (let i = lo; i < ix.tokens.length && ix.tokens[i].startsWith(p); i++) for (const n of ix.post.get(ix.tokens[i])) out.add(n);
+    return out;
+  };
+  let hits = null;
+  for (const w of ws) {
+    const set = withPrefix(w);
+    if (stem(w) !== w) for (const n of withPrefix(stem(w))) set.add(n);
+    hits = hits ? new Set([...hits].filter(n => set.has(n))) : set;
+    if (!hits.size) break;
+  }
+  const out = new Set(hits);
+  if (acr) for (const n of ix.post.get(acr) || []) out.add(n);
+  return [...out].sort((a, b) => a - b).map(i => rows[i]);
+}
 // acr: the initials of a query of three words or more: "vice city international airport" is the place named VCIA.
 // Things a call of the language acts on directly: a hit on one of them ranks above a recipe or a reference entry.
 const ACTED_ON = ['vehicle', 'ped', 'weapon', 'clothing', 'place', 'animation'];
@@ -111,7 +163,7 @@ function score(r, q, ws, acr) {
   if (r.kind === 'api' || r.kind === 'example') n -= 20;
   else if (ACTED_ON.includes(r.kind)) n += 10;
   if (r.kind === 'clothing' || r.kind === 'weapontype' || r.kind === 'area' || r.kind === 'interior') n -= 12;
-  if (r.kind === 'object') n -= 40;  // 26,000 props: found when asked for, never ahead of a vehicle or a place
+  if (r.kind === 'object' || r.kind === 'building') n -= 40;  // 26,000 props and the map's pieces: found when asked for, never ahead of a vehicle or a place
   if (r.kind === 'area' && r.areaKind === 'street') n -= 20;
   if (r.kind === 'example' && f.aliases.includes(q)) n += 8;
   if (r.kind === 'api' && f.aliases.includes(q + 's')) n += 65;
@@ -125,7 +177,7 @@ function summaryOf(r) {
 }
 function useOf(r) {
   if (r.use) return r.use;
-  if (KIND_USE[r.kind] && (r.pos || ['vehicle', 'ped', 'weapon', 'clothing', 'radio', 'weather', 'object'].includes(r.kind))) return KIND_USE[r.kind](r);
+  if (KIND_USE[r.kind] && (r.pos || ['vehicle', 'ped', 'weapon', 'clothing', 'radio', 'weather', 'object', 'building', 'feature'].includes(r.kind))) return KIND_USE[r.kind](r);
   if (r.kind === 'animation' && r.hash) return `await me.scenario(${JSON.stringify(r.hash)}, { atPosition: true })  // any Ped: ped.scenario(...)`;
   if (r.kind === 'native') return `await native.${r.name}(${r.n.params.join(', ')})`;
   return undefined;
@@ -140,7 +192,7 @@ function nativeHits(q, limit) {
   return nativesDb.search(q, limit).map((n, i) => ({ kind: 'native', id: n.name, name: n.name, aliases: [], summary: `${nativesDb.signature(n)}${n.desc ? ' — ' + n.desc : ''}`, trust: trustOf(n.name), score: 60 - i, use: `await native.${n.name}(${n.params.map((t, k) => (n.pnames && n.pnames[k]) || t).join(', ')})` }));
 }
 
-export function search(query, { kinds: only, limit = 10, game = 'VI' } = {}) {
+export function search(query, { kinds: only, limit = 10, game = 'VI', relax = false } = {}) {
   const q = norm(query).replace(/^(?:give me (?:an? )?|(?:the )?(?:best|fastest|biggest) |spawn (?:an? )?)/, '');
   if (!q || limit <= 0) return [];
   const ws = q.split(' '), results = [];
@@ -148,7 +200,7 @@ export function search(query, { kinds: only, limit = 10, game = 'VI' } = {}) {
   const selected = only ? [only].flat().map(singular) : [...KINDS.filter(k => k !== 'native'), 'wiki'];
   for (const k of selected) {
     if (k === 'native') { results.push(...nativeHits(q, limit)); continue; }
-    for (const r of groups[k] ?? []) {
+    for (const r of candidates(k, ws, acr)) {
       const s = score(r, q, ws, acr);
       if (s) results.push(hit(r, s));
     }
@@ -172,6 +224,26 @@ export function search(query, { kinds: only, limit = 10, game = 'VI' } = {}) {
       if (results.length >= limit + 100) break;
     }
   }
+  // Every word of the query had to fit one record. When nothing of the game's own did ("scootmobile mobility
+  // scooter": one word nobody knows), the words are tried apart: a record that fits some of them is a better answer
+  // than none, ranked by how many it fits and said as partial.
+  if (relax && ws.length > 1 && !results.some(h => h.kind !== 'wiki')) {
+    const by = new Map();
+    // All words but one first ("VCIA terminal" of "VCIA terminal departures"), then each word alone.
+    const kept = [...new Set(ws.filter(x => x.length >= 3 && !STOP.test(x)))];
+    const tries = [...(kept.length >= 3 ? kept.map((_, i) => kept.filter((__, j) => j !== i)) : []), ...kept.map(w => [w])];
+    for (const part of tries) {
+      const w = part.join(' ');
+      for (const h of search(w, { kinds: only, limit: Math.max(limit, 8), game, relax: false })) {
+        if (h.kind === 'wiki') continue;
+        const key = h.kind + ' ' + h.id;
+        const have = by.get(key);
+        if (have) { for (const x of part) if (!have.words.includes(x)) have.words.push(x); have.score = Math.max(have.score, h.score); }
+        else by.set(key, { ...h, words: [...part] });
+      }
+    }
+    for (const h of by.values()) results.push({ ...h, partial: true, matched: h.words, score: Math.round(h.score * 0.5) + h.words.length * 30, words: undefined });
+  }
   return results.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
@@ -187,8 +259,21 @@ function records(kind, f) {
     return list.map(n => ({ kind: 'native', id: n.name, name: n.name, namespace: n.ns, signature: nativesDb.signature(n), trust: trustOf(n.name), params: n.params, returns: n.ret, ...(n.desc ? { description: n.desc } : {}) }))
       .filter(r => holds(r, where) && (!f.trust || lc(r.trust).includes(lc(f.trust))));
   }
-  const source = q ? groups[kind].map(r => [r,score(r,q,ws)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).map(x=>x[0]) : groups[kind];
+  if (kind === 'placement') return placementRows(f, where, q);
+  const source = q ? candidates(kind, ws, null).map(r => [r,score(r,q,ws)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).map(x=>x[0]) : groups[kind];
   return select(kind, { where, near, within, sort, limit, source }).rows;
+}
+// Placements are not records in memory (1.7 million of them): the models asked for (model, models, or the buildings
+// and props a query names) and the cells around a point are read from data/instances.bin, then filtered as any kind.
+function placementRows(f, where, q) {
+  const { model, models, interior, room, ...rest } = where;
+  let names = model ? [].concat(model) : models ? [].concat(models) : null;
+  if (!names && q) names = [...new Set([...search(q, { kinds: ['building', 'object'], limit: 40 }).map(h => (get(h.kind, h.id) || {}).model).filter(Boolean),
+    ...modelsMatching(q.split(' ').map(stem))])];
+  if (names && !names.length) return [];
+  const within = f.within ?? (names ? undefined : 500);
+  const rows = placements({ models: names, near: f.near, within, limit: f.near ? f.limit ?? 200 : f.limit, interior, room });
+  return select('placement', { where: rest, near: f.near, within, sort: f.sort, limit: f.limit, source: rows }).rows;
 }
 export const all = (kind, f = {}) => (groups[singular(kind)] ? records(singular(kind), f) : []);
 
@@ -237,7 +322,7 @@ export function select(kind, { where = {}, near, within, sort, limit, source, gr
   }
   return { rows: limit ? rows.slice(0, limit) : rows, matched, ranked: rows.length };
 }
-export const kindNames = () => KINDS.filter(k => groups[k].length || k === 'native');
+export const kindNames = () => KINDS.filter(k => groups[k].length || k === 'native' || (k === 'placement' && hasInstances()));
 
 // ---- what can be asked ----------------------------------------------------------------------------------------
 // The fields of a kind: how many records have each, its unit and source, and for a field with few distinct values
@@ -295,8 +380,26 @@ export function nearestPlace(pos) {
 // Which kinds, which values of their fields, and which "order by" does a goal name? Built from the records
 // themselves: a class, a category, a make, a region become words the moment the data has them.
 let vocab = null;
+// The vocabulary depends only on the records, FIELDS and KIND_WORDS, so it is kept on disk beside facts.json and
+// read back while those are unchanged: it is most of the cost of the first help() after a start.
+const vocabFile = at('data/vocab-cache.json');
+function vocabKey() {
+  const st = fs.statSync(at('data/facts.json')), sm = fs.existsSync(at('data/facts-models.json')) ? fs.statSync(at('data/facts-models.json')) : { size: 0, mtimeMs: 0 };
+  return [st.size, st.mtimeMs, sm.size, sm.mtimeMs, JSON.stringify(FIELDS).length, JSON.stringify(FIELDS).split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0), JSON.stringify(KIND_WORDS), THINGS.join()].join('|');
+}
 function vocabulary() {
   if (vocab) return vocab;
+  let key = null;
+  try {
+    key = vocabKey();
+    const c = JSON.parse(fs.readFileSync(vocabFile, 'utf8'));
+    if (c.key === key) return (vocab = { facet: new Map(c.facet), order: c.order, kind: new Map(c.kind) });
+  } catch { /* none kept yet, or facts.json is missing */ }
+  buildVocabulary();
+  if (key && built) try { fs.writeFileSync(vocabFile, JSON.stringify({ key, facet: [...vocab.facet], order: vocab.order, kind: [...vocab.kind] })); } catch { /* read-only folder: built again next start */ }
+  return vocab;
+}
+function buildVocabulary() {
   vocab = { facet: new Map(), order: [], kind: new Map() };
   for (const k of THINGS) {
     for (const w of [k, ...(KIND_WORDS[k] || [])]) { const key = stem(norm(w)); if (!vocab.kind.has(key)) vocab.kind.set(key, k); }
@@ -351,7 +454,6 @@ function vocabulary() {
     }
   }
   vocab.order.sort((a, b) => b.word.length - a.word.length);
-  return vocab;
 }
 
 // The queries a goal amounts to: [{ kind, where, sort, text, rows }], best first. rows are the answer when the

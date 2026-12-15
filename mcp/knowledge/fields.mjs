@@ -11,6 +11,8 @@
 // best: which end "the best one" means; words: [word, direction] where direction -1 is highest first.
 export const FIELDS = {
   vehicle: {
+    // The skeleton of the vehicle's model (its .zft as glTF): [[name, parent index, x, y, z]] in the model's own space.
+    bones: { unit: '[[name, parent index, x, y, z]] model space, x right, y forward, z up', from: 'files' }, boneCount: { numeric: ['bones'], from: 'files' },
     name: { from: 'catalog' }, model: { from: 'dump' },
     class: { from: 'dump', facet: true }, type: { from: 'dump', facet: true }, make: { from: 'catalog', facet: true },
     year: { numeric: ['year'], from: 'dump' }, description: { from: 'catalog' },
@@ -33,6 +35,12 @@ export const FIELDS = {
     heightM: { unit: 'm', from: 'live', live: 'model', words: [['tallest', -1], ['lowest', 1]] },
     seatSlots: { numeric: ['seats', 'seat', 'seat slots'], unit: 'seat slots (some are not real seats)', from: 'live', live: 'model', words: [['most seats', -1], ['seats', -1], ['passengers', -1]] },
     seats: { unit: 'seats', from: 'wiki' },
+    // What the model is made of, read from its shaders in the game's files (tools/extract-assets.mjs). glassBy says
+    // whether glass comes from a shader with the reflection slot or from the model's name alone.
+    materials: { from: 'files' }, glass: { from: 'files', facet: true }, glassBy: { from: 'files', facet: true }, glassShaders: { from: 'files' },
+    emissive: { from: 'files', facet: true }, emissiveShaders: { from: 'files' }, tintSlot: { from: 'files', facet: true },
+    lightSources: { unit: 'lights in its extensions', from: 'files', words: [['most lights', -1], ['brightest', -1]] },
+    modelKind: { from: 'files', facet: true }, shaderCount: { numeric: ['shaders'], from: 'files' }, parts: { from: 'files' },
   },
   weapon: {
     name: { from: 'catalog' }, category: { from: 'catalog', facet: true }, class: { from: 'catalog', facet: true },
@@ -43,12 +51,27 @@ export const FIELDS = {
   place: {
     name: { from: 'files' }, category: { from: 'files', facet: true }, region: { from: 'files', facet: true },
     district: { from: 'files', facet: true }, interior: { from: 'files', facet: true }, pos: { unit: '[x, y, z]', from: 'files' },
+    posKind: { from: 'files', facet: true }, arrival: { unit: '[x, y, z] feet height', from: 'files' }, arrivalKind: { from: 'files', facet: true },
+    entrance: { unit: '[x, y, z] outside a door, feet height', from: 'files' }, entranceKind: { from: 'files', facet: true }, entranceSource: { from: 'files' },
+    streetSide: { unit: '[x, y, z] 4 m out from the entrance', from: 'files' }, floors: { unit: '[{ z, name }]', from: 'files' },
+    floorCount: { numeric: ['floors', 'storeys', 'stories'], from: 'files', words: [['most floors', -1], ['tallest', -1]] },
+    interiors: { from: 'files' }, inside: { unit: '[x, y, z] 1 m inside', from: 'files' }, insideSource: { from: 'files' }, entranceWidthM: { unit: 'm', from: 'files' },
     distanceM: { unit: 'm', from: 'query', words: [['nearest', 1], ['closest', 1], ['near', 1], ['nearby', 1], ['farthest', -1], ['furthest', -1]] },
   },
   interior: {
     name: { from: 'files' }, group: { from: 'files', facet: true }, pos: { unit: '[x, y, z]', from: 'files' }, rooms: { from: 'files' },
+    posKind: { from: 'files', facet: true }, arrival: { unit: '[x, y, z] feet height', from: 'files' }, arrivalKind: { from: 'files', facet: true },
+    entrance: { unit: '[x, y, z] outside a door, feet height', from: 'files' }, entranceKind: { from: 'files', facet: true }, entranceSource: { from: 'files' },
+    streetSide: { unit: '[x, y, z] 4 m out from the entrance', from: 'files' }, floors: { unit: '[{ z, name }]', from: 'files' },
+    floorCount: { numeric: ['floors', 'storeys', 'stories'], from: 'files', words: [['most floors', -1], ['tallest', -1]] },
+    origin: { unit: '[x, y, z] where the game places the interior', from: 'files' }, headingDeg: { unit: 'degrees', from: 'files' },
+    doorsOutside: { numeric: ['doors'], from: 'files', words: [['most doors', -1]] }, openingsOutside: { from: 'files' }, elevatorsOutside: { from: 'files' }, portalsOutside: { from: 'files' }, lightSources: { from: 'files' },
+    inside: { unit: '[x, y, z] 1 m inside the entrance or the elevator door', from: 'files' }, insideSource: { from: 'files' }, entranceWidthM: { unit: 'm', from: 'files' },
     roomCount: { numeric: ['rooms'], from: 'files', words: [['biggest', -1], ['largest', -1], ['most rooms', -1]] }, sizeM: { unit: 'm across', from: 'files', words: [['biggest', -1], ['largest', -1], ['smallest', 1]] },
     distanceM: { unit: 'm', from: 'query', words: [['nearest', 1], ['closest', 1], ['near', 1]] },
+    // Each room's name (found by hashing candidate names against the hash the files keep; "unnamed 0x..." when none
+    // matched), its centre on its floor in the world and its size.
+    roomPoints: { unit: '[{ name, centre: [x, y, z] floor height, sizeM }]', from: 'files' }, roomsNamed: { from: 'files' },
   },
   area: {
     name: { from: 'files' }, areaKind: { from: 'files', facet: true }, region: { from: 'files', facet: true }, county: { from: 'files', facet: true },
@@ -85,7 +108,54 @@ export const FIELDS = {
   object: {
     name: { from: 'files' }, group: { from: 'files', facet: true }, breakable: { from: 'files', facet: true },
     sizeM: { unit: 'm (longest side)', from: 'files', words: [['biggest', -1], ['largest', -1], ['huge', -1], ['smallest', 1], ['tiny', 1]] },
-    heightM: { unit: 'm', from: 'files', words: [['tallest', -1]] }, widthM: { unit: 'm', from: 'files' }, lengthM: { unit: 'm', from: 'files' },
+    heightM: { unit: 'm', numeric: ['m tall', 'metres tall', 'meters tall', 'm high'], from: 'files', words: [['tallest', -1]] }, widthM: { unit: 'm', from: 'files' }, lengthM: { unit: 'm', from: 'files' },
+    // What the model is made of, read from its shaders in the game's files (tools/extract-assets.mjs). glassBy says
+    // whether glass comes from a shader with the reflection slot or from the model's name alone.
+    materials: { from: 'files' }, glass: { from: 'files', facet: true }, glassBy: { from: 'files', facet: true }, glassShaders: { from: 'files' },
+    emissive: { from: 'files', facet: true }, emissiveShaders: { from: 'files' }, tintSlot: { from: 'files', facet: true },
+    lightSources: { unit: 'lights in its extensions', from: 'files', words: [['most lights', -1], ['brightest', -1]] },
+    modelKind: { from: 'files', facet: true }, shaderCount: { numeric: ['shaders'], from: 'files' }, parts: { from: 'files' },
+    placedCount: { numeric: ['placed'], from: 'files', words: [['most common', -1], ['commonest', -1]] }, placedInside: { from: 'files' },
+    bones: { unit: '[[name, parent index, x, y, z]] in the model\'s own space (x right, y forward, z up)', from: 'files' }, boneCount: { numeric: ['bones'], from: 'files' },
+  },
+  // Map pieces at least 6 m tall (buildings, towers, bridges, structures; not terrain, cables or railings), by model
+  // name, with their box, what they are made of, and where the map places them (pos: the model's origin; topZ: the top
+  // of its box there, the height of its roof or spire above the sea).
+  building: {
+    name: { from: 'files' }, area: { from: 'files', facet: true }, category: { from: 'files', facet: true },
+    pos: { unit: '[x, y, z] the model\'s origin as placed', from: 'files' }, posKind: { from: 'files' },
+    topZ: { unit: 'm above sea level (top of the model)', from: 'files', words: [['highest roof', -1], ['highest', -1]] },
+    roof: { unit: '[x, y, z] above the origin at the top of the box', from: 'files' }, roofKind: { from: 'files' },
+    baseZ: { unit: 'm above sea level (bottom of the model)', from: 'files' }, headingDeg: { unit: 'degrees', from: 'files' }, placedCount: { from: 'files' },
+    distanceM: { unit: 'm', from: 'query', words: [['nearest', 1], ['closest', 1], ['near', 1], ['nearby', 1]] },
+    heightM: { unit: 'm', numeric: ['m tall', 'metres tall', 'meters tall', 'm high'], from: 'files', words: [['tallest', -1], ['highest', -1], ['lowest', 1]] },
+    widthM: { unit: 'm', from: 'files' }, lengthM: { unit: 'm', from: 'files' },
+    sizeM: { unit: 'm (longest side)', from: 'files', words: [['biggest', -1], ['largest', -1], ['smallest', 1]] }, lodDistM: { unit: 'm', from: 'files' },
+    // What the model is made of, read from its shaders in the game's files (tools/extract-assets.mjs). glassBy says
+    // whether glass comes from a shader with the reflection slot or from the model's name alone.
+    materials: { from: 'files' }, glass: { from: 'files', facet: true }, glassBy: { from: 'files', facet: true }, glassShaders: { from: 'files' },
+    emissive: { from: 'files', facet: true }, emissiveShaders: { from: 'files' }, tintSlot: { from: 'files', facet: true },
+    lightSources: { unit: 'lights in its extensions', from: 'files', words: [['most lights', -1], ['brightest', -1]] },
+    modelKind: { from: 'files', facet: true }, shaderCount: { numeric: ['shaders'], from: 'files' }, parts: { from: 'files' },
+  },
+  // Things the map's pieces make up, recognised by the names of the models placed there: runways (from the lines of
+  // their lights), cranes, piers, bridges, parking, helipads, hangars, marinas, lighthouses, water towers, stadiums.
+  feature: {
+    name: { from: 'files' }, featureType: { from: 'files', facet: true }, area: { from: 'files', facet: true },
+    pos: { unit: '[x, y, z] centre of the pieces', from: 'files' }, posKind: { from: 'files' },
+    lengthM: { unit: 'm', from: 'files', words: [['longest', -1], ['shortest', 1]] }, widthM: { unit: 'm', from: 'files' },
+    headingDeg: { unit: 'degrees of the long side', from: 'files' }, topZ: { unit: 'm above sea level', from: 'files', words: [['tallest', -1], ['highest', -1]] },
+    pieceCount: { from: 'files' }, pieces: { from: 'files' }, nearPlace: { from: 'files', facet: true }, nearPlaceM: { unit: 'm', from: 'files' },
+    ends: { unit: '[[x, y, z], [x, y, z]] the two ends of a runway', from: 'files' }, arrival: { unit: '[x, y, z]', from: 'files' }, arrivalKind: { from: 'files' },
+    distanceM: { unit: 'm', from: 'query', words: [['nearest', 1], ['closest', 1], ['near', 1], ['nearby', 1]] },
+  },
+  // Every placement of a building or a prop in the map (data/instances.bin, read on demand): ask with model (or
+  // query) and/or near with within: facts.query("placement", { model: "...", near: me, within: 300 }).
+  placement: {
+    model: { from: 'files' }, modelKind: { from: 'files', facet: true }, pos: { unit: '[x, y, z]', from: 'files' },
+    headingDeg: { unit: 'degrees (sign unproven)', from: 'files' }, topZ: { unit: 'm above sea level', from: 'files' }, scale: { unit: '[xy, z]', from: 'files' },
+    interior: { from: 'files' }, room: { from: 'files' },
+    distanceM: { unit: 'm', from: 'query', words: [['nearest', 1], ['closest', 1]] },
   },
   radio: { name: { from: 'files' }, onWheel: { from: 'files', facet: true }, trackCount: { from: 'files', words: [['most tracks', -1], ['most songs', -1]] }, minutes: { unit: 'min', from: 'files' } },
   weather: {
@@ -97,16 +167,22 @@ export const FIELDS = {
   },
 };
 
+// Where a goto to a place or an interior should end, named with the call: its arrival point and what that point is.
+const arrivesAt = r => (Array.isArray(r.arrival) ? `  // arrival: ${r.arrivalKind} [${r.arrival.join(', ')}]${r.entranceSource ? ' from ' + r.entranceSource : ''}` : '');
+
 // Kinds that are things in the world a goal can be about, and the call that acts on one.
 export const KIND_USE = {
   vehicle: r => `await spawn.vehicle(${JSON.stringify(r.variant ? r.name : r.id)})`,
   ped: r => `await spawn.ped(${JSON.stringify(r.id)})`,
   weapon: r => `await me.give(${JSON.stringify(r.name)})`,
-  place: r => `await me.goto(${JSON.stringify(r.name)})`,
-  interior: r => `await me.goto(${JSON.stringify(r.name)})`,
+  place: r => `await me.goto(${JSON.stringify(r.name)})${arrivesAt(r)}`,
+  interior: r => `await me.goto(${JSON.stringify(r.name)})${arrivesAt(r)}`,
   area: r => `await me.goto(${JSON.stringify(r.name)})`,
   clothing: r => `await wardrobe.wear(${JSON.stringify(r.name)})`,
-  object: r => `await spawn.model(${JSON.stringify(r.name)})`,
+  object: r => (r.placedCount ? `await facts.query("placement", { model: ${JSON.stringify(r.name)}, near: me, limit: 5 })  // where the map places it (${r.placedCount}×), nearest first. A new one: spawn.model(${JSON.stringify(r.name)})` : `await spawn.model(${JSON.stringify(r.name)})`),
+  building: r => (r.pos ? `await me.goto([${r.pos[0]}, ${r.pos[1]}, ${r.baseZ ?? r.pos[2]}])  // the foot of the model's box (may be inside it); its top is at z ${r.topZ}: me.teleport([${r.pos[0]}, ${r.pos[1]}, ${r.topZ}], { layer: "roof" })` : `await spawn.model(${JSON.stringify(r.name)})  // a map piece: whether one spawns as an object is unproven`),
+  feature: r => (r.arrival || r.pos ? `await me.goto([${(r.arrival || r.pos).join(', ')}])  // ${r.arrivalKind || r.posKind}` : `await facts.query("feature", { featureType: "runway" })`),
+  placement: r => (r.pos ? `await me.goto([${r.pos.join(', ')}])` : `await facts.query("placement", { model: "<model>", near: me, limit: 5 })`),
   blip: r => `await world.blips.add({ pos: await me.pos(), style: ${JSON.stringify(r.id)} })`,
   radio: r => `await facts.get("radio", ${JSON.stringify(r.id)})`,
   weather: r => `await facts.get("weather", ${JSON.stringify(r.id)})`,

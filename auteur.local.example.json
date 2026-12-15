@@ -1,3 +1,4 @@
 {
-  "gameDir": "C:\\Path\\To\\Game"
+  "gameDir": "C:\\Path\\To\\Game",
+  "gameFiles": "C:\\Path\\To\\TheGamesOwnFiles"
 }

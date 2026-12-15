@@ -43,9 +43,41 @@ struct EvidenceItem {
 std::map<std::string, EvidenceItem> g_evidence;
 
 std::list<AsyncOp> g_ops;
+std::unordered_map<std::string, std::list<AsyncOp>::iterator> g_opsById;
+size_t g_runningOps = 0;
 constexpr size_t kMaxStoredOps = 128;
 
 }  // namespace
+
+// ---- Op registry ----------------------------------------------------------------------------
+// Filled by static OpModule objects in other files, so it lives in functions: it must exist before any of them runs.
+namespace {
+struct RegisteredModule {
+    std::string provider;
+    bool (*available)(std::string*);
+    std::vector<OpInfo> ops;
+    OpHooks hooks;
+};
+std::vector<RegisteredModule>& registeredModules() {
+    static std::vector<RegisteredModule> v;
+    return v;
+}
+std::map<std::string, std::pair<size_t, size_t>>& registeredOps() {  // op -> (module, index in it)
+    static std::map<std::string, std::pair<size_t, size_t>> m;
+    return m;
+}
+}  // namespace
+
+OpModule::OpModule(const char* provider, bool (*available)(std::string* why), std::initializer_list<OpInfo> ops, OpHooks hooks) {
+    auto& mods = registeredModules();
+    mods.push_back(RegisteredModule{provider, available, std::vector<OpInfo>(ops), hooks});
+    for (size_t i = 0; i < mods.back().ops.size(); ++i) registeredOps()[mods.back().ops[i].name] = {mods.size() - 1, i};
+}
+
+const OpInfo* findRegisteredOp(const std::string& op) {
+    auto it = registeredOps().find(op);
+    return it == registeredOps().end() ? nullptr : &registeredModules()[it->second.first].ops[it->second.second];
+}
 
 Json envelope(const std::string& state, const std::string& provider, const std::string& target,
               Json value, Json verification, std::vector<std::string> warnings, const std::string& reason) {
@@ -75,18 +107,27 @@ void runtimeInit() {
     g_leases.clear();
     g_policies.clear();
     g_ops.clear();
+    g_opsById.clear();
+    g_runningOps = 0;
     g_evidence.clear();
     g_totalOps = 0;
     g_failedOps = 0;
+    ledgerRestore();
 }
 
 void runtimeShutdown() {
+    // Stop observers before cleanup can dispatch further native calls.
+    hooksMemShutdown();
     for (auto& op : g_ops) {
         if (op.state == "running" && op.cleanup) op.cleanup(op);
         op.state = "cancelled";
     }
     g_ops.clear();
-    hooksMemShutdown();
+    g_opsById.clear();
+    g_runningOps = 0;
+    ledgerFlush();
+    for (auto& m : registeredModules())
+        if (m.hooks.shutdown) m.hooks.shutdown();
     scriptObjectsReleaseAll();
     cameraForceReleaseAll();
     rulesStopAll();
@@ -96,29 +137,70 @@ void runtimeShutdown() {
 }
 
 void runtimeOnClientDisconnect(int connId, uint64_t connGen) {
-    for (auto& op : g_ops) {
-        if (op.state == "running" && op.connId == connId && op.connGen == connGen) {
-            if (op.cleanup) op.cleanup(op);
-            op.state = "cancelled";
-            op.error = "client disconnected";
+    if (g_runningOps > 0) {
+        for (auto& op : g_ops) {
+            if (op.state == "running" && op.connId == connId && op.connGen == connGen) {
+                if (op.cleanup) op.cleanup(op);
+                op.state = "cancelled";
+                op.error = "client disconnected";
+                if (g_runningOps > 0) --g_runningOps;
+            }
         }
     }
+    for (auto& m : registeredModules())
+        if (m.hooks.disconnect) m.hooks.disconnect(connId, connGen);
     cameraReleaseForConn(connId, connGen);
     traceReleaseForConn(connId, connGen);
     leaseReleaseForConn(connId, connGen);
 }
 
 void runtimeTick(double deadlineMs) {
-    // Advance resumable async operations fairly within the frame budget.
-    for (auto it = g_ops.begin(); it != g_ops.end() && nowMs() < deadlineMs; ++it) {
-        if (it->state != "running" || !it->step) continue;
-        it->updatedMs = nowMs();
-        if (it->step(*it, deadlineMs)) {
-            if (it->state == "running") it->state = it->error.empty() ? "verified" : "failed";
+    // Advance resumable async operations fairly within the frame budget. Skip scanning completed ops when idle.
+    static std::string lastFlight;
+    if (g_runningOps > 0) {
+        for (size_t left = g_ops.size(); left && g_runningOps > 0; --left) {
+            auto it = g_ops.begin();
+            if (it->state != "running") {
+                g_ops.splice(g_ops.end(), g_ops, it);
+                continue;
+            }
+            const double now = nowMs();
+            if (now >= deadlineMs) break;
+            if (!it->step) {
+                g_ops.splice(g_ops.end(), g_ops, it);
+                continue;
+            }
+            it->updatedMs = now;
+            setMarkerContext(it->op.c_str(), "step", it->target.c_str());
+            const bool done = it->step(*it, deadlineMs);
+            clearMarkerContext();
+            if (done) {
+                if (it->state == "running") it->state = it->error.empty() ? "verified" : "failed";
+                if (g_runningOps > 0) --g_runningOps;
+            }
+            g_ops.splice(g_ops.end(), g_ops, it);
         }
+    }
+    // What is still running when this frame's work is done stays written in the marker while the game does its own
+    // work: if the game dies there, that is the only record of what Auteur had under way.
+    if (g_runningOps > 0) {
+        std::string flight;
+        for (const auto& op : g_ops) {
+            if (op.state != "running") continue;
+            const std::string one = op.op + (op.target.empty() ? "" : " " + op.target);
+            if (flight.size() + one.size() + 2 >= 150) { flight += ", ..."; break; }
+            flight += (flight.empty() ? "" : ", ") + one;
+        }
+        if (flight != lastFlight) { setMarkerFlight(flight); lastFlight = std::move(flight); }
+    } else if (!lastFlight.empty()) {
+        setMarkerFlight("");
+        lastFlight.clear();
     }
     if (nowMs() < deadlineMs) tickAppearancePolicies();
     if (nowMs() < deadlineMs) tickRules(deadlineMs);
+    ledgerTick();
+    for (auto& m : registeredModules())
+        if (m.hooks.tick && nowMs() < deadlineMs) m.hooks.tick(deadlineMs);
     hooksMemTick();
 }
 
@@ -204,10 +286,14 @@ std::string operationStart(AsyncOp op) {
     while (g_ops.size() >= kMaxStoredOps) {
         auto old = std::find_if(g_ops.begin(), g_ops.end(), [](const AsyncOp& a) { return a.state != "running"; });
         if (old == g_ops.end()) break;
+        g_opsById.erase(old->id);
         g_ops.erase(old);
     }
     g_ops.push_back(std::move(op));
-    return g_ops.back().id;
+    auto it = std::prev(g_ops.end());
+    g_opsById[it->id] = it;
+    ++g_runningOps;
+    return it->id;
 }
 
 bool finishOperation(AsyncOp& self, Json env) {
@@ -216,6 +302,23 @@ bool finishOperation(AsyncOp& self, Json env) {
     if (self.state == "failed") self.error = env.str("reason", "failed");
     self.result = std::move(env);
     return true;
+}
+
+Json settleLater(const std::string& op, const std::string& provider, const std::string& target, int connId, uint64_t connGen,
+                 int frames, std::function<Json()> verify) {
+    AsyncOp a;
+    a.op = op;
+    a.provider = provider;
+    a.target = target;
+    a.connId = connId;
+    a.connGen = connGen;
+    // The first step runs later in the frame that started the operation: that one does not count.
+    int left = std::max(1, frames) + 1;
+    a.step = [left, verify = std::move(verify)](AsyncOp& self, double) mutable {
+        if (--left > 0) return false;
+        return finishOperation(self, verify());
+    };
+    return Json::object().set("_asyncOpId", operationStart(std::move(a)));
 }
 
 static Json opToJson(const AsyncOp& a) {
@@ -232,22 +335,23 @@ static Json opToJson(const AsyncOp& a) {
 }
 
 Json operationGet(const std::string& id, std::string& err) {
-    for (const auto& a : g_ops)
-        if (a.id == id) return opToJson(a);
+    auto it = g_opsById.find(id);
+    if (it != g_opsById.end()) return opToJson(*it->second);
     err = "operation.get: unknown operation \"" + id + "\"";
     return {};
 }
 
 Json operationCancel(const std::string& id, std::string& err) {
-    for (auto& a : g_ops) {
-        if (a.id == id) {
-            if (a.state == "running") {
-                if (a.cleanup) a.cleanup(a);
-                a.state = "cancelled";
-                a.error = "cancelled";
-            }
-            return opToJson(a);
+    auto it = g_opsById.find(id);
+    if (it != g_opsById.end()) {
+        AsyncOp& a = *it->second;
+        if (a.state == "running") {
+            if (a.cleanup) a.cleanup(a);
+            a.state = "cancelled";
+            a.error = "cancelled";
+            if (g_runningOps > 0) --g_runningOps;
         }
+        return opToJson(a);
     }
     err = "operation.cancel: unknown operation \"" + id + "\"";
     return {};
@@ -260,18 +364,19 @@ Json operationList() {
 }
 
 bool pollRuntimeOp(const std::string& opId, Json& resultOut, std::string& errOut) {
-    for (const auto& a : g_ops) {
-        if (a.id != opId) continue;
-        if (a.state == "running") return false;
-        if (a.state == "failed" || a.state == "cancelled") {
-            if (!a.result.isNull()) resultOut = a.result;
-            else errOut = a.error.empty() ? ("operation " + a.state) : a.error;
-            return true;
-        }
-        resultOut = a.result;
+    auto it = g_opsById.find(opId);
+    if (it == g_opsById.end()) {
+        errOut = "operation vanished";
         return true;
     }
-    errOut = "operation vanished";
+    const AsyncOp& a = *it->second;
+    if (a.state == "running") return false;
+    if (a.state == "failed" || a.state == "cancelled") {
+        if (!a.result.isNull()) resultOut = a.result;
+        else errOut = a.error.empty() ? ("operation " + a.state) : a.error;
+        return true;
+    }
+    resultOut = a.result;
     return true;
 }
 
@@ -393,6 +498,18 @@ Json opCapabilities() {
     add("engine.hooks", hkOk, "implemented", why, {"hook.status", "hook.watch", "hook.unwatch", "hook.stop", "hook.override", "hook.events", "hook.read", "hook.list", "hook.clear", "native.callDirect"});
     add("engine.mem", true, "implemented", "", {"mem.base", "mem.module", "mem.read", "mem.write", "mem.scan", "mem.deref"});
 
+    // What registered modules provide (several may add to one provider).
+    for (const auto& m : registeredModules()) {
+        why.clear();
+        const bool avail = !m.available || m.available(&why);
+        const Json* had = providers.get(m.provider.c_str());
+        Json opArr = had && had->get("ops") ? *had->get("ops") : Json::array();
+        for (const OpInfo& o : m.ops) opArr.push(o.name);
+        Json p = Json::object().set("available", avail && (!had || had->boolean("available", true))).set("level", "implemented").set("ops", std::move(opArr));
+        if (!avail && !why.empty()) p.set("reason", why);
+        providers.set(m.provider.c_str(), std::move(p));
+    }
+
     return Json::object()
         .set("instance", g_instanceId)
         .set("protocol", kProtocolVersion)
@@ -407,6 +524,10 @@ Json opDescribe(const Json& req, std::string& err) {
     const std::string op = req.str("name");
     if (op.empty()) { err = "describe: \"name\" is required"; return {}; }
     Json d = Json::object().set("name", op).set("supported", isRuntimeOp(op));
+    if (const OpInfo* info = findRegisteredOp(op)) {
+        d.set("provider", registeredModules()[registeredOps()[op].first].provider).set("params", info->params).set("verification", info->verification).set("mayPark", info->mayPark);
+        return d;
+    }
     if (op == "spawn.create") {
         d.set("provider", "engine.spawn").set("params", Json::object().set("kind", "ped|vehicle|object").set("model", "name or 0x key").set("at", "[x,y,z]").set("heading", "degrees").set("keepPrevious", "bool").set("inside", "bool")).set("verification", "existence, model, visibility, placement");
     } else if (op == "spawn.many") {
@@ -446,7 +567,7 @@ Json opDescribe(const Json& req, std::string& err) {
     } else if (op == "operation.get" || op == "operation.cancel") {
         d.set("provider", "runtime.core").set("params", Json::object().set("operationId", "the id an op answered with for async: true")).set("verification", "the operation's state, and its result once it ended");
     } else if (op == "world.teleport") {
-        d.set("provider", "engine.world").set("params", Json::object().set("pos", "[x,y] or [x,y,z]").set("exact", "bool").set("entity", "optional handle")).set("verification", "collision-streamed landing with rollback; exact: freeze, place, settle, readback, rollback when it fell through");
+        d.set("provider", "engine.world").set("params", Json::object().set("pos", "[x,y] or [x,y,z] (z: height hint)").set("exact", "bool").set("layer", "auto|nearest|ground|street|inside|roof|top|water").set("near", "height hint").set("timeoutMs", "500..15000").set("holdMs", "200..8000").set("watchMs", "500..5000").set("rollback", "bool").set("air", "bool: placed at [x,y,z] in the air on purpose, not watched, not rolled back").set("entity", "optional handle")).set("verification", "layered landing: surface stack probed, layer chosen and named, interior pinned, held until collision loads or the floor probes steady, then watched; a fall is failed with the end position and rolled back (held at the origin until it loads); air: held until collision loads, released, height above the surface below reported");
     } else if (op == "metaped.strip" || op == "metaped.batch") {
         d.set("provider", "engine.metaped").set("params", Json::object().set("entities", "handle[]").set("categories", "optional category hashes/names")).set("verification", "shared settling + component readback");
     } else if (op == "looks.list") {
@@ -515,14 +636,15 @@ bool isRuntimeOp(const std::string& op) {
         "hook.events", "hook.read", "hook.list", "hook.clear", "native.callDirect",
         "mem.base", "mem.module", "mem.read", "mem.write", "mem.scan", "mem.deref"
     };
-    return kOps.count(op) > 0;
+    return kOps.count(op) > 0 || findRegisteredOp(op) != nullptr;
 }
 
 bool isAsyncRuntimeOp(const std::string& op) {
     // Ops that return an async operation id when requested with "async": true (or naturally multi-frame).
     return op == "metaped.strip" || op == "metaped.batch" || op == "world.teleport" || op == "looks.apply" ||
            op == "looks.copy" || op == "protagonist.switch" || op == "spawn.many" || op == "ped.scenario" ||
-           op == "group.apply" || op == "script.start" || op == "anim.dictionary" || op == "ped.giveWeapon";
+           op == "group.apply" || op == "script.start" || op == "anim.dictionary" || op == "ped.giveWeapon" ||
+           (findRegisteredOp(op) && findRegisteredOp(op)->mayPark);
 }
 
 bool startRuntimeOp(const std::string& op, const Json& req, int connId, uint64_t connGen,
@@ -554,9 +676,9 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (op == "entity.inspectMany") { res = opEntityInspectMany(req, err); return true; }
     if (op == "entity.track") { res = opEntityTrack(req, err); return true; }
     if (op == "entity.release") { res = opEntityRelease(req, err); return true; }
-    if (op == "entity.delete") { res = opEntityDelete(req, err); return true; }
-    if (op == "entity.move") { res = opEntityMove(req, err); return true; }
-    if (op == "entity.face") { res = opEntityFace(req, err); return true; }
+    if (op == "entity.delete") { res = req.boolean("immediate", false) ? opEntityDelete(req, err) : opEntityDeleteSettled(req, connId, connGen, err); return true; }
+    if (op == "entity.move") { res = req.boolean("immediate", false) ? opEntityMove(req, err) : opEntityMoveSettled(req, connId, connGen, err); return true; }
+    if (op == "entity.face") { res = req.boolean("immediate", false) ? opEntityFace(req, err) : opEntityFaceSettled(req, connId, connGen, err); return true; }
     if (op == "entity.freeze") { res = opEntityFreeze(req, err); return true; }
     if (op == "entity.heal") { res = opEntityHeal(req, err); return true; }
     if (op == "entity.attach") { res = opEntityAttach(req, err); return true; }
@@ -606,7 +728,7 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     // Tasks, Calm, Suspicion, Blips, Groups, Scenes, Camera, Rules
     if (op == "ped.hold") { res = opPedHold(req, err); return true; }
     if (op == "ped.release") { res = opPedRelease(req, err); return true; }
-    if (op == "ped.face") { res = opPedFace(req, err); return true; }
+    if (op == "ped.face") { res = req.boolean("immediate", false) ? opPedFace(req, err) : opEntityFaceSettled(req, connId, connGen, err); return true; }
     if (op == "ped.scenario") { res = opPedScenario(req, err); return true; }
     if (op == "ped.scenarioState") { res = opPedScenarioState(req, err); return true; }
     if (op == "ped.stop") { res = opPedStop(req, err); return true; }
@@ -679,6 +801,16 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (op == "mem.write") { res = opMemWrite(req, err); return true; }
     if (op == "mem.scan") { res = opMemScan(req, err); return true; }
     if (op == "mem.deref") { res = opMemDeref(req, err); return true; }
+    if (const OpInfo* info = findRegisteredOp(op)) {
+        const RegisteredModule& mod = registeredModules()[registeredOps()[op].first];
+        std::string why;
+        if (mod.available && !mod.available(&why)) {
+            res = envelope("unsupported", mod.provider, "", Json(), Json(), {}, why.empty() ? "not available in this game build" : why);
+            return true;
+        }
+        res = info->fn(req, connId, connGen, err);
+        return true;
+    }
     return false;
 }
 

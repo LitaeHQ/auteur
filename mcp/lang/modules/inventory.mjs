@@ -1,0 +1,243 @@
+// Weapons that are given to any ped and read back, ammo that is told, and ped tasks that answer what the game shows.
+//
+// me.give used to promise "full ammo" and never read it; ped.hold and ped.behavior answered "verified" after sending
+// natives. Here every call returns what the addon read back from the game: ammo before and after with the maximum the
+// game reported (or "unknown"), the current weapon after the equip settled, and for the ped tasks which promises were
+// confirmed and which this build cannot read. A lost game is thrown as what it is (GameLostError), never as "could
+// not be given".
+
+const GIVE_RETURNS = '{ weapon, hash, kind, carried, has, equipped, current, alreadyCarried, seated, swapped, ammo: { type, before, after, max | "unknown", set?, filled, skipped?, note? }, state, unconfirmed?, task?, settle?, inventory?: { removed, removedStillOwned, added, settledBy }, swappedOut?: [names], swappedOutKept?: [names], phases: [{ phase, ms }], phase }';
+const GIVE_SUMMARY =
+  'Every field is read from the game, not repeated from the request. The engine gives the weapon through the game\'s own inventory (one grant per ped at a time: a second grant to the same ped waits until the first has landed and its equip has settled), then sets the ammo to the maximum the game reports and reads the count back, then equips it and waits until the game shows it in hand. ' +
+  'carried: on the body (the weapon wheel); has: the ped\'s at all (also in the inventory). equipped/current: the weapon in hand per GET_CURRENT_PED_WEAPON. ' +
+  'ammo.before/after: the count by ammo type (GET_PED_AMMO_BY_TYPE) before and after; ammo.max: what GET_MAX_AMMO reported, or "unknown" (then a large count was written, ammo.set says which, and ammo.after says what the game kept). ammo.skipped says why nothing was written (melee weapons have no ammo type; "already full"). ' +
+  'state: "verified" when carried, ammo and equip all read back as asked. Some places (inside some interiors) do not let a weapon be drawn: then it is carried, not in hand, and the "partial" answer says so; "partial" with unconfirmed naming what did not. Throws when the weapon did not arrive, with the game\'s reason. When the body\'s places for that kind are full (2 long guns, 2 handguns, 1 melee, 1 throwable) fit "auto" swaps one of that kind off the body (swapped: true; swappedOut names what was taken off; swappedOutKept those still in the ped\'s inventory); fit "keep" never replaces, "store" puts it in the inventory only. Seated in a vehicle (seated: true) a long gun is carried but not drawn, and no swap is tried: a grant into full places then fails, saying so. After a swap the call waits until the game has taken the replaced weapon off the body and the carried set holds still (inventory.removed names it), so the next grant never lands in an unsettled swap. Removing a weapon is not offered: this build removes only by inventory GUID or by carry class, and neither can be aimed at one weapon safely yet.';
+
+export const api = [
+  { name: 'me.give', sig: 'me.give(weapon, { equip = true, fillAmmo = true, count = 1, fit = "auto" } = {})', returns: GIVE_RETURNS,
+    tags: ['player', 'weapons', 'gun', 'ammo', 'give', 'inventory', 'throwable', 'grenade'], required: ['weapon', 'ammo'],
+    summary: 'Give the player a weapon (a name, an alias such as "rpg", "0x5875B5DC", or a record from facts.weapons()). ' + GIVE_SUMMARY,
+    example: 'const g = await me.give("sticky bomb"); log(g.ammo.after, "of", g.ammo.max); return g' },
+  { name: 'Ped.give', sig: 'ped.give(weapon, { equip = true, fillAmmo = true, count = 1, fit = "auto" } = {})', returns: GIVE_RETURNS,
+    tags: ['ped', 'npc', 'weapons', 'gun', 'ammo', 'give', 'arm', 'bodyguard'], required: ['weapon', 'ammo'], changes: 'inventory',
+    summary: 'Give any ped a weapon, exactly like me.give (same fields, same rules). ' + GIVE_SUMMARY,
+    example: 'const guard = await spawn.bodyguard(); return await guard.give("Klose K17")' },
+  { name: 'Ped.ammo', sig: 'ped.ammo(weapon)', returns: '{ weapon, kind, type, count, max | "unknown", carried, has, equipped, current, state }',
+    tags: ['ped', 'player', 'weapons', 'ammo', 'inventory', 'read'], required: ['weapon'],
+    summary: 'Read a ped\'s ammo for a weapon from the game in one frame: count is GET_PED_AMMO_BY_TYPE for the weapon\'s ammo type (shared by every weapon of that type), max is GET_MAX_AMMO or "unknown"; carried / has / equipped / current as in me.give. A melee weapon has no ammo type (no count; note says so). me.ammo(weapon) is the player.',
+    example: 'return await me.ammo("Klose K17")' },
+  { name: 'Ped.hold', sig: 'ped.hold({ freeze = true, resistKnockdown = true, waitMs = 500 } = {})', returns: '{ ok, state, value: { asked, observed }, verification: { confirmed, unconfirmed: [{ what, why }] } }',
+    tags: ['ped', 'hold', 'calm', 'freeze', 'task'], changes: 'tasks',
+    summary: 'Make a ped stay exactly here and stay calm: blocks ambient reactions, keeps its task, stands still, resists knockdown and (freeze) freezes in place. Read back one frame or more later: eventsBlocked, frozen and still are read from the game; keepTask and resistKnockdown have no getter in this build, so they are always listed in unconfirmed and the state is "partial" at best. ped.release() undoes it and reads back unfrozen and eventsUnblocked.',
+    example: 'const r = await ped.hold(); log(r.state, r.verification.unconfirmed); return r.value.observed' },
+  { name: 'Ped.behavior', sig: 'ped.behavior({ ability?, movement?, range?, targetLoss? })', returns: '{ ok, state, value: { applied, observed }, verification: { confirmed, unconfirmed } }',
+    tags: ['ped', 'combat', 'ai', 'task'], changes: 'tasks',
+    summary: 'Set a ped\'s combat style (the game\'s numbers: ability 0-2, movement 0-3, range 0-2, targetLoss 0-2). movement and range are read back from the game; ability and targetLoss have no getter in this build and are named in unconfirmed.',
+    example: 'return await guard.behavior({ movement: 2, range: 1 })' },
+  { name: 'Ped.calm', sig: 'ped.calm({ freeze = false, clearTasks? } = {})', returns: '{ ok, state, value: { applied, wasFleeing, tasksCleared, observed }, verification }',
+    tags: ['ped', 'calm', 'flee', 'panic', 'task'], changes: 'tasks',
+    summary: 'Keep an AI ped from fleeing or panicking (not the player). Read back: eventsBlocked and notFleeing (and frozen with freeze); keepTask and the flee attributes have no getter in this build and are named in unconfirmed. A ped already fleeing has its tasks cleared unless clearTasks: false.',
+    example: 'return await ped.calm()' },
+  { name: 'Ped.stop', sig: 'ped.stop({ immediate = false, waitMs = 1000 } = {})', returns: '{ ok, state, value: { observed: { still } }, verification }',
+    tags: ['ped', 'task', 'stop'], changes: 'tasks',
+    summary: 'Clear a ped\'s tasks and read back that it stands still (IS_PED_STILL, or slower than 0.3 m/s) within waitMs. immediate: true also breaks off what it is doing at once (and takes it out of a vehicle).',
+    example: 'return await ped.stop()' },
+];
+
+export function install(ctx) {
+  const { E, s, req, handleOf, GtaError, GameError, files } = ctx;
+
+  // A lost game is its own outcome: whether the grant took effect is unknown. Never folded into "could not be given".
+  // GameLostError (mcp/bridge.mjs) is recognised by its outcome field: importing the bridge here would fix its pipe
+  // name before a simulator session sets it.
+  const passLost = e => { if ((e && e.outcome === 'unknown') || (e instanceof GameError && s.lost)) throw e; };
+
+  // A weapon hash ("0x...") as the name the knowledge base gives it.
+  const nameOf = h => { const n = parseInt(h, 16) >>> 0; const w = files.weaponList().find(x => x.hash === n); return w ? w.name : h; };
+
+  async function weaponId(weapon) {
+    const rec = await E.resolve('weapon', weapon).catch(() => null);
+    const idStr = rec ? String(rec.hash || rec.id || '') : (typeof weapon === 'string' ? weapon.trim() : '');
+    let id = null;
+    if (/^0x[0-9a-f]{1,8}$/i.test(idStr)) id = parseInt(idStr, 16);
+    else if (/0x([0-9A-Fa-f]{8})/.exec((rec && rec.desc) || '')) id = parseInt(RegExp.$1, 16);
+    else if (typeof weapon === 'number') id = weapon >>> 0;
+    const name = (rec && rec.name) || String(weapon);
+    const alternatives = rec && rec.alternatives && rec.alternatives.length ? rec.alternatives : null;
+    return { id, name, alternatives, send: id !== null ? '0x' + (id >>> 0).toString(16).toUpperCase().padStart(8, '0') : String(weapon) };
+  }
+
+  async function give(ped, who, weapon, { equip = true, fillAmmo = true, count = 1, fit = 'auto' } = {}) {
+    const w = await weaponId(weapon);
+    if ((s.h.protocol || 3) < 4) throw new GtaError(`${who}.give("${w.name}"): the weapon could not be given (the addon that is running has no ped.giveWeapon operation).`);
+    let r;
+    try {
+      // watch: the weapons the addon reads the carried set over, so it can see a swap's removal land and the inventory
+      // settle before it answers (a grant sent into an unsettled swap crashed the game, 2026-12-15).
+      const watch = files.weaponList().map(x => '0x' + (x.hash >>> 0).toString(16).toUpperCase().padStart(8, '0'));
+      r = await req('ped.giveWeapon', { ped: await handleOf(ped), weapon: w.send, equip: !!equip, fillAmmo: !!fillAmmo, count, fit, watch }, { timeout: 45000 });
+    } catch (e) {
+      passLost(e);
+      throw new GtaError(`${who}.give("${w.name}"): the weapon could not be given (${e.message}).`);
+    }
+    const v = (r && r.value) || {};
+    const phase = r && r.verification && r.verification.phase;
+    if (!r || r.state === 'unsupported' || r.state === 'unavailable') {
+      throw new GtaError(`${who}.give("${w.name}"): the weapon could not be given (${(r && r.reason) || 'no answer'}).`);
+    }
+    if (!r.ok) {
+      throw new GtaError(`${who}.give("${w.name}") ${r.state} in phase "${phase || '?'}": ${r.reason || r.state}${r.warnings && r.warnings.length ? ' (' + r.warnings.join('; ') + ')' : ''}${v.task ? '. Gives sent: ' + v.task.issued + ', last fit ' + v.task.fit + (v.task.status !== undefined ? ', last task status ' + v.task.status : '') : ''}${v.phases ? '. Phases (ms): ' + v.phases.map(x => x.phase + ' ' + x.ms).join(', ') : ''}`);
+    }
+    const out = {
+      weapon: w.name, hash: v.weapon, kind: v.kind, carried: !!v.carried, has: !!v.has, equipped: !!v.equipped, current: v.current,
+      alreadyCarried: !!v.alreadyCarried, seated: !!v.seated, swapped: !!v.swapped, ammo: v.ammo || { skipped: 'the addon reported no ammo' }, state: r.state, phase,
+      ...(v.task ? { task: v.task } : {}), ...(v.settle ? { settle: v.settle } : {}), ...(v.inventory ? { inventory: v.inventory } : {}), elapsedMs: v.elapsedMs,
+      ...(v.phases ? { phases: v.phases } : {}),
+      ...(v.inventory && v.inventory.removed && v.inventory.removed.length ? { swappedOut: v.inventory.removed.map(h => nameOf(h)), swappedOutKept: (v.inventory.removedStillOwned || []).map(h => nameOf(h)) } : {}), ...(v.equipRequests ? { equipRequests: v.equipRequests } : {}),
+    };
+    if (r.verification && r.verification.unconfirmed) out.unconfirmed = r.verification.unconfirmed;
+    if (r.warnings && r.warnings.length) out.warnings = r.warnings;
+    if (w.alternatives) out.picked = `took "${w.name}"; the name also matched: ${w.alternatives.join(', ')}`;
+    return out;
+  }
+
+  async function ammo(ped, who, weapon) {
+    const w = await weaponId(weapon);
+    let r;
+    try { r = await req('ped.ammo', { ped: await handleOf(ped), weapon: w.send }); }
+    catch (e) { passLost(e); throw new GtaError(`${who}.ammo("${w.name}"): ${e.message}`); }
+    if (!r || !r.ok) throw new GtaError(`${who}.ammo("${w.name}"): ${(r && (r.reason || r.state)) || 'no answer'}`);
+    return { ...r.value, name: w.name, state: r.state };
+  }
+
+  // The task ops read back one frame or more later when asked (readback: true); the envelope is returned as it was.
+  const task = async (op, ped, params, timeout = 15000) => {
+    try { return await req(op, { ped: await handleOf(ped), ...params, readback: true }, { timeout }); }
+    catch (e) { passLost(e); throw e; }
+  };
+
+  return {
+    into: {
+      Player: {
+        async give(weapon, opts) { return await give(this, 'me', weapon, opts); },
+        async ammo(weapon) { return await ammo(this, 'me', weapon); },
+      },
+      Ped: {
+        async give(weapon, opts) { return await give(this, 'ped', weapon, opts); },
+        async ammo(weapon) { return await ammo(this, 'ped', weapon); },
+        async hold(opts = {}) { return await task('ped.hold', this, opts); },
+        async release(opts = {}) { return await task('ped.release', this, opts); },
+        async behavior(style = {}) { return await task('ped.behavior', this, style); },
+        async calm(opts = {}) { return await task('ped.calm', this, opts); },
+        async stop({ immediate = false, waitMs } = {}) { return await task('ped.stop', this, { immediate, ...(waitMs !== undefined ? { waitMs } : {}) }); },
+        async fly(plane, opts = {}) {
+          const to = opts.to !== undefined ? await ctx.point(opts.to) : undefined;
+          return await task('ped.fly', this, { vehicle: await handleOf(plane), ...opts, ...(to ? { to } : {}) }, 20000);
+        },
+      },
+    },
+  };
+}
+
+// ---- checks ------------------------------------------------------------------------------------------------------
+// In the simulator the player starts with a Klose K17 (40 of 250), Sticky Bombs (2 of 25), a Combat Knife and Flash
+// Grenades whose maximum the game "does not report" (tools/sim/ext/w2.inc). The grant itself cannot run there.
+const SIM_PISTOL = '"0x5875B5DC"', SIM_STICKY = '"0x25EAE03C"', SIM_KNIFE = '"0x4969611C"', SIM_FLASH = '"0x82ACE2D4"', SIM_RIFLE = '"0xD20C3144"';
+const ammoIndependent = 'const ind = async (h, type) => { const a = await me.ammo(h); const n = await native.GET_PED_AMMO_BY_TYPE(me, parseInt(type, 16)); return { a, n } };';
+
+// In the game: one grant per check, each logged before it is sent, so a crash names the grant that was in flight
+// (and the addon's marker names its phase). Each asserts the reported ammo against an independent read.
+const liveGrant = (label, weapon, extra = '') => `${ammoIndependent}
+log("grant: ${label}", ${weapon});
+const g = await me.give(${weapon});
+log("answered", g.state, "phase", g.phase, "task", JSON.stringify(g.task || null), "settle", JSON.stringify(g.settle || null), "ammo", JSON.stringify(g.ammo));
+const { a, n } = g.ammo.type ? await ind(${weapon}, g.ammo.type) : { a: await me.ammo(${weapon}), n: null };
+log("independent", a.count, n, "current", a.current);
+${extra}
+return g.carried && g.has && (!g.ammo.type || (g.ammo.after === a.count && a.count === n)) && g.equipped === a.equipped && g.current === a.current`;
+
+export const checks = [
+  { name: 'a carried gun: ammo told, equipped read from the game', in: ['sim'], changes: true,
+    code: `${ammoIndependent} const g = await me.give(${SIM_PISTOL}); const { a, n } = await ind(${SIM_PISTOL}, g.ammo.type); log(g.state, JSON.stringify(g.ammo), JSON.stringify(g.settle)); return g.state === "verified" && g.alreadyCarried && g.ammo.before === 40 && g.ammo.after === 250 && g.ammo.max === 250 && g.ammo.filled && a.count === 250 && n === 250 && g.equipped && g.current === "0x5875B5DC" && a.equipped && g.settle.by === "current-weapon+weapon-object"` },
+  { name: 'a carried throwable: ammo and equip without a weapon object', in: ['sim'], changes: true,
+    code: `${ammoIndependent} const g = await me.give(${SIM_STICKY}); const { a, n } = await ind(${SIM_STICKY}, g.ammo.type); log(g.kind, JSON.stringify(g.ammo), JSON.stringify(g.settle)); return g.state === "verified" && g.kind === "throwable" && g.ammo.after === 25 && a.count === 25 && n === 25 && g.equipped && g.settle.by === "current-weapon"` },
+  { name: 'a melee weapon says it has no ammo', in: ['sim'], changes: true,
+    code: `const g = await me.give(${SIM_KNIFE}); log(JSON.stringify(g.ammo)); return g.state === "verified" && g.kind === "melee" && /no ammo type/.test(g.ammo.skipped) && g.ammo.filled === false && g.equipped` },
+  { name: 'an unknown maximum is said, with what was written and kept', in: ['sim'], changes: true,
+    code: `${ammoIndependent} const g = await me.give(${SIM_FLASH}); const { a } = await ind(${SIM_FLASH}, g.ammo.type); log(g.state, JSON.stringify(g.ammo), JSON.stringify(g.unconfirmed)); return g.ammo.max === "unknown" && g.ammo.set === 9999 && g.ammo.after === 10 && a.count === 10 && /9999/.test(g.ammo.note) && g.state === "partial" && g.unconfirmed.some(u => /ammo/.test(u))` },
+  { name: 'fillAmmo false leaves the count and says so', in: ['sim'], changes: true,
+    code: `const before = (await me.ammo(${SIM_PISTOL})).count; await native.SET_PED_AMMO_BY_TYPE(me, parseInt((await me.ammo(${SIM_PISTOL})).type, 16), 12, 0); const g = await me.give(${SIM_PISTOL}, { fillAmmo: false }); log(before, JSON.stringify(g.ammo)); return /not asked/.test(g.ammo.skipped) && g.ammo.before === 12 && g.ammo.after === 12 && (await me.ammo(${SIM_PISTOL})).count === 12` },
+  { name: 'two grants to one ped at once run one after the other', in: ['sim'], changes: true,
+    code: `const [x, y] = await Promise.all([me.give(${SIM_PISTOL}), me.give(${SIM_STICKY})]); const cur = (await me.ammo(${SIM_STICKY})).current; log(x.elapsedMs, y.elapsedMs, JSON.stringify(y.warnings)); return x.state === "verified" && y.state === "verified" && (y.warnings || []).some(w => /waited/.test(w)) && cur === "0x25EAE03C"` },
+  { name: 'a grant the simulator cannot make says why, not that it worked', in: ['sim'], changes: true,
+    code: `try { await me.give("0xC24E18BF"); return "it claimed a grant" } catch (e) { log(e.message); return /could not be given/.test(e.message) && /simulator/.test(e.message) }` },
+  { name: 'another ped: ammo read for a weapon it lacks, and a grant the simulator cannot make', in: ['sim'], changes: true,
+    code: `const p = await spawn.ped("cs_mandy"); let a, why = ""; try { a = await p.ammo(${SIM_PISTOL}); try { await p.give(${SIM_PISTOL}); why = "it claimed a grant"; } catch (e) { why = e.message; } } finally { await p.delete(); } log(JSON.stringify(a), why); return a.carried === false && a.has === false && a.equipped === false && a.kind === "gun" && /^ped\\.give/.test(why) && /could not be given/.test(why) && /simulator/.test(why)` },
+  { name: 'Ped.give on a ped reference (the player, typed as a Ped) fills a carried weapon', in: ['sim'], changes: true,
+    code: `const p = await entity(await me.ref()); const g = await p.give(${SIM_PISTOL}); log(p.constructor.name, g.state, JSON.stringify(g.ammo)); return p.constructor.name === "Ped" && g.alreadyCarried && g.carried && g.ammo.after === 250 && g.state === "verified"` },
+  { name: 'seated in a vehicle: a long gun is carried, not drawn, and the answer says why', in: ['sim'], changes: true,
+    code: `await me.give(${SIM_KNIFE}); const v = await spawn.vehicle("emerus", { inside: true }); let g, h; try { g = await me.give(${SIM_RIFLE}); h = await me.give(${SIM_PISTOL}); } finally { await me.leave(); await v.delete(); } log(g.state, g.seated, JSON.stringify(g.unconfirmed), "|", h.state, JSON.stringify(h.unconfirmed)); return g.state === "partial" && g.seated && g.carried && !g.equipped && !g.equipRequests && (g.unconfirmed || []).some(u => /seated in a vehicle/.test(u)) && h.state === "partial" && !h.equipped && h.equipRequests === 3 && (h.unconfirmed || []).some(u => /ignored 3 equip requests/.test(u) && /seated/.test(u))` },
+  { name: 'on foot again: the long gun is drawn and verified', in: ['sim'], changes: true,
+    code: `await me.give(${SIM_KNIFE}); const g = await me.give(${SIM_RIFLE}); log(g.state, g.seated, JSON.stringify(g.settle)); return g.state === "verified" && !g.seated && g.equipped && g.ammo.after === 300` },
+  { name: 'ped tasks answer what they read back', in: ['sim'], changes: true,
+    code: `const p = await spawn.ped("cs_mandy"); const h = await p.hold(); const b = await p.behavior({ movement: 2, range: 0 }); const b2 = await p.behavior({ ability: 2 }); const rel = await p.release(); const st = await p.stop(); const c = await p.calm(); await p.delete(); log(h.state, JSON.stringify(h.verification.unconfirmed.map(u => u.what)), b.state, b2.state, rel.state, st.state, c.state); return h.state === "partial" && h.value.observed.frozen === true && h.value.observed.eventsBlocked === true && h.verification.unconfirmed.some(u => u.what === "keepTask") && b.state === "verified" && b2.state === "dispatched" && rel.value.observed.unfrozen === true && st.state === "verified" && c.value.observed.notFleeing === true && c.state === "partial"` },
+
+  // ---- in the game (the coordinator runs these one at a time; each grant is logged before it is sent) ----
+  { name: 'game: grant a gun', in: ['game'], changes: true, code: liveGrant('gun', '"0x5875B5DC"') },
+  { name: 'game: grant a throwable', in: ['game'], changes: true, code: liveGrant('throwable', '"0x25EAE03C"', 'log("kind", g.kind);') },
+  { name: 'game: grant a weapon already carried', in: ['game'], changes: true,
+    code: liveGrant('already carried', '"0x5875B5DC"', 'if (!g.alreadyCarried) throw new Error("expected the K17 from the gun check to be carried already");') },
+  { name: 'game: two grants in a row to the same ped', in: ['game'], changes: true,
+    code: `${ammoIndependent}
+log("grant 1 of 2: AdB FRA");
+const g1 = await me.give("0xD20C3144");
+log("1 answered", g1.state, "phase", g1.phase, JSON.stringify(g1.settle), JSON.stringify(g1.ammo));
+log("grant 2 of 2: Klose K17 MCD");
+const g2 = await me.give("0x58A6DAA2");
+log("2 answered", g2.state, "phase", g2.phase, JSON.stringify(g2.settle), JSON.stringify(g2.ammo));
+const r1 = await ind("0xD20C3144", g1.ammo.type), r2 = await ind("0x58A6DAA2", g2.ammo.type);
+log("independent", r1.a.count, r1.n, r2.a.count, r2.n);
+return g1.has && g2.has && r2.a.count === g2.ammo.after && r2.n === g2.ammo.after && r1.a.count === r1.n && g2.equipped === r2.a.equipped` },
+  // The coordinator's reproduction of the third crash (2026-12-15, old addon): three grants in a row, no waits, the
+  // second one swapping. The old build died ~3.5 s after the third was sent.
+  { name: 'game: three grants in a row, the second swapping (the crash recipe)', in: ['game'], changes: true,
+    code: `${ammoIndependent}
+const list = [["AdB FRA", "0xD20C3144"], ["AdB M350", "0xD1882243"], ["AdB PD-90", "0x78F78BAD"]]; const out = [];
+for (const [name, h] of list) {
+  log("grant", out.length + 1, "of 3:", name, h, "at", Date.now());
+  const g = await me.give(h);
+  log("answered", name, g.state, "phase", g.phase, "swapped", g.swapped, "ms", g.elapsedMs, "inventory", JSON.stringify(g.inventory || null), "settle", JSON.stringify(g.settle || null), "task", JSON.stringify(g.task || null));
+  out.push([h, g]);
+}
+await sleep(5000);
+log("alive 5 s after the third grant");
+// A later grant may swap an earlier weapon out (only two long guns fit): its ammo is compared only while it is carried.
+let ok = true;
+for (const [h, g] of out) {
+  const r = g.ammo.type ? await ind(h, g.ammo.type) : null;
+  log(h, "carried now", r && r.a.carried, "reported", g.ammo.after, "ped.ammo", r && r.a.count, "by type", r && r.n);
+  if (r && r.a.carried && !(r.a.count === r.n && r.n === g.ammo.after)) ok = false;
+}
+const last = out[out.length - 1][1];
+return ok && out.every(([, g]) => g.has) && last.carried && (await me.exists())` },
+  // Leaves both long-gun and both handgun places full for the next check. When a place is already full the game picks
+  // which weapon of that kind the swap replaces (it may be one granted a moment earlier), so each grant is judged by its
+  // own answer: on the body when it answered, and a swap names what it took away.
+  { name: 'game: fill the body slots (2 long guns, 2 handguns)', in: ['game'], changes: true,
+    code: `const list = ["0xD20C3144", "0x5DD5E66D", "0x5875B5DC", "0x58A6DAA2"]; const out = [];
+for (const w of list) { log("grant", w); const g = await me.give(w); log("answered", w, g.state, g.phase, "swapped", g.swapped, "out", JSON.stringify(g.swappedOut || []), JSON.stringify(g.ammo)); out.push(g); }
+const lastLong = await me.ammo(list[1]), lastHand = await me.ammo(list[3]);
+log("still carried: KZ-59", lastLong.carried, "K17 MCD", lastHand.carried);
+return out.every(g => g.carried && (!g.swapped || (g.swappedOut || []).length > 0)) && lastLong.carried && lastHand.carried` },
+  { name: 'game: two grants in a row with every slot full', in: ['game'], changes: true,
+    code: `${ammoIndependent}
+log("grant 1 of 2 (full long guns): Kozlov Hind");
+const g1 = await me.give("0x01B42DD9");
+log("1 answered", g1.state, "phase", g1.phase, "swapped", g1.swapped, JSON.stringify(g1.task), JSON.stringify(g1.settle), JSON.stringify(g1.ammo));
+log("grant 2 of 2 (full handguns): Girardi ES9");
+const g2 = await me.give("0x362C337E");
+log("2 answered", g2.state, "phase", g2.phase, "swapped", g2.swapped, JSON.stringify(g2.task), JSON.stringify(g2.settle), JSON.stringify(g2.ammo));
+const r1 = await ind("0x01B42DD9", g1.ammo.type), r2 = await ind("0x362C337E", g2.ammo.type);
+log("independent", r1.a.count, r1.n, r1.a.carried, r2.a.count, r2.n, r2.a.carried);
+return g1.carried && g2.carried && r1.a.carried && r2.a.carried && r1.n === r1.a.count && r2.n === g2.ammo.after` },
+];

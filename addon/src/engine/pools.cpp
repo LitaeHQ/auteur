@@ -60,6 +60,7 @@ constexpr uint64_t kNatSuspicionLevelOfPed = 0x54EB353FB695866Dull;  // _GET_SUS
 constexpr uint64_t kNatAnyPedsSuspicious = 0xCE3B788D5B3C6F40ull;    // _ARE_ANY_PEDS_SUSPICIOUS_OF_PLAYER(player) -> bool
 constexpr uint64_t kNatSetFlowStealthLevel = 0xA0F0F71565FF603Eull;  // _SET_FLOW_STEALTH_LEVEL(int level)
 constexpr uint64_t kNatFreePedPoolSlots = 0x356EA71DCEC88712ull;     // _GET_NUM_FREE_SLOTS_IN_PED_POOL() -> uint
+constexpr uint64_t kNatIsMissionEntity = 0xB24B442EEC7E6F09ull;      // IS_ENTITY_A_MISSION_ENTITY(entity) -> bool
 
 constexpr int kMaxStealthLevel = 30;  // the one reader divides by 1 << level: 31 turns the divisor negative
 
@@ -266,7 +267,7 @@ struct RawEnt {
 struct KindResult {
     PoolHdr hdr;
     std::vector<RawEnt> ents;  // nearest first, at most the limit
-    uint32_t walkedLive = 0, rejected = 0, inRadius = 0;
+    uint32_t walkedLive = 0, rejected = 0, inRadius = 0, matched = 0, filteredOut = 0, unknownState = 0;
     uint32_t refsExisting = 0, refsCreated = 0, refsWithheld = 0, refsFailed = 0;
     bool wanted = false, walked = false;
 };
@@ -276,8 +277,13 @@ struct WalkOptions {
     bool haveCenter = false;
     Vec3 center{};
     float radius = 250.0f;  // <= 0: no limit
+    float minDistance = 0;  // a distance band: [minDistance, radius]
     size_t limit = 128;
     bool createRefs = true;
+    std::set<uint64_t> modelKeys;     // only these models (by key), when not empty
+    std::set<uint32_t> modelJoaats;   // ... or by the name's joaat
+    int alive = -1, mission = -1;     // -1 any; 1 only alive / mission entities; 0 only dead / ambient
+    bool postFilters() const { return alive >= 0 || mission >= 0; }
 };
 
 bool g_refFaulted = false;
@@ -313,6 +319,7 @@ void walkKind(const PoolKind& k, const WalkOptions& o, KindResult& r) {
         }
         e.dist = o.haveCenter ? dist3(o.center, e.pos) : 0.0f;
         if (o.haveCenter && o.radius > 0.0f && e.dist > o.radius) continue;
+        if (o.haveCenter && o.minDistance > 0.0f && e.dist < o.minDistance) continue;
         e.ptr = ent;
         e.slot = i;
         e.poolHandle = i | (info[i] & kHandleGenMask);
@@ -322,13 +329,26 @@ void walkKind(const PoolKind& k, const WalkOptions& o, KindResult& r) {
     r.walked = true;
     r.inRadius = uint32_t(r.ents.size());
     std::stable_sort(r.ents.begin(), r.ents.end(), [](const RawEnt& a, const RawEnt& b) { return a.dist < b.dist; });
-    if (r.ents.size() > o.limit) r.ents.resize(o.limit);
+    const bool byModel = !o.modelKeys.empty() || !o.modelJoaats.empty();
+    std::vector<RawEnt> kept;
     for (RawEnt& e : r.ents) {
         uint8_t m[12] = {};
-        if (!e.modelInfo || !readMem(e.modelInfo + kModelKeyOff, m, sizeof m)) continue;
-        std::memcpy(&e.key, m, 8);
-        std::memcpy(&e.nameJoaat, m + (kModelJoaatOff - kModelKeyOff), 4);
-        e.hasModel = true;
+        if (e.modelInfo && readMem(e.modelInfo + kModelKeyOff, m, sizeof m)) {
+            std::memcpy(&e.key, m, 8);
+            std::memcpy(&e.nameJoaat, m + (kModelJoaatOff - kModelKeyOff), 4);
+            e.hasModel = true;
+        }
+        if (byModel && !(e.hasModel && (o.modelKeys.count(e.key) || o.modelJoaats.count(e.nameJoaat)))) continue;
+        kept.push_back(e);
+    }
+    r.ents.swap(kept);
+    r.matched = uint32_t(r.ents.size());
+    // alive / mission need the entity's script reference: they are applied while references are made (convertRefs),
+    // on at most four times the limit (nearest first); what lies beyond is counted as not evaluated.
+    const size_t keep = o.postFilters() ? o.limit * 4 + 64 : o.limit;
+    if (r.ents.size() > keep) {
+        if (o.postFilters()) r.unknownState += uint32_t(r.ents.size() - keep);
+        r.ents.resize(keep);
     }
 }
 
@@ -355,7 +375,26 @@ bool refReserveHolds(bool object, bool& known) {
     return freeSlots > reserve;
 }
 
-void convertRefs(const PoolKind& k, KindResult& r, bool createRefs) {
+// -1: unknown (no reference to ask through), 0: fails the filters, 1: passes.
+int passesPostFilters(const WalkOptions& o, const RawEnt& e) {
+    if (!o.postFilters()) return 1;
+    if (!e.refA && !e.refB) return -1;
+    const uint64_t a2[2] = {e.refA, e.refB};
+    if (o.alive >= 0) {
+        bool dead = false;
+        if (!callBool(nat::kIsEntityDead, a2, 2, &dead)) return -1;
+        if (dead == (o.alive == 1)) return 0;
+    }
+    if (o.mission >= 0) {
+        bool mission = false;
+        if (!hasNative(kNatIsMissionEntity) || !callBool(kNatIsMissionEntity, a2, 2, &mission)) return -1;
+        if (mission != (o.mission == 1)) return 0;
+    }
+    return 1;
+}
+
+void convertRefs(const PoolKind& k, KindResult& r, const WalkOptions& o) {
+    const bool createRefs = o.createRefs || o.postFilters();
     const uint64_t base = gameBaseAddr();
     const uint32_t budget = k.object ? kMaxObjectRefCreatesPerCall : kMaxRefCreatesPerCall;
     uint32_t created = 0;
@@ -419,6 +458,16 @@ void convertRefs(const PoolKind& k, KindResult& r, bool createRefs) {
         e.refStatus = isNew ? kRefCreated : kRefExisting;
         ++(isNew ? r.refsCreated : r.refsExisting);
     }
+    if (!o.postFilters()) return;
+    std::vector<RawEnt> kept;
+    for (const RawEnt& e : r.ents) {
+        if (kept.size() >= o.limit) break;
+        const int pass = passesPostFilters(o, e);
+        if (pass == 0) { ++r.filteredOut; continue; }
+        if (pass < 0) { ++r.unknownState; continue; }
+        kept.push_back(e);
+    }
+    r.ents.swap(kept);
 }
 
 struct WalkResult {
@@ -437,9 +486,9 @@ void runWalk(const WalkOptions& o, WalkResult& w) {
     walkKind(kPeds, o, w.peds);
     walkKind(kVehicles, o, w.vehicles);
     walkKind(kObjects, o, w.objects);
-    if (w.peds.walked) convertRefs(kPeds, w.peds, o.createRefs);
-    if (w.vehicles.walked) convertRefs(kVehicles, w.vehicles, o.createRefs);
-    if (w.objects.walked) convertRefs(kObjects, w.objects, o.createRefs);
+    if (w.peds.walked) convertRefs(kPeds, w.peds, o);
+    if (w.vehicles.walked) convertRefs(kVehicles, w.vehicles, o);
+    if (w.objects.walked) convertRefs(kObjects, w.objects, o);
     w.refPool = readPoolHdr(kRefPoolRva, 0, false);
     w.elapsedMs = nowMs() - t0;
 }
@@ -483,6 +532,9 @@ Json kindStatsJson(const PoolKind& k, const KindResult& r) {
         .set("walkedLive", r.walkedLive)
         .set("rejected", r.rejected)
         .set("inRadius", r.inRadius)
+        .set("matched", r.matched)
+        .set("filteredOut", r.filteredOut)
+        .set("unknownState", r.unknownState)
         .set("returned", double(r.ents.size()))
         .set("refs", Json::object()
                          .set("existing", r.refsExisting)
@@ -533,6 +585,7 @@ Json statsJson(const WalkResult& w) {
 }
 
 // ---- Simulator ------------------------------------------------------------------------------
+int passesPostFilters(const WalkOptions& o, const RawEnt& e);
 // The simulator has no pools: the same answer comes from the player, the session ledger and the nearby lists.
 void simNearby(bool peds, Ent who, std::vector<Ent>& out) {
     const uint64_t natId = peds ? nat::kGetPedNearbyPeds : nat::kGetPedNearbyVehicles;
@@ -557,7 +610,10 @@ struct SimEnt {
     uint64_t model = 0;
 };
 
+uint32_t simMatched[3] = {}, simFilteredOut = 0, simUnknown = 0;  // of the last simCollect
 void simCollect(const WalkOptions& o, std::vector<SimEnt>& peds, std::vector<SimEnt>& vehicles, std::vector<SimEnt>& objects) {
+    simMatched[0] = simMatched[1] = simMatched[2] = 0;
+    simFilteredOut = simUnknown = 0;
     std::set<Ent> seen;
     std::vector<Ent> all;
     auto add = [&](Ent e) {
@@ -585,13 +641,22 @@ void simCollect(const WalkOptions& o, std::vector<SimEnt>& peds, std::vector<Sim
         if (!callVec3(nat::kGetEntityCoords, a3, 3, &s.pos)) continue;
         s.dist = o.haveCenter ? dist3(o.center, s.pos) : 0.0f;
         if (o.haveCenter && o.radius > 0.0f && s.dist > o.radius) continue;
+        if (o.haveCenter && o.minDistance > 0.0f && s.dist < o.minDistance) continue;
         uint64_t r[16] = {};
         const uint64_t a2[2] = {e.a, e.b};
         if (rawCall(nat::kGetEntityModel, a2, 2, r) == 0) s.model = r[0];
+        if ((!o.modelKeys.empty() || !o.modelJoaats.empty()) && !o.modelKeys.count(s.model) && !o.modelJoaats.count(uint32_t(s.model))) continue;
+        RawEnt probe;
+        probe.refA = e.a;
+        probe.refB = e.b;
+        const int pass = passesPostFilters(o, probe);
+        if (pass == 0) { ++simFilteredOut; continue; }
+        if (pass < 0) { ++simUnknown; continue; }
         into->push_back(s);
     }
     for (std::vector<SimEnt>* list : {&peds, &vehicles, &objects}) {
         std::stable_sort(list->begin(), list->end(), [](const SimEnt& a, const SimEnt& b) { return a.dist < b.dist; });
+        simMatched[list == &peds ? 0 : list == &vehicles ? 1 : 2] = uint32_t(list->size());
         if (list->size() > o.limit) list->resize(o.limit);
     }
 }
@@ -825,9 +890,34 @@ Json opPoolsWalk(const Json& req, std::string& err) {
     o.peds = kinds == "all" || kinds == "peds";
     o.vehicles = kinds == "all" || kinds == "vehicles";
     o.objects = kinds == "all" || kinds == "objects";
-    o.radius = float(std::min(100000.0, req.num("radius", 250.0)));
-    o.limit = size_t(std::max(1.0, std::min(512.0, req.num("limit", 128.0))));
+    // Every default and clamp is reported in query; radius 0 (or less) means no limit.
+    const double radiusAsked = req.num("radius", 250.0), limitAsked = req.num("limit", 128.0);
+    o.radius = radiusAsked <= 0 ? 0.0f : float(std::min(100000.0, radiusAsked));
+    o.limit = size_t(std::max(1.0, std::min(2048.0, limitAsked)));
+    o.minDistance = float(std::max(0.0, req.num("minDistance", 0.0)));
     o.createRefs = req.boolean("createRefs", true);
+    if (const Json* m = req.get("models")) {
+        std::vector<std::string> names;
+        if (m->isStr()) names.push_back(m->s);
+        else if (m->isArr()) for (const Json& n : m->a) if (n.isStr()) names.push_back(n.s); else { err = "pools.walk: \"models\" must be model names or 0x keys"; return {}; }
+        else { err = "pools.walk: \"models\" must be a name or a list of names"; return {}; }
+        for (const std::string& n : names) {
+            o.modelKeys.insert(modelKey(n));
+            o.modelJoaats.insert(joaat(lowerStr(n).c_str()));
+        }
+    }
+    for (const char* key : {"alive", "mission"}) {
+        const Json* v = req.get(key);
+        if (!v || v->isNull()) continue;
+        if (v->t != Json::Bool) { err = std::string("pools.walk: \"") + key + "\" must be true or false"; return {}; }
+        (std::string(key) == "alive" ? o.alive : o.mission) = v->b ? 1 : 0;
+    }
+    if (o.radius > 0.0f && o.minDistance >= o.radius) { err = "pools.walk: \"minDistance\" must be below \"radius\""; return {}; }
+    Json defaults = Json::array(), clamped = Json::array();
+    if (!req.has("radius")) defaults.push("radius 250");
+    if (!req.has("limit")) defaults.push("limit 128 per kind");
+    if (radiusAsked > 0 && double(o.radius) != radiusAsked) clamped.push("radius " + std::to_string(int(radiusAsked)) + " -> " + std::to_string(int(o.radius)));
+    if (double(o.limit) != limitAsked) clamped.push("limit " + std::to_string(int(limitAsked)) + " -> " + std::to_string(o.limit));
     if (req.has("center")) {
         if (!parseReqVec3(req, "center", o.center, err)) return {};
         o.haveCenter = true;
@@ -837,11 +927,23 @@ Json opPoolsWalk(const Json& req, std::string& err) {
     std::vector<std::string> warnings;
     if (!o.haveCenter && o.radius > 0.0f) warnings.push_back("no player position and no \"center\": the radius was not applied");
 
+    if (!clamped.a.empty()) warnings.push_back("limits were clamped: see query.clamped");
     Json query = Json::object();
     query.set("kinds", kinds).set("limit", double(o.limit)).set("createRefs", o.createRefs);
     if (o.haveCenter) query.set("center", posJson(o.center));
     if (o.radius > 0.0f) query.set("radius", o.radius);
     else query.set("radius", Json());
+    query.set("asked", Json::object()
+                           .set("radius", req.has("radius") ? Json(radiusAsked) : Json())
+                           .set("limit", req.has("limit") ? Json(limitAsked) : Json()))
+        .set("minDistance", o.minDistance > 0 ? Json(double(o.minDistance)) : Json())
+        .set("models", o.modelKeys.empty() ? Json() : Json(double(o.modelKeys.size())))
+        .set("alive", o.alive < 0 ? Json() : Json(o.alive == 1))
+        .set("mission", o.mission < 0 ? Json() : Json(o.mission == 1))
+        .set("defaults", std::move(defaults))
+        .set("clamped", std::move(clamped))
+        .set("units", "metres, 3D distance from center; limit is per kind, nearest first");
+    const bool clampedAny = !query.get("clamped")->a.empty();
 
     if (simAdapter()) {
         std::vector<SimEnt> peds, vehicles, objects;
@@ -856,6 +958,9 @@ Json opPoolsWalk(const Json& req, std::string& err) {
                          .set("objectPool", simPoolStats(objects.size()))
                          .set("refPool", Json::object().set("available", false).set("simulated", true).set("live", 0).set("capacity", 0).set("free", 0));
         Json counts = Json::object().set("peds", double(peds.size())).set("vehicles", double(vehicles.size())).set("objects", double(objects.size()));
+        const bool simTruncated = simMatched[0] > peds.size() || simMatched[1] > vehicles.size() || simMatched[2] > objects.size();
+        Json matchedJ = Json::object().set("peds", double(simMatched[0])).set("vehicles", double(simMatched[1])).set("objects", double(simMatched[2]));
+        if (simTruncated) warnings.push_back("more entities matched than limit: the nearest are returned (counts.matched says how many)");
         warnings.push_back("simulator: no engine pools; entities come from the player, the ledger and the nearby lists");
         return envelope("verified", "engine.pools", "pools",
                         Json::object()
@@ -863,7 +968,11 @@ Json opPoolsWalk(const Json& req, std::string& err) {
                             .set("vehicles", std::move(vArr))
                             .set("objects", std::move(oArr))
                             .set("counts", std::move(counts))
-                            .set("truncated", false)
+                            .set("matched", std::move(matchedJ))
+                            .set("filteredOut", double(simFilteredOut))
+                            .set("unknownState", double(simUnknown))
+                            .set("truncated", simTruncated)
+                            .set("complete", !simTruncated && !clampedAny && simUnknown == 0)
                             .set("query", std::move(query))
                             .set("stats", std::move(stats)),
                         Json::object().set("method", "sim-ledger-nearby"), std::move(warnings));
@@ -878,14 +987,18 @@ Json opPoolsWalk(const Json& req, std::string& err) {
     struct Row { const PoolKind* k; const KindResult* r; };
     const Row rows[] = {{&kPeds, &w.peds}, {&kVehicles, &w.vehicles}, {&kObjects, &w.objects}};
     Json lists[3] = {Json::array(), Json::array(), Json::array()};
-    Json counts = Json::object();
+    Json counts = Json::object(), matchedJ = Json::object(), liveJ = Json::object();
+    uint32_t unknownAll = 0;
     bool truncated = false, anyWalked = false, anyBad = false;
     uint32_t withheld = 0;
     for (size_t i = 0; i < 3; ++i) {
         const KindResult& r = *rows[i].r;
         for (const RawEnt& e : r.ents) lists[i].push(entJsonOf(*rows[i].k, e, o.haveCenter, w.localPlayer));
         counts.set(rows[i].k->listKey, double(r.ents.size()));
-        truncated = truncated || r.inRadius > r.ents.size();
+        matchedJ.set(rows[i].k->listKey, double(r.matched - r.filteredOut - (rows[i].r->unknownState)));
+        liveJ.set(rows[i].k->listKey, r.hdr.ok ? Json(double(r.hdr.live)) : Json());
+        unknownAll += r.unknownState;
+        truncated = truncated || r.matched - r.filteredOut - r.unknownState > r.ents.size();
         anyWalked = anyWalked || r.walked;
         withheld += r.refsWithheld;
         if (r.wanted && !r.walked) {
@@ -901,9 +1014,15 @@ Json opPoolsWalk(const Json& req, std::string& err) {
                      .set("vehicles", std::move(lists[1]))
                      .set("objects", std::move(lists[2]))
                      .set("counts", std::move(counts))
+                     .set("matched", std::move(matchedJ))
+                     .set("live", std::move(liveJ))
                      .set("truncated", truncated)
+                     .set("complete", !truncated && !clampedAny && !anyBad && unknownAll == 0 && withheld == 0)
                      .set("query", std::move(query))
                      .set("stats", statsJson(w));
+    if (truncated) warnings.push_back("more entities matched than limit: the nearest are returned (matched says how many)");
+    if (unknownAll) warnings.push_back(std::to_string(unknownAll) + " entities were not evaluated against alive / mission (no script reference, or beyond the nearest 4 x limit + 64 evaluated)");
+    warnings.push_back("isPlayer marks only the local player: remote players of a multiplayer mod are not in the engine's player slots and look like any other ped");
     if (!anyWalked) return envelope("unavailable", "engine.pools", "pools", std::move(value), {}, std::move(warnings), "no entity pool could be walked");
     return envelope(anyBad ? "partial" : "verified", "engine.pools", "pools", std::move(value),
                     Json::object().set("method", "pool-walk").set("build", double(b1794606036::kBuild)).set("refs", "lookup-then-create-under-reserve"),
@@ -919,7 +1038,7 @@ bool collectPoolEntities(bool wantPeds, bool wantVehs, bool wantObjs, Vec3 origi
     o.haveCenter = true;
     o.center = origin;
     o.radius = radius;
-    o.limit = std::max<size_t>(1, std::min<size_t>(512, maxPerKind));
+    o.limit = std::max<size_t>(1, std::min<size_t>(2048, maxPerKind));
     o.createRefs = true;
 
     if (simAdapter()) {
@@ -947,7 +1066,7 @@ bool collectPoolEntities(bool wantPeds, bool wantVehs, bool wantObjs, Vec3 origi
     bool anyWalked = false, complete = true;
     for (const KindResult* r : {&w.peds, &w.vehicles, &w.objects}) {
         anyWalked = anyWalked || r->walked;
-        complete = complete && (!r->wanted || r->walked) && r->inRadius <= r->ents.size();
+        complete = complete && (!r->wanted || r->walked) && r->matched <= r->ents.size();
         for (const RawEnt& e : r->ents) {
             if (e.refA || e.refB) outRefs.push_back(Ent{e.refA, e.refB});
             else ++withoutRef;

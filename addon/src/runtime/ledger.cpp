@@ -27,12 +27,16 @@ struct LedgerEntry {
     std::vector<std::string> tags;
     bool alive = true;
     std::string expiredReason;
+    std::string name;     // a name a script gave it ("getaway car"): unique, and what a later script asks for
 };
 
 std::map<Ent, LedgerEntry> g_byEnt;
 std::map<std::string, Ent> g_byId;
+std::map<std::string, Ent> g_byName;  // lower-cased name -> entity
 uint64_t g_nextId = 0;
 uint64_t g_deltaSeq = 0;
+bool g_dirty = false;       // the ledger changed since it was last written to its file
+double g_savedAt = 0;
 
 std::string prefixFor(const std::string& kind) {
     if (kind == "ped") return "ped";
@@ -56,8 +60,49 @@ Json entryJson(const LedgerEntry& e) {
                  .set("alive", e.alive)
                  .set("seq", double(e.seq))
                  .set("tags", std::move(tags));
+    if (!e.name.empty()) j.set("name", e.name);
     if (!e.expiredReason.empty()) j.set("expiredReason", e.expiredReason);
     return j;
+}
+
+// ---- the ledger's file -----------------------------------------------------------------------------
+// Auteur.ledger beside ViceHook.dll: what the ledger holds, for the game process that wrote it. A reload of the
+// plugins (Insert, or a new build of the addon) unloads this DLL while the game and everything spawned in it live
+// on; without the file, every id, name and tag would be gone and the entities would be strangers. Entity handles
+// mean nothing in another game process, so a file written by another pid is ignored.
+std::wstring ledgerFilePath() {
+    HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
+    wchar_t path[MAX_PATH * 2];
+    if (!vh || !GetModuleFileNameW(vh, path, DWORD(std::size(path)))) return {};
+    std::wstring p = path;
+    const size_t slash = p.find_last_of(L"\\/");
+    return (slash == std::wstring::npos ? std::wstring() : p.substr(0, slash + 1)) + L"Auteur.ledger";
+}
+
+void ledgerSave() {
+    const std::wstring file = ledgerFilePath();
+    if (file.empty()) return;
+    Json entries = Json::array();
+    for (const auto& kv : g_byEnt) {
+        const LedgerEntry& e = kv.second;
+        // What Auteur made or a script named or tagged is worth remembering; the thousands of ambient entities a
+        // scan touched are found again by the next scan.
+        if (!e.alive || (e.owner != "auteur" && e.owner != "user" && e.name.empty() && e.tags.empty())) continue;
+        Json tags = Json::array();
+        for (const auto& t : e.tags) tags.push(t);
+        entries.push(Json::object().set("id", e.id).set("a", hex(e.ent.a)).set("b", hex(e.ent.b)).set("kind", e.kind)
+                         .set("model", hex(e.model)).set("source", e.source).set("owner", e.owner).set("name", e.name)
+                         .set("tags", std::move(tags)));
+    }
+    const std::string text = Json::object().set("pid", double(GetCurrentProcessId())).set("nextId", double(g_nextId))
+                                 .set("entries", std::move(entries)).dump();
+    HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    WriteFile(f, text.data(), DWORD(text.size()), &wrote, nullptr);
+    CloseHandle(f);
+    g_dirty = false;
+    g_savedAt = nowMs();
 }
 
 }  // namespace
@@ -95,6 +140,7 @@ void ledgerRecordSpawn(Ent e, const std::string& kind, uint64_t model, const std
             if (std::find(it->second.tags.begin(), it->second.tags.end(), tg) == it->second.tags.end())
                 it->second.tags.push_back(tg);
         it->second.seq = ++g_deltaSeq;
+        if (owner == "auteur" || !tags.empty()) g_dirty = true;
         return;
     }
     const std::string k = kind.empty() ? entityKind(e) : kind;
@@ -112,6 +158,7 @@ void ledgerRecordSpawn(Ent e, const std::string& kind, uint64_t model, const std
     entry.tags = tags;
     entry.alive = true;
     g_byId[entry.id] = e;
+    if (entry.owner != "ambient") g_dirty = true;
     g_byEnt[e] = std::move(entry);
 }
 
@@ -119,13 +166,113 @@ void ledgerTouch(Ent e, const std::string& kind, uint64_t model, const std::stri
     ledgerRecordSpawn(e, kind, model, source, "ambient", {});
 }
 
+// An id of the ledger ("veh:2"), or a name a script gave ("getaway car", "@getaway car"). Names are matched
+// without regard to case.
 bool ledgerLookup(const std::string& idOrHandle, Ent& out) {
     auto it = g_byId.find(idOrHandle);
     if (it != g_byId.end()) {
         out = it->second;
         return true;
     }
+    const std::string key = lowerStr(!idOrHandle.empty() && idOrHandle[0] == '@' ? idOrHandle.substr(1) : idOrHandle);
+    auto byName = g_byName.find(key);
+    if (byName != g_byName.end()) {
+        out = byName->second;
+        return true;
+    }
     return false;
+}
+
+bool ledgerSetName(Ent e, const std::string& name, std::string& previousHolder, std::string& err) {
+    auto it = g_byEnt.find(e);
+    if (it == g_byEnt.end()) { err = "the entity is not in the ledger"; return false; }
+    const std::string key = lowerStr(name);
+    // A name that parses as a handle, a ledger id or a number could never be told apart from one.
+    Ent asHandle{};
+    if (key.empty() || key.size() > 64 || parseEntStr(name, asHandle) || g_byId.count(name) ||
+        key.find_first_not_of("0123456789.-") == std::string::npos) {
+        err = "a name is 1 to 64 characters and must not look like a handle, a ledger id or a number";
+        return false;
+    }
+    if (!it->second.name.empty()) g_byName.erase(lowerStr(it->second.name));
+    auto held = g_byName.find(key);
+    if (held != g_byName.end() && held->second != e) {  // the name moves: it now means this entity
+        auto old = g_byEnt.find(held->second);
+        if (old != g_byEnt.end()) { previousHolder = old->second.id; old->second.name.clear(); old->second.seq = ++g_deltaSeq; }
+    }
+    g_byName[key] = e;
+    it->second.name = name;
+    it->second.seq = ++g_deltaSeq;
+    g_dirty = true;
+    return true;
+}
+
+bool ledgerTag(Ent e, const std::vector<std::string>& add, const std::vector<std::string>& remove) {
+    auto it = g_byEnt.find(e);
+    if (it == g_byEnt.end()) return false;
+    auto& tags = it->second.tags;
+    for (const auto& t : remove) tags.erase(std::remove(tags.begin(), tags.end(), t), tags.end());
+    for (const auto& t : add)
+        if (!t.empty() && std::find(tags.begin(), tags.end(), t) == tags.end()) tags.push_back(t);
+    it->second.seq = ++g_deltaSeq;
+    g_dirty = true;
+    return true;
+}
+
+void ledgerForEach(const std::function<void(const LedgerView&)>& fn) {
+    for (const auto& kv : g_byEnt) {
+        const LedgerEntry& e = kv.second;
+        fn(LedgerView{e.id, e.ent, e.kind, e.model, e.source, e.owner, e.name, e.tags, e.alive, e.createdAt});
+    }
+}
+
+// Reads the ledger's file back after a reload of the plugins, when it was written by this same game process.
+// Entities that are gone by now are dropped here; the rest keep their ids, names and tags.
+void ledgerRestore() {
+    const std::wstring file = ledgerFilePath();
+    if (file.empty() || !g_byEnt.empty()) return;
+    HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    std::string text;
+    char buf[8192];
+    DWORD got = 0;
+    while (ReadFile(f, buf, sizeof buf, &got, nullptr) && got) text.append(buf, got);
+    CloseHandle(f);
+    Json doc;
+    std::string perr;
+    if (!Json::parse(text, doc, perr) || !doc.isObj()) return;
+    if (uint64_t(doc.num("pid", 0)) != GetCurrentProcessId()) return;
+    const Json* entries = doc.get("entries");
+    if (!entries || !entries->isArr()) return;
+    const double t = nowMs();
+    for (const Json& j : entries->a) {
+        LedgerEntry e{};
+        if (!parseCell(j.str("a"), e.ent.a) || !parseCell(j.str("b"), e.ent.b) || !e.ent.valid()) continue;
+        if (!entityExists(e.ent)) continue;
+        e.id = j.str("id");
+        e.kind = j.str("kind", "entity");
+        parseCell(j.str("model"), e.model);
+        e.source = j.str("source");
+        e.owner = j.str("owner", "auteur");
+        e.name = j.str("name");
+        if (const Json* tags = j.get("tags"); tags && tags->isArr())
+            for (const Json& tg : tags->a) if (tg.isStr()) e.tags.push_back(tg.s);
+        e.createdAt = e.lastSeenAt = t;
+        e.seq = ++g_deltaSeq;
+        if (e.id.empty() || g_byId.count(e.id)) continue;
+        g_byId[e.id] = e.ent;
+        if (!e.name.empty()) g_byName[lowerStr(e.name)] = e.ent;
+        g_byEnt[e.ent] = std::move(e);
+    }
+    g_nextId = std::max<uint64_t>(g_nextId, uint64_t(doc.num("nextId", 0)));
+}
+
+// Once a second at most, and only when something changed.
+void ledgerTick() {
+    if (g_dirty && nowMs() - g_savedAt > 1000) ledgerSave();
+}
+void ledgerFlush() {
+    if (g_dirty) ledgerSave();
 }
 
 std::string ledgerIdOf(Ent e) {
@@ -140,6 +287,8 @@ void ledgerMarkGone(Ent e, const std::string& reason) {
         it->second.alive = false;
         it->second.expiredReason = reason;
         it->second.seq = ++g_deltaSeq;
+        if (!it->second.name.empty()) { g_byName.erase(lowerStr(it->second.name)); }
+        g_dirty = true;
     }
 }
 
@@ -222,6 +371,7 @@ Json inspectEntityData(Ent e) {
                  .set("heightAboveGroundM", std::round(double(height) * 10.0) / 10.0);
     if (it != g_byEnt.end()) {
         j.set("owner", it->second.owner).set("source", it->second.source);
+        if (!it->second.name.empty()) j.set("name", it->second.name);
         Json tags = Json::array();
         for (const auto& t : it->second.tags) tags.push(t);
         j.set("tags", std::move(tags));
@@ -375,29 +525,92 @@ Json opEntityDelete(const Json& req, std::string& err) {
                     Json::object().set("method", "DOES_ENTITY_EXIST"), {}, why);
 }
 
+// Why the game may be keeping an entity it was asked to delete, as far as can be read.
+static std::string whyKept(Ent e) {
+    Ent me{};
+    callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me);
+    const std::string k = entityKind(e);
+    if (k == "vehicle") {
+        uint64_t using3[3] = {me.a, me.b, 0};
+        Ent mine{};
+        if (callEnt(b1794606036::nat::kGetVehiclePedIsUsing, using3, 3, &mine) && mine == e) return "the player is in it";
+        uint64_t seat[3] = {e.a, e.b, uint64_t(int64_t(-1))};
+        Ent drv{};
+        if (callEnt(b1794606036::nat::kGetPedInVehicleSeat, seat, 3, &drv) && drv.valid()) return "someone is driving it";
+    }
+    return "the game keeps it (a vehicle or character of the story, or one a running script of the game owns)";
+}
+
+// What a client gets: the game removes an entity a frame or two after it is asked to, so asking "does it exist" in
+// the same frame says "it does" of something that is already going. The answer comes three frames later.
+Json opEntityDeleteSettled(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    Json first = opEntityDelete(req, err);
+    if (!err.empty() || !first.isObj() || first.str("state") != "failed") return first;  // gone at once, refused, or an error
+    const std::string target = ledgerIdOf(e);
+    return settleLater("entity.delete", "engine.ledger", target, connId, connGen, 3, [e, target] {
+        const bool gone = !entityExists(e);
+        if (gone) ledgerMarkGone(e, "deleted");
+        return envelope(gone ? "verified" : "failed", "engine.ledger", target, Json::object().set("deleted", gone),
+                        Json::object().set("method", "DOES_ENTITY_EXIST three frames after DELETE_*"), {},
+                        gone ? "" : "still in the world three frames after it was deleted: " + whyKept(e));
+    });
+}
+
 // entity.move { entity, pos, heading? }: puts an entity at a point and reads back where the game left it. verified
 // means it is there: within 0.35 m on the ground plane, 0.15 m in height and, when a heading was asked for, 3 degrees.
 // Anything else is partial, with the errors, so a caller can tell "placed" from "dropped a floor lower".
+// entity.move in two halves: placing, and reading back where the entity is. A client's request reads back a frame
+// later (opEntityMoveSettled); the addon's own callers, which place many entities in one frame, read back at once.
+struct MoveAsked {
+    Ent e{};
+    Vec3 pos{};
+    bool wantHeading = false;
+    float wantDeg = 0;
+};
+static bool moveApply(const Json& req, MoveAsked& m, Json& early, std::string& err) {
+    if (!parseReqEnt(req, "entity", m.e, err) || !parseReqVec3(req, "pos", m.pos, err)) return false;
+    if (!entityExists(m.e)) { early = envelope("failed", "engine.ledger", ledgerIdOf(m.e), {}, {}, {}, "entity does not exist"); return false; }
+    uint64_t c0 = 0, c1 = 0;
+    packVec3(m.pos, c0, c1);
+    uint64_t args[8] = {m.e.a, m.e.b, c0, c1, 0, 0, 0, fCell(-1.0f)};
+    callVoid(b1794606036::nat::kSetEntityCoordsNoOffset, args, 8);
+    m.wantHeading = req.has("heading");
+    if (m.wantHeading) {
+        m.wantDeg = std::fmod(float(req.num("heading", 0)), 360.0f);
+        if (m.wantDeg < 0) m.wantDeg += 360.0f;
+        uint64_t hArgs[3] = {m.e.a, m.e.b, fCell(m.wantDeg * kDegToRad)};
+        callVoid(b1794606036::nat::kSetEntityHeading, hArgs, 3);
+    }
+    return true;
+}
+static Json moveVerify(const MoveAsked& m, const char* method);
+
 Json opEntityMove(const Json& req, std::string& err) {
+    MoveAsked m;
+    Json early;
+    if (!moveApply(req, m, early, err)) return early;
+    return moveVerify(m, "position and heading read back on the same frame");
+}
+
+Json opEntityMoveSettled(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    MoveAsked m;
+    Json early;
+    if (!moveApply(req, m, early, err)) return early;
+    return settleLater("entity.move", "engine.ledger", ledgerIdOf(m.e), connId, connGen, 1,
+                       [m] { return moveVerify(m, "position and heading read back one frame later"); });
+}
+
+static Json moveVerify(const MoveAsked& m, const char* method) {
     constexpr float kMaxHorizontalM = 0.35f;
     constexpr float kMaxVerticalM = 0.15f;
     constexpr float kMaxHeadingDeg = 3.0f;
-    Ent e{};
-    Vec3 pos{};
-    if (!parseReqEnt(req, "entity", e, err) || !parseReqVec3(req, "pos", pos, err)) return {};
-    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "entity does not exist");
-    uint64_t c0 = 0, c1 = 0;
-    packVec3(pos, c0, c1);
-    uint64_t args[8] = {e.a, e.b, c0, c1, 0, 0, 0, fCell(-1.0f)};
-    callVoid(b1794606036::nat::kSetEntityCoordsNoOffset, args, 8);
-    const bool wantHeading = req.has("heading");
-    float wantDeg = 0;
-    if (wantHeading) {
-        wantDeg = std::fmod(float(req.num("heading", 0)), 360.0f);
-        if (wantDeg < 0) wantDeg += 360.0f;
-        uint64_t hArgs[3] = {e.a, e.b, fCell(wantDeg * kDegToRad)};
-        callVoid(b1794606036::nat::kSetEntityHeading, hArgs, 3);
-    }
+    const Ent e = m.e;
+    const Vec3 pos = m.pos;
+    const bool wantHeading = m.wantHeading;
+    const float wantDeg = m.wantDeg;
+    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "the entity was gone a frame after it was moved");
     Vec3 actual{};
     uint64_t a3[3] = {e.a, e.b, 0};
     const bool readPos = callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &actual);
@@ -431,6 +644,7 @@ Json opEntityMove(const Json& req, std::string& err) {
     return envelope(placed ? "verified" : "partial", "engine.ledger", ledgerIdOf(e), std::move(value),
                     Json::object()
                         .set("method", wantHeading ? "GET_ENTITY_COORDS+GET_ENTITY_HEADING" : "GET_ENTITY_COORDS")
+                        .set("when", method)
                         .set("maxHorizontalErrorM", kMaxHorizontalM)
                         .set("maxVerticalErrorM", kMaxVerticalM)
                         .set("maxHeadingDiffDeg", kMaxHeadingDeg),
@@ -439,10 +653,35 @@ Json opEntityMove(const Json& req, std::string& err) {
 
 // entity.face { entity, heading | target, toleranceDeg?, clearTasks?, freeze? }: verified when the heading read back
 // is within toleranceDeg (default 3) of the one asked for.
-Json opEntityFace(const Json& req, std::string& err) {
+// entity.face in two halves, like entity.move: a heading read on the frame it was set is the value just written,
+// whatever a running task does with it on the next frame.
+struct FaceAsked {
     Ent e{};
-    if (!parseReqEnt(req, "entity", e, err)) return {};
-    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "entity does not exist");
+    float targetDeg = 0;
+    float toleranceDeg = 3;
+};
+static bool faceApply(const Json& req, FaceAsked& f, Json& early, std::string& err);
+static Json faceVerify(const FaceAsked& f, const char* when);
+
+Json opEntityFace(const Json& req, std::string& err) {
+    FaceAsked f;
+    Json early;
+    if (!faceApply(req, f, early, err)) return early;
+    return faceVerify(f, "read back on the same frame");
+}
+
+Json opEntityFaceSettled(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    FaceAsked f;
+    Json early;
+    if (!faceApply(req, f, early, err)) return early;
+    return settleLater("entity.face", "engine.ledger", ledgerIdOf(f.e), connId, connGen, 2,
+                       [f] { return faceVerify(f, "read back two frames later"); });
+}
+
+static bool faceApply(const Json& req, FaceAsked& f, Json& early, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return false;
+    if (!entityExists(e)) { early = envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "entity does not exist"); return false; }
     const float toleranceDeg = float(std::max(0.1, std::min(180.0, req.num("toleranceDeg", 3.0))));
     float targetDeg = float(req.num("heading", 0));
     if (req.has("target")) {
@@ -455,7 +694,7 @@ Json opEntityFace(const Json& req, std::string& err) {
             uint64_t ta3[3] = {targetEnt.a, targetEnt.b, 0};
             callVec3(b1794606036::nat::kGetEntityCoords, ta3, 3, &tPos);
         } else if (!parseReqVec3(req, "target", tPos, err)) {
-            return {};
+            return false;
         }
         // GTA heading: 0 = north (+Y), counter-clockwise (-X = 90 deg)
         targetDeg = std::atan2(-(tPos.x - myPos.x), tPos.y - myPos.y) * kRadToDeg;
@@ -478,6 +717,16 @@ Json opEntityFace(const Json& req, std::string& err) {
         uint64_t freeze[3] = {e.a, e.b, 1};
         callVoid(b1794606036::nat::kFreezeEntityPosition, freeze, 3);
     }
+    f.e = e;
+    f.targetDeg = targetDeg;
+    f.toleranceDeg = toleranceDeg;
+    return true;
+}
+
+static Json faceVerify(const FaceAsked& f, const char* when) {
+    const Ent e = f.e;
+    const float targetDeg = f.targetDeg, toleranceDeg = f.toleranceDeg;
+    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "the entity was gone before its heading could be read back");
     float gotRad = 0;
     uint64_t a2[2] = {e.a, e.b};
     const bool read = callFloat(b1794606036::nat::kGetEntityHeading, a2, 2, &gotRad);
@@ -492,7 +741,7 @@ Json opEntityFace(const Json& req, std::string& err) {
                                           " allowed (an active task or scenario may be overriding orientation)");
     return envelope(matched ? "verified" : "partial", "engine.ledger", ledgerIdOf(e),
                     Json::object().set("requestedDeg", targetDeg).set("headingDeg", gotDeg).set("diffDeg", diff).set("toleranceDeg", toleranceDeg),
-                    Json::object().set("method", "GET_ENTITY_HEADING"), std::move(warnings));
+                    Json::object().set("method", "GET_ENTITY_HEADING").set("when", when), std::move(warnings));
 }
 
 Json opEntityFreeze(const Json& req, std::string& err) {

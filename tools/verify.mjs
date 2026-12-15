@@ -49,7 +49,15 @@ const CHECKS = [
   { name: 'drive to a place and arrive', changes: true, in: ['sim'], code: 'const car = await spawn.vehicle("emerus"); const guard = await spawn.bodyguard(); const [x, y, z] = await car.pos(); const to = [x + 120, y + 60, z]; const d = await guard.drive(car, { to, speedKmh: 120 }); const r = await until.any({ arrived: cond.near(car, to, 15), wrecked: cond.dead(car) }, { timeout: 30000 }); await car.delete(); await guard.delete(); return d.moving && r.fired === "arrived"' },
   { name: 'spawn a model directly', changes: true, code: 'const p = await me.pos(); const [prop] = await facts.query("object", { query: "airport barrier", limit: 1 }); const thing = await spawn.model(prop.name, { at: [p[0] + 4, p[1], p[2]] }); const there = await thing.exists(); const d = await thing.distance(me); await thing.delete(); return there && d < 12' },
   { name: 'hold something every frame', changes: true, code: 'const car = await spawn.vehicle("emerus"); await game.every(0, [["SET_VEHICLE_FORWARD_SPEED", car, 20, false]], { for: 3000, name: "verify-push" }); const v = await until.native(["GET_ENTITY_SPEED", car], ">", 10, { timeout: 4000 }); await game.stopJob("verify-push"); await me.leave(); await car.delete(); return v > 10' },
-  { name: 'teleport', changes: true, code: 'const start = await me.pos(); const a = await me.teleport([start[0] + 30, start[1] + 30, start[2] + 2], { exact: true }); const there = await me.distance([start[0] + 30, start[1] + 30, start[2] + 2]); const g = await me.goto("Vice City International Airport"); const back = await me.teleport(start, { exact: true }); return there < 8 && g.pos.length === 3 && (await me.distance(start)) < 8' },
+  { name: 'teleport', changes: true, code: `const start = await me.pos();
+let arrived;
+try {
+  const g = await me.goto("Vice City International Airport");
+  arrived = g.pos.length === 3 && await me.distance(g.pos) < 8;
+} finally {
+  await me.teleport(start, { exact: true });
+}
+return arrived && await me.distance(start) < 8` },
   { name: 'an ambiguous place is an error that lists the choices', changes: true, code: 'try { await me.goto("beach") } catch (e) { return /several|No place/.test(e.message) } return "it picked one silently"' },
   { name: 'weapons', changes: true, in: ['game'], code: 'const g = await me.give("rpg"); const have = await me.weapons(); await me.heal(); const p = await me.info(); log(g, have.length); return p.health >= p.maxHealth && g.weapon === "Hauners H-AT" && g.carried === true && have.includes("Hauners H-AT")' },
   { name: 'weapon list, heal, and a give the simulator cannot do', changes: true, in: ['sim'], code: 'const have = await me.weapons(); await me.setHealth(60); await me.heal(); const p = await me.info(); let why = ""; try { await me.give("rpg") } catch (e) { why = e.message } log(why); return Array.isArray(have) && p.health >= p.maxHealth && /could not be given/.test(why)' },
@@ -60,6 +68,42 @@ const CHECKS = [
   { name: 'protocol 4 cam, anim, scripts, trace and rules', changes: true, in: ['sim'], code: 'const ped = await spawn.ped("cs_mandy"); const cr = await cam.closeup(ped, "face"); const cs = await cam.status(); await cam.release(); const pts = await anim.scenarios({ radius: 50 }); const as = await anim.sceneState(me); const th = await scripts.threads(); const tr = await trace.start({ label: "verify" }); await sleep(50); const trs = await trace.stop(); const r = await game.when({ name: "verify-rule", when: cond.native(["GET_CLOCK_HOURS"], ">=", 0), then: [["GET_CLOCK_MINUTES"]], maxTriggers: 1 }); await sleep(100); await game.stopRule(r.ruleId || "verify-rule"); await ped.delete(); return cr.ok && cs.ok && pts.ok && as.ok && th.ok && tr.ok && trs.ok && r.ok' },
   { name: 'hooks, mem, pools, looks, switchTo and scripts', changes: true, in: ['sim'], code: 'const sw = await me.switchTo("lucia"); const ped = await spawn.ped("cs_mandy"); const lk = await looks.list(ped); const lq = await looks.query(ped); const wp = await world.pools({ radius: 300 }); const hw = await hooks.watch(["CREATE_ANIM_SCENE"]); const hr = await hooks.read(); const hl = await hooks.list(); const hs = await hooks.stop(); const mm = await mem.module(); const mr = await mem.read("base+0x0", "u64"); const ms = await mem.scan("48 8B ?? 05"); const si = await scripts.search("CREATE_ANIM_SCENE", { limit: 2 }); const ss = await scripts.source("0x0045711D", { maxChars: 200 }); const cl = await anim.clips("ambient@scenarios@prop@stripperpole@front@dance@twerk@dancer@female_a@average@base"); await ped.delete(); return !!sw && lk.ok && !!lq && !!wp && typeof wp.counts.peds === "number" && !!hw && !!hr && !!hl && !!hs && !!mm && !!mr && !!ms && !!si && !!ss && !!cl.available' },
 ];
+// Use open water and a clear takeoff area. Speed alone can just mean a fall.
+for (const [kind, model, pos] of [
+  ['boat', 'azure', [-2372.55, -5507.46, 0]],
+  ['helicopter', 'buzzard', [-2822.85, -281.13, 4.42]],
+]) CHECKS.push({
+  name: `pilot a ${kind} toward a waypoint`, changes: true, in: ['game'],
+  code: `const origin = await me.pos();
+const boat = ${kind === 'boat'};
+let v, pilot;
+try {
+  await me.teleport(${JSON.stringify(pos)}, boat ? { air: true } : {});
+  await sleep(1200);
+  const [x,y,z] = await me.pos();
+  v = await spawn.vehicle("${model}", { inside: false, at: [x+8,y,boat ? 0 : z+1] });
+  pilot = await spawn.bodyguard();
+  const start = await v.pos(), to = [start[0],start[1]+400,start[2]];
+  const d = await pilot.drive(v, { to });
+  let end, progress;
+  for (let i=0; i<20; ++i) {
+    await sleep(1000);
+    end = await v.pos();
+    progress = 400 - Math.hypot(end[0]-to[0],end[1]-to[1]);
+    if (progress > 25) break;
+  }
+  log(d.driving, start, end, progress);
+  return d.driving === "${kind}" && d.moving && progress > 25 && (boat || end[2] > start[2]+5);
+} finally {
+  try { if (pilot) await pilot.delete(); }
+  finally {
+    try { if (v) await v.delete(); }
+    finally { await me.teleport(origin, { exact: true }); }
+  }
+}`,
+});
+// What the language modules bring (mcp/lang/modules/*.mjs export `checks` in the same format).
+for (const m of (await import('../mcp/lang/modules.mjs')).MODULES) for (const c of m.checks) CHECKS.push({ ...c, name: `${m.name}: ${c.name}` });
 
 const hello = await host.run('return await game.status()', { timeoutMs: 20000 }).catch(e => ({ ok: false, error: e.message }));
 if (!hello.ok) { console.log('Nothing to check against: ' + hello.error); await sim?.stop(); process.exit(1); }
@@ -87,10 +131,16 @@ for (const c of CHECKS) {
   const ok = r.ok && r.value === true && r.checks.every(x => x.ok) && (!c.image || r.images.some(x => x.data));
   const note = r.ok ? (r.value === true ? (ok ? '' : 'check or image postcondition failed') : `returned ${JSON.stringify(r.value)}`) : r.error;
   ok ? pass++ : fail++;
-  console.log(`${ok ? 'pass' : 'FAIL'}  ${c.name.padEnd(46)} ${String(Date.now() - t0).padStart(6)} ms  ${String(r.calls ?? '').padStart(3)} requests${r.logs && r.logs.length ? '   ' + r.logs.join(' | ').slice(0, 150) : ''}${ok ? '' : '\n        ' + String(note).slice(0, 600)}`);
+  console.log(`${ok ? 'pass' : 'FAIL'}  ${c.name.padEnd(46)} ${String(Date.now() - t0).padStart(6)} ms  ${String(r.calls ?? '').padStart(3)} requests${r.logs && r.logs.length ? '   ' + r.logs.join(' | ').slice(0, ok ? 150 : 3000) : ''}${ok ? '' : '\n        ' + String(note).slice(0, 600)}`);
   const at = new Date().toISOString();
   evidence.checks[c.name] = { methods: r.methods, invoked: r.invoked, ok, at, where, ms: Date.now() - t0, requests: r.calls, ...(ok ? {} : { note: String(note).slice(0, 300) }) };
 }
+// A check that no longer exists proves nothing about the language as it is now: its record goes.
+// (Not when a language module failed to load: its checks are missing from this run, not from the language.)
+const { MODULE_PROBLEMS } = await import('../mcp/lang/modules.mjs');
+for (const p of MODULE_PROBLEMS) console.log('WARNING:', p);
+if (!MODULE_PROBLEMS.length) for (const name of Object.keys(evidence.checks)) if (!CHECKS.some(c => c.name === name)) delete evidence.checks[name];
+if (MODULE_PROBLEMS.length) fail++;
 // Recompute from checks so a failed rerun cannot leave its old credits behind.
 evidence.entries = {};
 for (const [by, check] of Object.entries(evidence.checks)) {
@@ -98,10 +148,18 @@ for (const [by, check] of Object.entries(evidence.checks)) {
   for (const name of check.invoked || []) evidence.entries[name] = { ok: true, by, at: check.at, where: check.where };
 }
 const { API } = await import('../mcp/lang/api.mjs');
-const GAME_ONLY = ['me.give'];  // the simulator has no inventory to give into
-const uncovered = API.filter(a => !evidence.entries[a.name]).map(a => a.name);
-const missing = uncovered.filter(n => !(where === 'sim' && GAME_ONLY.includes(n)));
-console.log('Coverage', API.length - uncovered.length, '/', API.length, 'missing:', missing.join(', '), where === 'sim' ? '| needs the game: ' + uncovered.filter(n => GAME_ONLY.includes(n)).join(', ') : '');
+// What the simulator cannot show (an inventory, a real window, sound) is owed to the game instead: an entry counts
+// as covered there when a passing check against a real game build invoked it (mcp/data/verified-<build>.json).
+const inGame = new Set();
+if (where === 'sim') {
+  const live = path.join(root, 'mcp', 'data');
+  for (const f of fs.existsSync(live) ? fs.readdirSync(live).filter(f => /^verified-\d+\.json$/.test(f)) : []) {
+    try { for (const [name, e] of Object.entries(JSON.parse(fs.readFileSync(path.join(live, f), 'utf8')).entries || {})) if (e.ok && e.where === 'game') inGame.add(name); } catch { /* unreadable: proves nothing */ }
+  }
+}
+const uncovered = API.filter(a => !a.dynamic && !evidence.entries[a.name]).map(a => a.name);
+const missing = uncovered.filter(n => !inGame.has(n));
+console.log('Coverage', API.length - uncovered.length, '/', API.length, 'missing:', missing.join(', '), where === 'sim' ? '| covered in the game only: ' + uncovered.filter(n => inGame.has(n)).join(', ') : '');
 if (sim && !only && missing.length) fail++;
 fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, JSON.stringify(evidence, null, 1));

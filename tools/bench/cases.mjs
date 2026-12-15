@@ -39,8 +39,9 @@ for (const [prompt,delta] of [
   ['Add 7 to each of my three coordinates.',[7,7,7]],
   ['Subtract 30 from X, add 40 to Y and 2 to altitude.',[-30,40,2]],
 ]) task(prompt+' Keep my seat and vehicle if any. Return the new position.',
-  'const p=await me.pos();return (await me.teleport(p.map((x,i)=>x+'+JSON.stringify(delta)+'[i]),{exact:true})).pos',
-  (a,b,x)=>b.position.every((v,i)=>Math.abs(v-a.position[i]-delta[i])<0.1 && Math.abs(x?.[i]-v)<0.1),['position']);
+  'const p=await me.pos();return (await me.teleport(p.map((x,i)=>x+'+JSON.stringify(delta)+'[i]),{air:true})).pos',
+  // On foot a raised point is in the air: the ped is put there (x, the answer) and then falls, so z afterwards may be lower.
+  (a,b,x)=>a.position.every((v,i)=>Math.abs(x?.[i]-v-delta[i])<0.1) && b.position.every((v,i)=>i===2 ? v<=x[2]+0.1 : Math.abs(x[i]-v)<0.1),['position']);
 for (const [prompt,h] of [
   ['Jump forward a quarter day.',6],['Wind the hour back by five.',-5],['Flip AM and PM.',12],
   ['Eight hours later, even if that is tomorrow.',8],['Set the hour to what it was 14 hours ago.',-14]

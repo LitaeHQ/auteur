@@ -93,6 +93,36 @@ export class Learned {
     return fresh;
   }
 
+  // Game processes that ended with work under way (files.deadProcesses): which operations were in flight, how often,
+  // and how often the launcher's crash log confirms a crash. Evidence, not proof: an operation that was merely
+  // waiting when the player quit is counted as "ended", and only a crash entry makes it "crashed".
+  takeEndings(dead) {
+    this.data.endings ??= {};
+    this.data.endingsSeen ??= [];
+    const fresh = [];
+    for (const d of dead) {
+      const key = `${d.pid} ${d.lastAt}`;
+      if (this.data.endingsSeen.includes(key)) continue;
+      this.data.endingsSeen.push(key);
+      const ops = new Map();
+      for (const u of d.unfinished) { const r = u.op; if (r && !/^(until|wait|batch|call|each|job\.|hook\.|trace\.)/.test(r.op)) ops.set(r.op, r.brief); }
+      for (const f of d.inFlight) ops.set(f.split(' ')[0], f.split(' ').slice(1).join(' '));
+      for (const [op, detail] of ops) {
+        const e = (this.data.endings[op] ??= { ended: 0, crashed: 0 });
+        e.ended++;
+        if (d.crash) { e.crashed++; e.crash = d.crash.what; e.built = d.built || null; }
+        e.last = d.lastAt;
+        if (detail) e.detail = detail;
+        fresh.push({ op, crashed: !!d.crash, at: d.lastAt, what: d.crash ? d.crash.what : null, built: d.built || null });
+      }
+      this.dirty = true;
+    }
+    if (this.data.endingsSeen.length > 60) this.data.endingsSeen.splice(0, this.data.endingsSeen.length - 60);
+    this.save();
+    return fresh;
+  }
+  endings(op) { return this.data.endings?.[op] || null; }
+
   save() {
     if (!this.dirty || this.warning) return;
     try {

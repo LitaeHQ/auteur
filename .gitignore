@@ -7,6 +7,7 @@ auteur.local.json
 # Build output: the simulator, the addon's objects
 build/
 addon/build/
+addon/build-*/
 *.obj
 *.pdb
 *.ilk

@@ -1,6 +1,7 @@
 // Auteur - a small JSON value: enough for one request or response per line. No dependencies.
 #pragma once
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -78,35 +79,54 @@ struct Json {
     // ---- writing ----
     static void quote(const std::string& in, std::string& out) {
         out += '"';
-        for (unsigned char c : in) {
+        const char* data = in.data();
+        const size_t len = in.size();
+        size_t i = 0;
+        while (i < len) {
+            const size_t start = i;
+            while (i < len) {
+                const unsigned char c = static_cast<unsigned char>(data[i]);
+                if (c < 0x20 || c == '"' || c == '\\') break;
+                ++i;
+            }
+            if (i > start) out.append(data + start, i - start);
+            if (i >= len) break;
+            const unsigned char c = static_cast<unsigned char>(data[i++]);
             switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char b[8];
-                    snprintf(b, sizeof b, "\\u%04x", c);
-                    out += b;
-                } else {
-                    out += char(c);
-                }
+            case '"': out.append("\\\"", 2); break;
+            case '\\': out.append("\\\\", 2); break;
+            case '\n': out.append("\\n", 2); break;
+            case '\r': out.append("\\r", 2); break;
+            case '\t': out.append("\\t", 2); break;
+            default: {
+                static const char kHex[] = "0123456789abcdef";
+                char b[6] = {'\\', 'u', '0', '0', kHex[(c >> 4) & 0xF], kHex[c & 0xF]};
+                out.append(b, 6);
+                break;
+            }
             }
         }
         out += '"';
     }
     void write(std::string& out) const {
         switch (t) {
-        case Null: out += "null"; break;
-        case Bool: out += b ? "true" : "false"; break;
+        case Null: out.append("null", 4); break;
+        case Bool: b ? out.append("true", 4) : out.append("false", 5); break;
         case Num: {
             char buf[40];
-            if (!std::isfinite(n)) { out += "null"; break; }
-            if (n == std::floor(n) && std::fabs(n) < 9.0e15) snprintf(buf, sizeof buf, "%.0f", n);
-            else snprintf(buf, sizeof buf, "%.9g", n);
-            out += buf;
+            if (!std::isfinite(n)) { out.append("null", 4); break; }
+            if (n == std::floor(n) && std::fabs(n) < 9.0e15) {
+                const long long iv = static_cast<long long>(n);
+                auto res = std::to_chars(buf, buf + sizeof buf, iv);
+                if (res.ec == std::errc()) { out.append(buf, size_t(res.ptr - buf)); break; }
+                const int k = snprintf(buf, sizeof buf, "%.0f", n);
+                if (k > 0) out.append(buf, size_t(k));
+            } else {
+                auto res = std::to_chars(buf, buf + sizeof buf, n, std::chars_format::general, 9);
+                if (res.ec == std::errc()) { out.append(buf, size_t(res.ptr - buf)); break; }
+                const int k = snprintf(buf, sizeof buf, "%.9g", n);
+                if (k > 0) out.append(buf, size_t(k));
+            }
             break;
         }
         case Str: quote(s, out); break;
@@ -132,6 +152,7 @@ struct Json {
     }
     std::string dump() const {
         std::string out;
+        out.reserve(256);
         write(out);
         return out;
     }
@@ -183,7 +204,10 @@ private:
             if (at >= end || *at != '"') return fail("expected a string");
             ++at;
             while (at < end && *at != '"') {
-                if (*at != '\\') { out += *at++; continue; }
+                const char* run = at;
+                while (at < end && *at != '"' && *at != '\\') ++at;
+                if (at > run) out.append(run, size_t(at - run));
+                if (at >= end || *at == '"') break;
                 if (++at >= end) return fail("unfinished escape");
                 const char c = *at++;
                 switch (c) {
@@ -267,15 +291,16 @@ private:
             } else if (c == 'n') {
                 ok = lit("null");
                 out = Json();
-            } else {
-                char* stop = nullptr;
-                const std::string num(at, size_t(std::min<ptrdiff_t>(end - at, 40)));
-                const double v = strtod(num.c_str(), &stop);
-                if (stop == num.c_str()) ok = fail("bad JSON value");
+            } else if (c == '-' || (c >= '0' && c <= '9')) {
+                double v = 0;
+                auto res = std::from_chars(at, end, v);
+                if (res.ec != std::errc() || res.ptr == at) ok = fail("bad JSON value");
                 else {
-                    at += stop - num.c_str();
+                    at = res.ptr;
                     out = Json(v);
                 }
+            } else {
+                ok = fail("bad JSON value");
             }
             --depth;
             return ok;

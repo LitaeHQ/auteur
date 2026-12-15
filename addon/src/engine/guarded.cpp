@@ -7,9 +7,11 @@
 #include <cstdlib>
 
 // Provided by auteur.cpp so existing marker & journal stay unified across all translation units.
-extern unsigned ksRawCallNative(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16);
+extern unsigned ksRawCallNative(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe);
+extern bool ksIsNativeRefused(uint64_t id);
 extern void ksSetMarkerMeta(const char* op, const char* phase, const char* target);
 extern void ksJournalLine(const char* mark, uint64_t seq, const std::string& text);
+extern void ksSetMarkerFlight(const char* text);
 
 namespace ks {
 
@@ -149,6 +151,7 @@ void setMarkerContext(const char* op, const char* phase, const char* target) {
     ksSetMarkerMeta(op, phase, target);
 }
 void clearMarkerContext() { ksSetMarkerMeta("", "", ""); }
+void setMarkerFlight(const std::string& text) { ksSetMarkerFlight(text.c_str()); }
 void journalWrite(const char* mark, uint64_t seq, const std::string& text) { ksJournalLine(mark, seq, text); }
 
 uint32_t gameBuild() { return getGameVersion(); }
@@ -210,9 +213,10 @@ bool checkBuild1794606036(std::string* why) {
     return true;
 }
 
-unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16) {
-    return ksRawCallNative(id, cells, n, out16);
+unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe) {
+    return ksRawCallNative(id, cells, n, out16, unsafe);
 }
+bool isNativeRefused(uint64_t id) { return ksIsNativeRefused(id); }
 
 bool hasNative(uint64_t id) { return nativeExists(id) != FALSE; }
 

@@ -20,12 +20,15 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
 #include <deque>
 #include <list>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -35,9 +38,16 @@
 
 #include "json.h"
 #include "runtime/runtime.h"
+#include "engine/builds/b1794606036.h"
 
 namespace {
 constexpr const char* kVersion = "1.0.0";
+// When this binary was compiled: tells one build of the addon from the next while the version stays the same.
+// (build.bat passes /Brepro, which blanks __DATE__ and __TIME__, so it also passes the stamp itself.)
+#ifndef AUTEUR_BUILT
+#define AUTEUR_BUILT __DATE__ " " __TIME__
+#endif
+constexpr const char* kBuiltStamp = AUTEUR_BUILT;
 constexpr int kProtocol = 4;
 constexpr const wchar_t* kPipeName = L"\\\\.\\pipe\\auteur";
 constexpr int kConns = 12;                // clients at once (an agent's MCP server each)
@@ -48,6 +58,7 @@ constexpr double kFrameBudgetMs = 8.0;    // requests are served until this much
 HMODULE g_module = nullptr;
 uint64_t g_requests = 0, g_ticks = 0;
 bool g_reload = false;
+bool g_runtimeStarted = false;
 
 // What happened in the game that a client did not ask for in the same breath: a job ended. A client reads them by
 // sequence number.
@@ -76,19 +87,31 @@ double nowMs() {
 }
 
 std::string hex(uint64_t v) {
-    char b[24];
-    snprintf(b, sizeof b, "0x%llX", static_cast<unsigned long long>(v));
-    return b;
+    static const char kHex[] = "0123456789ABCDEF";
+    char b[20];
+    char* p = b + sizeof b;
+    do {
+        *--p = kHex[v & 0xF];
+        v >>= 4;
+    } while (v);
+    *--p = 'x';
+    *--p = '0';
+    return std::string(p, size_t((b + sizeof b) - p));
 }
 
 // "0x1F", "31" or "-5" as one 64-bit cell.
 bool parseCell(const std::string& s, uint64_t& out) {
-    if (s.empty()) return false;
+    if (s.empty() || static_cast<unsigned char>(s[0]) <= ' ' || s[0] == '+') return false;
     char* end = nullptr;
+    errno = 0;
     const bool isHex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-    if (s[0] == '-') out = uint64_t(strtoll(s.c_str(), &end, 10));
-    else out = strtoull(s.c_str(), &end, isHex ? 16 : 10);
-    return end != s.c_str() && *end == 0;
+    if (s[0] == '-') {
+        if (s.size() > 3 && s[1] == '0' && (s[2] == 'x' || s[2] == 'X')) return false;
+        out = uint64_t(strtoll(s.c_str(), &end, 10));
+    } else {
+        out = strtoull(s.c_str(), &end, isHex ? 16 : 10);
+    }
+    return errno != ERANGE && end != s.c_str() && *end == 0;
 }
 
 std::string lower(std::string s) {
@@ -162,10 +185,15 @@ struct Marker {
     char op[48];
     char phase[24];
     char target[40];
+    // Operations that run across frames (a weapon grant, a teleport, an assembly being built), while they run. The
+    // game does its own work between their steps, so when it dies there no native marker is set: this is what says
+    // which operations were in flight. Cleared on a clean unload.
+    char flight[160];
 };
 constexpr uint32_t kMarkerMagic = 0x574E534B;  // "KSNW"
 Marker g_noMarker{};
 Marker* g_marker = &g_noMarker;
+#include "native_refusals.h"
 
 void markerOpen() {
     if (g_marker != &g_noMarker) return;
@@ -174,7 +202,9 @@ void markerOpen() {
     if (!vh || !GetModuleFileNameW(vh, path, DWORD(std::size(path)))) return;
     std::wstring p = path;
     const size_t slash = p.find_last_of(L"\\/");
-    p = (slash == std::wstring::npos ? std::wstring() : p.substr(0, slash + 1)) + L"Auteur.now";
+    const std::wstring dir = slash == std::wstring::npos ? std::wstring() : p.substr(0, slash + 1);
+    loadRefusals(dir);
+    p = dir + L"Auteur.now";
     HANDLE f = CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -184,8 +214,15 @@ void markerOpen() {
     CloseHandle(f);
     if (!v) return;
     Marker* mk = static_cast<Marker*>(v);
-    if (mk->magic == kMarkerMagic && mk->state == 1 && mk->pid != GetCurrentProcessId())
+    if (mk->magic == kMarkerMagic && mk->state == 1 && mk->pid != GetCurrentProcessId()) {
+        if (mk->native && insertRefusal(g_refused, mk->native)) saveRefusals();
         journal("#", 0, "died process " + std::to_string(mk->pid) + " stopped inside native " + hex(mk->native) + " build " + std::to_string(mk->build));
+    }
+    if (mk->magic == kMarkerMagic && mk->pid != GetCurrentProcessId() && mk->flight[0]) {
+        mk->flight[sizeof mk->flight - 1] = 0;
+        journal("#", 0, "ended process " + std::to_string(mk->pid) + " with operations in flight: " + mk->flight + " build " + std::to_string(mk->build));
+    }
+    mk->flight[0] = 0;
     mk->magic = kMarkerMagic;
     mk->pid = GetCurrentProcessId();
     mk->native = 0;
@@ -193,16 +230,21 @@ void markerOpen() {
     mk->count = 0;
     mk->build = getGameVersion();
     g_marker = mk;
+    // Which build of the addon this process runs: what a later reader needs to tell "it crashed under this code"
+    // from "it crashed under code that has since been changed".
+    journal("#", 0, "started process " + std::to_string(GetCurrentProcessId()) + " addon built " + kBuiltStamp);
 }
 void markerClose() {
     if (g_marker == &g_noMarker) return;
+    g_marker->flight[0] = 0;  // a clean unload: nothing was left in flight
     UnmapViewOfFile(g_marker);
     g_marker = &g_noMarker;
 }
 
 // One native call, with its own fault guard (plain data only: a function with __try can't hold C++ objects). Gives
 // 0, or the fault's code: the caller's other calls go on.
-unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16) {
+unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe = false) {
+    if (!unsafe && isRefused(id)) return kRefused;
     unsigned code = 0;
     g_marker->native = id;
     ++g_marker->count;
@@ -218,6 +260,7 @@ unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16) 
     return code;
 }
 std::string faultText(uint64_t id, unsigned code) {
+    if (code == kRefused) return "native " + hex(id) + " refused: see native.refusals or explicitly set unsafe:true on this call";
     char b[120];
     snprintf(b, sizeof b, "native 0x%llX faulted (0x%08X) with these arguments; it was caught and the game goes on",
              static_cast<unsigned long long>(id), code);
@@ -276,7 +319,73 @@ struct Conn {
     bool connected = false;
     uint64_t gen = 0;   // goes up when a client leaves: answers for the one before are dropped
     std::string in, out;
+    size_t inPos = 0, outPos = 0;
+    uint64_t noticeSeq = 0;  // the last notice this client was told
 };
+
+// ---- Notices: what the game did by itself ----------------------------------------------------
+// The player died and woke up at home, a loading screen or a dialog stopped the scripts for a minute, the police
+// are after the player: none of it is any client's doing, and each of it changes what a client's last answers are
+// worth. A notice rides along with the next answer to every client (and a client that connects gets the last two
+// minutes' worth), so a script learns of it without asking.
+struct Notice {
+    uint64_t seq;
+    std::string kind, text;
+    double wallMs;  // milliseconds since 1970, so a client can say how long ago
+};
+std::deque<Notice> g_notices;
+uint64_t g_noticeSeq = 0;
+double wallNowMs() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    const uint64_t t = (uint64_t(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    return double(t / 10000ull) - 11644473600000.0;
+}
+void notice(const char* kind, const std::string& text) {
+    g_notices.push_back(Notice{++g_noticeSeq, kind, text, wallNowMs()});
+    while (g_notices.size() > 64) g_notices.pop_front();
+    journal("#", 0, std::string("notice ") + kind + ": " + text);
+}
+// What a client has not been told yet, as the "notices" of its next answer.
+void attachNotices(Conn& c, Json& response) {
+    if (c.noticeSeq >= g_noticeSeq) return;
+    Json arr = Json::array();
+    for (const Notice& n : g_notices)
+        if (n.seq > c.noticeSeq) arr.push(Json::object().set("seq", double(n.seq)).set("kind", n.kind).set("text", n.text).set("at", n.wallMs));
+    c.noticeSeq = g_noticeSeq;
+    if (!arr.a.empty()) response.set("notices", std::move(arr));
+}
+// Once a frame (the cheap part) and four times a second (the natives): what changed that nobody asked for.
+void watchGame(double gapMs) {
+    static ks::Ent player{};
+    static bool dead = false;
+    static int64_t wanted = 0;
+    static uint64_t n = 0;
+    if (gapMs > 2500) {
+        char b[160];
+        snprintf(b, sizeof b, "the game ran no scripts for %.0f s (a pause menu, a loading screen, or a dialog that waited for a key): what was read before that may no longer hold", gapMs / 1000.0);
+        notice("stall", b);
+    }
+    if (++n % 15) return;
+    ks::Ent now{};
+    if (!ks::callEnt(ks::b1794606036::nat::kPlayerPedId, nullptr, 0, &now) || !now.valid()) return;
+    if (player.valid() && now != player) notice("player", "the player is another ped now (the character was switched, or the player was put back in the world): handles of the old one are stale");
+    player = now;
+    const uint64_t a2[2] = {now.a, now.b};
+    bool isDead = false;
+    if (ks::callBool(ks::b1794606036::nat::kIsEntityDead, a2, 2, &isDead)) {
+        if (isDead && !dead) notice("died", "the player died: the game will put them back somewhere else, and may reset the world around (time passes, what was spawned can be gone)");
+        if (!isDead && dead) notice("respawned", "the player is alive again after dying: position, vehicle, time of day and what was spawned are not what they were");
+        dead = isDead;
+    }
+    constexpr uint64_t kNatGetPlayerWantedLevel = 0xF6740262543ACD06ull;  // GET_PLAYER_WANTED_LEVEL
+    int64_t w = 0;
+    if (ks::hasNative(kNatGetPlayerWantedLevel) && ks::callInt(kNatGetPlayerWantedLevel, a2, 2, &w) && w >= 0 && w <= 10) {
+        if (w > wanted) notice("wanted", "the police are after the player: wanted level " + std::to_string(w) + " (they will shoot, and a dead player is put back elsewhere)");
+        if (w == 0 && wanted > 0) notice("wanted", "the wanted level is gone");
+        wanted = w;
+    }
+}
 Conn g_conns[kConns];
 char g_readBuf[65536];
 
@@ -288,6 +397,8 @@ void dropConn(Conn& c) {
     ++c.gen;
     c.in.clear();
     c.out.clear();
+    c.inPos = 0;
+    c.outPos = 0;
 }
 
 void pollConn(Conn& c) {
@@ -303,7 +414,12 @@ void pollConn(Conn& c) {
     if (!c.connected) {
         if (ConnectNamedPipe(c.h, nullptr)) return;  // listening again after a client left
         const DWORD e = GetLastError();
-        if (e == ERROR_PIPE_CONNECTED) c.connected = true;
+        if (e == ERROR_PIPE_CONNECTED) {
+            c.connected = true;
+            // A new client is told what happened in the last two minutes, not the whole evening.
+            c.noticeSeq = g_noticeSeq;
+            for (auto it = g_notices.rbegin(); it != g_notices.rend() && wallNowMs() - it->wallMs < 120000; ++it) c.noticeSeq = it->seq - 1;
+        }
         else if (e == ERROR_NO_DATA) { DisconnectNamedPipe(c.h); return; }  // came and went
         else return;  // ERROR_PIPE_LISTENING: nobody yet
     }
@@ -317,17 +433,27 @@ void pollConn(Conn& c) {
             return dropConn(c);
         }
         if (!got) break;
+        if (c.inPos > 0 && c.inPos == c.in.size()) { c.in.clear(); c.inPos = 0; }
         c.in.append(g_readBuf, got);
-        if (c.in.size() > kMaxLine) return dropConn(c);
+        if (c.in.size() - c.inPos > kMaxLine) return dropConn(c);
     }
 }
 
 void flushConn(Conn& c) {
-    while (c.connected && !c.out.empty()) {
+    while (c.connected && c.outPos < c.out.size()) {
         DWORD wrote = 0;
-        if (!WriteFile(c.h, c.out.data(), DWORD(std::min<size_t>(c.out.size(), 65536)), &wrote, nullptr)) return dropConn(c);
+        const DWORD chunk = DWORD(std::min<size_t>(c.out.size() - c.outPos, 262144));
+        if (!WriteFile(c.h, c.out.data() + c.outPos, chunk, &wrote, nullptr)) return dropConn(c);
         if (!wrote) break;  // the pipe is full: the rest next frame
-        c.out.erase(0, wrote);
+        c.outPos += wrote;
+    }
+    if (c.outPos >= c.out.size()) {
+        c.out.clear();
+        c.outPos = 0;
+        if (c.out.capacity() > 262144) c.out.shrink_to_fit();
+    } else if (c.outPos >= 65536) {
+        c.out.erase(0, c.outPos);
+        c.outPos = 0;
     }
 }
 
@@ -350,25 +476,180 @@ void closePipes() {
 // ---------------------------------------------------------------------------------------------
 //  Natives
 // ---------------------------------------------------------------------------------------------
-struct Scratch {  // what a call's arguments point into; lives until the call's result is written
+using Bytes = std::vector<uint8_t>;
+constexpr size_t kMaxScratchBytes = 8u << 20;
+struct Scratch {
     std::deque<std::string> strings;
-    std::deque<std::vector<uint8_t>> bufs;
+    std::deque<Bytes> bufs;
+    // Flat list: zero heap allocations when unused and O(1) rollback if a step fails mid-parse.
+    std::vector<std::pair<std::string, const Bytes*>> named;
+    size_t bytes = 0;
+
+    const Bytes* findNamed(const std::string& key) const {
+        for (const auto& kv : named)
+            if (kv.first == key) return kv.second;
+        return nullptr;
+    }
+    bool addNamed(const std::string& key, const Bytes* b) {
+        if (key.empty() || findNamed(key)) return false;
+        named.emplace_back(key, b);
+        return true;
+    }
+    void clear() {
+        strings.clear();
+        bufs.clear();
+        named.clear();
+        bytes = 0;
+    }
 };
-struct Batch {  // each finished step's result cells, for "$step.cell" arguments
-    std::vector<std::vector<uint64_t>> cells;
+struct StepCells {
+    uint64_t v[16]{};
+    bool valid = false;
+};
+struct Batch {
+    std::vector<StepCells> cells;
+    // Heap-owned so moving a parked Run into g_runs never moves deque storage or invalidates pointers.
+    std::unique_ptr<Scratch> storage;
+    Scratch& ensureStorage() {
+        if (!storage) storage = std::make_unique<Scratch>();
+        return *storage;
+    }
+};
+// Allocates Scratch only when a call actually uses strings or buffers, keeping the flat-cell path allocation-free.
+struct ScratchRef {
+    Batch* batch = nullptr;
+    std::unique_ptr<Scratch> local;
+    Scratch* current() const { return batch ? batch->storage.get() : local.get(); }
+    Scratch& ensure() {
+        if (batch) return batch->ensureStorage();
+        if (!local) local = std::make_unique<Scratch>();
+        return *local;
+    }
 };
 struct Ent {
     uint64_t a = 0, b = 0;
 };
-const Ent* g_each = nullptr;  // while an "each" runs: the entity "$e.0" / "$e.1" stand for
+const Ent* g_each = nullptr;
 
-// One argument cell. A number or "0x.." is the cell itself; {"f": 1.5} a float; {"s": "text"} a pointer to the text;
-// {"buf": 64} a pointer to that many zeroed bytes (given back after the call); "$2.0" cell 0 of batch step 2.
-bool toCell(const Json& v, Scratch& sc, const Batch* batch, uint64_t& out, std::string& err) {
+bool toCell(const Json&, ScratchRef&, const Batch*, uint64_t&, std::string&, unsigned depth = 0);
+
+size_t fieldSize(const std::string& t) {
+    if (t == "entity") return 16;
+    if (t == "vector3") return 12;
+    if (t == "u64" || t == "i64" || t == "ptr" || t == "text") return 8;
+    if (t == "i32" || t == "u32" || t == "hash" || t == "float") return 4;
+    return 0;
+}
+bool offsetOf(const Json& j, size_t& n) {
+    if (!j.isNum() || !(j.n >= 0 && j.n <= 65536 && floor(j.n) == j.n)) return false;
+    n = size_t(j.n);
+    return true;
+}
+
+bool fillStruct(const Json& spec, ScratchRef& sc, const Batch* batch, Bytes& bytes, std::string& err, unsigned depth) {
+    const Json* fields = spec.get("struct");
+    size_t size = 0;
+    if (depth > 16 || !fields || !fields->isArr() || (spec.has("size") && (!offsetOf(*spec.get("size"), size) || !size))) {
+        err = "struct needs [offset,type,value] fields, size 1..65536 and nesting <=16"; return false;
+    }
+    for (const Json& f : fields->a) {
+        size_t at;
+        if (!f.isArr() || f.a.size() != 3 || !offsetOf(f.a[0], at) || !f.a[1].isStr()) { err = "expected [byte offset,type,value]"; return false; }
+        const auto& t = f.a[1].s;
+        const Json& value = f.a[2];
+        size_t width = fieldSize(t);
+        uint64_t data[2]{};
+        Bytes nested;
+        if (t == "inline") {
+            if (!fillStruct(value, sc, batch, nested, err, depth + 1)) return false;
+            width = nested.size();
+        } else if (t == "entity") {
+            if (!value.isArr() || value.a.size() != 2) { err = "entity field needs two cells"; return false; }
+            for (int i = 0; i < 2; ++i)
+                if (!toCell(value.a[i], sc, batch, data[i], err, depth + 1)) return false;
+        } else if (t == "vector3" || t == "float") {
+            if (t == "vector3" && (!value.isArr() || value.a.size() != 3)) { err = "vector3 needs three floats"; return false; }
+            for (size_t i = 0; i < width / 4; ++i) {
+                const Json& x = t == "vector3" ? value.a[i] : value;
+                float v = float(x.n);
+                if (!x.isNum() || !std::isfinite(v)) { err = "expected finite float"; return false; }
+                memcpy(reinterpret_cast<uint8_t*>(data) + i * 4, &v, 4);
+            }
+        } else if (t == "hash" && value.isStr()) {
+            if (value.s.size() > 2 && value.s[0] == '0' && (value.s[1] == 'x' || value.s[1] == 'X')) {
+                uint64_t h = 0;
+                if (!parseCell(value.s, h) || h > UINT32_MAX) { err = "field outside hash range"; return false; }
+                data[0] = h;
+            } else {
+                data[0] = ks::joaat(value.s.c_str());
+            }
+        } else if (t == "text" && value.isStr()) {
+            Scratch& st = sc.ensure();
+            const size_t need = value.s.size() + 1;
+            if (need > kMaxScratchBytes || st.bytes > kMaxScratchBytes - need) { err = "batch buffer limit is 8 MiB"; return false; }
+            st.bytes += need;
+            st.strings.push_back(value.s);
+            data[0] = reinterpret_cast<uint64_t>(st.strings.back().c_str());
+        } else {
+            if (!width || t == "text" || (t != "ptr" && value.isObj())) { err = "invalid struct field type or value: " + t; return false; }
+            if (t == "u64" && ((value.isNum() && value.n < 0) || (value.isStr() && !value.s.empty() && value.s[0] == '-'))) {
+                err = "field outside u64 range"; return false;
+            }
+            if (!toCell(value, sc, batch, data[0], err, depth + 1)) return false;
+            if ((t == "i32" && int64_t(data[0]) != int32_t(data[0])) ||
+                ((t == "u32" || t == "hash") && data[0] > UINT32_MAX)) { err = "field outside " + t + " range"; return false; }
+        }
+        if (at + width > (size ? size : 65536)) { err = "field exceeds struct size"; return false; }
+        if (bytes.size() < at + width) bytes.resize(at + width);
+        memcpy(bytes.data() + at, nested.empty() ? reinterpret_cast<uint8_t*>(data) : nested.data(), width);
+    }
+    if (size) bytes.resize(size);
+    if (bytes.empty()) { err = "empty struct needs size"; return false; }
+    return true;
+}
+
+// Decode only our own allocation. A pointer read back is an address, never an instruction to dereference it.
+Json readNamed(const Json& layouts, const Scratch* sc, std::string& err) {
+    Json result = Json::object();
+    if (!layouts.isObj()) { err = "read needs a map of buffer names to layouts"; return {}; }
+    for (const auto& [name, layout] : layouts.o) {
+        const Bytes* bp = sc ? sc->findNamed(name) : nullptr;
+        if (!bp || !layout.isObj()) { err = "unknown buffer or invalid layout: " + name; return {}; }
+        const Bytes& b = *bp;
+        Json fields = Json::object();
+        for (const auto& [key, spec] : layout.o) {
+            size_t at;
+            if (!spec.isArr() || spec.a.size() != 2 || !offsetOf(spec.a[0], at) || !spec.a[1].isStr()) { err = "read field needs [offset,type]"; return {}; }
+            const auto& t = spec.a[1].s;
+            size_t n = fieldSize(t);
+            if (!n || at + n > b.size()) { err = "unknown type or read beyond " + name + "." + key; return {}; }
+            uint64_t u[2]{};
+            memcpy(u, b.data() + at, n);
+            Json v;
+            if (t == "float" || t == "vector3") {
+                float x[3]{};
+                memcpy(x, u, n);
+                v = t == "float" ? Json(double(x[0])) : Json::array().push(double(x[0])).push(double(x[1])).push(double(x[2]));
+            } else if (t == "entity") v = hex(u[0]) + ":" + hex(u[1]);
+            else if (t == "i64") v = std::to_string(int64_t(u[0]));
+            else if (n == 8) v = hex(u[0]);
+            else if (t == "i32") v = int32_t(u[0]);
+            else v = uint32_t(u[0]);
+            fields.set(key.c_str(), std::move(v));
+        }
+        result.set(name.c_str(), Json::object().set("hex", hexBytes(b.data(), b.size())).set("fields", std::move(fields)));
+    }
+    return result;
+}
+
+bool toCell(const Json& v, ScratchRef& sc, const Batch* batch, uint64_t& out, std::string& err, unsigned depth) {
+    if (depth > 16) { err = "pointer nesting exceeds 16"; return false; }
     switch (v.t) {
     case Json::Bool: out = v.b ? 1 : 0; return true;
     case Json::Num:
-        if (v.n != std::floor(v.n)) { err = "a float argument must be written {\"f\": value}"; return false; }
+        if (!std::isfinite(v.n) || v.n != std::floor(v.n) || v.n < -9223372036854775808.0 || v.n > 18446744073709549568.0) {
+            err = "a float argument must be written {\"f\": value}"; return false;
+        }
         out = v.n < 0 ? uint64_t(int64_t(v.n)) : uint64_t(v.n);
         return true;
     case Json::Str:
@@ -380,47 +661,93 @@ bool toCell(const Json& v, Scratch& sc, const Batch* batch, uint64_t& out, std::
         if (!v.s.empty() && v.s[0] == '$') {
             unsigned step = 0, cell = 0;
             if (!batch || sscanf(v.s.c_str(), "$%u.%u", &step, &cell) < 1 || step >= batch->cells.size() ||
-                cell >= batch->cells[step].size()) {
+                !batch->cells[step].valid || cell >= 16) {
                 err = "bad result reference " + v.s + " (\"$step.cell\" of an earlier call in the same batch)";
                 return false;
             }
-            out = batch->cells[step][cell];
+            out = batch->cells[step].v[cell];
             return true;
         }
         if (!parseCell(v.s, out)) { err = "bad cell \"" + v.s + "\" (a number or \"0x...\")"; return false; }
         return true;
     case Json::Obj:
         if (const Json* f = v.get("f")) {
+            if (!f->isNum()) { err = "expected finite float"; return false; }
             const float x = float(f->n);
+            if (!std::isfinite(x)) { err = "expected finite float"; return false; }
             uint32_t bits;
             memcpy(&bits, &x, 4);
             out = bits;
             return true;
         }
         if (const Json* s = v.get("s")) {
-            sc.strings.push_back(s->s);
-            out = reinterpret_cast<uint64_t>(sc.strings.back().c_str());
+            if (!s->isStr()) { err = "expected string in \"s\""; return false; }
+            Scratch& st = sc.ensure();
+            const size_t need = s->s.size() + 1;
+            if (need > kMaxScratchBytes || st.bytes > kMaxScratchBytes - need) { err = "batch buffer limit is 8 MiB"; return false; }
+            st.bytes += need;
+            st.strings.push_back(s->s);
+            out = reinterpret_cast<uint64_t>(st.strings.back().c_str());
             return true;
         }
-        if (const Json* b = v.get("buf")) {
-            const size_t n = size_t(std::max(8.0, std::min(65536.0, b->n)));
-            sc.bufs.emplace_back(n, uint8_t(0));
-            out = reinterpret_cast<uint64_t>(sc.bufs.back().data());
+        if (const Json* key = v.get("ledger")) {
+            ks::Ent e{};
+            if (!key->isStr() || !ks::ledgerLookup(key->s, e)) { err = "unknown ledger entity: " + (key->isStr() ? key->s : std::string()); return false; }
+            out = v.num("part", 0) == 1 ? e.b : e.a;
             return true;
         }
-        if (const Json* c = v.get("cells")) {  // a pointer to these cells: an entity passed by reference (DELETE_VEHICLE)
-            if (!c->isArr() || c->a.empty() || c->a.size() > 32) { err = "\"cells\" must be an array of 1 to 32 cells"; return false; }
-            std::vector<uint8_t> bytes(std::max<size_t>(16, c->a.size() * 8), uint8_t(0));
-            for (size_t i = 0; i < c->a.size(); ++i) {
-                uint64_t cell = 0;
-                if (c->a[i].isObj() || !toCell(c->a[i], sc, batch, cell, err)) { if (err.empty()) err = "bad cell in \"cells\""; return false; }
-                memcpy(bytes.data() + i * 8, &cell, 8);
+        if (v.has("objectId")) {
+            if (depth) { err = "a GC pin can move: pass objectId directly on each call"; return false; }
+            Json obj = ks::dispatchRuntimeOp("object.describe", v, -1, 0, err);
+            const Json* info = obj.get("value");
+            if (!info || !info->boolean("pinned", false) || !info->boolean("typeMatches", false) ||
+                !info->boolean("ownerActive", true) || !parseCell(info->str("address"), out)) {
+                if (err.empty()) err = "need a live, pinned script object with a matching type";
+                return false;
             }
-            sc.bufs.push_back(std::move(bytes));
-            out = reinterpret_cast<uint64_t>(sc.bufs.back().data());
             return true;
         }
-        err = "an object argument must be {\"f\": float}, {\"s\": \"text\"}, {\"buf\": bytes} or {\"cells\": [...]}";
+        if (const Json* u = v.get("use")) {
+            const Scratch* cur = sc.current();
+            const Bytes* bp = (u->isStr() && cur) ? cur->findNamed(u->s) : nullptr;
+            if (!bp && u->isStr() && batch && batch->storage && batch->storage.get() != cur) bp = batch->storage->findNamed(u->s);
+            size_t offset = 0;
+            if (!bp || (v.has("offset") && !offsetOf(*v.get("offset"), offset)) || offset >= bp->size()) {
+                err = "unknown buffer or offset out of range: " + (u->isStr() ? u->s : std::string()); return false;
+            }
+            out = reinterpret_cast<uint64_t>(bp->data() + offset);
+            return true;
+        }
+        if (v.has("buf") || v.has("struct") || v.has("cells")) {
+            Bytes bytes;
+            if (v.has("struct")) {
+                if (!fillStruct(v, sc, batch, bytes, err, depth)) return false;
+            } else if (const Json* c = v.get("cells")) {
+                if (!c->isArr() || c->a.empty() || c->a.size() > 32) { err = "cells must have 1..32 elements"; return false; }
+                bytes.resize(std::max<size_t>(16, c->a.size() * 8));
+                for (size_t i = 0; i < c->a.size(); ++i) {
+                    uint64_t cell = 0;
+                    if (!toCell(c->a[i], sc, batch, cell, err, depth + 1)) return false;
+                    memcpy(bytes.data() + i * 8, &cell, 8);
+                }
+            } else {
+                const double bn = v.num("buf", 8.0);
+                if (!std::isfinite(bn)) { err = "invalid buf size"; return false; }
+                bytes.resize(size_t(std::clamp(bn, 8.0, 65536.0)));
+            }
+            Scratch& st = sc.ensure();
+            if (bytes.size() > kMaxScratchBytes || st.bytes > kMaxScratchBytes - bytes.size()) { err = "batch buffer limit is 8 MiB"; return false; }
+            st.bytes += bytes.size();
+            st.bufs.push_back(std::move(bytes));
+            if (const Json* nv = v.get("name")) {
+                if (!nv->isStr() || !st.addNamed(nv->s, &st.bufs.back())) {
+                    err = "duplicate or empty buffer name: " + (nv->isStr() ? nv->s : std::string()); return false;
+                }
+            }
+            out = reinterpret_cast<uint64_t>(st.bufs.back().data());
+            return true;
+        }
+        err = "expected f, s, ledger, objectId, buf, cells, struct or use";
         return false;
     default:
         err = "bad argument";
@@ -428,46 +755,73 @@ bool toCell(const Json& v, Scratch& sc, const Batch* batch, uint64_t& out, std::
     }
 }
 
-Json opCall(const Json& req, const Batch* batch, std::vector<uint64_t>* cellsOut, std::string& err) {
+Json opCall(const Json& req, Batch* batch, StepCells* cellsOut, std::string& err) {
     uint64_t id = 0;
-    if (!parseCell(req.str("id"), id)) { err = "call: \"id\" must be a native id such as \"0x95BE623A0D24F67E\""; return {}; }
+    const Json* idv = req.get("id");
+    if (!idv || !idv->isStr() || !parseCell(idv->s, id)) { err = "call: \"id\" must be a native id such as \"0x95BE623A0D24F67E\""; return {}; }
     if (!nativeExists(id)) { err = "native " + hex(id) + " is not in this game build"; return {}; }
-    Scratch sc;
-    std::vector<uint64_t> cells;
+    const Json* uv = req.get("unsafe");
+    const bool unsafe = uv && uv->t == Json::Bool && uv->b;
+    if (!unsafe && isRefused(id)) { err = faultText(id, kRefused); return {}; }
+    ScratchRef sc{batch, nullptr};
+    Scratch* pre = sc.current();
+    const size_t firstBuf = pre ? pre->bufs.size() : 0;
+    const size_t firstStr = pre ? pre->strings.size() : 0;
+    const size_t firstNamed = pre ? pre->named.size() : 0;
+    const size_t firstBytes = pre ? pre->bytes : 0;
+    auto rollback = [&] {
+        if (Scratch* st = sc.current()) {
+            st->named.resize(firstNamed);
+            st->bufs.resize(firstBuf);
+            st->strings.resize(firstStr);
+            st->bytes = firstBytes;
+        }
+    };
+    uint64_t cells[32];
+    size_t ncells = 0;
     if (const Json* args = req.get("args")) {
         if (!args->isArr()) { err = "call: \"args\" must be an array of cells"; return {}; }
+        if (args->a.size() > 32) { err = "call: more than 32 argument cells"; return {}; }
         for (const Json& a : args->a) {
-            uint64_t c = 0;
-            if (!toCell(a, sc, batch, c, err)) return {};
-            cells.push_back(c);
+            if (!toCell(a, sc, batch, cells[ncells], err)) { rollback(); return {}; }
+            ++ncells;
         }
     }
-    if (cells.size() > 32) { err = "call: more than 32 argument cells"; return {}; }
     const int ret = int(std::max(0.0, std::min(16.0, req.num("ret", 2))));
     uint64_t r[16] = {};
-    if (const unsigned code = rawCall(id, cells.data(), cells.size(), r)) {
+    // Refusal was already enforced above; skip repeating the check inside rawCall on this hot path.
+    if (const unsigned code = rawCall(id, cells, ncells, r, true)) {
         err = faultText(id, code);
         logLine(("[Auteur] " + err).c_str());
         return {};
     }
     Json out = Json::object();
     Json rc = Json::array();
+    rc.a.reserve(size_t(ret));
     for (int i = 0; i < ret; ++i) rc.push(hex(r[i]));
     out.set("cells", std::move(rc));
     if (req.boolean("str", false)) {
         static char text[4096];
         out.set("str", readString(r[0], text, sizeof text) >= 0 ? Json(text) : Json());
     }
-    if (!sc.bufs.empty()) {
+    Scratch* cur = sc.current();
+    if (const Json* read = req.get("read")) {
+        Json bufsRead = readNamed(*read, cur, err);
+        if (!err.empty()) return {};
+        out.set("buffers", std::move(bufsRead));
+    }
+    if (cur && cur->bufs.size() > firstBuf) {
         Json bufs = Json::array();
-        for (const auto& b : sc.bufs) bufs.push(hexBytes(b.data(), b.size()));
+        for (size_t i = firstBuf; i < cur->bufs.size(); ++i) bufs.push(hexBytes(cur->bufs[i].data(), cur->bufs[i].size()));
         out.set("bufs", std::move(bufs));
         // "managed": the native put a pointer to one of the game's own arrays in a buffer's first cell (the nearby
         // lists, a vehicle's presets): {type, ?, count, ?, element type, elements...}. Its elements, "stride" bytes each.
         if (req.boolean("managed", false)) {
             const size_t stride = size_t(std::max(1.0, std::min(64.0, req.num("stride", 16))));
             Json arrays = Json::array();
-            for (const auto& b : sc.bufs) {
+            for (size_t i = firstBuf; i < cur->bufs.size(); ++i) {
+                const auto& b = cur->bufs[i];
+                if (b.size() < 8) { arrays.push(Json()); continue; }
                 uint64_t arr = 0, head[5] = {};
                 memcpy(&arr, b.data(), 8);
                 Json a = Json::object();
@@ -480,7 +834,10 @@ Json opCall(const Json& req, const Batch* batch, std::vector<uint64_t>* cellsOut
             out.set("arrays", std::move(arrays));
         }
     }
-    if (cellsOut) cellsOut->assign(r, r + 16);
+    if (cellsOut) {
+        memcpy(cellsOut->v, r, sizeof r);
+        cellsOut->valid = true;
+    }
     return out;
 }
 
@@ -545,8 +902,15 @@ bool readEntityList(bool peds, Ent who, std::vector<Ent>& out) {
     if (!arr || !readMem(arr, head, sizeof head)) return false;
     const uint64_t count = head[2];
     if (count > 512) return false;
-    std::vector<uint64_t> cells(size_t(count) * 2);
-    if (count && !readMem(arr + 0x28, cells.data(), cells.size() * 8)) return false;
+    uint64_t stackCells[128];
+    std::vector<uint64_t> heapCells;
+    uint64_t* cells = stackCells;
+    if (count > 64) {
+        heapCells.resize(size_t(count) * 2);
+        cells = heapCells.data();
+    }
+    if (count && !readMem(arr + 0x28, cells, size_t(count) * 16)) return false;
+    out.reserve(out.size() + size_t(count));
     for (uint64_t i = 0; i < count; ++i)
         if (cells[i * 2] || cells[i * 2 + 1]) out.push_back(Ent{cells[i * 2], cells[i * 2 + 1]});
     return true;
@@ -597,7 +961,7 @@ Json entJson(const Ent& e) {
     j.push(hex(e.a)).push(hex(e.b));
     return j;
 }
-bool entFrom(const Json& j, Scratch& sc, const Batch* batch, Ent& e, std::string& err) {
+bool entFrom(const Json& j, ScratchRef& sc, const Batch* batch, Ent& e, std::string& err) {
     if (!j.isArr() || j.a.size() != 2 || !toCell(j.a[0], sc, batch, e.a, err) || !toCell(j.a[1], sc, batch, e.b, err)) {
         if (err.empty()) err = "an entity is its two cells: [\"0x..\", \"0x..\"]";
         return false;
@@ -611,14 +975,16 @@ Json opNearby(const Json& req, const Batch* batch, std::string& err) {
     if (!peds && kind != "vehicles") { err = "nearby: \"kind\" must be \"peds\" or \"vehicles\""; return {}; }
     if (!nativeExists(peds ? kNearbyPeds : kNearbyVehicles)) { err = "nearby: this game build doesn't have the native"; return {}; }
     Ent who;
-    Scratch sc;
+    ScratchRef sc;
     if (const Json* of = req.get("of")) { if (!entFrom(*of, sc, batch, who, err)) return {}; }
     else if (!playerPed(who)) { err = "nearby: no ped to ask (the player isn't in the world yet)"; return {}; }
     std::vector<Ent> p, v;
     const int hops = int(std::max(0.0, std::min(3.0, req.num("hops", 0))));
     const bool read = discover(who, hops, size_t(std::max(1.0, std::min(1024.0, req.num("max", 512)))), peds, !peds, p, v);
     Json out = Json::array();
-    for (const Ent& e : peds ? p : v) out.push(entJson(e));
+    const auto& resList = peds ? p : v;
+    out.a.reserve(resList.size());
+    for (const Ent& e : resList) out.push(entJson(e));
     return Json::object().set("list_read", read).set("of", entJson(who)).set("entities", std::move(out));
 }
 
@@ -628,9 +994,10 @@ Json opNearby(const Json& req, const Batch* batch, std::string& err) {
 Json opEach(const Json& req, const Batch* batch, std::string& err) {
     std::vector<Ent> peds, vehicles, given;
     Json out = Json::object();
-    Scratch sc;
+    ScratchRef sc;
     if (const Json* over = req.get("over")) {
         if (!over->isArr() || over->a.size() > 2048) { err = "each: \"over\" must be an array of at most 2048 entities"; return {}; }
+        given.reserve(over->a.size());
         for (const Json& j : over->a) {
             Ent e;
             if (!entFrom(j, sc, batch, e, err)) return {};
@@ -649,40 +1016,65 @@ Json opEach(const Json& req, const Batch* batch, std::string& err) {
         out.set("list_read", read).set("of", entJson(who));
     }
     const Json* common = req.get("calls");
+    const Json* readSpec = req.get("read");
     int faults = 0;
     std::string firstError;
     auto ask = [&](const std::vector<Ent>& list, const Json* own) {
         Json items = Json::array();
+        items.a.reserve(list.size());
+        const size_t nCalls = (common && common->isArr() ? common->a.size() : 0) + (own && own->isArr() ? own->a.size() : 0);
+        Batch local;
+        local.cells.reserve(nCalls);
         for (const Ent& e : list) {
             g_each = &e;
-            Batch local;
+            local.cells.clear();
+            if (local.storage) local.storage->clear();
             Json results = Json::array();
+            results.a.reserve(nCalls);
             for (const Json* set : {common, own}) {
                 if (!set || !set->isArr()) continue;
                 for (const Json& call : set->a) {
-                    std::vector<uint64_t> cells;
+                    StepCells cells;
                     std::string e2;
                     Json r = call.isObj() ? opCall(call, &local, &cells, e2) : Json();
                     if (!call.isObj()) e2 = "each: a call must be {\"id\", \"args\", \"ret\"}";
-                    local.cells.push_back(std::move(cells));
+                    local.cells.push_back(cells);
                     if (!e2.empty()) {
                         ++faults;
                         if (firstError.empty()) firstError = e2;
                         results.push(Json());
-                    } else if (const Json* rc = r.get("cells")) {
-                        results.push(*rc);
-                    } else results.push(Json());
+                    } else {
+                        Json moved;
+                        if (r.isObj()) {
+                            for (auto& kv : r.o)
+                                if (kv.first == "cells") { moved = std::move(kv.second); break; }
+                        }
+                        results.push(std::move(moved));
+                    }
                 }
             }
-            items.push(Json::object().set("e", entJson(e)).set("r", std::move(results)));
+            Json item = Json::object().set("e", entJson(e)).set("r", std::move(results));
+            if (readSpec) {
+                Json bufsRead = readNamed(*readSpec, local.storage.get(), err);
+                if (!err.empty()) { g_each = nullptr; return Json(); }
+                item.set("buffers", std::move(bufsRead));
+            }
+            items.push(std::move(item));
         }
         g_each = nullptr;
         return items;
     };
-    if (req.get("over")) out.set("items", ask(given, nullptr));
-    else {
-        out.set("peds", ask(peds, req.get("ped_calls")));
-        out.set("vehicles", ask(vehicles, req.get("vehicle_calls")));
+    if (req.get("over")) {
+        Json items = ask(given, nullptr);
+        if (!err.empty()) return {};
+        out.set("items", std::move(items));
+    } else {
+        Json pItems = ask(peds, req.get("ped_calls"));
+        if (!err.empty()) return {};
+        Json vItems = ask(vehicles, req.get("vehicle_calls"));
+        if (!err.empty()) return {};
+        out.set("peds", std::move(pItems));
+        out.set("vehicles", std::move(vItems));
     }
     if (faults) out.set("failed_calls", faults).set("first_error", firstError);
     return out;
@@ -745,10 +1137,14 @@ bool compare(double have, const std::string& cmp, double want) {
 }
 
 // One condition: {"id", "args", "as", "cell", "cmp", "value"}: call the native, read a number, compare.
-bool evalCond(const Json& c, const Batch* batch, bool& truth, double& measured, Json& cellsOut, std::string& err) {
+bool evalCondRaw(const Json& c, const Batch* batch, bool& truth, double& measured, uint64_t rawOut[4], std::string& err) {
     uint64_t id = 0;
-    if (!parseCell(c.str("id"), id) || !nativeExists(id)) { err = "a condition needs \"id\": a native of this game build"; return false; }
-    Scratch sc;
+    const Json* idv = c.get("id");
+    if (!idv || !idv->isStr() || !parseCell(idv->s, id) || !nativeExists(id)) { err = "a condition needs \"id\": a native of this game build"; return false; }
+    const Json* uv = c.get("unsafe");
+    const bool unsafe = uv && uv->t == Json::Bool && uv->b;
+    if (!unsafe && isRefused(id)) { err = faultText(id, kRefused); return false; }
+    ScratchRef sc;
     uint64_t cells[32];
     size_t n = 0;
     if (const Json* args = c.get("args")) {
@@ -757,21 +1153,29 @@ bool evalCond(const Json& c, const Batch* batch, bool& truth, double& measured, 
             if (!toCell(a, sc, batch, cells[n++], err)) return false;
     }
     uint64_t r[16] = {};
-    if (const unsigned code = rawCall(id, cells, n, r)) { err = faultText(id, code); return false; }
+    if (const unsigned code = rawCall(id, cells, n, r, true)) { err = faultText(id, code); return false; }
     measured = readNumber(c, r);
     truth = compare(measured, c.str("cmp", "!="), c.num("value", 0));
+    if (rawOut) memcpy(rawOut, r, 4 * sizeof(uint64_t));
+    return true;
+}
+
+bool evalCond(const Json& c, const Batch* batch, bool& truth, double& measured, Json& cellsOut, std::string& err) {
+    uint64_t r[4] = {};
+    if (!evalCondRaw(c, batch, truth, measured, r, err)) return false;
     cellsOut = Json::array();
+    cellsOut.a.reserve(4);
     for (int i = 0; i < 4; ++i) cellsOut.push(hex(r[i]));
     return true;
 }
 
 // "conds": several, the first that holds wins (its index is "fired"); or the request itself is the one condition.
-bool evalConds(const Json& holder, const Batch* batch, int& fired, double& value, Json& cells, std::string& err) {
+bool evalCondsRaw(const Json& holder, const Batch* batch, int& fired, double& value, uint64_t rawOut[4], std::string& err) {
     fired = -1;
     const Json* list = holder.get("conds");
     if (!list) {
         bool truth = false;
-        if (!evalCond(holder, batch, truth, value, cells, err)) return false;
+        if (!evalCondRaw(holder, batch, truth, value, rawOut, err)) return false;
         if (truth) fired = 0;
         return true;
     }
@@ -779,9 +1183,12 @@ bool evalConds(const Json& holder, const Batch* batch, int& fired, double& value
     for (size_t i = 0; i < list->a.size(); ++i) {
         bool truth = false;
         double v = 0;
-        Json c;
-        if (!evalCond(list->a[i], batch, truth, v, c, err)) return false;
-        if (i == 0 || truth) { value = v; cells = std::move(c); }
+        uint64_t c[4] = {};
+        if (!evalCondRaw(list->a[i], batch, truth, v, rawOut ? c : nullptr, err)) return false;
+        if (i == 0 || truth) {
+            value = v;
+            if (rawOut) memcpy(rawOut, c, sizeof c);
+        }
         if (truth) { fired = int(i); return true; }
     }
     return true;
@@ -810,8 +1217,8 @@ Json opDraw(const Json& req, const Batch* batch, bool isText, std::string& err) 
             const Json& v = vals->a[i];
             const size_t step = size_t(std::max(0.0, v.num("step", 0)));
             char num[48] = "?";
-            if (batch && step < batch->cells.size() && batch->cells[step].size() >= 16)
-                snprintf(num, sizeof num, "%.*f", int(std::max(0.0, std::min(4.0, v.num("dp", 0)))), readNumber(v, batch->cells[step].data()) * v.num("mul", 1));
+            if (batch && step < batch->cells.size() && batch->cells[step].valid)
+                snprintf(num, sizeof num, "%.*f", int(std::max(0.0, std::min(4.0, v.num("dp", 0)))), readNumber(v, batch->cells[step].v) * v.num("mul", 1));
             const std::string mark = "{" + std::to_string(i) + "}";
             for (size_t at; (at = text.find(mark)) != std::string::npos;) text.replace(at, mark.size(), num);
         }
@@ -829,17 +1236,20 @@ size_t parkedCount();
 size_t runningJobs();
 
 Json opHello() {
+    static const std::string kModsDir = folderOfModule(L"ViceHook.dll");
     Json out = Json::object();
-    out.set("auteur", kVersion).set("protocol", kProtocol);
+    out.set("auteur", kVersion).set("protocol", kProtocol).set("multi", true);
     out.set("instance", ks::runtimeInstanceId()).set("capability_rev", ks::kCapabilityRevision);
     out.set("scheduler", Json::object().set("frame_budget_ms", kFrameBudgetMs).set("max_conns", kConns));
     out.set("game_build", getGameVersion()).set("vicehook", hex(getHookVersion()));
-    out.set("mods_dir", folderOfModule(L"ViceHook.dll")).set("pid", double(GetCurrentProcessId()));
+    out.set("mods_dir", kModsDir).set("pid", double(GetCurrentProcessId())).set("built", kBuiltStamp);
     out.set("base", hex(reinterpret_cast<uint64_t>(getGameBase())));
     out.set("ticks", double(g_ticks)).set("requests", double(g_requests)).set("clients", clients());
     out.set("frame_ms", std::floor(g_frameMs * 10) / 10).set("waiting", double(parkedCount())).set("jobs", double(runningJobs()));
     out.set("native_calls", double(g_marker->count));
     out.set("events_seq", double(g_seq)).set("simulator", ks::simAdapter() != nullptr);
+    Ent player{};
+    if (playerPed(player)) out.set("player", hex(player.a) + ":" + hex(player.b));
     return out;
 }
 
@@ -848,12 +1258,15 @@ Json opJobList(const Json& req);
 Json opJobStop(const Json& req, std::string& err);
 
 // Everything that answers within the frame. (wait and until take frames: see Run.)
-Json dispatch(const Json& req, Batch* batch, std::vector<uint64_t>* cellsOut, std::string& err, int conn = -1, uint64_t connGen = 0) {
-    const std::string op = req.str("op");
+Json dispatch(const Json& req, Batch* batch, StepCells* cellsOut, std::string& err, int conn = -1, uint64_t connGen = 0) {
+    static const std::string kEmpty;
+    const Json* opv = req.get("op");
+    const std::string& op = (opv && opv->isStr()) ? opv->s : kEmpty;
+    if (op == "call") return opCall(req, batch, cellsOut, err);
     if (op == "hello") return opHello();
     if (op == "ping") return Json::object().set("ticks", double(g_ticks)).set("frame_ms", std::floor(g_frameMs * 10) / 10);
+    if (op == "native.refusals") return nativeRefusals(req, err);
     if (ks::isRuntimeOp(op)) return ks::dispatchRuntimeOp(op, req, conn, connGen, err);
-    if (op == "call") return opCall(req, batch, cellsOut, err);
     if (op == "each") return opEach(req, batch, err);
     if (op == "read") return opRead(req, err);
     if (op == "nearby") return opNearby(req, batch, err);
@@ -947,9 +1360,12 @@ bool pollWait(Run& r, const Json& step, Json& out, std::string& err) {
     r.nextPoll = now + r.every;
     int fired = -1;
     double value = 0;
-    Json cells;
-    if (!evalConds(step, &r.batch, fired, value, cells, err)) return true;
+    uint64_t raw[4] = {};
+    if (!evalCondsRaw(step, &r.batch, fired, value, raw, err)) return true;
     if (fired < 0 && now < r.deadline) return false;
+    Json cells = Json::array();
+    cells.a.reserve(4);
+    for (int i = 0; i < 4; ++i) cells.push(hex(raw[i]));
     out = Json::object().set("fired", fired).set("timed_out", fired < 0).set("value", value).set("waited_ms", std::floor(now - r.t0)).set("frames", double(r.frames));
     out.set("cells", std::move(cells));
     return true;
@@ -957,14 +1373,21 @@ bool pollWait(Run& r, const Json& step, Json& out, std::string& err) {
 
 // Takes a run as far as it goes this frame. true: it is finished.
 bool advance(Run& r) {
+    static const std::string kEmpty;
     const Json* steps = r.single ? nullptr : r.req.get("steps");
     const size_t count = r.single ? 1 : steps->a.size();
+    if (!r.single && r.batch.cells.capacity() < count) {
+        r.batch.cells.reserve(count);
+        r.results.a.reserve(count);
+    }
+    bool stoppedNull = false;
     while (r.at < count) {
         const Json& step = r.single ? r.req : steps->a[r.at];
-        const std::string op = step.str("op");
+        const Json* opv = step.get("op");
+        const std::string& op = (opv && opv->isStr()) ? opv->s : kEmpty;
         Json result;
         std::string e;
-        std::vector<uint64_t> cells;
+        StepCells cells;
         if (r.waiting == W_NONE && isWaitOp(op)) startWait(r, step, op);
         if (r.waiting == W_ASYNC_OP) {
             if (!ks::pollRuntimeOp(r.asyncOpId, result, e)) return false;
@@ -990,14 +1413,25 @@ bool advance(Run& r) {
             r.result = std::move(result);
             return true;
         }
-        r.batch.cells.push_back(std::move(cells));
+        r.batch.cells.push_back(cells);
         Json one = Json::object();
         if (e.empty()) one.set("ok", true).set("result", std::move(result));
         else one.set("ok", false).set("error", e), r.failed = true;
         r.results.push(std::move(one));
         if (r.failed && r.stopOnError) break;
+        if (e.empty() && step.boolean("stop_if_null", false) && cells.valid) {
+            const uint64_t sig = step.num("ret", 2) <= 1 ? cells.v[0] : (cells.v[0] | cells.v[1]);
+            if (sig == 0) { stoppedNull = true; break; }
+        }
     }
-    if (!r.single) r.result = Json::object().set("completed", int(r.results.a.size())).set("failed", r.failed).set("results", std::move(r.results));
+    if (!r.single) {
+        r.result = Json::object().set("completed", int(r.results.a.size())).set("failed", r.failed).set("results", std::move(r.results));
+        if (stoppedNull) r.result.set("stopped_null", true);
+    }
+    if (!r.single && !r.failed && r.req.has("read")) {
+        Json bufsRead = readNamed(*r.req.get("read"), r.batch.storage.get(), r.error);
+        if (r.error.empty()) r.result.set("buffers", std::move(bufsRead));
+    }
     return true;
 }
 
@@ -1032,22 +1466,21 @@ bool step(Run& r) {
     if (r.conn >= 0 && r.conn < kConns) {
         Conn& c = g_conns[r.conn];
         if (c.connected && c.gen == r.connGen) {
-            c.out += response.dump();
+            attachNotices(c, response);
+            response.write(c.out);
             c.out += '\n';
-            flushConn(c);
+            if (c.out.size() - c.outPos >= 65536) flushConn(c);
         }
     }
     return true;
 }
 
-void serve(const std::string& line, int conn) {
+void serveJson(Json&& req, const std::string* rawLine, int conn) {
     Run r;
     r.conn = conn;
     r.connGen = g_conns[conn].gen;
-    std::string err;
-    Json req;
-    if (!Json::parse(line, req, err) || !req.isObj()) {
-        r.error = "bad request: " + (err.empty() ? std::string("not a JSON object") : err);
+    if (!req.isObj()) {
+        r.error = "bad request: not a JSON object";
         r.at = 1;
         step(r);
         return;
@@ -1057,8 +1490,10 @@ void serve(const std::string& line, int conn) {
     const std::string op = req.str("op");
     if (op == "cancel") {  // target is scoped to this connection generation. Omit it to end all its waits.
         int n = 0;
+        const Json* target = req.get("target");
+        const std::string targetDump = target ? target->dump() : std::string();
         for (auto it = g_runs.begin(); it != g_runs.end();) {
-            if (it->conn != conn || it->connGen != r.connGen || (req.get("target") && it->id.dump() != req.get("target")->dump())) { ++it; continue; }
+            if (it->conn != conn || it->connGen != r.connGen || (target && it->id.dump() != targetDump)) { ++it; continue; }
             if (it->waiting == W_ASYNC_OP && !it->asyncOpId.empty()) ks::cancelRuntimeOp(it->asyncOpId);
             it->single = true;
             it->error = "cancelled";
@@ -1072,7 +1507,7 @@ void serve(const std::string& line, int conn) {
             gone.journaled = false;
             Json response = Json::object();
             response.set("id", gone.id).set("ok", false).set("error", "cancelled");
-            g_conns[conn].out += response.dump();
+            response.write(g_conns[conn].out);
             g_conns[conn].out += '\n';
             ++n;
         }
@@ -1093,9 +1528,46 @@ void serve(const std::string& line, int conn) {
     r.journaled = op == "call" || op == "batch" || op == "each" || op == "until" || op == "spawn" ||
                   op == "nearby" || op == "read" || op == "job.start" || ks::isRuntimeOp(op);
     r.seq = ++g_runSeq;
-    if (r.journaled) journal(">", r.seq, line);
+    if (r.journaled) journal(">", r.seq, rawLine ? *rawLine : req.dump());
     r.req = std::move(req);
     if (!step(r)) g_runs.push_back(std::move(r));
+}
+
+void serve(const std::string& line, int conn) {
+    std::string err;
+    Json req;
+    if (!Json::parse(line, req, err) || !req.isObj()) {
+        Run r;
+        r.conn = conn;
+        r.connGen = g_conns[conn].gen;
+        r.error = "bad request: " + (err.empty() ? std::string("not a JSON object") : err);
+        r.at = 1;
+        step(r);
+        return;
+    }
+    const Json* opv = req.get("op");
+    if (opv && opv->isStr() && opv->s == "multi") {
+        Json* items = nullptr;
+        for (auto& kv : req.o)
+            if (kv.first == "items") { items = &kv.second; break; }
+        if (!items || !items->isArr() || items->a.size() > 256) {
+            Run r;
+            r.conn = conn;
+            r.connGen = g_conns[conn].gen;
+            if (const Json* id = req.get("id")) r.id = *id;
+            r.error = "multi: \"items\" must be an array of at most 256 requests";
+            r.at = 1;
+            step(r);
+            return;
+        }
+        const uint64_t gen = g_conns[conn].gen;
+        for (Json& item : items->a) {
+            if (!g_conns[conn].connected || g_conns[conn].gen != gen) break;
+            serveJson(std::move(item), nullptr, conn);
+        }
+        return;
+    }
+    serveJson(std::move(req), &line, conn);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1128,11 +1600,13 @@ bool jobStepAllowed(const std::string& op) {
 // Runs a list of steps in this frame. Gives the results; false when one failed (err says which and why).
 bool runSteps(const Json& steps, Batch& batch, Json& results, std::string& err) {
     results = Json::array();
+    batch.cells.reserve(steps.a.size());
+    results.a.reserve(steps.a.size());
     for (size_t i = 0; i < steps.a.size(); ++i) {
-        std::vector<uint64_t> cells;
+        StepCells cells;
         std::string e;
         Json r = dispatch(steps.a[i], &batch, &cells, e);
-        batch.cells.push_back(std::move(cells));
+        batch.cells.push_back(cells);
         if (!e.empty()) { err = "step " + std::to_string(i) + ": " + e; return false; }
         results.push(std::move(r));
     }
@@ -1179,8 +1653,7 @@ void tickJob(Job& j) {
     }
     j.last = std::move(results);
     if (j.hasConds) {
-        Json cells;
-        if (!evalConds(j.conds, &batch, j.fired, j.value, cells, e)) {
+        if (!evalCondsRaw(j.conds, &batch, j.fired, j.value, nullptr, e)) {
             j.lastError = e;
             return endJob(j, "failed");
         }
@@ -1190,10 +1663,13 @@ void tickJob(Job& j) {
 void jobThunk(void* p) { tickJob(*static_cast<Job*>(p)); }
 
 void tickJobs(double deadline) {
-    for (size_t left = g_jobs.size(); left && nowMs() < deadline; --left) {
+    if (g_jobs.empty()) return;
+    double now = nowMs();
+    for (size_t left = g_jobs.size(); left && now < deadline; --left) {
         Job& j = g_jobs.front();
         g_jobs.splice(g_jobs.end(), g_jobs, g_jobs.begin());
         if (j.state != "running") continue;
+        if (now < j.endAt && now < j.nextAt) continue;
         if (const unsigned code = sehCall(jobThunk, &j)) {
             char b[64];
             snprintf(b, sizeof b, "faulted (0x%08X)", code);
@@ -1202,6 +1678,7 @@ void tickJobs(double deadline) {
             g_each = nullptr;
             endJob(j, "failed");
         }
+        now = nowMs();
     }
 }
 
@@ -1279,18 +1756,56 @@ Json opJobStop(const Json& req, std::string& err) {
     return Json::object().set("stopped", n);
 }
 
+// Requests are taken from the clients in turn until the slice is used or a whole round found nothing.
+// (idle counts the clients in a row that had nothing: it used to be counted twice per client, which ended
+// the round after one request and held a client that sends many at once to one request a frame.)
+void drainIntake(int& nextConn, double deadline) {
+    for (int idle = 0; idle < kConns && nowMs() < deadline;) {
+        const int i = nextConn;
+        nextConn = (nextConn + 1) % kConns;
+        Conn& c = g_conns[i];
+        if (!c.connected || c.inPos >= c.in.size()) { ++idle; continue; }
+        const size_t nl = c.in.find('\n', c.inPos);
+        if (nl == std::string::npos) { ++idle; continue; }
+        std::string line(c.in.data() + c.inPos, nl - c.inPos);
+        c.inPos = nl + 1;
+        if (c.inPos >= c.in.size()) {
+            c.in.clear();
+            c.inPos = 0;
+            if (c.in.capacity() > 262144) c.in.shrink_to_fit();
+        } else if (c.inPos >= 65536) {
+            c.in.erase(0, c.inPos);
+            c.inPos = 0;
+        }
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        idle = 0;
+        serve(line, i);
+    }
+}
+
 void scriptMain() {
     markerOpen();
     ks::runtimeInit();
+    g_runtimeStarted = true;
     logLine((std::string("[Auteur] ") + kVersion + ": serving agents on \\\\.\\pipe\\auteur").c_str());
     double last = nowMs();
     for (;;) {
         ++g_ticks;
         const double t0 = nowMs();
         if (t0 - last < 1000) g_frameMs += ((t0 - last) - g_frameMs) * 0.05;
+        if (g_ticks > 1) watchGame(t0 - last);
         last = t0;
         ks::runtimeRecordStats(g_frameMs, g_runs.size(), runningJobs());
-        for (Conn& c : g_conns) pollConn(c);
+        // Always poll connected clients; keep at most two listening slots active so idle frames cost only two syscalls.
+        int listening = 0;
+        for (Conn& c : g_conns) {
+            if (c.connected) pollConn(c);
+            else if (c.h != INVALID_HANDLE_VALUE || listening < 2) {
+                pollConn(c);
+                if (!c.connected && c.h != INVALID_HANDLE_VALUE) ++listening;
+            }
+        }
         // Rotate first turn too: one indivisible native can use the entire frame.
         static int nextConn = 0;
         for (int turn = 0; turn < 3; ++turn) {
@@ -1298,36 +1813,55 @@ void scriptMain() {
             const int work = (g_ticks + turn) % 3;
             if (work == 0) {
                 ks::runtimeTick(deadline);
-                for (size_t left = g_runs.size(); left && nowMs() < deadline; --left) {
-                    auto it = g_runs.begin();
-                    const bool gone = !g_conns[it->conn].connected || g_conns[it->conn].gen != it->connGen;
-                    if (gone && it->waiting == W_ASYNC_OP && !it->asyncOpId.empty()) ks::cancelRuntimeOp(it->asyncOpId);
-                    if (gone && it->journaled) journal("x", it->seq, "the client left");
-                    if (gone || step(*it)) g_runs.erase(it);
-                    else g_runs.splice(g_runs.end(), g_runs, it);
+                if (!g_runs.empty()) {
+                    double now = nowMs();
+                    for (size_t left = g_runs.size(); left && now < deadline; --left) {
+                        auto it = g_runs.begin();
+                        const bool gone = !g_conns[it->conn].connected || g_conns[it->conn].gen != it->connGen;
+                        if (gone) {
+                            if (it->waiting == W_ASYNC_OP && !it->asyncOpId.empty()) ks::cancelRuntimeOp(it->asyncOpId);
+                            if (it->journaled) journal("x", it->seq, "the client left");
+                            g_runs.erase(it);
+                            continue;
+                        }
+                        // Fast path: parked timers and throttled waits that aren't due yet need no SEH or advance().
+                        if (it->waiting == W_TIME && now < it->deadline) {
+                            ++it->frames;
+                            g_runs.splice(g_runs.end(), g_runs, it);
+                            continue;
+                        }
+                        if (it->waiting == W_UNTIL && it->every > 0 && now < it->nextPoll && now < it->deadline) {
+                            ++it->frames;
+                            g_runs.splice(g_runs.end(), g_runs, it);
+                            continue;
+                        }
+                        if (step(*it)) g_runs.erase(it);
+                        else g_runs.splice(g_runs.end(), g_runs, it);
+                        now = nowMs();
+                    }
                 }
             } else if (work == 1) tickJobs(deadline);
-            else for (int idle = 0; idle < kConns && nowMs() < deadline; ++idle) {
-                const int i = nextConn;
-                nextConn = (nextConn + 1) % kConns;
-                ++idle;
-                Conn& c = g_conns[i];
-                if (!c.connected) continue;
-                const size_t nl = c.in.find('\n');
-                if (nl == std::string::npos) continue;
-                std::string line = c.in.substr(0, nl);
-                c.in.erase(0, nl + 1);
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.empty()) continue;
-                idle = 0;
-                serve(line, i);
-            }
+            else drainIntake(nextConn, deadline);
         }
-        for (Conn& c : g_conns) flushConn(c);
+        // After all three turns got their fair slice, spend any remaining frame budget on buffered requests.
+        bool hasBuffered = false;
+        for (const Conn& c : g_conns)
+            if (c.connected && c.inPos < c.in.size()) { hasBuffered = true; break; }
+        if (hasBuffered && nowMs() < t0 + kFrameBudgetMs) drainIntake(nextConn, t0 + kFrameBudgetMs);
+        for (Conn& c : g_conns)
+            if (c.connected && c.outPos < c.out.size()) flushConn(c);
         if (g_reload) {
             g_reload = false;
-            if (HMODULE vh = GetModuleHandleW(L"ViceHook.dll"))
-                if (auto reload = reinterpret_cast<void (*)()>(reinterpret_cast<void*>(GetProcAddress(vh, "requestPluginReload")))) reload();
+            if (HMODULE vh = GetModuleHandleW(L"ViceHook.dll")) {
+                if (auto reload = reinterpret_cast<void (*)()>(reinterpret_cast<void*>(GetProcAddress(vh, "requestPluginReload")))) {
+                    // ViceHook purges the script fiber before FreeLibrary. Release resources
+                    // here while camera, timeline and material cleanup can still call natives.
+                    ks::runtimeShutdown();
+                    g_runtimeStarted = false;
+                    reload();
+                    return;
+                }
+            }
         }
         WAIT(0);
     }
@@ -1335,8 +1869,27 @@ void scriptMain() {
 
 }  // namespace
 
-unsigned ksRawCallNative(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16) {
-    return rawCall(id, cells, n, out16);
+unsigned ksRawCallNative(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe) {
+    return rawCall(id, cells, n, out16, unsafe);
+}
+bool ksIsNativeRefused(uint64_t id) {
+    return isRefused(id);
+}
+// Timelines share the job runner's batch references, native restrictions and until conditions.
+bool ksTimelineCalls(const Json& steps, Json& result, std::string& err) {
+    Batch batch;
+    for (const auto& step : steps.a)
+        if (step.str("op") != "call" || step.boolean("unsafe", false)) {
+            err = "timeline cues accept only ordinary native calls";
+            return false;
+        }
+    return runSteps(steps, batch, result, err);
+}
+bool ksTimelineCondition(const Json& condition, bool& truth, std::string& err) {
+    double measured = 0;
+    Json cells;
+    if (condition.boolean("unsafe", false)) { err = "unsafe timeline condition"; return false; }
+    return evalCond(condition, nullptr, truth, measured, cells, err);
 }
 void ksSetMarkerMeta(const char* op, const char* phase, const char* target) {
     snprintf(g_marker->op, sizeof g_marker->op, "%s", op ? op : "");
@@ -1346,14 +1899,18 @@ void ksSetMarkerMeta(const char* op, const char* phase, const char* target) {
 void ksJournalLine(const char* mark, uint64_t seq, const std::string& text) {
     journal(mark, seq, text);
 }
+void ksSetMarkerFlight(const char* text) {
+    snprintf(g_marker->flight, sizeof g_marker->flight, "%s", text ? text : "");
+}
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
-        DisableThreadLibraryCalls(module);
+        // The static CRT (/MT) and thread-local state need thread notifications.
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
-        ks::runtimeShutdown();
+        // External reload (Insert), or a plugin unloaded before its first tick.
+        if (g_runtimeStarted) ks::runtimeShutdown();
         scriptUnregister(module);
         closePipes();
         markerClose();

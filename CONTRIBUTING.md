@@ -20,12 +20,15 @@ the knowledge base. Both write only to ignored folders and to the game's own `mo
 
 | Folder | What |
 |---|---|
-| `addon/` | `Auteur.asi`: the in-game half (C++17, no dependencies). `build.bat` builds it. |
-| `mcp/` | The MCP server (plain Node, no dependencies, no build step). |
-| `mcp/lang/` | The GTA language. `api.mjs` is its reference, `engine.mjs` implements it, `assist.mjs` is what `help`, `find` and `status` answer with, `learned.mjs` and `observed.mjs` keep what the game taught. Scripts run in their own thread. |
+| `addon/` | `Auteur.asi`: the in-game half (C++17, no dependencies). `build.bat` builds it. `src/auteur.cpp` is the pipe, native calls, jobs and the frame loop; `src/runtime/` the envelopes, ledger, leases, operations and the op registry; `src/engine/` the engine modules, one file each. |
+| `capture/` | The capture helper (`auteur-capture.exe`: pictures, clips and sound of the game window), its own `build.bat`, and `test.mjs`, which checks it against test windows of its own. `mcp/capture.mjs` drives it. |
+| `mcp/` | The MCP server (plain Node, no dependencies, no build step). `server.mjs` holds the tools, `instructions.mjs` what an agent is told on connecting, `bridge.mjs` the pipe, `gamefiles.mjs` what is read from the game's folder. |
+| `mcp/lang/` | The GTA language. `api.mjs` is its core reference, `engine.mjs` implements it, `modules.mjs` loads the modules, `card.mjs` prints the language on one screen, `assist.mjs` is what `help`, `find` and `status` answer with, `learned.mjs` and `observed.mjs` keep what the game taught. Scripts run in their own thread. |
+| `mcp/lang/modules/` | Language modules: each adds reference entries, calls and checks (see "Adding capability"). |
 | `mcp/knowledge/` | The knowledge base: `build.mjs` builds it, `index.mjs` is the runtime, `fields.mjs` describes every field once. Its `raw/` and `data/` folders are local. |
 | `mcp/guide/recipes/` | Written example scripts. |
-| `tools/` | Install (`sync.ps1`), the checks (`verify*.mjs`, `replay.mjs`, `bench.mjs`), the simulator (`sim/`), and terminal helpers (`gta-run.mjs`, `mcp-call.mjs`). |
+| `tools/` | Install (`sync.ps1`), the checks (`verify*.mjs`, `replay.mjs`, `bench.mjs`, `bench-perf.mjs`), the simulator (`sim/`), the asset and native miners (`extract-assets.mjs`, `mine-natives.mjs`), and terminal helpers (`gta-run.mjs`, `mcp-call.mjs`). |
+| `tools/sim/ext/` | Simulator extensions: natives and per-frame behaviour added without editing `sim.cpp`. |
 | `upstream/vicehook` | ViceHook's source (a git submodule), a read-only reference. |
 | `branding/` | The wordmark. |
 
@@ -69,9 +72,9 @@ ones you ran and against what (simulator, or the game and its build number).
 
 ## Conventions
 
-- **The language is the interface.** A new call is an entry in `mcp/lang/api.mjs` (signature, summary, example), an
-  implementation in `mcp/lang/engine.mjs`, and a check in `tools/verify.mjs`. `help` and the coverage check are
-  built from the entry.
+- **The language is the interface.** A new call is a reference entry (signature, summary, example), an
+  implementation and a check: in a language module (see "Adding capability"), or in `mcp/lang/api.mjs`,
+  `mcp/lang/engine.mjs` and `tools/verify.mjs` for the core. `help` and the coverage check are built from the entry.
 - **Outcomes, not dispatches.** A call verifies what it did where it can, and throws with the reason and what to
   use instead when the game did not go along. `unsupported` is an answer; a call that pretends is a bug.
 - **Engine internals are tied to a game build.** Addresses and first-byte signatures live in
@@ -84,6 +87,33 @@ ones you ran and against what (simulator, or the game and its build number).
 - **No dependencies.** The addon links only ViceHook and the Windows SDK. The server and tools are plain Node.
 - **Story mode, offline.** Nothing here is for multiplayer or for getting around another party's protections.
 - Line endings are set by `.gitattributes` (LF; CRLF for `.bat`). Comments say why, in plain sentences.
+
+## Adding capability
+
+New capability is added in new files. Three extension points keep it out of the shared ones:
+
+| What | Where | How |
+|---|---|---|
+| An operation of the addon | a new `.cpp` in `addon/src/engine/` or `addon/src/runtime/` | Declare a static `OpModule` (see `runtime.h`): provider name, an availability check, the operations, and optional per-frame, disconnect and shutdown hooks. `build.bat` compiles every `.cpp` in those folders; the operations appear in `capabilities` and `describe` by themselves. |
+| A call of the language | a new `.mjs` in `mcp/lang/modules/` | Export `api` (reference entries; one with the name of an existing entry replaces it), `install(ctx)` (new globals, or members added to or replacing those of a namespace or entity class) and `checks` (scripts for `tools/verify.mjs`, with `in: ['sim']` or `in: ['game']` where they can only run there, and `changes: true` when they move or spawn things). `mcp/lang/modules.mjs` describes `ctx`. |
+| A native or behaviour of the simulator | a new `.inc` in `tools/sim/ext/` | `SIM_NATIVE(NAME) { ... }` and `SIM_FRAME(name) { ... }` (see `sim.cpp`). `gen.mjs` picks the names up. |
+
+Rules that go with them:
+
+- A native id used by a module is declared in that module's file as
+  `constexpr uint64_t kNatSetEntityAlpha = 0xE2618458F20896D4ull;  // SET_ENTITY_ALPHA`. `tools/verify-build.mjs`
+  checks that the id exists in the build and, where the database names it, that the comment says the same name.
+- `verified` means every effect the operation promises was read back from the game, at least one frame after it was
+  asked for. An operation that only sent something answers `dispatched`; one that confirmed part of it answers
+  `partial` and says which part. An effect the game applies on a later frame is answered through `settleLater`
+  (the pipe holds the request for that many frames, then the check runs); work that takes many frames runs as an
+  `AsyncOp` (`operationStart`, ended with `finishOperation`, which ends a `dispatched` envelope as `partial`). Mark
+  such an operation `mayPark`. `addon/src/engine/weapons.cpp` and `world.cpp` show the pattern.
+- An answer says what limited it: a radius or count that was clamped, a fallback that was taken, entities left out.
+- Angles are degrees and distances metres at every boundary an agent sees; the conversion to what a native wants
+  happens once, beside the call. Say the unit, the axis order and the frame of reference in the reference entry.
+- Set `AUTEUR_SLOT` to build and test beside other work: `addon\build.bat` then writes `addon\build-<slot>`,
+  `tools\sim\build.bat` writes `build\sim-<slot>`, and the simulator session uses its own pipe.
 
 ## Commits and pull requests
 

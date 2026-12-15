@@ -14,11 +14,16 @@ endlocal & set "VCVARS=%VCVARS%"
 if not defined VCVARS (echo Visual Studio's C++ compiler was not found. & exit /b 1)
 call "%VCVARS%" >nul
 :have_cl
+rem AUTEUR_SLOT: this build's own folders (build\sim-<slot>, addon\build-<slot>), so several can run at once.
 set "OUT=%~dp0..\..\build\sim"
+set "ADDON=%~dp0..\..\addon\build"
+if not "%AUTEUR_SLOT%"=="" set "OUT=%~dp0..\..\build\sim-%AUTEUR_SLOT%"
+if not "%AUTEUR_SLOT%"=="" set "ADDON=%~dp0..\..\addon\build-%AUTEUR_SLOT%"
+if not exist "%OUT%" mkdir "%OUT%"
 set "SDK=%~dp0..\..\upstream\vicehook\sdk"
 node gen.mjs || exit /b 1
 cl /nologo /std:c++17 /O2 /EHa /MT /LD /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /I"%SDK%\inc" /I"%~dp0..\..\addon\src" /I"%OUT%" /Fo"%OUT%\\" sim.cpp /Fe:"%OUT%\ViceHook.dll" /link /NOLOGO /IMPLIB:"%OUT%\ViceHookSim.lib" || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /W3 /Fo"%OUT%\\" host.cpp /Fe:"%OUT%\auteur-sim.exe" /link /NOLOGO || exit /b 1
-copy /y "%~dp0..\..\addon\build\Auteur.asi" "%OUT%\Auteur.asi" >nul || exit /b 1
-echo Built build\sim\auteur-sim.exe
+copy /y "%ADDON%\Auteur.asi" "%OUT%\Auteur.asi" >nul || exit /b 1
+echo Built %OUT%\auteur-sim.exe
 exit /b 0

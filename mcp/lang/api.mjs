@@ -8,6 +8,8 @@
 // The engine's own primitives come first (entities by handle, casts, looks, the player, animation, the game's
 // scripts, hooks, memory), then knowledge (see ORDER below).
 //
+import { MODULES } from './modules.mjs';
+
 export const API = [
   // ---- flow -------------------------------------------------------------------------------------------------
   { name: 'sleep', sig: 'sleep(ms)', returns: 'void', tags: ['flow', 'wait'],
@@ -63,7 +65,7 @@ export const API = [
   { name: 'me.heal', sig: 'me.heal()', returns: 'void', tags: ['player', 'health'],
     summary: 'Full health and vitals.', example: 'await me.heal()' },
   { name: 'me.enter', sig: 'me.enter(vehicle, seat = "driver")', returns: '{ seat }', tags: ['player', 'vehicle', 'seats', 'passenger'],
-    summary: 'Put the player in a seat of a vehicle at once (checked inside the game). seat: "driver", "passenger", or a seat index (-1 driver, 0 front passenger, 1.. rear).',
+    summary: 'The player is moved to the vehicle, wherever it is. Put the player in a seat of a vehicle at once (checked inside the game). seat: "driver", "passenger", or a seat index (-1 driver, 0 front passenger, 1.. rear).',
     example: 'await me.enter(car, "passenger")' },
   { name: 'me.leave', sig: 'me.leave()', returns: '{ onFoot }', tags: ['player', 'vehicle', 'exit'],
     summary: 'Put the player on foot beside the vehicle they are in.', example: 'await me.leave()' },
@@ -93,7 +95,7 @@ export const API = [
 
   // ---- spawn ------------------------------------------------------------------------------------------------
   { name: 'spawn.vehicle', sig: 'spawn.vehicle(what, { inside = true, keepPrevious = false, at, heading } = {})', returns: 'Vehicle', tags: ['spawn', 'vehicle', 'car'],
-    summary: 'Create a vehicle through the engine and return it: beside the player, or at [x, y, z] with a heading in degrees. what: a name ("Rhino Tank"), a model ("rhino"), an everyday word ("tank"), or a record from facts.query(). inside: seat the player as driver. keepPrevious: false removes the last spawned vehicle first.',
+    summary: 'With no at, it is put where there is room near the player: dry floor outdoors with nothing in between, ahead if that is free, else to a side or behind (the log says where and why); with at: [x, y, z] it goes exactly there, and the log warns when that is in water, inside a building or has no floor. Create a vehicle through the engine and return it: beside the player, or at [x, y, z] with a heading in degrees. what: a name ("Rhino Tank"), a model ("rhino"), an everyday word ("tank"), or a record from facts.query(). inside: seat the player as driver. keepPrevious: false removes the last spawned vehicle first.',
     example: 'const tank = await spawn.vehicle("tank")' },
   { name: 'spawn.ped', sig: 'spawn.ped(what, { at, heading, hold = false, tags } = {})', returns: 'Ped', tags: ['spawn', 'ped', 'npc', 'animal'],
     summary: 'Create one person or animal through the engine and return it: in front of the player, or at [x, y, z] with a heading in degrees; hold: true makes it stay put and calm from its first frame. what: a model ("cs_mandy"), a name, an everyday word, or a record from facts.query("ped", ...). For several, use spawn.peds.', example: 'const cop = await spawn.ped("police", { hold: true })' },
@@ -104,8 +106,8 @@ export const API = [
     summary: 'Spawn a friendly companion ped directly through the engine (added to the player group, optionally armed and invincible) and return them as a Ped that can follow, ride along, be seated, or given the wheel.', example: 'const guard = await spawn.bodyguard({ toughness: "Invincible", weapons: "ak47" })' },
   { name: 'spawn.model', sig: 'spawn.model(modelName, { kind = "object", at, heading = 0 } = {})', returns: 'Entity | Vehicle | Ped', tags: ['spawn', 'object', 'prop', 'model'],
     summary: 'Create any model by its name through ViceHook itself: an object (one of the game\'s 26,000 props: facts.query("object", { query: "ramp" }) finds them, with sizes), or any vehicle or ped model. at: [x, y, z], default in front of the player.', example: 'const [ramp] = await facts.query("object", { query: "scaffold ramp", limit: 1 }); return await spawn.model(ramp.name)' },
-  { name: 'spawn.recent', sig: 'spawn.recent()', returns: '(Vehicle | Ped)[] newest first', tags: ['spawn'],
-    summary: 'Entities Auteur has created this session (still existing ones, from the engine ledger).', example: 'return (await spawn.recent()).length' },
+  { name: 'spawn.recent', sig: 'spawn.recent()', returns: '(Vehicle | Ped)[] newest first', tags: ['spawn', 'earlier', 'previous', 'existing', 'again', 'my car'],
+    summary: 'What Auteur has created in this game process and that still exists, newest first: from any script, also one that did not create it (the ledger outlives scripts, server restarts and reloads of the plugins). world.find() filters by kind, model, name, tag and distance.', example: 'return (await spawn.recent()).length' },
 
   // ---- world ------------------------------------------------------------------------------------------------
   { name: 'world.scan', sig: 'world.scan({ radius = 150, hops = 1, kinds = "all", extra } = {})', returns: '{ me: { ped, pos, heading, health, vehicle, areas }, vehicles: Vehicle[], peds: Ped[] } nearest first; each has .seen = { pos, distanceM, speedKmh, health, heading, dead?, occupied / driver | inVehicle }', tags: ['world', 'nearby', 'around', 'perception', 'see', 'everyone', 'every car', 'traffic'],
@@ -116,8 +118,8 @@ export const API = [
   { name: "world.pools", sig: "world.pools({ kinds = \"all\", limit } = {})", returns: "{ supported, peds: Ped[], vehicles: Vehicle[], objects: Entity[], counts, source, reason? }", tags: ["world","pool","pools","all","every","entities","whole map","everyone"],
     summary: "Every ped, vehicle and object the engine itself holds, read from its entity pools: not only what is near the player or what the AI lists know. An addon build without a verified pool walker for this game build answers supported: false with the reason, and this call then returns what world.scan() reaches (source: \"world.scan\") so a script still gets entities and can see which it got. Never treat a scan as \"everything\": check source.",
     example: "const w = await world.pools({ kinds: \"peds\" }); log(w.source, w.peds.length); return w.counts" },
-  { name: 'world.explode', sig: 'world.explode(where, { type = 2, size = 1, audible = true } = {})', returns: 'void', tags: ['world', 'explosion', 'explode', 'blow up'],
-    summary: 'An explosion at a position, an entity or a named place.', example: 'await world.explode(await entity(handle))' },
+  { name: 'world.explode', sig: 'world.explode(where, { type = 2, size = 1, audible = true } = {})', returns: '{ at, state: "dispatched" }', tags: ['world', 'explosion', 'explode', 'blow up'],
+    summary: 'An explosion at a position, an entity or a named place. The game gives nothing to read an explosion back by, so the answer is "dispatched": check its effect (cond.dead(target), health) when it matters.', example: 'await world.explode(await entity(handle))' },
 
 
   // ---- natives ----------------------------------------------------------------------------------------------
@@ -190,6 +192,13 @@ export const API = [
     example: 'return await game.capabilities()' },
 ];
 
+// What the language modules add (mcp/lang/modules/*.mjs): an entry named like an existing one takes its place.
+for (const m of MODULES) for (const a of m.api) {
+  const entry = { tags: [], returns: '', ...a, module: m.name };
+  const at = API.findIndex(x => x.name === entry.name);
+  if (at >= 0) API[at] = entry; else API.push(entry);
+}
+
 // A reference entry may describe several spellings. Only completed calls are
 // candidates for verification. A successful dispatch alone says nothing about the world.
 const changes = {
@@ -214,8 +223,8 @@ for (const a of API) {
   const methods = [...a.sig.matchAll(/(?:^|\|\s*)(?:await )?([\w.]+)\(/g)].map(m => m[1]);
   a.contract = {
     methods, needs: /^(facts|wiki)/.test(a.name) ? 'knowledge' : 'session',
-    changes: creates ? 'entity' : changes[a.name] || null,
-    verify: { truthy: ({'me.leave':'onFoot','me.give':'carried'})[a.name], required: creates ? ['handle'] : required[a.name] || [], result: a.returns, check: 'assert outcome in caller' },
+    changes: creates ? 'entity' : a.changes || changes[a.name] || null,
+    verify: { truthy: ({'me.leave':'onFoot','me.give':'carried'})[a.name], required: creates ? ['handle'] : a.required || required[a.name] || [], result: a.returns, check: 'assert outcome in caller' },
   };
   for (const method of [a.name, ...methods]) operations.set(method, a);
 }

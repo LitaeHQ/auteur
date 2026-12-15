@@ -31,7 +31,7 @@ try {
     const start=seated?'driver':'foot';
     await run('await me.leave();'+(seated?'await spawn.vehicle((await facts.vehicles({where:{type:"car"},limit:1}))[0]);':''));
     for (const [i,t] of tasks.entries()) {
-      await run('await game.setClock('+(seated?21:8)+',15);await me.teleport('+(seated?'[90,140,10]':'[-120,25,5]')+',{exact:true});'+
+      await run('await game.setClock('+(seated?21:8)+',15);await me.teleport('+(seated?'[90,140,10]':'[-120,25,5]')+',{air:true});'+
         (seated?'if(await me.seat()!==-1)await me.enter((await spawn.recent())[0],-1);':''));
       const before=await snapshot();
       if (before.seat!==(seated?-1:null)) throw Error('Start state lost');

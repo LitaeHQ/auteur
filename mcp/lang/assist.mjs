@@ -2,6 +2,7 @@
 // the game's status. They live beside the engine (in its thread) because they need what it holds: the pipe, the
 // natives database, the knowledge base. Each one that looks at the game does so by running a script of the language.
 import { API } from './api.mjs';
+import { MODULE_PROBLEMS } from './modules.mjs';
 import * as files from '../gamefiles.mjs';
 import { planFor } from '../knowledge/intents.mjs';
 
@@ -63,8 +64,7 @@ function entry(goal, ev) {
 
 // The game as it is this moment, in one script: who and where the player is, what is around, what is running.
 const LOOK = `
-const w = await world.scan({ radius: 120 });
-const st = await game.status();
+const [w, st] = await Promise.all([world.scan({ radius: 120 }), game.status()]);  // asked together: one trip to the game
 const veh = w.me.vehicle ? await w.me.vehicle.info() : null;
 const jobs = st.gameSideJobs ? (await game.jobs()).filter(j => j.state === "running").map(j => j.name) : [];
 return { st, me: w.me, veh, vehicles: w.vehicles.slice(0, 5).map(v => v.toJSON()), nVehicles: w.vehicles.length, nPeds: w.peds.length, jobs };`;
@@ -130,11 +130,11 @@ export async function find(engine, { query, kind, limit = 12 }) {
   if (K) {
     K.attach({ natives: engine.natives, trust: n => engine.trust(n) });
     if (kind && !K.kindNames().includes(kind) && kind !== 'wiki') throw new Error(`Unknown kind "${kind}". Kinds: ${[...K.kindNames(), 'script', 'clip', 'wiki'].join(', ')}.`);
-    const hits = K.search(query, { kinds: kinds || undefined, limit });
+    const hits = K.search(query, { kinds: kinds || undefined, limit, relax: true });
     for (const h of hits) {
       // An animation hit is said for what it is: a scenario a ped can be given, or a clip dictionary (an asset).
       const what = h.mechanism === 'dictionary' ? 'animation dictionary, asset only' : h.mechanism === 'scenario' ? 'scenario' : h.kind;
-      let line = `[${what}] ${h.name}`;
+      let line = `[${what}] ${h.name}${h.partial ? `  (fits only "${h.matched.join('", "')}" of the words asked)` : ''}`;
       if (h.use) line += `\n    ${h.use}`;
       if (h.summary) line += `\n    ${String(h.summary).replace(/\s+/g, ' ').slice(0, 220)}`;
       if (h.trust) line += `\n    trust: ${h.trust}`;
@@ -152,7 +152,20 @@ export async function find(engine, { query, kind, limit = 12 }) {
 export async function status(engine) {
   const lines = [];
   let h;
-  try { h = await engine.hello(); } catch (e) { return `Game: not reachable. ${e.message}\nWhat is known still answers with the game closed (help, find, wiki, and in run: facts.*, scripts.search / source / callers, anim.clips, native.find / info).\n${await indexesLine()}`; }
+  try { h = await engine.hello(); } catch (e) {
+    // With the game gone its journal is still on disk: what it was asked last, and whether it crashed, is the first
+    // thing to know. The folder is the one the last game that answered reported, or the configured game folder.
+    const where = engine.bridge.last?.mods_dir ? engine.bridge.last : files.configuredModsDir();
+    // A game that runs and does not answer is looked at instead: its window says why (a dialog, a loading screen).
+    if (e.silent && where) {
+      const pid = files.markedProcess(where);
+      const picture = pid ? await files.screenshot({ pid }, { maxWidth: 1100 }).catch(() => null) : null;
+      const text = `Game: running${pid ? ` (process ${pid})` : ''} but not answering. ${e.message}${picture ? '\nThe picture is its window as it is now.' : ''}\nWhat is known still answers meanwhile (help, find, wiki, and in run: facts.*, scripts.search / source / callers, native.find / info).`;
+      return picture ? { text, images: [picture] } : text;
+    }
+    const gone = where ? files.deadProcesses(where).slice(-2).map(deadLine) : [];
+    return `Game: not reachable. ${e.message}\n${gone.length ? gone.join('\n') + '\n' : ''}What is known still answers with the game closed (help, find, wiki, and in run: facts.*, scripts.search / source / callers, anim.clips, native.find / info).\n${await indexesLine()}`;
+  }
   lines.push(`Game: connected (build ${h.game_build}, ViceHook ${h.vicehook}, Auteur engine addon ${h.auteur}, protocol ${h.protocol || 1}${h.frame_ms ? `, ${Math.round(1000 / h.frame_ms)} fps` : ''})`);
   if ((h.protocol || 1) < 4) lines.push('The addon in the game is older than this server: run tools\\sync.ps1.');
   const K = await engine.know();
@@ -167,9 +180,12 @@ export async function status(engine) {
     for (const j of [...jobs.filter(x => x.state === 'running'), ...jobs.filter(x => x.state !== 'running').slice(-2)])
       lines.push(`Game-side job "${j.name}": ${j.state}, ran ${j.ticks}x${j.left_ms !== undefined ? `, ${Math.round(j.left_ms / 1000)} s left` : ''}${j.error ? `, error: ${j.error}` : ''}`);
   } catch { /* an older addon */ }
+  for (const p of MODULE_PROBLEMS) lines.push(`Part of the language is missing: ${p}`);
   for (const r of engine.listRoutines()) lines.push(`Routine "${r.name}": ${r.state}, ${r.seconds} s`);
-  for (const dead of files.lastUnfinished(h, { exceptPid: h.pid }).slice(-2))
-    lines.push(`An earlier game session (${dead.at}) stopped while running this request, which is the likely cause: ${dead.request.slice(0, 300)}`);
+  for (const n of engine.bridge.notices.slice(-4)) lines.push(`The game, by itself, ${Math.round((Date.now() - n.at) / 1000)} s ago: ${n.text}`);
+  for (const dead of files.deadProcesses(h, { exceptPid: h.pid }).slice(-2)) lines.push(deadLine(dead));
+  const endings = Object.entries(engine.learned.data.endings || {}).filter(([, e]) => e.crashed);
+  if (endings.length) lines.push(`Operations that were under way when the game crashed (evidence, not proof): ${endings.map(([op, e]) => `${op} ${e.crashed}x (last ${e.last}, ${e.built && e.built === h.built ? 'with this build of the addon' : 'with another build of the addon than the one running'})`).join('; ')}`);
   const stopped = Object.entries(engine.learned.data.stopped);
   if (stopped.length) lines.push(`Natives refused because the game stopped inside them: ${stopped.map(([n, s]) => `${n} (${s.why})`).join('; ')}`);
   if (K) {
@@ -180,6 +196,17 @@ export async function status(engine) {
   } else lines.push('Knowledge base: not built (node mcp/knowledge/build.mjs --all).');
   lines.push(await indexesLine());
   return lines.join('\n');
+}
+
+// One game process that is gone, as a line: when its journal ends, what it had been asked and not answered, what the
+// addon had running across frames, and the launcher's crash entry when there is one.
+function deadLine(d) {
+  const asked = d.unfinished.slice(-2).map(u => { const r = files.requestOp(u.request); return r ? `${r.op}${r.brief ? ' ' + r.brief : ''}` : u.request.slice(0, 120); });
+  const parts = [];
+  if (asked.length) parts.push(`unanswered: ${asked.join('; ')}`);
+  if (d.inFlight.length) parts.push(`running across frames: ${d.inFlight.join(', ')}`);
+  parts.push(d.crash ? `the launcher logged a crash: ${d.crash.what}` : 'no crash entry found for it (it may have been closed, or the launcher keeps no crash log)');
+  return `An earlier game process (${d.pid}, journal ends ${d.lastAt}) ended with work under way: ${parts.join('; ')}.`;
 }
 
 // What is on this machine of the game's own files, read out for agents: decompiled scripts and animation clips.
