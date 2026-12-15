@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 192" width="880" height="192" role="img" aria-labelledby="title description">
+  <title id="title">How Auteur connects an AI agent to GTA VI</title>
+  <desc id="description">An agent such as Claude, Codex or Gemini exchanges messages with the Auteur MCP server over standard input and output. A local pipe connects the server to Auteur.asi, the add-on loaded by ViceHook inside GTA VI.</desc>
+  <style>
+    text { text-anchor:middle; font:18px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill:#59636e }
+    .name { font-size:24px; font-weight:600; fill:#1f2328 }
+    .icon, .link { fill:none; stroke:#24292f; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round }
+    .link { stroke:#818b98; stroke-width:1.75 }
+    .mark { stroke:#0969da; stroke-width:4.7 }
+    @media (prefers-color-scheme:dark) {
+      text { fill:#a5afba }
+      .name { fill:#f0f3f6 }
+      .icon { stroke:#e6edf3 }
+      .link { stroke:#768390 }
+      .mark { stroke:#79bbff }
+    }
+  </style>
+  <g transform="translate(118 62)" class="icon">
+    <rect x="-24" y="-19" width="48" height="38" rx="6"/>
+    <path d="m-13-8 8 8-8 8M1 8h12"/>
+  </g>
+  <text class="name" x="118" y="126">AI agent</text>
+  <text x="118" y="155">Claude, Codex, Gemini</text>
+  <path class="link" d="M183 62H375m-8-7 8 7-8 7m-176 0-8-7 8-7"/>
+  <text x="279" y="46">MCP over stdio</text>
+  <path class="icon mark" transform="translate(440 62)" d="m-13-14 13-9 13 9V14L0 23l-13-9V4L0-5l13 9"/>
+  <text class="name" x="440" y="126">Auteur</text>
+  <text x="440" y="155">MCP server</text>
+  <path class="link" d="M505 62H697m-8-7 8 7-8 7m-176 0-8-7 8-7"/>
+  <text x="601" y="46">Local pipe</text>
+  <g transform="translate(762 62)" class="icon">
+    <path d="M-26-19h10L-7 3l9-22h10L-7 20Z"/>
+    <rect x="17" y="-19" width="9" height="38" rx="1"/>
+  </g>
+  <text class="name" x="762" y="126">GTA VI</text>
+  <text x="762" y="155">Auteur.asi via ViceHook</text>
+</svg>

@@ -2,24 +2,12 @@
 
 # Auteur
 
-A programming cockpit for GTA VI (story mode, offline), for AI agents. An addon inside the game process, hosted on
-[ViceHook](https://github.com/ACDevkit/vicehook), serves a local pipe. An MCP server on top of it gives an agent
-(Claude, Codex, Gemini) one language in which the game's engine is the vocabulary: entities by handle, every native,
-entity pools, guarded memory reads, the game's own scripts and animation dictionaries, looks, body controls,
-protagonist switching, formations and cameras.
+Auteur is an independent, non-commercial MCP server and [ViceHook](https://github.com/ACDevkit/vicehook) add-on for GTA VI's offline Story Mode.
 
-```
-Claude / Codex / Gemini
-     |  MCP (stdio), server name: auteur
-mcp/server.mjs            help, run, find, status, capabilities, inspect, probe, record,
-                          screenshot, wiki, routines
-  mcp/lang/               the GTA language
-  mcp/knowledge/          catalog, game data, wiki mirror, goal planner, script and clip indexes
-     |  \\.\pipe\auteur   JSON lines, protocol 4, local only
-Auteur.asi                C++17 addon on ViceHook
-     |
-ViceHook -> GTA VI (game build 1794606036)
-```
+Use Claude, Codex, or Gemini to query game data, control characters and vehicles, and direct the camera.
+You can also [run scripts from the terminal](docs/language.md) without an agent.
+
+![An AI agent communicates with Auteur over MCP. A local pipe connects Auteur to the ViceHook add-on inside GTA VI.](branding/auteur-flow.svg)
 
 One `run` call executes a script that looks things up, acts, waits for the outcome and checks it:
 
@@ -71,5 +59,4 @@ it here, and other rights are reserved. Third-party material keeps its own terms
 Auteur runs on ViceHook by 0x000NULL, using ACDevkit's `larp-support` branch.
 See [third-party credits](THIRD_PARTY_NOTICES.md) for engine adapters, NativeDB and data sources.
 
-Not affiliated with Rockstar Games or Take-Two Interactive. Grand Theft Auto is their trademark. Story mode,
-offline, with your own copy of the game.
+Auteur is an unofficial project. It is not affiliated with, endorsed by, or sponsored by Rockstar Games or Take-Two Interactive.
