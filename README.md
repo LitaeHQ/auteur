@@ -47,6 +47,7 @@ claude mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
 | [docs/knowledge.md](docs/knowledge.md) | Where the data comes from and what stays on your machine. |
 | [docs/testing.md](docs/testing.md) | The simulator, the checks, the capture helper's test and the benchmarks. |
 | [docs/status.md](docs/status.md) | What is checked in the game, what only in the simulator, and the known limits. |
+| [docs/roadmap.md](docs/roadmap.md) | The vision for agent control, next steps and how we measure progress. |
 | [docs/protocol.md](docs/protocol.md) | The pipe protocol between the MCP server and the addon, and the addon's files beside ViceHook. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on it: layout, adding capability, checks, conventions, what never goes into a commit. |
 
