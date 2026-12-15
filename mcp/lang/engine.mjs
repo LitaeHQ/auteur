@@ -1495,6 +1495,14 @@ export class Engine {
       return String(nameOrHash);
     };
 
+    const managedStage = async (stage, scene, actors) => {
+      const result = await req('animscene.' + stage, { scene, actors });
+      if (result.state !== 'unsupported') return result;
+      return { ...result, alternatives: [
+        'Use anim.sequence({ actors, cues, duration, timeline }) to direct an original scene with automatic cleanup.',
+        'Use anim.scene.state(ped) to inspect existing playback and game.routes("CREATE_ANIM_SCENE") to find script examples.',
+      ] };
+    };
     const anim = {
       resolve: async (query, opts = {}) => {
         const K = await E.know();
@@ -1510,8 +1518,8 @@ export class Engine {
             ...hits.filter(x => !isDict(x)).map(x => ({ mechanism: 'scenario', playable: true, available: true, name: x.name, hash: x.hash || (/0x[0-9a-f]{8}/i.exec(x.summary || '') || [])[0], summary: x.summary, use: 'await ped.scenario(hash, { atPosition: true })' })),
             ...hits.filter(isDict).slice(0, 4).map(x => ({ mechanism: 'dictionary', playable: false, available: false, name: x.name, summary: 'a clip dictionary (an asset): anim.clips(name) lists its clips; not something a ped is told to "play" by name' })),
           ],
-          ...(clips && clips.available ? { dictionaries: clips.dicts } : {}),
-          animscene: sc && sc.value ? { mechanism: 'animscene', ...sc.value, available: false } : null,
+          ...(clips && clips.available ? { dictionaries: clips.dicts, use: 'anim.perform(ped, query) or anim.play(ped, dict, clip) for an exact pair' } : {}),
+          animscene: sc && sc.value ? { mechanism: 'animscene', ...sc.value, available: false, alternative: 'anim.sequence({ actors, cues, duration }) directs an original scene' } : null,
           actor: opts.actor ? await handleOf(opts.actor) : undefined,
         };
       },
@@ -1533,7 +1541,7 @@ export class Engine {
         return { available: true, query: q, dicts: (r.matches || []).map(m => ({ dict: m.dict, clipCount: m.clipCount, clips: m.clips || m.matchedClips || [] })), ...(r.matches && r.matches.length ? {} : { reason: 'no dictionary or clip has all of those words: try fewer, or a part of the name' }) };
       },
       dictionary: async (dict, action = 'status') => await req('anim.dictionary', { dict, action }),
-      play: async (ped, dict, clip) => await req('anim.play', { ped: await handleOf(ped), dict, clip }),
+      // Clip playback and authored sequences are installed by modules/animation.mjs.
       state: async ped => await req('anim.state', { ped: await handleOf(ped) }),
       scenarios: async (opts = {}) => await req('scenario.find', opts),
       usePoint: async (ped, pt, opts = {}) => await req('scenario.use', { ped: await handleOf(ped), point: pt, ...opts }),
@@ -1541,10 +1549,10 @@ export class Engine {
       scene: {
         describe: async name => await req('animscene.describe', { scene: name }),
         create: async name => await req('animscene.create', { scene: name }),
-        bind: async (name, actors) => await req('animscene.bind', { scene: name, actors }),
-        start: async name => await req('animscene.start', { scene: name }),
+        bind: async (name, actors) => await managedStage('bind', name, actors),
+        start: async name => await managedStage('start', name),
         state: async (ped, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped ?? me), sceneId }),
-        stop: async name => await req('animscene.stop', { scene: name }),
+        stop: async name => await managedStage('stop', name),
       },
     };
 

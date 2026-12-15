@@ -65,6 +65,7 @@ node tools\verify.mjs                     # read-only checks
 node tools\verify.mjs --all               # also moves the player and spawns things
 node tools\verify.mjs --all --only world3d,garage   # the game checks of some modules
 node tools\verify.mjs --all --only "pilot a"        # boat and helicopter waypoint checks
+node tools\verify.mjs --all --only animation:,routes:  # clip search, playback, interruption, cast and engine discovery
 node tools\verify-live.mjs                # capability probes and reversible live tests, with a report file
 node tools\check-help.mjs                 # what help shows against what running its query returns
 ```

@@ -643,7 +643,7 @@ bool isAsyncRuntimeOp(const std::string& op) {
     // Ops that return an async operation id when requested with "async": true (or naturally multi-frame).
     return op == "metaped.strip" || op == "metaped.batch" || op == "world.teleport" || op == "looks.apply" ||
            op == "looks.copy" || op == "protagonist.switch" || op == "spawn.many" || op == "ped.scenario" ||
-           op == "group.apply" || op == "script.start" || op == "anim.dictionary" || op == "ped.giveWeapon" ||
+           op == "group.apply" || op == "script.start" || op == "anim.dictionary" || op == "anim.play" || op == "ped.giveWeapon" ||
            (findRegisteredOp(op) && findRegisteredOp(op)->mayPark);
 }
 

@@ -116,6 +116,38 @@ const shot = await timeline.start({ duration: 3, tracks: [{ name: "cam", kind: "
 try { await sleep(1500); return await shot.status(); } finally { await shot.stop(); }
 ```
 
+### Animation and directing actors (`animation`)
+
+For a quick request use `await anim.perform(me, "hiphop headbobbing")`. It searches local clip names,
+tries up to three candidates and checks playback again after 350 ms. Inspect `attempts` and `selected`.
+Use `anim.clips(words)` to browse, `anim.resolve(words)` for scenarios, and `anim.play(ped, dict, clip)`
+for a specific pair. The latter also accepts hashes. Set `durationMs`, `blendIn` and `blendOut` (blends in
+seconds) in the fourth argument. `anim.playing` and `anim.stop` take the same first three arguments.
+
+For a cast, give actors roles and cues. A cue can also start a scenario or run any async function.
+
+```js
+const partner = await spawn.ped("cs_mandy");
+try {
+  await partner.hold();
+  return await anim.sequence({
+    actors: { lead: me, partner }, duration: 1.55,
+    cues: ["lead", "partner"].map(actor => ({
+      at: 0, actor, dict: "0xF72F8FF5", clip: "var04", checkAt: 0.55
+    })),
+    timeline: { tracks: [{ name: "cam", kind: "camera", follow: me, aim: me,
+      keys: [{ at: 0, pos: [0, -6, 2] }, { at: 1.55, pos: [2, -6, 2] }] }] }
+  });
+} finally { await partner.delete(); }
+```
+
+Times are seconds from scene start. Dictionaries load before the clock starts. Cues at one time run
+concurrently. Later batches wait for earlier ones and record `lateMs`. Use timeline tracks for per-frame
+motion. A failed checkpoint, exception or `run` returning false skips later batches. Cleanup attempts
+to stop the timeline, clips and scenarios and drop dictionary requests. Inspect `cleanup` for partial
+results. Stopping a scenario clears ped tasks. Use idle actors and undo callback side effects yourself.
+Cancellation or disconnection can prevent cleanup. Engine-owned AnimScene playback remains unavailable.
+
 ### Speech (`speech`)
 
 `ped.speak(cue)` plays one of the game's recorded lines by hash and says whether the voice has it.
@@ -125,6 +157,11 @@ const r = await me.speak(0x080AD4ED); await check("Jason spoke", r.accepted && r
 ```
 
 ### The game's natives, scripts and memory (`speech`, core)
+
+Start with `await game.routes("vehicle door")` or an exact native name. It combines matching commands,
+native signatures and argument examples with nearby source lines from the local script index. It does
+not invoke candidates. Follow up with `native.info`, `scripts.source` or `scripts.callers` and check
+the outcome before saving a reusable operation with `ext.define`.
 
 Every native is a method: `native.NAME(...)`, `car.$.SET_VEHICLE_DOORS_LOCKED(2)`. `native.call(name, args, { read })`
 passes structs, named buffers and pointers and decodes what the native wrote; `native.info(name)` gives parameter

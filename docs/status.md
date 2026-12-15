@@ -42,7 +42,9 @@ on the machine and build in front of you.
 | MetaPed inspection and strip, appearance-preserving heal; Looks; body controls | Earlier live runs |
 | Script threads and type reflection, script and clip search, native hooks, memory workbench | Earlier live runs |
 | Protagonist switch, suspicion inspector and stealth level | Earlier live runs |
-| Animation dictionary loading, AnimScene creation and pinning | Earlier live runs; `bind`, `start`, `stop` and `PLAY_ENTITY_SCRIPTED_ANIM` report `unsupported` |
+| Scripted ped clips by name, hash or search, playback checks and targeted stop | In the game on 1794606036. Missing dictionary and missing clip tested separately. |
+| Authored sequences | Two actors playing at the 0.55 s checkpoint, camera timeline stopped and both actors stopped. A deliberate interruption failed its checkpoint and ran cleanup. Dictionary release can remain unconfirmed. |
+| Engine AnimScene creation and pinning | Earlier live runs. Managed `bind`, `start`, `stop` remain unsupported. |
 
 ## Limits
 
@@ -70,8 +72,10 @@ on the machine and build in front of you.
   `world.blips.add` ones among them, are not listed by the game.
 - **Ped tasks.** Keeping a task, resisting knockdown, combat ability and target loss have no getter: those parts are
   named as unconfirmed and the answer is `partial` at best.
-- **Animation.** Scripted clip playback (`PLAY_ENTITY_SCRIPTED_ANIM`) and AnimScene `bind`, `start` and `stop` report
-  `unsupported`; scenarios are the verified way to animate a ped.
+- **Animation.** A verified start means the requested clip was playing at a later frame. The same pool clip
+  continued on the player but ended early on a spawned NPC. Use `checkAt` and inspect the picture. The tested
+  task uses one flag combination. Other rigs, props, facial layers and mission setup can require more.
+  `anim.sequence` directs an original scene. It cannot bind or start an engine-owned AnimScene.
 - Goal reading uses field names, units, catalog vocabulary and a small English grammar. Ambiguous origins show
   candidate IDs; a partial query names its gaps. Repeated bounds, alternatives, secondary rankings and arbitrary
   descriptions can require a hand-written query. `node tools/check-help.mjs` compares what help prints with what

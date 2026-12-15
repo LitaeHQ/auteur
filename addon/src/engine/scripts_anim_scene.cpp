@@ -1001,7 +1001,7 @@ Json opAnimDictionary(const Json& req, std::string& err) {
     }
 
     // load: verified only once the dictionary reads as loaded.
-    if (loaded) return envelope("verified", "engine.animation", target, dictValue(d, action, true, true), method);
+    if (loaded) return envelope("verified", "engine.animation", target, dictValue(d, action, true, true).set("waitedMs", 0), method);
     const double timeoutMs = std::max(100.0, std::min(30000.0, req.num("timeoutMs", 3000.0)));
     const char* const timedOut = "the dictionary did not finish loading in time; it stays requested (action \"remove\" drops the request)";
     if (simAdapter()) {  // nothing streams in the simulator: one check is the whole wait
@@ -1034,12 +1034,102 @@ Json opAnimDictionary(const Json& req, std::string& err) {
 Json opAnimPlay(const Json& req, std::string& err) {
     Ent ped{};
     if (!parseReqEnt(req, "ped", ped, err)) return {};
-    return envelope("unsupported", "engine.animation", ledgerIdOf(ped),
-                    Json::object().set("native", "PLAY_ENTITY_SCRIPTED_ANIM").set("dict", req.str("dict")).set("clip", req.str("clip")),
-                    {}, {},
-                    "PLAY_ENTITY_SCRIPTED_ANIM takes a managed params object: its field layout is read from the image, but its type identity and "
-                    "known-good values need one live capture on build " + std::to_string(gameBuild()) +
-                        "; use ped.scenario / scenario.use for verified playback meanwhile");
+    const std::string action = req.str("action", "play");
+    const Json* dv = req.get("dict");
+    const Json* cv = req.get("clip");
+    if (!dv || !cv || !parseHash(*dv) || !parseHash(*cv) ||
+        (action != "play" && action != "stop" && action != "status")) {
+        err = "anim.play requires dict, clip and action play, stop or status";
+        return {};
+    }
+    const DictArg d = parseDict(*dv);
+    const uint32_t clip = parseHash(*cv);
+    const std::string target = ledgerIdOf(ped);
+    Json value = Json::object().set("dict", hex32(d.hash)).set("clip", hex32(clip)).set("action", action);
+    auto reject = [&](const char* state, const char* reason) {
+        return envelope(state, "engine.animation", target, value, {}, {}, reason);
+    };
+    constexpr uint64_t kNatPlayScripted = 0xB818030E885E113Aull;  // PLAY_ENTITY_SCRIPTED_ANIM
+    constexpr uint64_t kNatPlaying = 0x593B6EB7211B62A3ull;  // IS_ENTITY_PLAYING_ANIM
+    constexpr uint64_t kNatStopClip = 0x79216EA6879A6E26ull;  // STOP_ENTITY_ANIM
+    if (simAdapter() || !checkBuild1794606036(nullptr) || !hasNative(kNatPlaying) ||
+        !hasNative(kNatPlayScripted) || !hasNative(kNatStopClip))
+        return reject("unsupported", "clip playback requires build 1794606036 and its task natives; try ped.scenario");
+    if (!entityExists(ped)) return reject("failed", "actor is no longer present");
+    const uint64_t pair[5] = {ped.a, ped.b, d.hash, clip, 1};
+    bool playing = false;
+    if (!callBool(kNatPlaying, pair, 5, &playing)) return reject("failed", "could not read clip state");
+    value.set("playing", playing);
+    if (action == "status" || (action == "stop" && !playing))
+        return envelope("verified", "engine.animation", target, value, Json::object().set("method", "IS_ENTITY_PLAYING_ANIM"));
+
+    uint64_t result[16]{};
+    if (action == "stop") {
+        const uint64_t stop[5] = {ped.a, ped.b, d.hash, clip, 0x3f800000}; // 1.0f
+        if (rawCall(kNatStopClip, stop, 5, result)) return reject("failed", "STOP_ENTITY_ANIM faulted");
+    } else {
+        if (!dictLoaded(d)) return reject("failed", "load the dictionary with anim.dictionary first");
+        const double ms = req.num("durationMs", 5500), in = req.num("blendIn", .125), out = req.num("blendOut", .125);
+        if (!(ms >= 1 && ms <= 600000 && in >= 0 && in <= 10 && out >= 0 && out <= 10))
+            return reject("refused", "durationMs must be 1..600000, blends 0..10 seconds");
+        // Resolve the current program's native class on this frame. Never persist its record across reloads.
+        TypeFilter filter;
+        filter.byIdentity = true;
+        filter.identityHash = 0x01666BEF06C0E884ull;
+        TypeScan scan;
+        const uint64_t prog = discoverScriptProgram();
+        if (prog) scanTypes(prog, filter, 0, 1, scan);
+        if (scan.types.a.size() != 1 || scan.truncated) return reject("unsupported", "no unique scripted animation type in this program");
+        const Json& type = scan.types.a.front();
+        // Synchronous input block. Constructor defaults plus the full-body task flags used with idle_e.
+        struct alignas(16) Params {
+            uint64_t record;
+            uint32_t dictionary, name;
+            float start, end, rate;
+            uint32_t pad;
+            float blendIn, blendOut;
+            int32_t duration;
+            uint32_t reserved[3];
+            uint64_t flags[3];
+            float phase;
+            uint8_t tail[60];
+        };
+        static_assert(sizeof(Params) == 0x90 && offsetof(Params, flags) == 0x38 && offsetof(Params, phase) == 0x50);
+        Params p{};
+        if (type.num("instanceSize", 0) != sizeof p || type.boolean("isForwarded", true) || type.boolean("isValueType", true) ||
+            !parseCell(type.str("record"), p.record) || !p.record)
+            return reject("unsupported", "the animation parameter layout does not match this build");
+        p.dictionary = d.hash;
+        p.name = clip;
+        p.end = p.rate = 1.f;
+        p.blendIn = float(in);
+        p.blendOut = float(out);
+        p.duration = int32_t(ms);
+        p.flags[0] = p.flags[1] = 1;
+        p.flags[2] = 32768;
+        p.phase = -1.f;
+        const uint64_t args[3] = {ped.a, ped.b, reinterpret_cast<uint64_t>(&p)};
+        if (rawCall(kNatPlayScripted, args, 3, result)) return reject("failed", "PLAY_ENTITY_SCRIPTED_ANIM faulted");
+    }
+    AsyncOp op;
+    op.op = "anim.play";
+    op.provider = "engine.animation";
+    op.target = target;
+    op.step = [kNatPlaying, ped, dict = d.hash, clip, want = action == "play", playing, value, start = nowMs()](AsyncOp& self, double) mutable {
+        const uint64_t args[5] = {ped.a, ped.b, dict, clip, 1};
+        bool active = false;
+        const double elapsed = nowMs() - start;
+        const bool read = entityExists(ped) && callBool(kNatPlaying, args, 5, &active);
+        if (read && active != want && elapsed < 1200) return false;
+        value.set("playing", read ? Json(active) : Json()).set("waitedMs", std::floor(elapsed));
+        const char* reason = !read ? "actor disappeared or clip check failed" :
+            active != want ? (want ? "clip did not start; check anim.clips or try anim.resolve for scenarios" : "clip is still playing") :
+            want && playing ? "clip was already active; restart unconfirmed" : "";
+        return finishOperation(self, envelope(!read || active != want ? "failed" : *reason ? "partial" : "verified",
+            self.provider, self.target, value, Json::object().set("method", "IS_ENTITY_PLAYING_ANIM")
+                .set("dispatch", want ? "PLAY_ENTITY_SCRIPTED_ANIM" : "STOP_ENTITY_ANIM"), {}, reason));
+    };
+    return Json::object().set("_asyncOpId", operationStart(std::move(op)));
 }
 
 Json opAnimState(const Json& req, std::string& err) {
