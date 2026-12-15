@@ -1,0 +1,19 @@
+{
+  "name": "Find an airliner with a walkable cabin",
+  "aliases": [
+    "airliner",
+    "walkable cabin",
+    "walkable interior",
+    "plane interior",
+    "020",
+    "015a",
+    "passenger jet"
+  ],
+  "query": "airliner",
+  "summary": "Jet describes the Bottcher 020’s accessible cabin and parked planes at Vice City International Airport. Try an unoccupied example at a connected gate. A spawned model may differ.",
+  "api": [
+    "facts.vehicles",
+    "wiki.page"
+  ],
+  "use": "return [await facts.vehicles({tag:\"airliner\"}),await wiki.page(\"Jet\",{section:\"Description\"})]"
+}

@@ -1,0 +1,52 @@
+# Everything below stays on the machine it was made on. CONTRIBUTING.md says why for each group.
+
+# This machine: where the game is, private notes and originals
+auteur.local.json
+.local/
+
+# Build output: the simulator, the addon's objects
+build/
+addon/build/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+*.asi
+
+# External tool binaries (OpenRage, vicerpf): downloaded, never committed
+tools/ext/
+
+# What the running game reported and taught, per game build: observations, learning, verification
+mcp/data/
+
+# Game-derived and third-party data: fetched or generated per machine, not redistributable
+# (mcp/knowledge/.gitignore also keeps raw/ and data/ out)
+mcp/knowledge/raw/
+mcp/knowledge/data/
+
+# Pictures of the game and reports of runs against it
+auteur-shot-*.jpg
+live-validation-*.json
+
+# Benchmark reports (node tools/bench.mjs --plans answers.json report.json)
+tools/bench/*.json
+
+# Node, editors, the OS
+node_modules/
+npm-debug.log*
+.vscode/
+.idea/
+.vs/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Secrets have no place here
+.env
+.env.*
+*.pem
+*.key

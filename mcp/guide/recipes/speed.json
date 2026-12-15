@@ -1,0 +1,15 @@
+{
+  "name": "Read a live vehicle speed estimate",
+  "aliases": [
+    "top speed",
+    "current speed",
+    "how fast"
+  ],
+  "query": "Vehicle",
+  "summary": "Report km/h and distinguish estimated maximum from current speed.",
+  "api": [
+    "me.vehicle",
+    "Vehicle"
+  ],
+  "use": "const v=await me.vehicle(); return v&&{estimatedKmh:await v.topSpeed(),currentKmh:await v.speed()}"
+}

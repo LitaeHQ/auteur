@@ -1,0 +1,13 @@
+{
+  "name": "Make the player invincible",
+  "aliases": [
+    "god mode",
+    "invincible"
+  ],
+  "query": "god mode",
+  "summary": "entity.invincible(true) works on any entity by handle, the player included; invincible(false) undoes it.",
+  "api": [
+    "Entity"
+  ],
+  "use": "await me.invincible(true); return \"invincible until me.invincible(false)\""
+}

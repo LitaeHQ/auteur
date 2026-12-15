@@ -1,0 +1,16 @@
+{
+  "name": "Change the body shape",
+  "aliases": [
+    "body sliders",
+    "body shape",
+    "body fat",
+    "body muscle"
+  ],
+  "query": "body shape",
+  "summary": "ped.body() reads the body-shape controls of any ped ({ values: { control: number } }) and ped.setBody({ control: value }) sets them; wardrobe.body({ ... }) is the same for the player. A write is one-shot: the game can put its own value back later.",
+  "api": [
+    "Ped",
+    "wardrobe.body"
+  ],
+  "use": "const body = await me.body(); log(Object.keys(body.value.values)); return body.value"
+}

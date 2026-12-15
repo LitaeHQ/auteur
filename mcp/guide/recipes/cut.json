@@ -1,0 +1,16 @@
+{
+  "name": "Check for a cut-off tool",
+  "aliases": [
+    "cut off tool",
+    "cutoff tool",
+    "saw",
+    "cut"
+  ],
+  "query": "cut off tool",
+  "summary": "The Meet the Heders infobox lists the Cut-Off Tool as an unlock. SCOOP Containers describes its use. No matching weapon item was found.",
+  "api": [
+    "facts.weapons",
+    "wiki.page"
+  ],
+  "use": "return [(await wiki.page(\"Meet the Heders\")).infobox.unlocks,await facts.weapons({query:\"cut off tool\"})]"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Seat a bodyguard as driver",
+  "aliases": [
+    "bodyguard",
+    "guard driver",
+    "bodyguard driver seat"
+  ],
+  "query": "bodyguard driver",
+  "summary": "spawn.bodyguard() returns the new guard as a Ped. vehicle.put(guard, \"driver\") seats them; whoever sat there is moved to a free seat, not left behind. To make them drive, use ped.drive().",
+  "api": [
+    "me.vehicle",
+    "spawn.bodyguard",
+    "Vehicle",
+    "Ped"
+  ],
+  "use": "const car = await me.vehicle(); if (!car) return \"Get in a vehicle first\"; const guard = await spawn.bodyguard(); await car.put(guard, \"driver\"); return await car.seats()"
+}

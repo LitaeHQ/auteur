@@ -1,0 +1,17 @@
+{
+  "name": "Give all catalogued explosives",
+  "aliases": [
+    "explosives",
+    "all explosive",
+    "explosive weapons"
+  ],
+  "query": "explosive",
+  "summary": "Giving can replace an item when a slot fills. Report actual inventory. This uses tagged game items only.",
+  "api": [
+    "facts.weapons",
+    "me.give",
+    "me.weapons"
+  ],
+  "use": "for(const w of await facts.weapons({type:\"explosive\"})) await me.give(w); return await me.weapons()",
+  "needs": "game"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Check animation availability",
+  "aliases": [
+    "sex scene animation",
+    "animation",
+    "animations",
+    "scenario"
+  ],
+  "query": "sex scene animation",
+  "summary": "Dictionary names show assets only. A scenario is a record with a hash a ped can be given (ped.scenario). A story scene may be scripted.",
+  "api": [
+    "facts.find"
+  ],
+  "use": "return await facts.find(\"sex scene\",{kinds:[\"animation\"]})"
+}

@@ -1,0 +1,1364 @@
+// Auteur - Script VM Introspection, Managed Script-Object Reflection, AnimScenes & Scenario Points.
+//
+// Evidence discipline: nothing here guesses a layout or fakes playback. What is live on build 1794606036:
+//   - script threads with their script hashes, script start for scripts that take no arguments (once streamed in);
+//   - the calling program's import table and the 136-byte type records of every module it imports;
+//   - animation dictionaries (status / request / load until loaded / remove);
+//   - AnimScene objects: CREATE_ANIM_SCENE and _FIND_SCENE_FOR_ENTITY, held across frames by the engine's own GC
+//     pin (signature-verified), with their type record and first bytes for inspection.
+// What stays pending is named as such: binding entities to a scene and starting or stopping it need the managed
+// method / params schema, which one live VM-hook capture supplies (not yet recorded).
+// json.h (shared) names a local like a member: its one /W4 note is not this file's to fix.
+#pragma warning(push)
+#pragma warning(disable : 4458)
+#include "runtime/runtime.h"
+#pragma warning(pop)
+#include "engine/pools.h"
+#include "engine/builds/b1794606036.h"
+
+#include <intrin.h>
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <set>
+
+namespace ks {
+namespace {
+
+namespace nat = b1794606036::nat;
+
+// ---- Natives (ids and cell counts checked against the 1.0.2.1 NativeDB) ---------------------
+constexpr uint64_t kNatHashOfThread = 0xCA4D7C2F8DB34762ull;        // (threadId) -> uint script name hash, 0 when ending
+constexpr uint64_t kNatHasScriptLoaded = 0xBB37C9E0E033A2A5ull;     // HAS_SCRIPT_WITH_NAME_HASH_LOADED(hash) -> bool
+// The build's only script request native: (hash, cancel token, Task<bool> type token) -> Task. It is never called
+// here: the type token belongs to the calling program and a wrong one crashes the game.
+constexpr uint64_t kNatRequestScriptAsync = 0xC1D326E309B1F532ull;
+constexpr uint64_t kNatCreateAnimScene = 0x6E60C14FB1196778ull;     // (sceneHash, flags, playbackListHash, boolA, boolB) -> AnimScene*
+constexpr uint64_t kNatCanCreateAnimScene = 0xEE566962A01B2640ull;  // (sceneHash) -> bool
+constexpr uint64_t kNatIsAnimSceneRegistered = 0x900CAA52D9109732ull;  // (sceneHash) -> bool
+constexpr uint64_t kNatFindSceneForEntity = 0x9537FF710F2109A1ull;  // (entity) -> AnimScene* or 0
+
+// ---- Engine routines (RVAs, build 1794606036) -----------------------------------------------
+constexpr uint64_t kGcPinRva = 0x0381A110ull;    // void(uint64_t holder[4], void* obj); handle = (uint32_t)holder[0]
+constexpr uint64_t kGcUnpinRva = 0x0205D410ull;  // void(uint64_t holder[4])
+constexpr b1794606036::Sig kGcPinSig = {kGcPinRva, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD7}};
+constexpr b1794606036::Sig kGcUnpinSig = {kGcUnpinRva, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x39, 0x00}};
+
+// Script program: +0x10 name hash, +0x2C own type count, +0x30 type records, +0x144 import count, +0x148 imports.
+constexpr uint32_t kProgNameHashOff = 0x10, kProgTypeCountOff = 0x2C, kProgTypeRecordsOff = 0x30,
+                   kProgImportCountOff = 0x144, kProgImportsOff = 0x148;
+// Type record (136 bytes).
+constexpr uint32_t kTypeRecordSize = 136, kRecIdentityOff = 0x10, kRecNameJoaatOff = 0x18, kRecGenericBaseOff = 0x34,
+                   kRecFlagsOff = 0x6C, kRecInstanceSizeOff = 0x70;
+constexpr uint32_t kRecValueTypeMask = 0x1Cu;
+constexpr uint32_t kTaskOfTToken = 0x8000002Fu;  // generic base of a closed Task<T>
+// TLS block: +0x1470 script heap context (strong-handle table at +0x1610, slot size at +0x161C), +0x1478 VM thread.
+constexpr uint32_t kTlsHeapCtxOff = 0x1470, kTlsVmThreadOff = 0x1478, kHeapSlotsOff = 0x1610, kHeapSlotSizeOff = 0x161C;
+
+constexpr int kDefaultStackSize = 1424;
+constexpr size_t kMaxManagedRefs = 16;
+constexpr int kAnimSceneKindsAll = 31;  // what every game script passes to IS_ENTITY_PLAYING_ANIM_SCENE
+
+std::map<int, uint32_t> g_startedThreads;  // thread id -> the script hash Auteur started there
+
+struct ManagedRef {
+    std::string id;
+    std::string typeName;
+    uint64_t typeHash = 0;
+    double createdAt = 0;
+    // The engine's strong handle: it keeps the object alive while the GC moves it.
+    uint64_t holder[4] = {0, 0, 0, 0};
+    bool pinned = false;
+    bool isTask = false;
+    uint32_t nameJoaat = 0;
+    uint32_t instanceSize = 0;
+    uint32_t sceneHash = 0;
+    int ownerThread = 0;
+    uint32_t ownerScript = 0;
+    std::string source;
+};
+std::map<std::string, ManagedRef> g_objects;
+int g_objectSeq = 0;
+
+uint32_t parseHash(const Json& v) {
+    if (v.isNum()) return uint32_t(v.n);
+    if (v.isStr()) {
+        if (v.s.size() > 2 && v.s[0] == '0' && (v.s[1] == 'x' || v.s[1] == 'X')) {
+            uint64_t x = 0;
+            if (parseCell(v.s, x)) return uint32_t(x);
+        }
+        return joaat(v.s.c_str());
+    }
+    return 0;
+}
+
+bool parseU64(const Json& v, uint64_t& out) {
+    if (v.isNum() && v.n >= 0) {
+        out = uint64_t(v.n);
+        return true;
+    }
+    return v.isStr() && parseCell(v.s, out);
+}
+
+std::string hexBytes(const uint8_t* p, size_t n) {
+    static const char kDigits[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(n * 2 + n / 8);
+    for (size_t i = 0; i < n; ++i) {
+        if (i && i % 8 == 0) out += ' ';
+        out += kDigits[p[i] >> 4];
+        out += kDigits[p[i] & 0x0F];
+    }
+    return out;
+}
+
+// ---- The game's TLS block and the calling script program ------------------------------------
+// The layer gives the game's TLS a slot of its own, so the slot is found: the one whose block holds a VM thread
+// (+0x1478) with a vtable inside the image whose slot 4 answers a program that has an import table.
+int g_tlsSlot = -1;
+
+uint64_t tlsBlockAt(int slot) {
+    uint64_t blk = 0;
+    return readMem(__readgsqword(0x58) + uint64_t(slot) * 8, &blk, 8) ? blk : 0;
+}
+
+uint64_t sehProgramOfThread(uint64_t fn, uint64_t vmThread) {
+    __try {
+        return reinterpret_cast<uint64_t (*)(uint64_t)>(fn)(vmThread);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+uint64_t programViaSlot(int slot, uint64_t base, uint64_t imgEnd) {
+    const uint64_t blk = tlsBlockAt(slot);
+    uint64_t ctx = 0, vt = 0, f4 = 0;
+    if (!blk || !readMem(blk + kTlsVmThreadOff, &ctx, 8) || !ctx || !readMem(ctx, &vt, 8) || vt < base || vt >= imgEnd ||
+        !readMem(vt + 0x20, &f4, 8) || f4 < base || f4 >= imgEnd)
+        return 0;
+    const uint64_t prog = sehProgramOfThread(f4, ctx);
+    uint32_t count = 0;
+    uint64_t tab = 0;
+    if (!prog || !readMem(prog + kProgImportCountOff, &count, 4) || !count || count > 65536 ||
+        !readMem(prog + kProgImportsOff, &tab, 8) || !readable(tab, 24))
+        return 0;
+    return prog;
+}
+
+uint64_t discoverScriptProgram(int* slotOut = nullptr) {
+    if (simAdapter()) return 0;
+    std::string why;
+    if (!checkBuild1794606036(&why)) return 0;
+    const uint64_t base = gameBaseAddr();
+    const uint64_t imgEnd = base + b1794606036::kImageSize;
+    if (g_tlsSlot >= 0) {
+        if (const uint64_t p = programViaSlot(g_tlsSlot, base, imgEnd)) {
+            if (slotOut) *slotOut = g_tlsSlot;
+            return p;
+        }
+    }
+    for (int slot = 0; slot < 128; ++slot) {
+        if (const uint64_t p = programViaSlot(slot, base, imgEnd)) {
+            g_tlsSlot = slot;
+            if (slotOut) *slotOut = slot;
+            return p;
+        }
+    }
+    return 0;
+}
+
+// ---- Managed objects ------------------------------------------------------------------------
+struct ObjInfo {
+    bool ok = false;
+    uint64_t record = 0, typeHash = 0;
+    uint32_t nameJoaat = 0, flags = 0, genericBase = 0;
+    uint16_t instanceSize = 0;
+    std::string head;  // the object's first bytes, hex
+};
+
+// Managed object: +0x00 type record*, data from +0x08. A pointer a native returned is good for the current tick
+// only (the GC moves objects), so this is called right away or on an address resolved from a pin.
+ObjInfo inspectManaged(uint64_t obj, size_t dumpBytes = 64) {
+    ObjInfo o;
+    uint8_t rec[kTypeRecordSize] = {};
+    if (!obj || !readMem(obj, &o.record, 8) || !readMem(o.record, rec, sizeof rec)) return o;
+    std::memcpy(&o.typeHash, rec + kRecIdentityOff, 8);
+    std::memcpy(&o.nameJoaat, rec + kRecNameJoaatOff, 4);
+    std::memcpy(&o.genericBase, rec + kRecGenericBaseOff, 4);
+    std::memcpy(&o.flags, rec + kRecFlagsOff, 4);
+    std::memcpy(&o.instanceSize, rec + kRecInstanceSizeOff, 2);
+    uint8_t bytes[512] = {};
+    const size_t n = std::max<size_t>(8, std::min(dumpBytes, sizeof bytes));
+    if (readMem(obj, bytes, n)) o.head = hexBytes(bytes, n);
+    o.ok = true;
+    return o;
+}
+
+void putObjInfo(Json& j, const ObjInfo& o) {
+    j.set("typeHash", hex(o.typeHash))
+        .set("nameJoaat", hex32(o.nameJoaat))
+        .set("instanceSize", int(o.instanceSize))
+        .set("typeFlags", hex32(o.flags))
+        .set("isValueType", (o.flags & kRecValueTypeMask) != 0)
+        .set("hex", o.head);
+}
+
+int g_gcState = 0;  // 0 unchecked, 1 ok, -1 refused
+std::string g_gcWhy;
+
+bool gcPinAvailable(std::string* why) {
+    if (g_gcState == 0) {
+        g_gcState = -1;
+        std::string buildWhy;
+        if (simAdapter()) g_gcWhy = "the simulator has no managed script heap";
+        else if (!checkBuild1794606036(&buildWhy)) g_gcWhy = buildWhy;
+        else if (!checkSig(kGcPinSig.rva, kGcPinSig.bytes, kGcPinSig.len)) g_gcWhy = "gc_pin signature mismatch at RVA " + hex(kGcPinRva);
+        else if (!checkSig(kGcUnpinSig.rva, kGcUnpinSig.bytes, kGcUnpinSig.len)) g_gcWhy = "gc_unpin signature mismatch at RVA " + hex(kGcUnpinRva);
+        else g_gcState = 1;
+    }
+    if (g_gcState < 0 && why) *why = g_gcWhy;
+    return g_gcState > 0;
+}
+
+unsigned sehGcPin(uint64_t base, uint64_t* holder, uint64_t obj) {
+    __try {
+        reinterpret_cast<void(__fastcall*)(uint64_t*, void*)>(base + kGcPinRva)(holder, reinterpret_cast<void*>(obj));
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        return code ? code : 1u;
+    }
+}
+
+unsigned sehGcUnpin(uint64_t base, uint64_t* holder) {
+    __try {
+        reinterpret_cast<void(__fastcall*)(uint64_t*)>(base + kGcUnpinRva)(holder);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        return code ? code : 1u;
+    }
+}
+
+// Where a pinned object is now: heap context -> strong-handle table -> slot (handle bits 4..27), low 56 bits.
+uint64_t resolvePinned(uint32_t handle) {
+    int slot = -1;
+    if (!handle || !discoverScriptProgram(&slot) || slot < 0) return 0;
+    const uint64_t blk = tlsBlockAt(slot);
+    uint64_t ctx = 0, slots = 0, v = 0;
+    uint32_t stride = 0;
+    if (!blk || !readMem(blk + kTlsHeapCtxOff, &ctx, 8) || !ctx || !readMem(ctx + kHeapSlotsOff, &slots, 8) || !slots ||
+        !readMem(ctx + kHeapSlotSizeOff, &stride, 4) || !stride ||
+        !readMem(slots + uint64_t((handle >> 4) & 0xFFFFFFu) * stride, &v, 8))
+        return 0;
+    return v & 0x00FFFFFFFFFFFFFFull;
+}
+
+uint32_t pinHandleOf(const ManagedRef& m) { return m.pinned ? uint32_t(m.holder[0]) : 0u; }
+
+// Pins `obj` under a new tracked id. Empty id: refused or failed (why says so).
+std::string trackPinned(uint64_t obj, const ObjInfo& info, const char* prefix, const char* typeName, std::string& why) {
+    if (!gcPinAvailable(&why)) return {};
+    if (g_objects.size() >= kMaxManagedRefs) {
+        why = "the limit of " + std::to_string(kMaxManagedRefs) + " tracked managed objects is reached: object.release one first";
+        return {};
+    }
+    const std::string id = std::string(prefix) + ":" + std::to_string(++g_objectSeq);
+    ManagedRef& m = g_objects[id];  // pinned in place: the holder never moves afterwards
+    m.id = id;
+    m.typeName = typeName;
+    m.typeHash = info.typeHash;
+    m.nameJoaat = info.nameJoaat;
+    m.instanceSize = info.instanceSize;
+    m.isTask = info.genericBase == kTaskOfTToken;
+    m.createdAt = nowMs();
+    const unsigned fault = sehGcPin(gameBaseAddr(), m.holder, obj);
+    if (fault || !uint32_t(m.holder[0])) {
+        why = fault ? "gc_pin faulted (" + hex32(fault) + ")" : std::string("gc_pin gave no handle");
+        if (fault) {
+            g_gcState = -1;
+            g_gcWhy = "GC pinning is disabled after an engine fault this session";
+            evidenceRecord("scriptobjects:gc_pin", "faulted", why);
+        }
+        g_objects.erase(id);
+        return {};
+    }
+    m.pinned = true;
+    return id;
+}
+
+// Gives a pin back. A Task must be finished first: releasing a running one corrupted the script heap.
+bool releasePin(ManagedRef& m, bool force, std::string& why) {
+    if (!m.pinned) return true;
+    if (!gcPinAvailable(&why)) return false;
+    if (m.isTask && !force) {
+        const uint64_t at = resolvePinned(pinHandleOf(m));
+        uint8_t status = 0;
+        if (!at || !readMem(at + 0x12, &status, 1) || status != 5) {
+            why = "the object is a Task that has not finished (status " + std::to_string(int(status)) + "): releasing it now would corrupt the script heap";
+            return false;
+        }
+    }
+    const unsigned fault = sehGcUnpin(gameBaseAddr(), m.holder);
+    m.pinned = false;  // never retried: after a fault the handle's state is unknown
+    if (fault) {
+        why = "gc_unpin faulted (" + hex32(fault) + ")";
+        evidenceRecord("scriptobjects:gc_unpin", "faulted", why);
+        return false;
+    }
+    return true;
+}
+
+// ---- Script threads -------------------------------------------------------------------------
+bool threadScriptHash(int tid, uint32_t& out) {
+    if (!hasNative(kNatHashOfThread)) return false;
+    const uint64_t a1[1] = {uint64_t(uint32_t(tid))};
+    uint64_t r[16] = {};
+    if (rawCall(kNatHashOfThread, a1, 1, r) != 0) return false;
+    out = uint32_t(r[0]);
+    return true;
+}
+
+bool threadActive(int tid) {
+    bool active = false;
+    const uint64_t a2[2] = {uint64_t(uint32_t(tid)), 0};
+    return callBool(nat::kIsThreadActive, a2, 2, &active) && active;
+}
+
+// A thread id is ours only while the thread still runs the script Auteur started there (ids are reused).
+bool ownsThread(int tid) {
+    const auto it = g_startedThreads.find(tid);
+    if (it == g_startedThreads.end()) return false;
+    uint32_t now = 0;
+    if (threadScriptHash(tid, now) && now != it->second) {
+        g_startedThreads.erase(it);
+        return false;
+    }
+    return true;
+}
+
+int currentThreadId() {
+    int64_t tid = 0;
+    return hasNative(nat::kGetIdOfThisThread) && callInt(nat::kGetIdOfThisThread, nullptr, 0, &tid) ? int(tid) : 0;
+}
+
+// Thread ids running the script `hash` (needs the hash native).
+std::vector<int> threadsRunning(uint32_t hash) {
+    std::vector<int> out;
+    if (simAdapter() || !hasNative(kNatHashOfThread) || !hasNative(nat::kScriptThreadIteratorReset) ||
+        !hasNative(nat::kScriptThreadIteratorNext))
+        return out;
+    callVoid(nat::kScriptThreadIteratorReset, nullptr, 0);
+    for (int guard = 0; guard < 2048; ++guard) {
+        int64_t tid = 0;
+        if (!callInt(nat::kScriptThreadIteratorNext, nullptr, 0, &tid) || tid <= 0) break;
+        uint32_t h = 0;
+        if (threadScriptHash(int(tid), h) && h == hash) out.push_back(int(tid));
+    }
+    return out;
+}
+
+bool scriptExists(uint32_t hash) {
+    bool exists = false;
+    const uint64_t a1[1] = {uint64_t(hash)};
+    return hasNative(nat::kDoesScriptWithNameHashExist) && callBool(nat::kDoesScriptWithNameHashExist, a1, 1, &exists) && exists;
+}
+
+bool scriptLoaded(uint32_t hash) {
+    bool loaded = false;
+    const uint64_t a1[1] = {uint64_t(hash)};
+    return hasNative(kNatHasScriptLoaded) && callBool(kNatHasScriptLoaded, a1, 1, &loaded) && loaded;
+}
+
+bool scriptStartSupported(std::string* why) {
+    if (simAdapter()) {
+        if (why) *why = "the simulator has no script store: script.start is live on build 1794606036 only";
+        return false;
+    }
+    if (!checkBuild1794606036(why)) return false;
+    if (!hasNative(nat::kDoesScriptWithNameHashExist) || !hasNative(kNatHasScriptLoaded) ||
+        !hasNative(nat::kStartNewScriptWithNameHash) || !hasNative(nat::kIsThreadActive)) {
+        if (why) *why = "a script start native is absent in this build";
+        return false;
+    }
+    return true;
+}
+
+const char* const kNotLoadedReason =
+    "the script's program is not streamed in, and the launcher only starts a streamed-in program. This build has no "
+    "plain request native: its one request native (0xC1D326E309B1F532) takes a Task<bool> type token of the calling "
+    "program that is not validated, so Auteur does not call it. Start it while the game has the script loaded";
+
+// START_NEW_SCRIPT_WITH_NAME_HASH(hash, args = 0, stackSize, unread): only for a script that takes no arguments.
+Json startLoadedScript(uint32_t hash, int stackSize) {
+    const std::string target = hex32(hash);
+    const uint64_t a4[4] = {uint64_t(hash), 0, uint64_t(uint32_t(stackSize)), 0};
+    uint64_t r[16] = {};
+    const unsigned fault = rawCall(nat::kStartNewScriptWithNameHash, a4, 4, r);
+    Json value = Json::object();
+    value.set("hash", target).set("stackSize", stackSize);
+    if (fault) {
+        return envelope("failed", "engine.scriptvm", target, value.set("started", false), {}, {},
+                        "START_NEW_SCRIPT_WITH_NAME_HASH faulted (" + hex32(fault) + ")");
+    }
+    const int tid = int(uint32_t(r[0]));
+    if (tid <= 0) {
+        return envelope("failed", "engine.scriptvm", target, value.set("started", false).set("threadId", 0), {}, {},
+                        "the launcher returned thread id 0: the script store refused the program");
+    }
+    g_startedThreads[tid] = hash;
+    const bool active = threadActive(tid);
+    uint32_t running = 0;
+    const bool haveHash = threadScriptHash(tid, running);
+    value.set("started", true).set("threadId", tid).set("active", active);
+    if (haveHash) value.set("threadHash", hex32(running)).set("hashMatches", running == hash);
+    const bool ok = active && (!haveHash || running == hash);
+    return envelope(ok ? "verified" : "partial", "engine.scriptvm", target, std::move(value),
+                    Json::object().set("method", "START_NEW_SCRIPT_WITH_NAME_HASH").set("check", "IS_THREAD_ACTIVE"),
+                    {"the thread is Auteur's: script.stop ends it"},
+                    ok ? "" : "a thread id came back but the thread does not read as active with this script");
+}
+
+// ---- Program type reflection ----------------------------------------------------------------
+struct ImportEntry {
+    uint64_t module;        // a program
+    uint32_t nameHash;      // its name hash
+    uint32_t staticOffset;
+    uint32_t firstToken;    // this program's tokens for the module's types: [firstToken, endToken)
+    uint32_t endToken;
+};
+static_assert(sizeof(ImportEntry) == 24, "import entries are 24 bytes");
+
+struct TypeFilter {
+    bool byModule = false, byName = false, byIdentity = false;
+    uint32_t moduleHash = 0, nameJoaat = 0;
+    uint64_t identityHash = 0;
+};
+
+struct TypeScan {
+    uint32_t imports = 0;
+    double totalTypes = 0;
+    size_t matched = 0;
+    bool truncated = false;
+    Json types = Json::array();
+    Json modules = Json::array();
+};
+
+// Entry 0 is the program itself, the rest are its imports. A token selects a record of the entry whose range
+// holds it: records = *(module + 0x30), record = records + 136 * (token - firstToken).
+void scanTypes(uint64_t prog, const TypeFilter& f, size_t offset, size_t limit, TypeScan& out) {
+    uint64_t tab = 0;
+    if (!readMem(prog + kProgImportCountOff, &out.imports, 4) || !readMem(prog + kProgImportsOff, &tab, 8)) return;
+    const uint32_t imports = std::min<uint32_t>(out.imports, 4096);
+    constexpr uint32_t kChunk = 128;
+    std::vector<uint8_t> buf(size_t(kChunk) * kTypeRecordSize);
+    bool full = false;
+    for (uint32_t i = 0; i < imports; ++i) {
+        ImportEntry e{};
+        if (!readMem(tab + uint64_t(i) * sizeof e, &e, sizeof e)) break;
+        uint32_t ownCount = 0;
+        uint64_t records = 0;
+        const bool moduleOk = e.module && readMem(e.module + kProgTypeCountOff, &ownCount, 4) &&
+                              readMem(e.module + kProgTypeRecordsOff, &records, 8) && records;
+        uint32_t count = e.endToken > e.firstToken ? e.endToken - e.firstToken : 0;
+        const bool beyondOwn = moduleOk && ownCount && count > ownCount;
+        if (beyondOwn) count = ownCount;  // never read past the module's own record array
+        count = std::min<uint32_t>(count, 1u << 20);
+        out.totalTypes += count;
+        if (out.modules.a.size() < 256) {
+            Json m = Json::object();
+            m.set("index", int(i))
+                .set("moduleHash", hex32(e.nameHash))
+                .set("staticOffset", e.staticOffset)
+                .set("firstToken", hex32(e.firstToken))
+                .set("endToken", hex32(e.endToken))
+                .set("types", count)
+                .set("ownCount", ownCount)
+                .set("readable", moduleOk);
+            if (beyondOwn) m.set("rangeExceedsOwnCount", true);
+            out.modules.push(std::move(m));
+        }
+        if (!moduleOk || full || (f.byModule && e.nameHash != f.moduleHash)) continue;
+        for (uint32_t first = 0; first < count && !full; first += kChunk) {
+            const uint32_t n = std::min(kChunk, count - first);
+            if (!readMem(records + uint64_t(first) * kTypeRecordSize, buf.data(), size_t(n) * kTypeRecordSize)) break;
+            for (uint32_t k = 0; k < n; ++k) {
+                const uint8_t* rec = buf.data() + size_t(k) * kTypeRecordSize;
+                uint64_t identity = 0;
+                uint32_t nameJoaat = 0, flags = 0;
+                uint16_t instanceSize = 0;
+                std::memcpy(&identity, rec + kRecIdentityOff, 8);
+                std::memcpy(&nameJoaat, rec + kRecNameJoaatOff, 4);
+                std::memcpy(&flags, rec + kRecFlagsOff, 4);
+                std::memcpy(&instanceSize, rec + kRecInstanceSizeOff, 2);
+                if ((f.byIdentity && identity != f.identityHash) || (f.byName && nameJoaat != f.nameJoaat)) continue;
+                if (out.types.a.size() >= limit) {  // one more match than fits: say so and stop reading
+                    out.truncated = true;
+                    full = true;
+                    break;
+                }
+                if (out.matched++ < offset) continue;
+                out.types.push(Json::object()
+                                   .set("token", hex32(e.firstToken + first + k))
+                                   .set("typeIndex", double(first + k))
+                                   .set("moduleIndex", int(i))
+                                   .set("moduleHash", hex32(e.nameHash))
+                                   .set("identityHash", hex(identity))
+                                   .set("nameJoaat", hex32(nameJoaat))
+                                   .set("flags", hex32(flags))
+                                   .set("isValueType", (flags & kRecValueTypeMask) != 0)
+                                   .set("isForwarded", int32_t(flags) < 0)
+                                   .set("instanceSize", int(instanceSize)));
+            }
+        }
+    }
+}
+
+// "nameJoaat" (a hash) or "name" ("Namespace.Name", hashed here), "moduleHash" (a hash or a script name),
+// "identityHash" / "hash" (64-bit). false: a filter was given but is not a hash.
+bool parseTypeFilter(const Json& req, TypeFilter& f, std::string& err, const char* op) {
+    if (const Json* v = req.get("moduleHash")) {
+        f.byModule = true;
+        f.moduleHash = parseHash(*v);
+    }
+    if (const Json* v = req.get("nameJoaat")) {
+        f.byName = true;
+        f.nameJoaat = parseHash(*v);
+    } else if (const Json* n = req.get("name")) {
+        f.byName = true;
+        f.nameJoaat = parseHash(*n);
+    }
+    const Json* id = req.get("identityHash");
+    if (!id) id = req.get("hash");
+    if (id) {
+        if (!parseU64(*id, f.identityHash)) {
+            err = std::string(op) + ": the identity hash must be a 64-bit number (\"0x...\")";
+            return false;
+        }
+        f.byIdentity = true;
+    }
+    return true;
+}
+
+// ---- Animation dictionaries -----------------------------------------------------------------
+// The game takes the dictionary's name hash. The simulator keeps dictionaries by name, so there the cell is the
+// name itself (and a bare hash cannot be used).
+struct DictArg {
+    uint32_t hash = 0;
+    std::string name;  // owns the text the simulator's cell points at
+    bool simUsable = true;
+};
+
+DictArg parseDict(const Json& v) {
+    DictArg d;
+    d.hash = parseHash(v);
+    const bool isHex = v.isStr() && v.s.size() > 2 && v.s[0] == '0' && (v.s[1] == 'x' || v.s[1] == 'X');
+    if (v.isStr() && !isHex) d.name = v.s;
+    else d.simUsable = false;
+    return d;
+}
+
+uint64_t dictCell(const DictArg& d) {
+    return simAdapter() ? reinterpret_cast<uint64_t>(d.name.c_str()) : uint64_t(d.hash);
+}
+
+bool dictLoaded(const DictArg& d) {
+    bool loaded = false;
+    const uint64_t a1[1] = {dictCell(d)};
+    return callBool(nat::kHasAnimDictLoaded, a1, 1, &loaded) && loaded;
+}
+
+Json dictValue(const DictArg& d, const std::string& action, bool exists, bool loaded) {
+    return Json::object().set("hash", hex32(d.hash)).set("exists", exists).set("loaded", loaded).set("action", action);
+}
+
+// ---- AnimScenes -----------------------------------------------------------------------------
+bool animSceneLive(std::string* why) {
+    if (simAdapter()) {
+        if (why) *why = "the simulator has no AnimScene manager";
+        return false;
+    }
+    return checkBuild1794606036(why);
+}
+
+// The ped's AnimScene object, as the game wraps it. Read-only on the engine side, but each call allocates a managed
+// wrapper: the pointer is good for this tick only unless it is pinned.
+bool findSceneObject(Ent ped, uint64_t& objOut, unsigned& faultOut) {
+    objOut = 0;
+    const uint64_t a2[2] = {ped.a, ped.b};
+    uint64_t r[16] = {};
+    faultOut = rawCall(kNatFindSceneForEntity, a2, 2, r);
+    if (faultOut) return false;
+    objOut = r[0];
+    return true;
+}
+
+bool sceneNativeBool(uint64_t id, uint32_t hash, bool& out) {
+    const uint64_t a1[1] = {uint64_t(hash)};
+    return hasNative(id) && callBool(id, a1, 1, &out);
+}
+
+// Which tracked object a request names. Over the pipe "id" is the request's own id, so the object's id travels as
+// "objectId" (or "object"); a string "id" is still taken, for a caller that sets nothing else.
+std::string objectIdOf(const Json& req) {
+    std::string id = req.str("objectId");
+    if (id.empty()) id = req.str("object");
+    if (id.empty()) id = req.str("id");
+    return id;
+}
+
+const char* const kScenePendingReason =
+    "binding entities to an AnimScene and starting or stopping it go through managed methods and a params object "
+    "whose type and field values are not captured yet: they need one live VM-hook capture of the game doing it";
+
+}  // namespace
+
+bool scriptVmAvailable(std::string* why) {
+    if (const SimAdapterV1* sim = simAdapter()) {
+        const bool ok = sim->script_threads != nullptr;
+        if (!ok && why) *why = "simulator script_threads unavailable";
+        return ok;
+    }
+    const bool ok = hasNative(nat::kScriptThreadIteratorReset) && hasNative(nat::kScriptThreadIteratorNext) &&
+                    hasNative(nat::kIsThreadActive);
+    if (!ok && why) *why = "script thread iterator natives absent in this build";
+    return ok;
+}
+
+bool scriptObjectsAvailable(std::string* why) {
+    if (simAdapter()) {
+        if (why) *why = "script program reflection is only live on build 1794606036";
+        return false;
+    }
+    if (!checkBuild1794606036(why)) return false;
+    return true;
+}
+
+void scriptObjectsReleaseAll() {
+    for (auto& kv : g_objects) {
+        std::string ignored;
+        releasePin(kv.second, false, ignored);
+    }
+    // A Task that is still running keeps its pin (a small leak): releasing it would corrupt the heap.
+    g_objects.clear();
+}
+
+// ---- Script VM Operations -------------------------------------------------------------------
+Json opScriptThreads(const Json& /*req*/, std::string& /*err*/) {
+    std::string why;
+    if (!scriptVmAvailable(&why)) return envelope("unsupported", "engine.scriptvm", "threads", {}, {}, {}, why);
+
+    Json threads = Json::array();
+    if (const SimAdapterV1* sim = simAdapter(); sim && sim->script_threads) {
+        int ids[64] = {};
+        char names[64][64] = {};
+        const int n = sim->script_threads(ids, names, 64);
+        for (int i = 0; i < n; ++i) {
+            threads.push(Json::object()
+                             .set("id", ids[i])
+                             .set("name", std::string(names[i]))
+                             .set("hash", hex32(joaat(names[i])))
+                             .set("ownedByAuteur", g_startedThreads.count(ids[i]) > 0));
+        }
+        return envelope("verified", "engine.scriptvm", "threads",
+                        Json::object().set("threads", std::move(threads)).set("count", n),
+                        Json::object().set("method", "sim-script-threads"));
+    }
+
+    const bool haveHash = hasNative(kNatHashOfThread);
+    callVoid(nat::kScriptThreadIteratorReset, nullptr, 0);
+    std::vector<int> ids;
+    for (int guard = 0; guard < 2048; ++guard) {
+        int64_t tid = 0;
+        if (!callInt(nat::kScriptThreadIteratorNext, nullptr, 0, &tid) || tid <= 0) break;
+        ids.push_back(int(tid));
+    }
+    // The hashes are read after the iteration is over, so nothing else runs between two iterator steps.
+    for (int tid : ids) {
+        Json t = Json::object();
+        t.set("id", tid).set("active", threadActive(tid));
+        if (haveHash) {
+            uint32_t h = 0;
+            t.set("hash", threadScriptHash(tid, h) ? Json(hex32(h)) : Json());
+        }
+        t.set("ownedByAuteur", ownsThread(tid));
+        threads.push(std::move(t));
+    }
+    std::vector<std::string> warnings;
+    if (!haveHash) warnings.push_back("the thread hash native (0xCA4D7C2F8DB34762) is absent in this build: threads are listed without their script hash");
+    return envelope("verified", "engine.scriptvm", "threads",
+                    Json::object().set("threads", std::move(threads)).set("count", double(ids.size())),
+                    Json::object().set("method", haveHash ? "SCRIPT_THREAD_ITERATOR + thread hash native" : "SCRIPT_THREAD_ITERATOR"),
+                    std::move(warnings));
+}
+
+Json opScriptDescribe(const Json& req, std::string& err) {
+    const Json* sv = req.get("script");
+    if (!sv) { err = "script.describe: \"script\" name or hash required"; return {}; }
+    const uint32_t hash = parseHash(*sv);
+    const bool exists = scriptExists(hash);
+    const bool loaded = scriptLoaded(hash);
+    std::string why;
+    const bool startOk = scriptStartSupported(&why);
+    Json running = Json::array();
+    for (int tid : threadsRunning(hash)) running.push(tid);
+
+    Json missing = Json::array();
+    if (!startOk) missing.push(why);
+    else if (exists && !loaded) missing.push(kNotLoadedReason);
+    const bool isRunning = !running.a.empty();
+    Json value = Json::object();
+    value.set("hash", hex32(hash))
+        .set("exists", exists)
+        .set("loaded", hasNative(kNatHasScriptLoaded) ? Json(loaded) : Json())
+        .set("startSupported", startOk)
+        .set("startableNow", startOk && exists && loaded)
+        .set("startArguments", "none: only scripts that take no arguments can be started")
+        .set("defaultStackSize", kDefaultStackSize)
+        .set("runningThreads", std::move(running))
+        .set("requestNative", Json::object()
+                                  .set("id", hex(kNatRequestScriptAsync))
+                                  .set("used", false)
+                                  .set("why", "needs a Task<bool> type token of the calling program that is not validated"))
+        .set("missingPrerequisites", std::move(missing));
+    std::vector<std::string> warnings;
+    if (isRunning) warnings.push_back("the script is already running: script.start refuses a second copy unless allowDuplicate is true");
+    return envelope("verified", "engine.scriptvm", hex32(hash), std::move(value),
+                    Json::object().set("method", "DOES_SCRIPT_WITH_NAME_HASH_EXIST + HAS_SCRIPT_WITH_NAME_HASH_LOADED"), std::move(warnings));
+}
+
+Json opScriptStart(const Json& req, std::string& err) {
+    const Json* sv = req.get("script");
+    if (!sv) { err = "script.start: \"script\" name or hash required"; return {}; }
+    const uint32_t hash = parseHash(*sv);
+    if (!hash) { err = "script.start: \"script\" is not a name or a hash"; return {}; }
+    const std::string target = hex32(hash);
+    const Json notStarted = Json::object().set("hash", target).set("started", false);
+
+    std::string why;
+    if (!scriptStartSupported(&why)) return envelope("unsupported", "engine.scriptvm", target, notStarted, {}, {}, why);
+    if (const Json* args = req.get("args"); args && !args->isNull()) {
+        return envelope("refused", "engine.scriptvm", target, notStarted, {}, {},
+                        "only scripts that take no arguments can be started: an argument object is a managed script object whose type is not validated");
+    }
+    if (!scriptExists(hash)) {
+        return envelope("failed", "engine.scriptvm", target, Json::object().set("hash", target).set("started", false).set("exists", false),
+                        Json::object().set("method", "DOES_SCRIPT_WITH_NAME_HASH_EXIST"), {}, "no script with this name hash exists");
+    }
+    if (!req.boolean("allowDuplicate", false)) {
+        const std::vector<int> already = threadsRunning(hash);
+        if (!already.empty()) {
+            Json ids = Json::array();
+            for (int tid : already) ids.push(tid);
+            return envelope("refused", "engine.scriptvm", target,
+                            Json::object().set("hash", target).set("started", false).set("runningThreads", std::move(ids)), {}, {},
+                            "the script is already running; a second copy of a game script can break the game (pass allowDuplicate: true to start one anyway)");
+        }
+    }
+    const int stackSize = int(std::max(64.0, std::min(1048576.0, std::floor(req.num("stackSize", double(kDefaultStackSize))))));
+    const double timeoutMs = std::max(0.0, std::min(30000.0, req.num("timeoutMs", 4000.0)));
+
+    if (scriptLoaded(hash)) return startLoadedScript(hash, stackSize);
+    if (timeoutMs <= 0.0) {
+        return envelope("unavailable", "engine.scriptvm", target, Json::object().set("hash", target).set("started", false).set("loaded", false),
+                        Json::object().set("method", "HAS_SCRIPT_WITH_NAME_HASH_LOADED"), {}, kNotLoadedReason);
+    }
+
+    // Not streamed in: wait for the game to load it (nothing here can request it), then start it.
+    struct Pending {
+        uint32_t hash = 0;
+        int stackSize = 0;
+        double deadlineMs = 0, timeoutMs = 0;
+    };
+    auto st = std::make_shared<Pending>();
+    st->hash = hash;
+    st->stackSize = stackSize;
+    st->timeoutMs = timeoutMs;
+    st->deadlineMs = nowMs() + timeoutMs;
+
+    AsyncOp aop;
+    aop.op = "script.start";
+    aop.provider = "engine.scriptvm";
+    aop.target = target;
+    aop.step = [st](AsyncOp& self, double) -> bool {
+        if (!scriptLoaded(st->hash)) {
+            if (nowMs() < st->deadlineMs) return false;
+            self.state = "timed_out";
+            self.result = envelope("timed_out", "engine.scriptvm", self.target,
+                                   Json::object().set("hash", self.target).set("started", false).set("loaded", false).set("waitedMs", st->timeoutMs),
+                                   Json::object().set("method", "HAS_SCRIPT_WITH_NAME_HASH_LOADED"), {}, kNotLoadedReason);
+            return true;
+        }
+        self.result = startLoadedScript(st->hash, st->stackSize);
+        const std::string state = self.result.str("state");
+        self.state = state == "verified" || state == "partial" ? state : "failed";
+        if (self.state == "failed") self.error = self.result.str("reason");
+        return true;
+    };
+    const std::string opId = operationStart(std::move(aop));
+    if (req.boolean("async", false)) {
+        return envelope("dispatched", "engine.scriptvm", target, Json::object().set("operationId", opId).set("hash", target).set("waitingFor", "loaded"));
+    }
+    return Json::object().set("_asyncOpId", opId);
+}
+
+Json opScriptStatus(const Json& req, std::string& err) {
+    const int tid = int(req.num("threadId", 0));
+    if (tid <= 0) { err = "script.status: \"threadId\" > 0 required"; return {}; }
+    bool active = false;
+    if (hasNative(nat::kIsThreadActive)) active = threadActive(tid);
+    Json value = Json::object();
+    value.set("threadId", tid).set("active", active);
+    uint32_t h = 0;
+    if (!simAdapter() && threadScriptHash(tid, h)) value.set("hash", hex32(h));
+    value.set("ownedByAuteur", ownsThread(tid));
+    return envelope("verified", "engine.scriptvm", "thread:" + std::to_string(tid), std::move(value),
+                    Json::object().set("method", "IS_THREAD_ACTIVE"));
+}
+
+Json opScriptStop(const Json& req, std::string& err) {
+    const int tid = int(req.num("threadId", 0));
+    if (tid <= 0) { err = "script.stop: \"threadId\" > 0 required"; return {}; }
+    const bool force = req.boolean("force", false);
+    if (!force && !ownsThread(tid)) {
+        return envelope("refused", "engine.scriptvm", "thread:" + std::to_string(tid),
+                        Json::object().set("terminated", false), {}, {},
+                        "refusing to terminate a game script thread not started by Auteur (pass force: true to override)");
+    }
+    if (!hasNative(nat::kTerminateThread)) {
+        return envelope("unsupported", "engine.scriptvm", "thread:" + std::to_string(tid), {}, {}, {}, "TERMINATE_THREAD absent");
+    }
+    const uint64_t a[1] = {uint64_t(uint32_t(tid))};
+    callVoid(nat::kTerminateThread, a, 1);
+    g_startedThreads.erase(tid);
+    return envelope("verified", "engine.scriptvm", "thread:" + std::to_string(tid), Json::object().set("terminated", true));
+}
+
+// ---- Read-Only Managed Script-Object Type Reflection ----------------------------------------
+Json opScriptTypes(const Json& req, std::string& err) {
+    std::string why;
+    if (!scriptObjectsAvailable(&why)) {
+        return envelope("unsupported", "engine.scriptobjects", "types", {}, {}, {}, why);
+    }
+    TypeFilter f;
+    if (!parseTypeFilter(req, f, err, "script.types")) return {};
+    int slot = -1;
+    const uint64_t prog = discoverScriptProgram(&slot);
+    if (!prog) {
+        return envelope("unavailable", "engine.scriptobjects", "types", {}, {}, {},
+                        "could not locate active TLS script program on this fiber");
+    }
+    const size_t limit = size_t(std::max(1.0, std::min(2048.0, req.num("limit", 128.0))));
+    const size_t offset = size_t(std::max(0.0, std::min(4.0e6, req.num("offset", 0.0))));
+    TypeScan scan;
+    scanTypes(prog, f, offset, limit, scan);
+    uint32_t programHash = 0;
+    readMem(prog + kProgNameHashOff, &programHash, 4);
+    Json value = Json::object();
+    value.set("tlsSlot", slot)
+        .set("programHash", hex32(programHash))
+        .set("imports", scan.imports)
+        .set("totalTypes", scan.totalTypes)
+        .set("offset", double(offset))
+        .set("returned", double(scan.types.a.size()))
+        .set("truncated", scan.truncated)
+        .set("types", std::move(scan.types));
+    if (req.boolean("modules", true)) value.set("modules", std::move(scan.modules));
+    return envelope("verified", "engine.scriptobjects", "types", std::move(value),
+                    Json::object().set("method", "tls-script-program-import-table").set("recordSize", int(kTypeRecordSize)),
+                    {"the program is the one of the game script this frame runs on: tokens are per program, a type's identity is its hash"});
+}
+
+Json opScriptType(const Json& req, std::string& err) {
+    TypeFilter f;
+    if (!parseTypeFilter(req, f, err, "script.type")) return {};
+    if (!f.byIdentity && !f.byName) { err = "script.type: \"hash\" (64-bit identity hash) or \"nameJoaat\" / \"name\" required"; return {}; }
+    const std::string want = f.byIdentity ? hex(f.identityHash) : hex32(f.nameJoaat);
+    std::string why;
+    if (!scriptObjectsAvailable(&why)) return envelope("unsupported", "engine.scriptobjects", want, {}, {}, {}, why);
+    int slot = -1;
+    const uint64_t prog = discoverScriptProgram(&slot);
+    if (!prog) {
+        return envelope("unavailable", "engine.scriptobjects", want, {}, {}, {},
+                        "could not locate active TLS script program on this fiber");
+    }
+    TypeScan scan;
+    scanTypes(prog, f, 0, 16, scan);
+    if (scan.types.a.empty()) {
+        return envelope("failed", "engine.scriptobjects", want, {}, {}, {}, "no type record with this hash is in the current script program or its imports");
+    }
+    Json value = scan.types.a[0];
+    value.set("matches", double(scan.types.a.size()));
+    // A module imported twice, or a type forwarded from another module, shows up under more than one token.
+    if (scan.types.a.size() > 1) value.set("all", std::move(scan.types));
+    return envelope("verified", "engine.scriptobjects", want, std::move(value),
+                    Json::object().set("method", "tls-script-program-import-table").set("tlsSlot", slot));
+}
+
+Json opObjectDescribe(const Json& req, std::string& err) {
+    const std::string id = objectIdOf(req);
+    if (id.empty()) { err = "object.describe: \"objectId\" required"; return {}; }
+    auto it = g_objects.find(id);
+    if (it == g_objects.end()) { err = "object.describe: unknown managed object \"" + id + "\""; return {}; }
+    const ManagedRef& m = it->second;
+    Json value = Json::object();
+    value.set("objectId", id)
+        .set("typeName", m.typeName)
+        .set("typeHash", hex(m.typeHash))
+        .set("nameJoaat", hex32(m.nameJoaat))
+        .set("instanceSize", double(m.instanceSize))
+        .set("source", m.source)
+        .set("ageMs", std::floor(nowMs() - m.createdAt))
+        .set("pinned", m.pinned);
+    if (m.sceneHash) value.set("sceneHash", hex32(m.sceneHash));
+    std::vector<std::string> warnings;
+    if (m.ownerThread > 0) {
+        const bool alive = threadActive(m.ownerThread);
+        value.set("ownerThread", m.ownerThread).set("ownerScript", hex32(m.ownerScript)).set("ownerActive", alive);
+        if (!alive) warnings.push_back("the script thread that owns this object has ended: an AnimScene dies with its script");
+    }
+    if (m.pinned) {
+        value.set("pinHandle", hex32(pinHandleOf(m)));
+        const uint64_t at = resolvePinned(pinHandleOf(m));
+        const size_t dump = size_t(std::max(8.0, std::min(512.0, req.num("dumpBytes", 64.0))));
+        const ObjInfo now = at ? inspectManaged(at, dump) : ObjInfo{};
+        if (now.ok) {
+            value.set("address", hex(at)).set("typeMatches", now.typeHash == m.typeHash).set("hex", now.head);
+        } else {
+            value.set("address", Json());
+            warnings.push_back("the pinned object's current address could not be resolved on this frame");
+        }
+    }
+    return envelope("verified", "engine.scriptobjects", id, std::move(value), Json::object().set("method", "gc-strong-handle"), std::move(warnings));
+}
+
+Json opObjectRelease(const Json& req, std::string& err) {
+    const std::string id = objectIdOf(req);
+    if (id.empty()) { err = "object.release: \"objectId\" required"; return {}; }
+    auto it = g_objects.find(id);
+    if (it == g_objects.end()) {
+        return envelope("failed", "engine.scriptobjects", id, Json::object().set("released", false), {}, {}, "unknown managed object");
+    }
+    const bool wasPinned = it->second.pinned;
+    std::string why;
+    if (!releasePin(it->second, req.boolean("force", false), why)) {
+        if (it->second.pinned) {  // refused before anything was done: the object stays tracked and held
+            return envelope("refused", "engine.scriptobjects", id, Json::object().set("released", false).set("pinned", true), {}, {}, why);
+        }
+        g_objects.erase(it);
+        return envelope("partial", "engine.scriptobjects", id, Json::object().set("released", true).set("unpinned", false),
+                        Json::object().set("method", "gc_unpin"), {}, why);
+    }
+    g_objects.erase(it);
+    return envelope("verified", "engine.scriptobjects", id, Json::object().set("released", true).set("unpinned", wasPinned),
+                    Json::object().set("method", wasPinned ? "gc_unpin" : "untracked"));
+}
+
+// ---- Animation Dictionaries, Clip Playback & AnimScenes -------------------------------------
+Json opAnimDictionary(const Json& req, std::string& err) {
+    const Json* dv = req.get("dict");
+    if (!dv) { err = "anim.dictionary: \"dict\" name or hash required"; return {}; }
+    const std::string action = req.str("action", "status");
+    if (action != "status" && action != "request" && action != "load" && action != "remove") {
+        err = "anim.dictionary: unknown action \"" + action + "\" (use \"status\", \"request\", \"load\" or \"remove\")";
+        return {};
+    }
+    const DictArg d = parseDict(*dv);
+    const std::string target = hex32(d.hash);
+    if (simAdapter() && !d.simUsable) {
+        return envelope("unsupported", "engine.animation", target, {}, {}, {}, "the simulator keeps dictionaries by name: pass the dictionary's name, not its hash");
+    }
+    if (!hasNative(nat::kHasAnimDictLoaded) || (action == "request" && !hasNative(nat::kRequestAnimDict)) ||
+        (action == "load" && !hasNative(nat::kRequestAnimDict)) || (action == "remove" && !hasNative(nat::kRemoveAnimDict))) {
+        return envelope("unsupported", "engine.animation", target, {}, {}, {}, "an animation dictionary streaming native is absent in this build");
+    }
+    const uint64_t a1[1] = {dictCell(d)};
+    bool exists = false;
+    const bool knowExists = hasNative(nat::kDoesAnimDictExist) && callBool(nat::kDoesAnimDictExist, a1, 1, &exists);
+    if (!knowExists) exists = true;  // unknown: let the request decide
+    bool loaded = dictLoaded(d);
+    const Json method = Json::object().set("method", "STREAMING_ANIM_DICT");
+
+    if (action == "status") return envelope("verified", "engine.animation", target, dictValue(d, action, exists, loaded), method);
+
+    if (action == "remove") {
+        callVoid(nat::kRemoveAnimDict, a1, 1);
+        loaded = dictLoaded(d);
+        if (!loaded) return envelope("verified", "engine.animation", target, dictValue(d, action, exists, false), method);
+        return envelope("dispatched", "engine.animation", target, dictValue(d, action, exists, true), method,
+                        {"the request was dropped but the dictionary is still loaded: something else holds it"});
+    }
+
+    if (!exists) return envelope("failed", "engine.animation", target, dictValue(d, action, false, loaded), method, {}, "no animation dictionary with this name hash exists");
+    if (loaded) return envelope("verified", "engine.animation", target, dictValue(d, action, true, true), method);
+
+    callVoid(nat::kRequestAnimDict, a1, 1);
+    loaded = dictLoaded(d);
+    if (action == "request") {
+        return envelope(loaded ? "verified" : "dispatched", "engine.animation", target, dictValue(d, action, true, loaded), method);
+    }
+
+    // load: verified only once the dictionary reads as loaded.
+    if (loaded) return envelope("verified", "engine.animation", target, dictValue(d, action, true, true), method);
+    const double timeoutMs = std::max(100.0, std::min(30000.0, req.num("timeoutMs", 3000.0)));
+    const char* const timedOut = "the dictionary did not finish loading in time; it stays requested (action \"remove\" drops the request)";
+    if (simAdapter()) {  // nothing streams in the simulator: one check is the whole wait
+        return envelope("timed_out", "engine.animation", target, dictValue(d, action, true, false).set("waitedMs", 0), method, {}, timedOut);
+    }
+
+    auto st = std::make_shared<DictArg>(d);
+    const double startedMs = nowMs();
+    AsyncOp aop;
+    aop.op = "anim.dictionary";
+    aop.provider = "engine.animation";
+    aop.target = target;
+    aop.step = [st, startedMs, timeoutMs, timedOut](AsyncOp& self, double) -> bool {
+        const double waited = nowMs() - startedMs;
+        const bool nowLoaded = dictLoaded(*st);
+        if (!nowLoaded && waited < timeoutMs) return false;
+        self.state = nowLoaded ? "verified" : "timed_out";
+        self.result = envelope(self.state, "engine.animation", self.target,
+                               dictValue(*st, "load", true, nowLoaded).set("waitedMs", std::floor(waited)),
+                               Json::object().set("method", "REQUEST_ANIM_DICT + HAS_ANIM_DICT_LOADED"), {}, nowLoaded ? "" : timedOut);
+        return true;
+    };
+    const std::string opId = operationStart(std::move(aop));
+    if (req.boolean("async", false)) {
+        return envelope("dispatched", "engine.animation", target, dictValue(d, action, true, false).set("operationId", opId), method);
+    }
+    return Json::object().set("_asyncOpId", opId);
+}
+
+Json opAnimPlay(const Json& req, std::string& err) {
+    Ent ped{};
+    if (!parseReqEnt(req, "ped", ped, err)) return {};
+    return envelope("unsupported", "engine.animation", ledgerIdOf(ped),
+                    Json::object().set("native", "PLAY_ENTITY_SCRIPTED_ANIM").set("dict", req.str("dict")).set("clip", req.str("clip")),
+                    {}, {},
+                    "PLAY_ENTITY_SCRIPTED_ANIM takes a managed params object: its field layout is read from the image, but its type identity and "
+                    "known-good values need one live capture on build " + std::to_string(gameBuild()) +
+                        "; use ped.scenario / scenario.use for verified playback meanwhile");
+}
+
+Json opAnimState(const Json& req, std::string& err) {
+    return opPedScenarioState(req, err);
+}
+
+Json opAnimSceneDescribe(const Json& req, std::string& /*err*/) {
+    const Json* sv = req.get("scene");
+    const bool hasScene = sv && ((sv->isStr() && !sv->s.empty()) || sv->isNum());
+    const uint32_t hash = hasScene ? parseHash(*sv) : 0u;
+    const std::string name = sv && sv->isStr() ? sv->s : std::string();
+
+    std::string liveWhy, gcWhy;
+    const bool live = animSceneLive(&liveWhy);
+    const bool gcOk = live && gcPinAvailable(&gcWhy);
+    const bool hasCreate = live && hasNative(kNatCreateAnimScene);
+    const bool hasCanCreate = live && hasNative(kNatCanCreateAnimScene);
+    const bool hasRegistered = live && hasNative(kNatIsAnimSceneRegistered);
+    const bool hasFind = live && hasNative(kNatFindSceneForEntity);
+    const bool hasIsPlaying = hasNative(nat::kIsEntityPlayingAnimScene) || (simAdapter() && simAdapter()->animscene_status);
+
+    Json available = Json::array();
+    Json unavailable = Json::array();
+    (hasCreate && hasCanCreate && gcOk ? available : unavailable).push("create");
+    (hasIsPlaying ? available : unavailable).push("state");
+    (hasFind ? available : unavailable).push("find_for_entity");
+    (hasRegistered ? available : unavailable).push("is_registered");
+    (hasCanCreate ? available : unavailable).push("can_create");
+    const Json pending = Json::array().push("bind").push("start").push("stop");
+
+    Json value = Json::object();
+    value.set("scene", name);
+    if (hasScene) {
+        value.set("sceneHash", hex32(hash));
+        bool flag = false;
+        value.set("isRegistered", hasRegistered && sceneNativeBool(kNatIsAnimSceneRegistered, hash, flag) ? Json(flag) : Json());
+        value.set("canCreate", hasCanCreate && sceneNativeBool(kNatCanCreateAnimScene, hash, flag) ? Json(flag) : Json());
+    }
+    Json tracked = Json::array();
+    for (const auto& kv : g_objects)
+        if (kv.second.typeName == "AnimScene") tracked.push(kv.first);
+    value.set("availableStages", std::move(available))
+        .set("unavailableStages", std::move(unavailable))
+        .set("pendingStages", pending)
+        .set("missingStages", pending)
+        .set("pendingReason", kScenePendingReason)
+        .set("hasIsPlayingNative", hasNative(nat::kIsEntityPlayingAnimScene))
+        .set("hasTaskEnterNative", hasNative(nat::kTaskEnterAnimScene))
+        .set("gcPin", gcOk ? Json::object().set("available", true) : Json::object().set("available", false).set("reason", live ? gcWhy : liveWhy))
+        .set("createDefaults", Json::object().set("flags", 0).set("playbackListHash", 0).set("boolA", false).set("boolB", true))
+        .set("trackedScenes", std::move(tracked));
+    std::vector<std::string> warnings;
+    if (!live) warnings.push_back(liveWhy);
+    return envelope("verified", "engine.animation", name.empty() ? (hasScene ? hex32(hash) : std::string("animscene")) : name, std::move(value),
+                    Json::object().set("method", "capability-introspection"), std::move(warnings));
+}
+
+Json opAnimSceneCreate(const Json& req, std::string& err) {
+    const Json* sv = req.get("scene");
+    if (!sv || (sv->isStr() && sv->s.empty())) { err = "animscene.create: \"scene\" name or hash required"; return {}; }
+    const uint32_t hash = parseHash(*sv);
+    if (!hash) { err = "animscene.create: \"scene\" is not a name or a hash"; return {}; }
+    const std::string target = sv->isStr() ? sv->s : hex32(hash);
+
+    std::string why;
+    if (!animSceneLive(&why)) return envelope("unsupported", "engine.animation", target, {}, {}, {}, why);
+    if (!hasNative(kNatCreateAnimScene) || !hasNative(kNatCanCreateAnimScene)) {
+        return envelope("unsupported", "engine.animation", target, {}, {}, {}, "CREATE_ANIM_SCENE / _CAN_CREATE_ANIM_SCENE absent in this build");
+    }
+    // Without a pin the new object would be reclaimed after this tick, so no pin means no create.
+    if (!gcPinAvailable(&why)) return envelope("unsupported", "engine.animation", target, {}, {}, {}, why);
+    if (g_objects.size() >= kMaxManagedRefs) {
+        return envelope("refused", "engine.animation", target, {}, {}, {},
+                        "the limit of " + std::to_string(kMaxManagedRefs) + " tracked managed objects is reached: object.release one first");
+    }
+
+    uint64_t flags = 0;
+    if (const Json* fv = req.get("flags"); fv && !parseU64(*fv, flags)) { err = "animscene.create: \"flags\" must be a number"; return {}; }
+    const uint32_t playbackList = req.has("playbackList") ? parseHash(*req.get("playbackList"))
+                                  : req.has("playbackListHash") ? parseHash(*req.get("playbackListHash")) : 0u;
+    const bool boolA = req.boolean("boolA", false);
+    const bool boolB = req.boolean("boolB", true);
+
+    Json value = Json::object();
+    value.set("sceneHash", hex32(hash)).set("flags", hex(flags)).set("playbackListHash", hex32(playbackList)).set("boolA", boolA).set("boolB", boolB);
+    bool registered = false;
+    if (sceneNativeBool(kNatIsAnimSceneRegistered, hash, registered)) value.set("isRegistered", registered);
+
+    bool canCreate = false;
+    if (!sceneNativeBool(kNatCanCreateAnimScene, hash, canCreate) || !canCreate) {
+        return envelope("unavailable", "engine.animation", target, value.set("canCreate", false).set("created", false),
+                        Json::object().set("method", "_CAN_CREATE_ANIM_SCENE"), {},
+                        "the game cannot create this scene now: the scene hash is not a loaded anim scene asset, or the scene pool is full");
+    }
+    value.set("canCreate", true);
+
+    const uint64_t a5[5] = {uint64_t(hash), flags, uint64_t(playbackList), boolA ? 1ull : 0ull, boolB ? 1ull : 0ull};
+    uint64_t r[16] = {};
+    const unsigned fault = rawCall(kNatCreateAnimScene, a5, 5, r);
+    if (fault) return envelope("failed", "engine.animation", target, value.set("created", false), {}, {}, "CREATE_ANIM_SCENE faulted (" + hex32(fault) + ")");
+    const uint64_t obj = r[0];
+    if (!obj) return envelope("failed", "engine.animation", target, value.set("created", false), Json::object().set("method", "CREATE_ANIM_SCENE"), {}, "CREATE_ANIM_SCENE returned no scene");
+
+    const ObjInfo info = inspectManaged(obj);
+    if (!info.ok) {
+        return envelope("failed", "engine.animation", target, value.set("created", true).set("objectPtr", hex(obj)), {}, {},
+                        "CREATE_ANIM_SCENE returned a value that does not read as a managed object; it was not pinned");
+    }
+    value.set("created", true).set("objectPtr", hex(obj));
+    putObjInfo(value, info);
+
+    const std::string id = trackPinned(obj, info, "scene", "AnimScene", why);
+    if (id.empty()) {
+        return envelope("partial", "engine.animation", target, value.set("pinned", false), Json::object().set("method", "CREATE_ANIM_SCENE"),
+                        {"the scene object is not held: the pointer is good for this tick only"}, why);
+    }
+    ManagedRef& m = g_objects[id];
+    m.sceneHash = hash;
+    m.source = "CREATE_ANIM_SCENE";
+    m.ownerThread = currentThreadId();
+    if (m.ownerThread > 0) threadScriptHash(m.ownerThread, m.ownerScript);
+    value.set("objectId", id).set("pinned", true).set("pinHandle", hex32(pinHandleOf(m)));
+    std::vector<std::string> warnings;
+    if (m.ownerThread > 0) {
+        value.set("ownerThread", m.ownerThread).set("ownerScript", hex32(m.ownerScript));
+        warnings.push_back("the scene is bound to the game script thread this frame runs on (thread " + std::to_string(m.ownerThread) + ") and dies with it");
+    } else {
+        warnings.push_back("the scene is bound to the game script thread this frame runs on and dies with it");
+    }
+    warnings.push_back("bind / start / stop are pending; object.release { objectId: \"" + id + "\" } gives the scene back to the game");
+    return envelope("verified", "engine.animation", target, std::move(value),
+                    Json::object().set("method", "CREATE_ANIM_SCENE + gc_pin").set("gate", "_CAN_CREATE_ANIM_SCENE"), std::move(warnings));
+}
+
+Json opAnimSceneBind(const Json& req, std::string& /*err*/) {
+    return envelope("unsupported", "engine.animation", req.str("scene", "animscene"), Json::object().set("stage", "bind").set("pending", true), {}, {},
+                    kScenePendingReason);
+}
+Json opAnimSceneStart(const Json& req, std::string& /*err*/) {
+    return envelope("unsupported", "engine.animation", req.str("scene", "animscene"), Json::object().set("stage", "start").set("pending", true), {}, {},
+                    kScenePendingReason);
+}
+Json opAnimSceneStop(const Json& req, std::string& /*err*/) {
+    return envelope("unsupported", "engine.animation", req.str("scene", "animscene"), Json::object().set("stage", "stop").set("pending", true), {}, {},
+                    std::string(kScenePendingReason) + ". A scene made by animscene.create is given back with object.release");
+}
+
+Json opAnimSceneFind(const Json& req, std::string& err) {
+    Ent ped{};
+    if (!parseReqEnt(req, "ped", ped, err)) return {};
+    const std::string target = ledgerIdOf(ped);
+    std::string why;
+    if (!animSceneLive(&why)) return envelope("unsupported", "engine.animation", target, {}, {}, {}, why);
+    if (!hasNative(kNatFindSceneForEntity)) return envelope("unsupported", "engine.animation", target, {}, {}, {}, "_FIND_SCENE_FOR_ENTITY absent in this build");
+    if (!entityExists(ped)) return envelope("failed", "engine.animation", target, {}, {}, {}, "ped does not exist");
+
+    uint64_t obj = 0;
+    unsigned fault = 0;
+    if (!findSceneObject(ped, obj, fault)) return envelope("failed", "engine.animation", target, {}, {}, {}, "_FIND_SCENE_FOR_ENTITY faulted (" + hex32(fault) + ")");
+    Json value = Json::object();
+    value.set("found", obj != 0).set("foundScenePtr", obj ? Json(hex(obj)) : Json());
+    const Json method = Json::object().set("method", "_FIND_SCENE_FOR_ENTITY");
+    if (!obj) return envelope("verified", "engine.animation", target, std::move(value), method);
+
+    const size_t dump = size_t(std::max(8.0, std::min(512.0, req.num("dumpBytes", 64.0))));
+    const ObjInfo info = inspectManaged(obj, dump);
+    if (!info.ok) return envelope("partial", "engine.animation", target, std::move(value), method, {}, "the returned value does not read as a managed object");
+    putObjInfo(value, info);
+    std::vector<std::string> warnings;
+    if (req.boolean("pin", false)) {
+        const std::string id = trackPinned(obj, info, "scene", "AnimScene", why);
+        if (id.empty()) {
+            warnings.push_back("not pinned: " + why);
+        } else {
+            g_objects[id].source = "_FIND_SCENE_FOR_ENTITY";
+            value.set("objectId", id).set("pinned", true).set("pinHandle", hex32(pinHandleOf(g_objects[id])));
+        }
+    } else {
+        warnings.push_back("not pinned: the pointer is good for this tick only (pass pin: true to hold it)");
+    }
+    return envelope("verified", "engine.animation", target, std::move(value), method, std::move(warnings));
+}
+
+Json opAnimSceneState(const Json& req, std::string& err) {
+    Ent ped{};
+    if (!parseReqEnt(req, "ped", ped, err)) return {};
+    if (!entityExists(ped)) return envelope("failed", "engine.animation", ledgerIdOf(ped), {}, {}, {}, "ped does not exist");
+    if (const SimAdapterV1* sim = simAdapter(); sim && sim->animscene_status) {
+        int active = 0; char name[64] = {};
+        sim->animscene_status(ped.a, ped.b, &active, name, sizeof name);
+        return envelope("verified", "engine.animation", ledgerIdOf(ped),
+                        Json::object().set("playingAnimScene", active != 0).set("scene", std::string(name)),
+                        Json::object().set("method", "sim-animscene-state"));
+    }
+    if (!hasNative(nat::kIsEntityPlayingAnimScene)) {
+        return envelope("unsupported", "engine.animation", ledgerIdOf(ped), {}, {}, {}, "IS_ENTITY_PLAYING_ANIM_SCENE absent");
+    }
+    // IS_ENTITY_PLAYING_ANIM_SCENE(entity, kinds, scene handle): every game script passes kinds 31 and, for "any
+    // scene", a null handle.
+    const int kinds = int(std::max(0.0, std::min(65535.0, req.num("kinds", double(kAnimSceneKindsAll)))));
+    Ent scene{};
+    if (const Json* sc = req.get("sceneHandle"); sc && sc->isStr() && !parseEntStr(sc->s, scene)) {
+        err = "animscene.state: \"sceneHandle\" must be \"0xA:0xB\"";
+        return {};
+    }
+    const uint64_t a5[5] = {ped.a, ped.b, uint64_t(uint32_t(kinds)), scene.a, scene.b};
+    bool playing = false;
+    callBool(nat::kIsEntityPlayingAnimScene, a5, 5, &playing);
+    Json value = Json::object();
+    value.set("playingAnimScene", playing).set("kinds", kinds);
+    std::string methodName = "IS_ENTITY_PLAYING_ANIM_SCENE";
+    std::vector<std::string> warnings;
+
+    std::string why;
+    if (req.boolean("find", true) && animSceneLive(&why) && hasNative(kNatFindSceneForEntity)) {
+        uint64_t obj = 0;
+        unsigned fault = 0;
+        if (!findSceneObject(ped, obj, fault)) {
+            warnings.push_back("_FIND_SCENE_FOR_ENTITY faulted (" + hex32(fault) + ")");
+        } else {
+            methodName += " + _FIND_SCENE_FOR_ENTITY";
+            value.set("foundScenePtr", obj ? Json(hex(obj)) : Json());
+            // Inspected on this tick and let go: nothing is pinned here.
+            if (const ObjInfo info = obj ? inspectManaged(obj) : ObjInfo{}; info.ok) putObjInfo(value, info);
+            else if (obj) warnings.push_back("the found scene does not read as a managed object");
+        }
+    }
+    return envelope("verified", "engine.animation", ledgerIdOf(ped), std::move(value),
+                    Json::object().set("method", methodName), std::move(warnings));
+}
+
+// ---- World Scenario Points (poles, VIP sofas, bars, benches...) -----------------------------
+Json opScenarioFind(const Json& req, std::string& err) {
+    Vec3 at{};
+    if (req.has("at") || req.has("pos")) {
+        if (!parseReqVec3(req, req.has("at") ? "at" : "pos", at, err)) return {};
+    } else {
+        Ent me{};
+        callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me);
+        uint64_t a3[3] = {me.a, me.b, 0};
+        callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &at);
+    }
+    const float radius = float(std::max(1.0, std::min(200.0, req.num("radius", 30.0))));
+
+    if (const SimAdapterV1* sim = simAdapter(); sim && sim->scenario_points) {
+        uint64_t pa[32] = {}, pb[32] = {};
+        uint32_t types[32] = {};
+        float px[32] = {}, py[32] = {}, pz[32] = {}, hd[32] = {};
+        const int n = sim->scenario_points(at.x, at.y, at.z, radius, pa, pb, types, px, py, pz, hd, 32);
+        Json pts = Json::array();
+        for (int i = 0; i < n; ++i) {
+            pts.push(Json::object()
+                         .set("point", entStr(Ent{pa[i], pb[i]}))
+                         .set("type", hex32(types[i]))
+                         .set("pos", Json::array().push(px[i]).push(py[i]).push(pz[i]))
+                         .set("headingDeg", hd[i]));
+        }
+        return envelope("verified", "engine.animation", "scenarios",
+                        Json::object().set("points", std::move(pts)).set("count", n),
+                        Json::object().set("method", "sim-scenario-points"));
+    }
+
+    if (req.has("type") && hasNative(b1794606036::nat::kFindScenarioOfTypeHash)) {
+        const uint32_t th = parseHash(*req.get("type"));
+        uint64_t c0 = 0, c1 = 0; packVec3(at, c0, c1);
+        uint64_t a[6] = {c0, c1, uint64_t(th), fCell(radius), 0, 0};
+        Ent pt{};
+        callEnt(b1794606036::nat::kFindScenarioOfTypeHash, a, 6, &pt);
+        Json pts = Json::array();
+        if (pt.valid()) {
+            Vec3 pPos{};
+            uint64_t p3[3] = {pt.a, pt.b, 0};
+            callVec3(b1794606036::nat::kGetScenarioPointCoords, p3, 3, &pPos);
+            float pHead = 0;
+            callFloat(b1794606036::nat::kGetScenarioPointHeading, p3, 3, &pHead);
+            pts.push(Json::object()
+                         .set("point", entStr(pt))
+                         .set("type", hex32(th))
+                         .set("pos", Json::array().push(pPos.x).push(pPos.y).push(pPos.z))
+                         .set("headingDeg", pHead * 57.2957795f));
+        }
+        return envelope("verified", "engine.animation", "scenarios",
+                        Json::object().set("points", std::move(pts)).set("count", int(pts.a.size())),
+                        Json::object().set("method", "FIND_SCENARIO_OF_TYPE_HASH"));
+    }
+
+    return envelope("verified", "engine.animation", "scenarios",
+                    Json::object().set("points", Json::array()).set("count", 0),
+                    Json::object().set("method", "scenario-search"),
+                    {"pass \"type\" (scenario hash) to query FIND_SCENARIO_OF_TYPE_HASH near coordinates"});
+}
+
+Json opScenarioInspect(const Json& req, std::string& err) {
+    Ent pt{};
+    if (!parseReqEnt(req, "point", pt, err)) return {};
+    Vec3 pos{};
+    float head = 0;
+    uint64_t a3[3] = {pt.a, pt.b, 0};
+    callVec3(b1794606036::nat::kGetScenarioPointCoords, a3, 3, &pos);
+    callFloat(b1794606036::nat::kGetScenarioPointHeading, a3, 3, &head);
+    return envelope("verified", "engine.animation", entStr(pt),
+                    Json::object().set("point", entStr(pt)).set("pos", Json::array().push(pos.x).push(pos.y).push(pos.z)).set("headingDeg", head * 57.2957795f));
+}
+
+Json opScenarioUse(const Json& req, std::string& err) {
+    Ent ped{}, pt{};
+    if (!parseReqEnt(req, "ped", ped, err) || !parseReqEnt(req, "point", pt, err)) return {};
+    if (!entityExists(ped)) return envelope("failed", "engine.animation", ledgerIdOf(ped), {}, {}, {}, "ped does not exist");
+    if (!hasNative(b1794606036::nat::kTaskUseScenarioPoint)) {
+        return envelope("unsupported", "engine.animation", ledgerIdOf(ped), {}, {}, {}, "TASK_USE_SCENARIO_POINT absent");
+    }
+    const bool warp = req.boolean("warp", true);
+    uint64_t a[13] = {ped.a, ped.b, pt.a, pt.b, 0, uint64_t(int64_t(-1)), warp ? 1ull : 0ull, 0, 0, 0, fCell(-1.0f), 0, 0};
+    callVoid(b1794606036::nat::kTaskUseScenarioPoint, a, 13);
+    bool active = false, hasTask = false;
+    uint64_t p2[2] = {ped.a, ped.b}, p3[3] = {ped.a, ped.b, 0};
+    callBool(b1794606036::nat::kIsPedActiveInScenario, p3, 3, &active);
+    callBool(b1794606036::nat::kPedHasUseScenarioTask, p2, 2, &hasTask);
+    return envelope((active || hasTask) ? "verified" : "dispatched", "engine.animation", ledgerIdOf(ped),
+                    Json::object().set("point", entStr(pt)).set("active", active).set("hasTask", hasTask),
+                    Json::object().set("method", "TASK_USE_SCENARIO_POINT"));
+}
+
+}  // namespace ks

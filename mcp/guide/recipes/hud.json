@@ -1,0 +1,17 @@
+{
+  "name": "Show text on the game screen (a HUD line, a live readout)",
+  "aliases": [
+    "show on screen",
+    "hud",
+    "display text",
+    "speedometer",
+    "overlay",
+    "on screen"
+  ],
+  "query": "hud",
+  "summary": "game.hud() draws lines on the game's screen for a while, inside the game; {0}, {1} are live numbers from natives read every frame.",
+  "api": [
+    "game.hud"
+  ],
+  "use": "const car = await me.vehicle(); return await game.hud([\"{0} km/h\", \"{1} m up\"], { for: 30000, values: [[\"GET_ENTITY_SPEED\", car || me, { mul: 3.6, dp: 0 }], [\"GET_ENTITY_HEIGHT_ABOVE_GROUND\", car || me, false, { dp: 0 }]] })"
+}

@@ -1,0 +1,104 @@
+// Build-scoped evidence store (mcp/data/learned-<build>.json).
+// Tracks graduated evidence levels instead of binary trust:
+//   declared | signature-consistent | used-by-upstream | observed-in-game-script |
+//   returned | effect-verified | faulted | interrupted | quarantined
+// Also preserves compatibility with ran / faulted / stopped maps.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DIR = process.env.AUTEUR_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
+
+export const EVIDENCE_LEVELS = [
+  'declared', 'signature-consistent', 'used-by-upstream', 'observed-in-game-script',
+  'returned', 'effect-verified', 'faulted', 'interrupted', 'quarantined',
+];
+
+export class Learned {
+  constructor(build) {
+    this.build = String(build);
+    this.file = path.join(DIR, `learned-${this.build}.json`);
+    this.data = { game_build: this.build, ran: {}, faulted: {}, stopped: {}, evidence: {}, journalSeen: '' };
+    this.dirty = false;
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      if (saved.game_build == null) {
+        const legacy = this.file + '.unversioned';
+        if (!fs.existsSync(legacy)) fs.copyFileSync(this.file, legacy, fs.constants.COPYFILE_EXCL);
+        this.legacy = 'Unversioned learning ignored. Original preserved at ' + legacy;
+      } else if (String(saved.game_build) !== this.build) {
+        this.warning = 'learned build ' + (saved.game_build ?? 'unknown') + ' ignored for build ' + this.build;
+      } else {
+        Object.assign(this.data, saved);
+        this.data.evidence ||= {};
+      }
+    } catch (e) { if (e.code !== 'ENOENT') this.warning = 'Unreadable learned file: ' + e.message; }
+  }
+
+  record(name, level, detail = {}) {
+    if (!EVIDENCE_LEVELS.includes(level)) return;
+    this.data.evidence ??= {};
+    const rec = (this.data.evidence[name] ??= { levels: [], count: 0 });
+    if (!rec.levels.includes(level)) rec.levels.push(level);
+    rec.lastLevel = level;
+    rec.count = (rec.count || 0) + 1;
+    rec.at = new Date().toISOString().slice(0, 10);
+    if (detail && Object.keys(detail).length) rec.detail = detail;
+    this.dirty = true;
+  }
+
+  evidenceOf(name) { return this.data.evidence?.[name] || null; }
+
+  ran(name) {
+    this.data.ran[name] = (this.data.ran[name] || 0) + 1;
+    this.record(name, 'returned');
+    this.dirty = true;
+  }
+  runs(name) { return this.data.ran[name] || 0; }
+  verified(name, detail) { this.record(name, 'effect-verified', detail); }
+
+  faulted(name, error) {
+    const f = (this.data.faulted[name] ??= { count: 0 });
+    f.count++;
+    f.last = String(error).slice(0, 200);
+    f.at = new Date().toISOString().slice(0, 10);
+    this.record(name, 'faulted', { last: f.last });
+    this.dirty = true;
+  }
+  faults(name) { return this.data.faulted[name] || null; }
+
+  stopped(name, why) {
+    if (this.data.stopped[name]) return false;
+    this.data.stopped[name] = { why, at: new Date().toISOString().slice(0, 10) };
+    this.record(name, 'quarantined', { why });
+    this.dirty = true;
+    this.save();
+    return true;
+  }
+  isStopped(name) { return this.data.stopped[name] || null; }
+
+  takeJournal(notes, nameOf) {
+    notes = notes.filter(n => String(n.build) === this.build);
+    const fresh = [];
+    for (const n of notes) {
+      if (n.at <= this.data.journalSeen) continue;
+      const name = nameOf(n.native);
+      if (name && this.stopped(name, `the game stopped inside it (${n.at})`)) fresh.push(name);
+    }
+    if (notes.length && notes[notes.length - 1].at > this.data.journalSeen) {
+      this.data.journalSeen = notes[notes.length - 1].at;
+      this.dirty = true;
+    }
+    this.save();
+    return fresh;
+  }
+
+  save() {
+    if (!this.dirty || this.warning) return;
+    try {
+      fs.mkdirSync(DIR, { recursive: true });
+      fs.writeFileSync(this.file, JSON.stringify(this.data));
+      this.dirty = false;
+    } catch { /* kept in memory */ }
+  }
+}

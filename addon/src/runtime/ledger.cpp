@@ -1,0 +1,581 @@
+// Auteur - Authoritative Session Entity Ledger & Handle-Addressed Entity Primitives.
+#include "runtime/runtime.h"
+#include "engine/builds/b1794606036.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+
+namespace ks {
+namespace {
+
+constexpr float kRadToDeg = 57.29577951308232f;
+constexpr float kDegToRad = 0.017453292519943295f;
+
+struct LedgerEntry {
+    std::string id;       // stable session id, e.g. "ped:1", "veh:2", "obj:3"
+    Ent ent;
+    std::string kind;     // ped | vehicle | object | entity
+    uint64_t model = 0;
+    uint32_t generation = 1;
+    std::string source;   // direct_spawn | native | discovery | adopted | scenario
+    std::string owner;    // auteur | ambient | user
+    double createdAt = 0;
+    double lastSeenAt = 0;
+    uint64_t seq = 0;
+    std::vector<std::string> tags;
+    bool alive = true;
+    std::string expiredReason;
+};
+
+std::map<Ent, LedgerEntry> g_byEnt;
+std::map<std::string, Ent> g_byId;
+uint64_t g_nextId = 0;
+uint64_t g_deltaSeq = 0;
+
+std::string prefixFor(const std::string& kind) {
+    if (kind == "ped") return "ped";
+    if (kind == "vehicle") return "veh";
+    if (kind == "object") return "obj";
+    return "ent";
+}
+
+Json entryJson(const LedgerEntry& e) {
+    Json tags = Json::array();
+    for (const auto& t : e.tags) tags.push(t);
+    Json j = Json::object()
+                 .set("id", e.id)
+                 .set("handle", entStr(e.ent))
+                 .set("cells", entJson(e.ent))
+                 .set("kind", e.kind)
+                 .set("model", hex(e.model))
+                 .set("generation", double(e.generation))
+                 .set("source", e.source)
+                 .set("owner", e.owner)
+                 .set("alive", e.alive)
+                 .set("seq", double(e.seq))
+                 .set("tags", std::move(tags));
+    if (!e.expiredReason.empty()) j.set("expiredReason", e.expiredReason);
+    return j;
+}
+
+}  // namespace
+
+bool entityExists(Ent e) {
+    if (!e.valid()) return false;
+    const uint64_t a[2] = {e.a, e.b};
+    bool ex = false;
+    return callBool(b1794606036::nat::kDoesEntityExist, a, 2, &ex) && ex;
+}
+
+std::string entityKind(Ent e) {
+    if (!e.valid()) return "entity";
+    const uint64_t a[2] = {e.a, e.b};
+    bool ok = false;
+    if (callBool(b1794606036::nat::kIsEntityAPed, a, 2, &ok) && ok) return "ped";
+    if (callBool(b1794606036::nat::kIsEntityAVehicle, a, 2, &ok) && ok) return "vehicle";
+    if (callBool(b1794606036::nat::kIsEntityAnObject, a, 2, &ok) && ok) return "object";
+    return "entity";
+}
+
+void ledgerRecordSpawn(Ent e, const std::string& kind, uint64_t model, const std::string& source,
+                       const std::string& owner, const std::vector<std::string>& tags) {
+    if (!e.valid()) return;
+    const double t = nowMs();
+    auto it = g_byEnt.find(e);
+    if (it != g_byEnt.end()) {
+        it->second.lastSeenAt = t;
+        it->second.alive = true;
+        it->second.expiredReason.clear();
+        if (model) it->second.model = model;
+        if (!kind.empty() && it->second.kind == "entity") it->second.kind = kind;
+        if (owner == "auteur") it->second.owner = owner;
+        for (const auto& tg : tags)
+            if (std::find(it->second.tags.begin(), it->second.tags.end(), tg) == it->second.tags.end())
+                it->second.tags.push_back(tg);
+        it->second.seq = ++g_deltaSeq;
+        return;
+    }
+    const std::string k = kind.empty() ? entityKind(e) : kind;
+    LedgerEntry entry{};
+    entry.id = prefixFor(k) + ":" + std::to_string(++g_nextId);
+    entry.ent = e;
+    entry.kind = k;
+    entry.model = model;
+    entry.generation = 1;
+    entry.source = source;
+    entry.owner = owner;
+    entry.createdAt = t;
+    entry.lastSeenAt = t;
+    entry.seq = ++g_deltaSeq;
+    entry.tags = tags;
+    entry.alive = true;
+    g_byId[entry.id] = e;
+    g_byEnt[e] = std::move(entry);
+}
+
+void ledgerTouch(Ent e, const std::string& kind, uint64_t model, const std::string& source) {
+    ledgerRecordSpawn(e, kind, model, source, "ambient", {});
+}
+
+bool ledgerLookup(const std::string& idOrHandle, Ent& out) {
+    auto it = g_byId.find(idOrHandle);
+    if (it != g_byId.end()) {
+        out = it->second;
+        return true;
+    }
+    return false;
+}
+
+std::string ledgerIdOf(Ent e) {
+    auto it = g_byEnt.find(e);
+    return it != g_byEnt.end() ? it->second.id : entStr(e);
+}
+
+void ledgerMarkGone(Ent e, const std::string& reason) {
+    auto it = g_byEnt.find(e);
+    if (it == g_byEnt.end()) return;
+    if (it->second.alive) {
+        it->second.alive = false;
+        it->second.expiredReason = reason;
+        it->second.seq = ++g_deltaSeq;
+    }
+}
+
+std::vector<Ent> ledgerActive(const std::string& kindFilter) {
+    std::vector<Ent> out;
+    for (auto& kv : g_byEnt) {
+        if (!kv.second.alive) continue;
+        if (!kindFilter.empty() && kindFilter != "all" && kv.second.kind != kindFilter) continue;
+        if (!entityExists(kv.first)) {
+            kv.second.alive = false;
+            kv.second.expiredReason = "missing_in_world";
+            kv.second.seq = ++g_deltaSeq;
+            continue;
+        }
+        kv.second.lastSeenAt = nowMs();
+        out.push_back(kv.first);
+    }
+    return out;
+}
+
+Json inspectEntityData(Ent e) {
+    const bool ex = entityExists(e);
+    if (!ex) {
+        ledgerMarkGone(e, "missing_in_world");
+        return Json::object()
+            .set("id", ledgerIdOf(e))
+            .set("handle", entStr(e))
+            .set("exists", false);
+    }
+    const std::string k = entityKind(e);
+    uint64_t a2[2] = {e.a, e.b};
+    uint64_t a3[3] = {e.a, e.b, 0};
+
+    Vec3 pos{};
+    callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &pos);
+    float headingRad = 0;
+    callFloat(b1794606036::nat::kGetEntityHeading, a2, 2, &headingRad);
+    float speed = 0;
+    callFloat(b1794606036::nat::kGetEntitySpeed, a2, 2, &speed);
+    int64_t hp = 0, maxHp = 0;
+    callInt(b1794606036::nat::kGetEntityHealth, a2, 2, &hp);
+    callInt(b1794606036::nat::kGetEntityMaxHealth, a3, 3, &maxHp);
+    uint64_t rModel[16] = {};
+    uint64_t model = 0;
+    if (rawCall(b1794606036::nat::kGetEntityModel, a2, 2, rModel) == 0) model = rModel[0];
+    bool dead = false, visible = true, inAir = false, attached = false;
+    callBool(b1794606036::nat::kIsEntityDead, a2, 2, &dead);
+    callBool(b1794606036::nat::kIsEntityVisible, a2, 2, &visible);
+    callBool(b1794606036::nat::kIsEntityInAir, a2, 2, &inAir);
+    callBool(b1794606036::nat::kIsEntityAttached, a2, 2, &attached);
+    float height = 0;
+    callFloat(b1794606036::nat::kGetEntityHeightAboveGround, a3, 3, &height);
+
+    auto it = g_byEnt.find(e);
+    if (it != g_byEnt.end()) {
+        it->second.lastSeenAt = nowMs();
+        if (model) it->second.model = model;
+        it->second.alive = true;
+    }
+
+    float deg = std::fmod(headingRad * kRadToDeg, 360.0f);
+    if (deg < 0) deg += 360.0f;
+
+    Json j = Json::object()
+                 .set("id", ledgerIdOf(e))
+                 .set("handle", entStr(e))
+                 .set("cells", entJson(e))
+                 .set("exists", true)
+                 .set("kind", k)
+                 .set("model", hex(model))
+                 .set("pos", Json::array().push(pos.x).push(pos.y).push(pos.z))
+                 .set("headingDeg", std::round(deg * 10.0) / 10.0)
+                 .set("speedKmh", std::round(double(speed) * 3.6 * 10.0) / 10.0)
+                 .set("health", double(hp))
+                 .set("maxHealth", double(maxHp))
+                 .set("dead", dead)
+                 .set("visible", visible)
+                 .set("inAir", inAir)
+                 .set("attached", attached)
+                 .set("heightAboveGroundM", std::round(double(height) * 10.0) / 10.0);
+    if (it != g_byEnt.end()) {
+        j.set("owner", it->second.owner).set("source", it->second.source);
+        Json tags = Json::array();
+        for (const auto& t : it->second.tags) tags.push(t);
+        j.set("tags", std::move(tags));
+    }
+    if (k == "ped") {
+        Ent veh{};
+        callEnt(b1794606036::nat::kGetVehiclePedIsUsing, a3, 3, &veh);
+        bool isPl = false, isHum = true;
+        callBool(b1794606036::nat::kIsPedAPlayer, a2, 2, &isPl);
+        callBool(b1794606036::nat::kIsPedHuman, a2, 2, &isHum);
+        j.set("isPlayer", isPl).set("isHuman", isHum);
+        if (veh.valid()) j.set("vehicle", entStr(veh));
+    } else if (k == "vehicle") {
+        uint64_t seatArgs[3] = {e.a, e.b, uint64_t(int64_t(-1))};
+        Ent drv{};
+        callEnt(b1794606036::nat::kGetPedInVehicleSeat, seatArgs, 3, &drv);
+        j.set("occupied", drv.valid());
+        if (drv.valid()) j.set("driver", entStr(drv));
+    }
+    return j;
+}
+
+bool deleteEntitySafe(Ent e, std::string& why) {
+    if (!entityExists(e)) {
+        ledgerMarkGone(e, "already_gone");
+        return true;
+    }
+    Ent me{};
+    callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me);
+    if (e == me) {
+        why = "refusing to delete the player ped";
+        return false;
+    }
+    const std::string k = entityKind(e);
+    uint64_t missionArgs[4] = {e.a, e.b, 1, 1};
+    callVoid(b1794606036::nat::kSetEntityAsMissionEntity, missionArgs, 4);
+
+    alignas(16) uint64_t ref[2] = {e.a, e.b};
+    uint64_t ptrArg[1] = {reinterpret_cast<uint64_t>(ref)};
+    if (k == "ped" && hasNative(b1794606036::nat::kDeletePed))
+        callVoid(b1794606036::nat::kDeletePed, ptrArg, 1);
+    else if (k == "vehicle" && hasNative(b1794606036::nat::kDeleteVehicle))
+        callVoid(b1794606036::nat::kDeleteVehicle, ptrArg, 1);
+    else if (k == "object" && hasNative(b1794606036::nat::kDeleteObject))
+        callVoid(b1794606036::nat::kDeleteObject, ptrArg, 1);
+    else
+        callVoid(b1794606036::nat::kDeleteEntity, ptrArg, 1);
+
+    if (entityExists(e)) {
+        ref[0] = e.a; ref[1] = e.b;
+        callVoid(b1794606036::nat::kDeleteEntity, ptrArg, 1);
+    }
+    const bool gone = !entityExists(e);
+    if (gone) ledgerMarkGone(e, "deleted");
+    else why = "game retained entity after DELETE_* call";
+    return gone;
+}
+
+// ---- Pipe Operations ------------------------------------------------------------------------
+Json opEntityResolve(const Json& req, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    const bool ex = entityExists(e);
+    if (!ex) {
+        ledgerMarkGone(e, "stale_reference");
+        return envelope("failed", "engine.ledger", ledgerIdOf(e),
+                        Json::object().set("exists", false).set("handle", entStr(e)),
+                        Json::object().set("method", "DOES_ENTITY_EXIST"), {}, "entity no longer exists (stale reference)");
+    }
+    return envelope("verified", "engine.ledger", ledgerIdOf(e), inspectEntityData(e),
+                    Json::object().set("method", "DOES_ENTITY_EXIST"));
+}
+
+Json opEntityInspect(const Json& req, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    Json data = inspectEntityData(e);
+    const bool ex = data.boolean("exists", false);
+    return envelope(ex ? "verified" : "failed", "engine.ledger", ledgerIdOf(e), std::move(data),
+                    Json::object().set("method", "native-readback"), {}, ex ? "" : "entity does not exist");
+}
+
+Json opEntityInspectMany(const Json& req, std::string& err) {
+    const Json* list = req.get("entities");
+    if (!list || !list->isArr()) { err = "entity.inspectMany: \"entities\" array required"; return {}; }
+    Json out = Json::array();
+    int alive = 0;
+    for (const Json& item : list->a) {
+        Json tmp = Json::object().set("entity", item);
+        Ent e{};
+        std::string eErr;
+        if (!parseReqEnt(tmp, "entity", e, eErr)) {
+            out.push(Json::object().set("exists", false).set("error", eErr));
+            continue;
+        }
+        Json d = inspectEntityData(e);
+        if (d.boolean("exists", false)) ++alive;
+        out.push(std::move(d));
+    }
+    return envelope("verified", "engine.ledger", "many",
+                    Json::object().set("entities", std::move(out)).set("alive", alive).set("total", int(list->a.size())),
+                    Json::object().set("method", "batch-readback"));
+}
+
+Json opEntityTrack(const Json& req, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    if (!entityExists(e)) {
+        return envelope("failed", "engine.ledger", entStr(e), Json::object().set("exists", false), {}, {}, "entity does not exist");
+    }
+    std::vector<std::string> tags;
+    if (const Json* t = req.get("tags"); t && t->isArr())
+        for (const auto& s : t->a) if (s.isStr()) tags.push_back(s.s);
+    const std::string owner = req.str("owner", "user");
+    uint64_t a2[2] = {e.a, e.b}, rModel[16] = {};
+    uint64_t model = 0;
+    if (rawCall(b1794606036::nat::kGetEntityModel, a2, 2, rModel) == 0) model = rModel[0];
+    ledgerRecordSpawn(e, entityKind(e), model, "adopted", owner, tags);
+    return envelope("verified", "engine.ledger", ledgerIdOf(e), entryJson(g_byEnt[e]), Json::object().set("method", "ledger-track"));
+}
+
+Json opEntityRelease(const Json& req, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    auto it = g_byEnt.find(e);
+    if (it != g_byEnt.end()) {
+        it->second.owner = "ambient";
+        it->second.seq = ++g_deltaSeq;
+    }
+    if (entityExists(e)) {
+        alignas(16) uint64_t ref[2] = {e.a, e.b};
+        uint64_t ptrArg[1] = {reinterpret_cast<uint64_t>(ref)};
+        callVoid(b1794606036::nat::kSetEntityAsNoLongerNeeded, ptrArg, 1);
+    }
+    return envelope("verified", "engine.ledger", ledgerIdOf(e), Json::object().set("released", true));
+}
+
+Json opEntityDelete(const Json& req, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    const bool forceAmbient = req.boolean("force", false);
+    auto it = g_byEnt.find(e);
+    if (!forceAmbient && it != g_byEnt.end() && it->second.owner == "ambient" && req.boolean("ownedOnly", false)) {
+        return envelope("refused", "engine.ledger", ledgerIdOf(e), Json::object().set("deleted", false),
+                        {}, {}, "refusing to delete ambient entity without force: true");
+    }
+    std::string why;
+    const bool gone = deleteEntitySafe(e, why);
+    return envelope(gone ? "verified" : "failed", "engine.ledger", ledgerIdOf(e),
+                    Json::object().set("deleted", gone),
+                    Json::object().set("method", "DOES_ENTITY_EXIST"), {}, why);
+}
+
+// entity.move { entity, pos, heading? }: puts an entity at a point and reads back where the game left it. verified
+// means it is there: within 0.35 m on the ground plane, 0.15 m in height and, when a heading was asked for, 3 degrees.
+// Anything else is partial, with the errors, so a caller can tell "placed" from "dropped a floor lower".
+Json opEntityMove(const Json& req, std::string& err) {
+    constexpr float kMaxHorizontalM = 0.35f;
+    constexpr float kMaxVerticalM = 0.15f;
+    constexpr float kMaxHeadingDeg = 3.0f;
+    Ent e{};
+    Vec3 pos{};
+    if (!parseReqEnt(req, "entity", e, err) || !parseReqVec3(req, "pos", pos, err)) return {};
+    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "entity does not exist");
+    uint64_t c0 = 0, c1 = 0;
+    packVec3(pos, c0, c1);
+    uint64_t args[8] = {e.a, e.b, c0, c1, 0, 0, 0, fCell(-1.0f)};
+    callVoid(b1794606036::nat::kSetEntityCoordsNoOffset, args, 8);
+    const bool wantHeading = req.has("heading");
+    float wantDeg = 0;
+    if (wantHeading) {
+        wantDeg = std::fmod(float(req.num("heading", 0)), 360.0f);
+        if (wantDeg < 0) wantDeg += 360.0f;
+        uint64_t hArgs[3] = {e.a, e.b, fCell(wantDeg * kDegToRad)};
+        callVoid(b1794606036::nat::kSetEntityHeading, hArgs, 3);
+    }
+    Vec3 actual{};
+    uint64_t a3[3] = {e.a, e.b, 0};
+    const bool readPos = callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &actual);
+    const float horizontalErrorM = dist2(pos, actual);
+    const float verticalErrorM = std::fabs(actual.z - pos.z);
+    float headingDiffDeg = 0;
+    float gotDeg = 0;
+    bool readHeading = true;
+    if (wantHeading) {
+        float gotRad = 0;
+        uint64_t a2[2] = {e.a, e.b};
+        readHeading = callFloat(b1794606036::nat::kGetEntityHeading, a2, 2, &gotRad);
+        gotDeg = std::fmod(gotRad * kRadToDeg, 360.0f);
+        if (gotDeg < 0) gotDeg += 360.0f;
+        headingDiffDeg = std::fabs(gotDeg - wantDeg);
+        if (headingDiffDeg > 180.0f) headingDiffDeg = 360.0f - headingDiffDeg;
+    }
+    const bool placed = readPos && readHeading && horizontalErrorM <= kMaxHorizontalM && verticalErrorM <= kMaxVerticalM &&
+                        headingDiffDeg <= kMaxHeadingDeg;
+    Json value = Json::object()
+                     .set("pos", Json::array().push(actual.x).push(actual.y).push(actual.z))
+                     .set("errorM", dist3(pos, actual))
+                     .set("horizontalErrorM", horizontalErrorM)
+                     .set("verticalErrorM", verticalErrorM);
+    if (wantHeading) value.set("requestedDeg", wantDeg).set("headingDeg", gotDeg).set("headingDiffDeg", headingDiffDeg);
+    std::vector<std::string> warnings;
+    if (!readPos || !readHeading) warnings.push_back("the position or heading could not be read back");
+    if (horizontalErrorM > kMaxHorizontalM) warnings.push_back("off by " + std::to_string(horizontalErrorM) + " m on the ground plane");
+    if (verticalErrorM > kMaxVerticalM) warnings.push_back("off by " + std::to_string(verticalErrorM) + " m in height (the game moved it: physics, the ground, or an attachment)");
+    if (headingDiffDeg > kMaxHeadingDeg) warnings.push_back("heading off by " + std::to_string(headingDiffDeg) + " deg (an active task or scenario may be overriding orientation)");
+    return envelope(placed ? "verified" : "partial", "engine.ledger", ledgerIdOf(e), std::move(value),
+                    Json::object()
+                        .set("method", wantHeading ? "GET_ENTITY_COORDS+GET_ENTITY_HEADING" : "GET_ENTITY_COORDS")
+                        .set("maxHorizontalErrorM", kMaxHorizontalM)
+                        .set("maxVerticalErrorM", kMaxVerticalM)
+                        .set("maxHeadingDiffDeg", kMaxHeadingDeg),
+                    std::move(warnings));
+}
+
+// entity.face { entity, heading | target, toleranceDeg?, clearTasks?, freeze? }: verified when the heading read back
+// is within toleranceDeg (default 3) of the one asked for.
+Json opEntityFace(const Json& req, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "entity does not exist");
+    const float toleranceDeg = float(std::max(0.1, std::min(180.0, req.num("toleranceDeg", 3.0))));
+    float targetDeg = float(req.num("heading", 0));
+    if (req.has("target")) {
+        Vec3 myPos{}, tPos{};
+        uint64_t a3[3] = {e.a, e.b, 0};
+        callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &myPos);
+        Ent targetEnt{};
+        std::string tmpErr;
+        if (parseReqEnt(req, "target", targetEnt, tmpErr) && entityExists(targetEnt)) {
+            uint64_t ta3[3] = {targetEnt.a, targetEnt.b, 0};
+            callVec3(b1794606036::nat::kGetEntityCoords, ta3, 3, &tPos);
+        } else if (!parseReqVec3(req, "target", tPos, err)) {
+            return {};
+        }
+        // GTA heading: 0 = north (+Y), counter-clockwise (-X = 90 deg)
+        targetDeg = std::atan2(-(tPos.x - myPos.x), tPos.y - myPos.y) * kRadToDeg;
+    }
+    targetDeg = std::fmod(targetDeg, 360.0f);
+    if (targetDeg < 0) targetDeg += 360.0f;
+
+    const bool clearTasks = req.boolean("clearTasks", false);
+    const bool keepFrozen = req.boolean("freeze", false);
+    // Unfreeze before turning so frozen entities actually accept SET_ENTITY_HEADING.
+    uint64_t unfreeze[3] = {e.a, e.b, 0};
+    callVoid(b1794606036::nat::kFreezeEntityPosition, unfreeze, 3);
+    if (clearTasks && entityKind(e) == "ped") {
+        uint64_t clr[4] = {e.a, e.b, 1, 1};
+        callVoid(b1794606036::nat::kClearPedTasksImmediately, clr, 4);
+    }
+    uint64_t hArgs[3] = {e.a, e.b, fCell(targetDeg * kDegToRad)};
+    callVoid(b1794606036::nat::kSetEntityHeading, hArgs, 3);
+    if (keepFrozen) {
+        uint64_t freeze[3] = {e.a, e.b, 1};
+        callVoid(b1794606036::nat::kFreezeEntityPosition, freeze, 3);
+    }
+    float gotRad = 0;
+    uint64_t a2[2] = {e.a, e.b};
+    const bool read = callFloat(b1794606036::nat::kGetEntityHeading, a2, 2, &gotRad);
+    float gotDeg = std::fmod(gotRad * kRadToDeg, 360.0f);
+    if (gotDeg < 0) gotDeg += 360.0f;
+    float diff = std::fabs(gotDeg - targetDeg);
+    if (diff > 180.0f) diff = 360.0f - diff;
+    const bool matched = read && diff <= toleranceDeg;
+    std::vector<std::string> warnings;
+    if (!read) warnings.push_back("the heading could not be read back");
+    else if (!matched) warnings.push_back("heading off by " + std::to_string(diff) + " deg, more than the " + std::to_string(toleranceDeg) +
+                                          " allowed (an active task or scenario may be overriding orientation)");
+    return envelope(matched ? "verified" : "partial", "engine.ledger", ledgerIdOf(e),
+                    Json::object().set("requestedDeg", targetDeg).set("headingDeg", gotDeg).set("diffDeg", diff).set("toleranceDeg", toleranceDeg),
+                    Json::object().set("method", "GET_ENTITY_HEADING"), std::move(warnings));
+}
+
+Json opEntityFreeze(const Json& req, std::string& err) {
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "entity does not exist");
+    const bool on = req.boolean("on", true);
+    uint64_t args[3] = {e.a, e.b, on ? 1ull : 0ull};
+    callVoid(b1794606036::nat::kFreezeEntityPosition, args, 3);
+    return envelope("dispatched", "engine.ledger", ledgerIdOf(e), Json::object().set("frozen", on));
+}
+
+// Direct health restoration using the game's health natives: clothes and appearance stay as they are.
+Json opEntityHeal(const Json& req, std::string& err) {
+    Ent e{};
+    if (req.has("entity")) {
+        if (!parseReqEnt(req, "entity", e, err)) return {};
+    } else {
+        callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &e);
+    }
+    if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "entity does not exist");
+
+    uint64_t a2[2] = {e.a, e.b};
+    uint64_t a3[3] = {e.a, e.b, 0};
+    int64_t maxHp = 0;
+    callInt(b1794606036::nat::kGetEntityMaxHealth, a3, 3, &maxHp);
+    if (maxHp <= 0) maxHp = 200;
+    const int64_t want = req.has("health") ? int64_t(req.num("health", double(maxHp))) : maxHp;
+    uint64_t setArgs[7] = {e.a, e.b, uint64_t(want), 0, 0, 0, 0};
+    callVoid(b1794606036::nat::kSetEntityHealth, setArgs, 7);
+    if (entityKind(e) == "ped") {
+        if (hasNative(b1794606036::nat::kClearPedBloodDamage)) callVoid(b1794606036::nat::kClearPedBloodDamage, a2, 2);
+        if (hasNative(b1794606036::nat::kClearPedWetness)) callVoid(b1794606036::nat::kClearPedWetness, a2, 2);
+    }
+    int64_t nowHp = 0;
+    callInt(b1794606036::nat::kGetEntityHealth, a2, 2, &nowHp);
+    const bool ok = nowHp >= want - 1 || nowHp >= maxHp - 1;
+    return envelope(ok ? "verified" : "partial", "engine.ledger", ledgerIdOf(e),
+                    Json::object().set("health", double(nowHp)).set("maxHealth", double(maxHp)).set("appearancePreserved", true),
+                    Json::object().set("method", "GET_ENTITY_HEALTH"));
+}
+
+Json opLedgerList(const Json& req) {
+    const std::string kind = req.str("kind", "all");
+    const std::string owner = req.str("owner", "");
+    const std::string tag = req.str("tag", "");
+    const bool includeGone = req.boolean("includeGone", false);
+    Json items = Json::array();
+    for (auto& kv : g_byEnt) {
+        if (kv.second.alive && !entityExists(kv.first)) {
+            kv.second.alive = false;
+            kv.second.expiredReason = "missing_in_world";
+            kv.second.seq = ++g_deltaSeq;
+        }
+        if (!includeGone && !kv.second.alive) continue;
+        if (kind != "all" && kv.second.kind != kind) continue;
+        if (!owner.empty() && kv.second.owner != owner) continue;
+        if (!tag.empty() && std::find(kv.second.tags.begin(), kv.second.tags.end(), tag) == kv.second.tags.end()) continue;
+        items.push(entryJson(kv.second));
+    }
+    return Json::object().set("seq", double(g_deltaSeq)).set("entities", std::move(items));
+}
+
+Json opLedgerDelta(const Json& req) {
+    const uint64_t since = uint64_t(std::max(0.0, req.num("since", 0)));
+    Json items = Json::array();
+    for (const auto& kv : g_byEnt)
+        if (kv.second.seq > since) items.push(entryJson(kv.second));
+    return Json::object().set("seq", double(g_deltaSeq)).set("changes", std::move(items));
+}
+
+Json opLedgerPrune() {
+    int removed = 0;
+    for (auto it = g_byEnt.begin(); it != g_byEnt.end();) {
+        if (!it->second.alive || !entityExists(it->first)) {
+            g_byId.erase(it->second.id);
+            it = g_byEnt.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    return Json::object().set("pruned", removed).set("remaining", double(g_byEnt.size()));
+}
+
+}  // namespace ks

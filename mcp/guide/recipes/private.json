@@ -1,0 +1,18 @@
+{
+  "name": "Compare planes and jets by size",
+  "aliases": [
+    "private jet",
+    "private plane",
+    "business jet",
+    "biggest plane",
+    "largest jet",
+    "airliner size"
+  ],
+  "query": "private jet",
+  "summary": "Only cached dimensions are ranked. Check the log for missing models. Seat slots can include unusable seats.",
+  "api": [
+    "facts.query",
+    "spawn.vehicle"
+  ],
+  "use": "return await facts.query(\"vehicle\", { tag: \"private jet\", sort: \"-lengthM\", select: [\"lengthM\", \"widthM\", \"seatSlots\"] })"
+}

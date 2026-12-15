@@ -1,0 +1,9 @@
+# One set of line endings for every clone, whatever core.autocrlf says.
+* text=auto eol=lf
+
+# cmd.exe wants CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary

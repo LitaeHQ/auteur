@@ -1,0 +1,22 @@
+{
+  "name": "Keep something true every frame (hold a speed, freeze, keep invincible)",
+  "aliases": [
+    "every frame",
+    "keep doing",
+    "hold speed",
+    "cruise control",
+    "keep it",
+    "constantly",
+    "loop",
+    "repeat",
+    "stay invincible"
+  ],
+  "query": "every frame",
+  "summary": "game.every() runs native calls inside the game every frame (or every N ms) for a bounded time with no round trips; it ends on a condition or when stopped, and onStop puts things back.",
+  "api": [
+    "game.every",
+    "game.job",
+    "cond"
+  ],
+  "use": "const car = await me.vehicle(); if (!car) return \"Get in a vehicle first\"; await game.every(0, [[\"SET_VEHICLE_FORWARD_SPEED\", car, 50, false]], { for: 20000, name: \"cruise\", until: cond.dead(car) }); await sleep(1000); return await game.job(\"cruise\")"
+}

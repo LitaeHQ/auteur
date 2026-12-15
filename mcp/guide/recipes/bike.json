@@ -1,0 +1,19 @@
+{
+  "name": "Compare motorcycles",
+  "aliases": [
+    "motorcycle",
+    "motorcycles",
+    "fastest bike",
+    "best bike",
+    "superbike",
+    "dirt bike"
+  ],
+  "query": "motorcycle",
+  "summary": "Top speed, acceleration, mass, price and ratings are the game's own figures for each model (from its files): a ranking is one query and nothing is spawned for it.",
+  "api": [
+    "facts.query",
+    "spawn.vehicle",
+    "check"
+  ],
+  "use": "const top = await facts.query(\"vehicle\", { where: { class: \"motorcycle\" }, sort: \"-topSpeedKmh\", select: [\"topSpeedKmh\", \"accel0to60s\", \"price\"], limit: 3 }); log(top); const bike = await spawn.vehicle(top[0]); await check(\"riding it\", async () => (await me.seat()) === -1); return await bike.info()"
+}

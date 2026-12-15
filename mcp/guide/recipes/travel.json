@@ -1,0 +1,18 @@
+{
+  "name": "Spawn and teleport with a vehicle",
+  "aliases": [
+    "spawn a vehicle and teleport",
+    "teleport with",
+    "teleport vehicle",
+    "teleport car",
+    "take car"
+  ],
+  "query": "teleport",
+  "summary": "Example destination and model. Keep the driver seated. me.teleport carries the current vehicle and resolves ground height.",
+  "api": [
+    "spawn.vehicle",
+    "me.teleport",
+    "Entity"
+  ],
+  "use": "const car=await spawn.vehicle(\"emerus\"); await me.teleport([-1990,-1060]); return await car.info()"
+}

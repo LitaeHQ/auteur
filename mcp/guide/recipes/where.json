@@ -1,0 +1,20 @@
+{
+  "name": "Where am I, what is around me",
+  "aliases": [
+    "where am i",
+    "what is around",
+    "whats nearby",
+    "what is near me",
+    "look around",
+    "my location",
+    "which area"
+  ],
+  "query": "where",
+  "summary": "me.where() names the neighbourhood, city and county and the nearest named place; world.scan() lists the vehicles and people around; facts.query(kind, { near: me }) finds the nearest places and interiors.",
+  "api": [
+    "me.where",
+    "world.scan",
+    "facts.query"
+  ],
+  "use": "const here = await me.where(); const w = await world.scan({ radius: 80 }); const inside = await facts.query(\"interior\", { near: me, within: 300, where: { named: true }, select: [\"distanceM\", \"rooms\"], limit: 5 }); return { here, vehicles: w.vehicles.slice(0, 8).map(v => v.toJSON()), people: w.peds.length, interiorsNearby: inside }"
+}

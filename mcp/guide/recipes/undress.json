@@ -1,0 +1,15 @@
+{
+  "name": "Remove clothing",
+  "aliases": [
+    "undress",
+    "take off everything",
+    "remove clothes"
+  ],
+  "query": "undress",
+  "summary": "wardrobe.undress() takes the clothing off through the engine (metaped.strip); wardrobe.dress() puts it back. With a ped or a group, the same for them.",
+  "api": [
+    "wardrobe.wearing",
+    "metaped"
+  ],
+  "use": "return await wardrobe.undress()"
+}

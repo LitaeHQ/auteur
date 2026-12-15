@@ -1,0 +1,22 @@
+{
+  "name": "Put on an outfit piece by piece",
+  "aliases": [
+    "dress",
+    "put clothes back",
+    "get dressed",
+    "outfit",
+    "wear",
+    "put on",
+    "sexy outfit",
+    "change clothes"
+  ],
+  "query": "clothing",
+  "summary": "wardrobe.wear() takes several pieces at once and reports each as on, or with the reason it was not. Find pieces with facts.find(words, { kinds: [\"clothing\"] }); a piece that does not fit the character is refused. wardrobe.dress() puts the clothes back; wardrobe.undress() takes everything off.",
+  "api": [
+    "wardrobe.wear",
+    "wardrobe.wearing",
+    "facts.find",
+    "wardrobe.undress"
+  ],
+  "use": "const picks = await facts.find(\"black mini skirt\", { kinds: [\"clothing\"], limit: 5 }); log(picks.map(p => p.name)); return await wardrobe.wear(picks[0])"
+}

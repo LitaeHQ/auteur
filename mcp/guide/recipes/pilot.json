@@ -1,0 +1,25 @@
+{
+  "name": "Let someone else drive or fly (passenger autopilot)",
+  "aliases": [
+    "fly itself",
+    "autopilot",
+    "auto drive",
+    "plane fly",
+    "self driving",
+    "passenger seat fly",
+    "drive me",
+    "chauffeur",
+    "let it fly"
+  ],
+  "query": "autopilot",
+  "summary": "A guard drives and you ride as passenger. Check moving, then use until.near for arrival. A grounded plane is lifted 900 m before handoff.",
+  "api": [
+    "spawn.bodyguard",
+    "Ped",
+    "Vehicle",
+    "spawn.vehicle",
+    "check",
+    "until"
+  ],
+  "use": "const v = (await me.vehicle()) || (await spawn.vehicle(\"nimbus\")); const guard = await spawn.bodyguard(); const flight = await guard.drive(v, { to: \"VCIA\" }); await check(\"I am a passenger\", async () => (await me.seat()) === 0); await check(\"the vehicle is moving\", flight.moving); return { flight, seats: await v.seats() }"
+}

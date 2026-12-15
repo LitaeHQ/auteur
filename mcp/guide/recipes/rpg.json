@@ -1,0 +1,16 @@
+{
+  "name": "Find the RPG",
+  "aliases": [
+    "rpg",
+    "rocket launcher",
+    "bazooka"
+  ],
+  "query": "rpg",
+  "summary": "The game calls it Hauners H-AT. Check inventory after giving it because a full slot may be replaced.",
+  "api": [
+    "me.give",
+    "me.weapons"
+  ],
+  "use": "await me.give(\"Hauners H-AT\"); return await me.weapons()",
+  "needs": "game"
+}

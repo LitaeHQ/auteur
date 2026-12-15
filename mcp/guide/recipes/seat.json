@@ -1,0 +1,16 @@
+{
+  "name": "Move to the passenger seat",
+  "aliases": [
+    "passenger seat",
+    "change seat",
+    "seat"
+  ],
+  "query": "me.enter",
+  "summary": "vehicle.seats() lists the seat slots the game has ({ seat, role, ped, free }); me.enter(vehicle, seat) moves the player at once and says when a slot refuses (cabin seats of some aircraft are not usable). Moving does not give anyone the controls: see the autopilot recipe.",
+  "api": [
+    "me.vehicle",
+    "me.enter",
+    "Vehicle"
+  ],
+  "use": "const v = await me.vehicle(); if (!v) return \"On foot\"; await me.enter(v, \"passenger\"); return await v.seats()"
+}

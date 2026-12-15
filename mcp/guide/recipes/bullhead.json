@@ -1,0 +1,14 @@
+{
+  "name": "Identify Arras Bullhead",
+  "aliases": [
+    "arras bullhead",
+    "bullhead",
+    "speargun"
+  ],
+  "query": "Arras Bullhead",
+  "summary": "The Bullhead article identifies this game item as a speargun.",
+  "api": [
+    "wiki.page"
+  ],
+  "use": "return await wiki.page(\"Bullhead\")"
+}

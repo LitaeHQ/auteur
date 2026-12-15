@@ -1,0 +1,1803 @@
+// The GTA language: runs a script against the game. The names a script can use are listed in api.mjs; this file
+// implements them. One Engine serves every script of a session (it keeps the pipe, the natives database and the
+// knowledge base loaded); each script gets its own Session (logs, pictures, checks, stop flag).
+//
+// How it stays general: nothing here is written per vehicle, weapon or place. Things are found through the
+// knowledge base; what the game can be asked comes from the natives database; what is safe comes
+// from what has run before (learned.mjs); work that belongs inside the game (asking many entities at once, waiting
+// for a condition, repeating something every frame) is handed to the addon as one request.
+import vm from 'node:vm';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { API, byName } from './api.mjs';
+import { Bridge, GameError } from '../bridge.mjs';
+import { Natives, buildCalls, readCalls, buildTemplate, readTemplate, buildCondition, modelKey, hex, unitsOf, auditedSignature } from '../natives.mjs';
+import * as files from '../gamefiles.mjs';
+import { operations } from './api.mjs';
+import { Observed } from './observed.mjs';
+import { Learned } from './learned.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const RAD = 180 / Math.PI;
+const round = (x, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(d)) : x);
+const lower = s => String(s).toLowerCase();
+const deg = rad => round(((rad * RAD) % 360 + 360) % 360, 1);
+const modelText = m => (typeof m === 'number' ? '0x' + m.toString(16).toUpperCase() : m);
+
+export class GtaError extends Error {}
+
+// Indexes read only when a script asks for them: the game's decompiled scripts and its animation clip catalogue.
+// Either may be absent on a machine (not exported yet): the module then answers "not indexed", never throws.
+const lazy = file => { let p; return () => (p ??= import('file:///' + path.join(HERE, '..', 'knowledge', file).replace(/\\/g, '/')).catch(() => null)); };
+const scriptsIndex = lazy('scripts_index.mjs');
+const clipsIndex = lazy('clips_index.mjs');
+
+// Natives known to stop the game before anything was learned here. What the game itself teaches is in learned.mjs.
+const REFUSED = [
+  { re: /^GET_CLOSEST_(VEHICLE|PED)$/, why: 'it faults or hangs the game while the world around the point is still streaming in (it stopped the game twice). Use world.scan() / world.vehicles() / world.peds(): they read the game\'s own lists.' },
+];
+
+// Driving styles: the flags and aggressiveness for the game's drive tasks. See THIRD_PARTY_NOTICES.md for autodrive.cpp (MIT).
+const STYLES = { calm: { flags: 786603, aggression: 0 }, fast: { flags: 786468, aggression: 0.5 },
+  aggressive: { flags: 1074528293 | 256 | 512 | 2097152, aggression: 1 }, offroad: { flags: 786468 | 256 | 512 | 2097152 | 4194304, aggression: 1 } };
+
+const SEATS = { driver: -1, pilot: -1, passenger: 0, copilot: 0, 'front passenger': 0 };
+const cellsOf = handle => { const m = /^(0x[0-9a-f]+):(0x[0-9a-f]+)$/i.exec(String(handle)); return m ? [m[1], m[2]] : null; };
+
+export class Engine {
+  constructor() {
+    this.bridge = new Bridge();
+    this.natives = new Natives();
+    this.knowledge = undefined;  // the module, or null when it isn't there
+    this.routines = new Map();
+    this.running = new Map();
+    this.jobPlans = new Map();   // game-side jobs started here: how to read their results
+  }
+
+  async hello() {
+    await this.bridge.connect();
+    let h = this.bridge.hello;
+    if (!h) h = this.bridge.hello = await this.bridge.request('hello');
+    this.natives.load(h.game_build);
+    if (!this.observed || this.observed.build !== String(h.game_build)) {
+      if (this.observed) {
+        this.knowledge = undefined;
+        this.knowledgeStamp = Date.now();
+      }
+      this.observed = new Observed(h.game_build);
+      this.learned = new Learned(h.game_build);
+      if (this.knowledge) this.observed.applyTo(this.knowledge);
+    }
+    // What the journal says about game processes that stopped inside a native: learned once, refused from then on.
+    this.justLearned = this.learned.takeJournal(files.diedInside(h), id => { const n = this.natives.byId(id); return n ? n.name : null; });
+    if (this.knowledge) this.knowledge.attach({ natives: this.natives, trust: n => this.trust(n) });
+    return h;
+  }
+
+  evidence() {
+    const build = this.bridge.hello?.game_build;
+    const warnings = [this.learned?.legacy, this.learned?.warning, this.observed?.warning].filter(Boolean);
+    let verified;
+    if (build != null) {
+      const source = this.knowledge?.status().gameData?.build;
+      if (source && String(source) !== String(build)) warnings.push('Game data ' + source + ' differs from runtime ' + build + '. Compatibility unverified. Check live values before relying on file figures.');
+      try {
+        const file = path.join(process.env.AUTEUR_DATA || path.join(HERE, '..', 'data'), 'verified-' + build + '.json');
+        const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (String(v.game_build) !== String(build)) warnings.push('Verification build ' + v.game_build + ' ignored for build ' + build);
+        else if (v.format === 2) verified = v;
+        else warnings.push('Legacy verification ignored. Run tools/verify.mjs for this build.');
+      } catch (e) { if (e.code !== 'ENOENT') warnings.push(e.message); }
+    }
+    return { build, warnings, verified };
+  }
+
+  async know() {
+    if (this.knowledge === undefined) {
+      try {
+        const file = path.join(HERE, '..', 'knowledge', 'index.mjs');
+        if (!fs.existsSync(file)) throw new Error('none');
+        this.knowledge = await import('file:///' + file.replace(/\\/g, '/') + (this.knowledgeStamp ? '?' + this.knowledgeStamp : ''));
+        await this.knowledge.ready();
+        if (this.observed) this.observed.applyTo(this.knowledge);
+        if (this.natives.list.length) this.knowledge.attach({ natives: this.natives, trust: n => this.trust(n) });
+      } catch { this.knowledge = null; }
+    }
+    return this.knowledge;
+  }
+
+  // How far a native can be relied on, best evidence first.
+  trust(name) {
+    const n = this.natives.find(name);
+    const key = n ? n.name : String(name).toUpperCase();
+    const stopped = this.learned && this.learned.isStopped(key);
+    if (stopped) return `refused: ${stopped.why}`;
+    if (REFUSED.some(r => r.re.test(key))) return 'refused: known to stop the game';
+    const runs = this.learned ? this.learned.runs(key) : 0;
+    const faults = this.learned ? this.learned.faults(key) : null;
+    if (faults && !runs) return `faulted here ${faults.count}x (caught): the arguments were wrong for it`;
+    if (runs) return `ran here ${runs}x without a fault` + (n ? `; name ${n.conf}` : '');
+    return n ? `unproven here; name ${n.conf}` : 'unknown';
+  }
+
+  // what: a record (with pos, model, id or hash), or words. Gives the record to act on. An exact name, model or alias
+  // is taken. Words that fit several things about equally are an error that lists them when `strict` (a wrong
+  // destination is a wrong result), and otherwise the best is taken and the others are named in the result.
+  async resolve(kind, what, { strict = false, kinds } = {}) {
+    if (what && typeof what === 'object' && (Array.isArray(what.pos) || what.model || what.id || what.hash)) return what;
+    if (typeof what !== 'string' || !what.trim()) throw new GtaError(`Expected the name of a ${kind} (or a record from facts), got ${JSON.stringify(what)}.`);
+    const weaponAliases = { ak: 'Assault Rifle', ak47: 'Assault Rifle', 'ak-47': 'Assault Rifle', 'ak 47': 'Assault Rifle', m4: 'Carbine Rifle', m4a1: 'Carbine Rifle', deagle: 'Heavy Pistol' };
+    const trimmed = what.trim();
+    const searchTerm = kind === 'weapon' && weaponAliases[lower(trimmed)] ? weaponAliases[lower(trimmed)] : trimmed;
+    const q = lower(searchTerm);
+    const K = await this.know();
+    if (K) {
+      const directRec = K.get(kind, q);
+      if (directRec) return { ...directRec, kind, id: directRec.id || q, name: directRec.name || what };
+      const usable = x => {
+        const full = K.get(x.kind, x.id);
+        if (!full) return false;
+        if (x.kind === 'vehicle' || x.kind === 'ped') return !!(full.model || full.id);
+        if (x.kind === 'weapon') return !!(full.hash || full.id);
+        if (x.kind === 'place' || x.kind === 'interior' || x.kind === 'area') return Array.isArray(full.pos);
+        return false;
+      };
+      const hits = K.search(searchTerm, { kinds: kinds || [kind], limit: 8 }).filter(usable);
+      if (hits.length) {
+        const hit = hits[0];
+        const rivals = hits.slice(1).filter(x => x.score >= hit.score * (strict ? 0.8 : 0.92));
+        if (strict && hit.score < 135 && rivals.length)
+          throw new GtaError(`"${what}" fits several ${kind}s about equally: ${[hit, ...rivals].slice(0, 7).map(x => `"${x.name}"${x.summary ? ` (${String(x.summary).split(' · ').slice(0, 2).join(', ')})` : ''}`).join('; ')}. Say which by its exact name, or pass a record from facts.query().`);
+        const rec = K.get(hit.kind, hit.id) || {};
+        return { ...rec, kind: hit.kind, id: hit.id, name: hit.name, alternatives: rivals.map(x => x.name) };
+      }
+    }
+    throw new GtaError(`No ${kind} called "${what}".` + (K ? ` facts.find("${what}") searches by meaning.` : ' The knowledge base is not built yet (node mcp/knowledge/build.mjs --all).'));
+  }
+
+  // A piece of clothing: a record from facts (it carries the item's id), an item id ("0x..."), or words.
+  async resolveClothing(what) {
+    if (what && typeof what === 'object' && (what.id || what.hash)) return what;
+    if (typeof what !== 'string' || !what.trim()) throw new GtaError(`Expected a clothing name (or a record from facts.find), got ${JSON.stringify(what)}.`);
+    if (/^0x[0-9a-f]{1,8}$/i.test(what.trim())) return { kind: 'clothing', id: what.trim(), name: what.trim() };
+    const K = await this.know();
+    if (K) {
+      const exact = K.get('clothing', what.trim());
+      if (exact) return exact;
+      const hit = K.search(what, { kinds: ['clothing'], limit: 5 })[0];
+      if (hit) return K.get('clothing', hit.id) || { kind: 'clothing', id: hit.id, name: hit.name };
+    }
+    throw new GtaError(`No clothing called "${what}". facts.find("${what}", { kinds: ["clothing"] }) searches by meaning.`);
+  }
+
+  // ---- running scripts ----------------------------------------------------------------------------------
+  async #execute(s, code, timeoutMs) {
+    let timer;
+    try {
+      // With the game closed a script can still ask what is known (facts, wiki, the decompiled scripts, clips, the
+      // natives database): only a call that touches the game fails, with the reason the game could not be reached.
+      try { s.h = await this.hello(); } catch (e) { if (!(e instanceof GameError)) throw e; s.offline = e; s.h = { offline: true, protocol: 0 }; }
+      s.logFrom = s.offline ? 0 : files.logSize(s.h);
+      s.deadline = Date.now() + timeoutMs;
+      for (const name of this.justLearned || []) s.logs.push(`NOTE: an earlier game session stopped inside the native ${name}: it is refused from now on (native.call("${name}", args, { unsafe: true }) calls it anyway).`);
+      this.justLearned = [];
+      // The player's own handle, for conditions the game checks by itself (they can't look "the player" up).
+      if (s.offline && !this.natives.list.length) this.natives.load();
+      if (this.natives.list.length && !s.offline) {
+        try {
+          const { steps, plan } = buildCalls(this.natives, [{ name: 'PLAYER_PED_ID', args: [] }]);
+          s.calls++;
+          s.player = readCalls(plan, (await this.bridge.request('batch', { steps })).results)[0].result || null;
+        } catch { s.player = null; }
+      }
+      s.controller.signal.throwIfAborted();
+      const context = vm.createContext(this.scope(s), { name: 'gta' });
+      const done = new vm.Script(`(async () => {${code}\n})()`, { filename: 'script' }).runInContext(context, { timeout: 10000 });
+      const timeout = new Promise((_, reject) => { timer = setTimeout(() => { reject(new GtaError(`The script was stopped after ${Math.round(timeoutMs / 1000)} s (timeout_s raises the limit; background: true keeps a long script running).`)); s.stop("timeout"); }, timeoutMs); });
+      const cancelled = new Promise((_, reject) => s.controller.signal.addEventListener('abort', () => reject(s.controller.signal.reason), { once: true }));
+      return await Promise.race([done, timeout, cancelled]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async run(code, { timeoutMs = 120000, requestId } = {}) {
+    const s = new Session(this);
+    if (requestId != null) this.running.set(requestId, s);
+    const t0 = Date.now();
+    let value, error = null;
+    try {
+      value = await this.#execute(s, code, timeoutMs);
+      // Calls still on their way when the script has returned were never awaited: their results went nowhere.
+      if (s.flying > 0 || (value && typeof value.then === 'function')) {
+        const n = s.flying;
+        for (let i = 0; i < 40 && s.flying > 0; i++) await new Promise(r => setTimeout(r, 50));
+        s.logs.push(`WARNING: the script ended while ${n || 'a'} game call(s) had not been awaited. Put await in front of every call that touches the game (me.*, spawn.*, world.*, native.*, entity methods): without it you get a Promise, not the value.`);
+      }
+    } catch (e) {
+      error = describeError(e, code);
+    } finally {
+      if (requestId != null) this.running.delete(requestId);
+      s.stop(s.stopped || 'done');
+      if (this.learned) this.learned.save();
+    }
+    const said = s.h && !s.offline ? files.logSince(s.h, s.logFrom) : [];
+    return { methods: [...s.methods], invoked: [...s.invoked], ok: !error, value: error || value === undefined ? undefined : ser(value), error, logs: s.logs, said, images: s.images, checks: s.checks, ms: Date.now() - t0, calls: s.calls, natives: s.nativeCalls };
+  }
+
+  // A script that keeps running after the tool call returns (a watch, a timed event, a long drive).
+  start(name, code, { timeoutMs = 30 * 60000 } = {}) {
+    const old = this.routines.get(name);
+    if (old && old.state === 'running') old.session.stop('replaced');
+    const r = { name, code, started: Date.now(), state: 'running', result: null, session: null };
+    this.routines.set(name, r);
+    const s = new Session(this);
+    r.session = s;
+    (async () => {
+      try {
+        r.result = { ok: true, value: ser(await this.#execute(s, code, timeoutMs)) };
+        r.state = 'finished';
+      } catch (e) {
+        r.result = { ok: false, error: describeError(e, code) };
+        r.state = s.stopped && s.stopped !== 'timeout' ? 'stopped' : 'failed';
+      } finally {
+        s.stop(s.stopped || 'done');
+        r.ended = Date.now();
+        if (this.learned) this.learned.save();
+      }
+    })();
+    return r;
+  }
+
+  stop(name) {
+    const r = this.routines.get(name);
+    if (!r) return false;
+    if (r.state === 'running') r.session.stop('stopped');
+    return true;
+  }
+
+  listRoutines() {
+    return [...this.routines.values()].map(r => ({
+      name: r.name, state: r.state, seconds: Math.round(((r.ended || Date.now()) - r.started) / 1000),
+      logs: r.session ? r.session.logs.slice(-15) : [], checks: r.session ? r.session.checks : [], result: r.result,
+    }));
+  }
+
+  // ---- the globals of a script --------------------------------------------------------------------------
+  scope(s) {
+    const E = this;
+    const req = async (op, params, opts) => {
+      if (s.stopped) throw new GtaError(`The script was stopped (${s.stopped}).`);
+      if (s.offline) throw new GameError(s.offline.message + ' (Calls that only read what is known still work with the game closed: facts.*, wiki.*, scripts.search / source / callers, anim.clips, native.find / info.)');
+      s.calls++;
+      s.flying++;
+      try {
+        return await E.bridge.request(op, params, { ...opts, signal: s.controller.signal });
+      } catch (e) {
+        // The game stopped answering: the addon's marker says which native it is inside, if any. Learned for good.
+        if (e instanceof GameError && /didn't answer/.test(e.message)) {
+          const id = files.insideNative(s.h);
+          const n = id ? E.natives.byId(id) : null;
+          if (n) {
+            E.learned.stopped(n.name, 'the game hung inside it');
+            throw new GameError(`${e.message} It is stuck inside the native ${n.name}: that native is refused from now on.`);
+          }
+        }
+        throw e;
+      } finally { s.flying--; }
+    };
+
+    // An operation only newer addon builds have. Tried under each name it may be served as; the name that worked is
+    // remembered. An addon without it answers "unknown op": said as what it is, with what to use meanwhile.
+    const engineOp = async (what, names, params, opts, instead) => {
+      const known = (E.opNames ??= new Map()).get(names[0]);
+      let last;
+      for (const name of known ? [known] : names) {
+        try { const r = await req(name, params, opts); E.opNames.set(names[0], name); return r; }
+        catch (e) { if (!(e instanceof GameError) || !/unknown op/i.test(e.message)) throw e; last = e; }
+      }
+      throw new GtaError(`${what} is not in the addon build that is running (${s.h.auteur || 'unknown version'}: it has no "${names[0]}" operation). game.capabilities() lists what this build provides; tools\\sync.ps1 installs the current addon.${instead ? ' Meanwhile: ' + instead : ''}`);
+    };
+    // What an engine operation answered, or the reason it gave for not doing it.
+    const settled = (what, r) => {
+      if (r && (r.state === 'unsupported' || r.state === 'failed' || r.state === 'refused' || r.state === 'timed_out' || r.ok === false)) throw new GtaError(`${what}: ${r.state || 'failed'}${r.reason ? ' - ' + r.reason : ''}`);
+      const v = r && r.value !== undefined ? r.value : r;
+      return v && typeof v === 'object' && !Array.isArray(v) ? { ...v, ...(r && r.state ? { state: r.state } : {}) } : v;
+    };
+
+    const refuse = (name, unsafe) => {
+      if (unsafe) return;
+      const n = E.natives.find(name);
+      const key = n ? n.name : String(name).toUpperCase();
+      const known = REFUSED.find(r => r.re.test(key));
+      if (known) throw new GtaError(`${key} is refused: ${known.why} (native.call("${key}", args, { unsafe: true }) calls it anyway.)`);
+      const stopped = E.learned.isStopped(key);
+      if (stopped) throw new GtaError(`${key} is refused: ${stopped.why}, in this game build. (native.call("${key}", args, { unsafe: true }) calls it anyway.)`);
+    };
+
+    // Natives: [{ name, args }] in one game frame; results decoded, entities wrapped. What ran is remembered as
+    // evidence for the next script; what faulted too.
+    const calls = async (list, { unsafe = false } = {}) => {
+      if (s.offline) await req('batch', {});  // says why the game can't be reached
+      if (!E.natives.list.length) throw new GtaError('The natives database was not found (upstream/vicehook/data).');
+      for (const c of list) refuse(c.name, unsafe);
+      const { steps, plan } = buildCalls(E.natives, list);
+      s.nativeCalls += list.length;
+      const b = await req('batch', { steps });
+      return readCalls(plan, b.results).map((r, i) => {
+        if (r.error) {
+          if (/faulted/.test(r.error)) E.learned.faulted(plan[i].native.name, r.error);
+          throw new GtaError(`${r.native}: ${r.error}` + (/faulted/.test(r.error) ? ` Its signature here is ${E.natives.signature(plan[i].native)} (${E.trust(r.native)}).` : ''));
+        }
+        if (r.skipped) throw new GtaError(`${list[i].name} was not run: an earlier call of the same batch failed.`);
+        E.learned.ran(plan[i].native.name);
+        if (r.bufs) return { value: r.result, bufs: r.bufs.map(readBuf) };  // what the native wrote through its pointers
+        return plan[i].ret === 'entity' ? (r.result ? new Entity(r.result) : null) : r.result;
+      });
+    };
+    const call1 = async (name, ...args) => (await calls([{ name, args }]))[0];
+
+    // ---- conditions the game checks itself, every frame ----
+    const fix = e => (e && e.handle === 'player' ? (s.player ? { handle: s.player } : (() => { throw new GtaError('The player is not in the world yet.'); })()) : e);
+    const condOf = (call, cmp, value, extra) => { try { return buildCondition(E.natives, call.map(fix), cmp, value, extra); } catch (e) { throw new GtaError(e.message); } };
+    const cond = {
+      // [NAME, ...args] then a comparison with its result: cond.native(["GET_ENTITY_SPEED", car], ">", 30)
+      native: (call, cmp = '!=', value = 0) => {
+        if (!Array.isArray(call) || typeof call[0] !== 'string') throw new GtaError('A condition is [NATIVE_NAME, ...args], a comparison ("==", "!=", "<", "<=", ">", ">=") and a value.');
+        if (!['==', '!=', '<', '<=', '>', '>='].includes(cmp)) throw new GtaError(`Unknown comparison "${cmp}": use ==, !=, <, <=, > or >=.`);
+        refuse(call[0], false);
+        return condOf(call, cmp, value);
+      },
+      // within `meters` of a point (the game measures each frame)
+      near: (entity, pos, meters = 10, { flat = false } = {}) => condOf(['GET_ENTITY_COORDS', entity, false], '<', meters, { as: flat ? 'dist2d' : 'dist', to: vec(pos) }),
+      far: (entity, pos, meters = 10) => condOf(['GET_ENTITY_COORDS', entity, false], '>', meters, { as: 'dist', to: vec(pos) }),
+      gone: entity => condOf(['DOES_ENTITY_EXIST', entity], '==', 0),
+      dead: entity => condOf(['IS_ENTITY_DEAD', entity], '==', 1),
+      faster: (entity, kmh) => condOf(['GET_ENTITY_SPEED', entity], '>', kmh / 3.6),
+      slower: (entity, kmh) => condOf(['GET_ENTITY_SPEED', entity], '<', kmh / 3.6),
+      inVehicle: (ped, yes = true) => condOf(['GET_VEHICLE_PED_IS_USING', ped, false], '==', yes ? 1 : 0, { as: 'entity' }),
+      inSeat: (vehicle, seat, ped) => condOf(['GET_PED_IN_VEHICLE_SEAT', vehicle, seatIndex(seat)], '==', 1, { as: 'same', cells: cellsOf(fix(ped).handle) }),
+      higher: (entity, meters) => condOf(['GET_ENTITY_HEIGHT_ABOVE_GROUND', entity, false], '>', meters),
+      lower: (entity, meters) => condOf(['GET_ENTITY_HEIGHT_ABOVE_GROUND', entity, false], '<', meters),
+    };
+    const isCond = c => c && typeof c === 'object' && typeof c.id === 'string' && typeof c.cmp === 'string';
+    const left = () => Math.max(1000, (s.deadline || Date.now() + 60000) - Date.now());
+    // One request: the addon looks every frame and answers when a condition holds or the time is up.
+    const awaitConds = async (conds, { timeout = 10000, every = 0 } = {}) => {
+      const ms = Math.min(timeout, left());
+      return await req('until', { conds, timeout: ms, every }, { timeout: ms + 15000 });
+    };
+
+    // ---- flow ----
+    const sleep = async ms => {
+      const end = Date.now() + Math.max(0, Number(ms) || 0);
+      while (Date.now() < end) {
+        if (s.stopped) throw new GtaError(`The script was stopped (${s.stopped}).`);
+        await new Promise(r => setTimeout(r, Math.min(200, end - Date.now())));
+      }
+    };
+    // until(fn): a JavaScript condition, polled from here. until.native / .near / .any: checked inside the game.
+    const until = async (fn, { timeout = 10000, every = 100 } = {}) => {
+      if (isCond(fn)) return await until.any({ it: fn }, { timeout }).then(r => r.value);
+      if (typeof fn !== 'function') throw new GtaError('until(fn): fn is an async function that returns something truthy when the wait is over. For a condition the game checks itself: until.native([NAME, ...args], ">", value), until.near(entity, pos, meters), until.any({ name: cond... }).');
+      const end = Date.now() + timeout;
+      for (;;) {
+        const v = await fn();
+        if (v) return v;
+        if (Date.now() >= end) throw new GtaError(`until(): the condition did not hold within ${timeout} ms.`);
+        await sleep(every);
+      }
+    };
+    until.any = async (named, opts = {}) => {
+      const names = Object.keys(named || {});
+      if (!names.length || !names.every(n => isCond(named[n]))) throw new GtaError('until.any({ name: condition, ... }): conditions come from cond.native(), cond.near(), cond.gone(), cond.dead(), cond.faster(), cond.slower(), cond.inVehicle(), cond.higher(), cond.lower().');
+      const r = await awaitConds(names.map(n => named[n]), opts);
+      if (r.timed_out) {
+        if (opts.soft) return { fired: null, timedOut: true, value: round(r.value, 3), waitedMs: r.waited_ms };
+        throw new GtaError(`None of ${names.join(', ')} happened within ${opts.timeout ?? 10000} ms (the first one read ${round(r.value, 3)}). { soft: true } returns instead of throwing.`);
+      }
+      return { fired: names[r.fired], value: round(r.value, 3), waitedMs: r.waited_ms, frames: r.frames };
+    };
+    until.native = async (call, cmp, value, opts) => (await until.any({ it: cond.native(call, cmp, value) }, opts)).value;
+    until.near = async (entity, pos, meters = 10, opts) => (await until.any({ near: cond.near(entity, await point(pos), meters) }, opts)).value;
+    const log = (...values) => {
+      const line = values.map(v => (typeof v === 'string' ? v : v && typeof v.then === 'function' ? '[a Promise: this call needs await]' : JSON.stringify(ser(v)))).join(' ');
+      s.logs.push(line.length > 2000 ? line.slice(0, 2000) + '...' : line);
+      if (s.logs.length > 400) s.logs.splice(0, s.logs.length - 400);
+    };
+    const shot = async ({ maxWidth = 1280, focus, distance, height, angleDeg, fov } = {}) => {
+      if (s.images.length >= 6) throw new GtaError('A script can attach at most 6 pictures.');
+      let camInfo = null;
+      if (focus !== undefined) {
+        let target = focus;
+        if (focus instanceof Group) {
+          const infos = await focus.inspect();
+          const alive = infos.filter(x => x.exists && Array.isArray(x.pos));
+          if (alive.length) {
+            target = [
+              alive.reduce((a, x) => a + x.pos[0], 0) / alive.length,
+              alive.reduce((a, x) => a + x.pos[1], 0) / alive.length,
+              alive.reduce((a, x) => a + x.pos[2], 0) / alive.length,
+            ];
+          }
+        } else if (focus instanceof Entity) {
+          target = await handleOf(focus);
+        }
+        camInfo = await req('camera.lookAt', {
+          target,
+          ...(distance !== undefined ? { distance } : {}),
+          ...(height !== undefined ? { height } : {}),
+          ...(angleDeg !== undefined ? { angleDeg } : {}),
+          ...(fov !== undefined ? { fov } : {}),
+        }).catch(e => ({ ok: false, state: 'failed', reason: e.message, value: { focusVerified: false } }));
+      }
+      try {
+        const img = await files.screenshot(s.h, { maxWidth });
+        if (camInfo) img.focusVerified = !!(camInfo.value && camInfo.value.focusVerified);
+        s.images.push(img);
+        return camInfo ? { focusVerified: !!(camInfo.value && camInfo.value.focusVerified), camera: camInfo } : undefined;
+      } finally {
+        if (focus !== undefined) {
+          await req('camera.release', {}).catch(() => {});
+        }
+      }
+    };
+    // check(): record whether the game ended up the way the request wanted. The result lists every check, so a
+    // script's answer says what was verified and not only what was sent. expect() is a check that stops the script.
+    const check = async (label, value) => {
+      let ok, got;
+      try { got = typeof value === 'function' ? await value() : await value; ok = !!got; } catch (e) { ok = false; got = e.message; }
+      s.checks.push({ label: String(label), ok, ...(ok || got === false || got === undefined ? {} : { got: ser(got) }) });
+      return ok;
+    };
+    const expect = async (label, value) => {
+      if (!(await check(label, value))) throw new GtaError(`Expected: ${label}. It was not so${s.checks[s.checks.length - 1].got !== undefined ? ` (got ${JSON.stringify(s.checks[s.checks.length - 1].got)})` : ''}.`);
+      return true;
+    };
+
+    // A name that matched more than one thing: the choice is said, never silent.
+    const picked = (fn, what, rec) => {
+      if (typeof what === 'string' && rec.alternatives && rec.alternatives.length)
+        log(`${fn}(${JSON.stringify(what)}) took "${rec.name}"; it also matched: ${rec.alternatives.join(', ')}. Pass the exact name, or a record from facts, to choose.`);
+    };
+
+    // ---- entities ----
+    // entity.$.NATIVE_NAME(...rest): any native that takes the entity first, as a method. ped.task.X(...) is
+    // TASK_X(ped, ...). Nothing is listed here: the natives database is the list (native.find shows it).
+    const bound = (self, prefix) => new Proxy({}, {
+      get: (_, prop) => {
+        if (typeof prop !== 'string' || prop === 'then') return undefined;
+        const name = prefix + prop.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
+        return (...args) => call1(name, self, ...args);
+      },
+    });
+
+    class Entity {
+      constructor(handle) { this.handle = handle; }
+      get kind() { return 'entity'; }
+      get displayName() { return this.label || this.handle; }
+      get $() { return bound(this, ''); }
+      toJSON() {
+        // seen: what a world.scan() read about it in that frame (its methods read the game again)
+        return { [this.kind]: this.handle, ...(this.label ? { name: this.label } : {}), ...(this.seen || {}) };
+      }
+      async resolve() { return await typed(await handleOf(this)); }
+      async inspect() { return await req('entity.inspect', { entity: await handleOf(this) }); }
+      async exists() { return await call1('DOES_ENTITY_EXIST', this); }
+      async pos() { return await call1('GET_ENTITY_COORDS', this, false); }
+      async heading() { return deg(await call1('GET_ENTITY_HEADING', this)); }
+      async speed() { return round((await call1('GET_ENTITY_SPEED', this)) * 3.6, 1); }
+      async model() { return modelText(await call1('GET_ENTITY_MODEL', this)); }
+      async name() { const m = await this.model(); return (this.label = files.modelName(m) || `model ${m}`); }
+      async health() { return await call1('GET_ENTITY_HEALTH', this); }
+      async info() {
+        const [exists, pos, heading, speed, model, health, maxHealth, height, dead] = await calls([
+          { name: 'DOES_ENTITY_EXIST', args: [this] }, { name: 'GET_ENTITY_COORDS', args: [this, false] }, { name: 'GET_ENTITY_HEADING', args: [this] },
+          { name: 'GET_ENTITY_SPEED', args: [this] }, { name: 'GET_ENTITY_MODEL', args: [this] }, { name: 'GET_ENTITY_HEALTH', args: [this] },
+          { name: 'GET_ENTITY_MAX_HEALTH', args: [this, false] }, { name: 'GET_ENTITY_HEIGHT_ABOVE_GROUND', args: [this, false] }, { name: 'IS_ENTITY_DEAD', args: [this] }]);
+        const key = modelText(model);
+        this.label = files.modelName(key) || undefined;
+        return { [this.kind]: this.handle, exists, name: this.label || `model ${key}`, model: key, pos, heading: deg(heading), speedKmh: round(speed * 3.6, 1), health, maxHealth, heightAboveGroundM: round(height, 1), dead };
+      }
+      async setPos(p) { await call1('SET_ENTITY_COORDS_NO_OFFSET', this, vec(p), false, false, false, -1); }
+      async move(p, heading) { return await req('entity.move', { entity: await handleOf(this), pos: vec(p), ...(heading !== undefined ? { heading } : {}) }); }
+      async setHeading(d) { await call1('SET_ENTITY_HEADING', this, Number(d) / RAD); }
+      async face(targetOrDeg, opts = {}) {
+        const body = { entity: await handleOf(this), ...opts };
+        if (typeof targetOrDeg === 'number') body.heading = targetOrDeg;
+        else if (targetOrDeg instanceof Entity) body.target = await handleOf(targetOrDeg);
+        else body.target = await point(targetOrDeg);
+        return await req('entity.face', body);
+      }
+      async setHealth(n) { await call1('SET_ENTITY_HEALTH', this, Math.trunc(n), 'none', false, false); }
+      async freeze(on = true) { await call1('FREEZE_ENTITY_POSITION', this, !!on); }
+      async invincible(on = true) { await call1('SET_ENTITY_INVINCIBLE', this, !!on); }
+      async attachTo(other, { offset = [0, 0, 0], rot = [0, 0, 0], bone = 0, collision = false } = {}) {
+        return await req('entity.attach', { entity: await handleOf(this), to: await handleOf(other), offset: vec(offset), rot: vec(rot), bone, collision });
+      }
+      async detach() { return await req('entity.detach', { entity: await handleOf(this) }); }
+      async attachments() { return await req('entity.attachments', { entity: await handleOf(this) }); }
+      async distance(other) {
+        const b0 = Array.isArray(other) ? null : other;
+        const [a, b] = await calls([{ name: 'GET_ENTITY_COORDS', args: [this, false] }, ...(b0 ? [{ name: 'GET_ENTITY_COORDS', args: [b0, false] }] : [])]);
+        const to = b0 ? b : vec(other);
+        return round(Math.hypot(a[0] - to[0], a[1] - to[1], a[2] - to[2]), 1);
+      }
+      async delete({ force = false } = {}) {
+        if ((s.h.protocol || 3) >= 4) {
+          const r = await req('entity.delete', { entity: await handleOf(this), force });
+          return { deleted: !!(r.value && r.value.deleted), state: r.state };
+        }
+        const kind = this.kind === 'entity' ? (await typed(this.handle)).kind : this.kind;
+        await call1(kind === 'vehicle' ? 'DELETE_VEHICLE' : kind === 'ped' ? 'DELETE_PED' : 'DELETE_ENTITY', { ref: this });
+        const r = await awaitConds([cond.gone(this)], { timeout: 1500 });
+        return { deleted: !r.timed_out };
+      }
+    }
+    class Ped extends Entity {
+      get kind() { return 'ped'; }
+      get task() { return bound(this, 'TASK_'); }
+      async vehicle() { const v = await call1('GET_VEHICLE_PED_IS_USING', this, false); return v ? new Vehicle(v.handle) : null; }
+      async seat() {
+        const v = await this.vehicle();
+        if (!v) return null;
+        const mine = await handleOf(this);
+        const hit = (await v.seats()).find(x => x.ped && x.ped.handle === mine);
+        return hit ? hit.seat : null;
+      }
+      async isPlayer() { return await call1('IS_PED_A_PLAYER', this); }
+      async stop() { await call1('CLEAR_PED_TASKS', this, true, true); }
+      async hold(opts = {}) { return await req('ped.hold', { ped: await handleOf(this), ...opts }); }
+      async release() { return await req('ped.release', { ped: await handleOf(this) }); }
+      async scenario(nameOrHash, opts = {}) { return await anim.scenario(this, nameOrHash, opts); }
+      async scenarioState() { return await req('ped.scenarioState', { ped: await handleOf(this) }); }
+      async fly(plane, opts = {}) {
+        const to = opts.to !== undefined ? await point(opts.to) : undefined;
+        return await req('ped.fly', { ped: await handleOf(this), vehicle: await handleOf(plane), ...opts, ...(to ? { to } : {}) });
+      }
+      async behavior(style = {}) { return await req('ped.behavior', { ped: await handleOf(this), ...style }); }
+      async metaped() { return await req('metaped.inspect', { ped: await handleOf(this) }); }
+      async strip(opts = {}) { return await req('metaped.strip', { ped: await handleOf(this), ...opts }, { timeout: 30000 }); }
+      async equip(item, opts = {}) { return await req('metaped.equip', { ped: await handleOf(this), item, ...opts }); }
+      async probe(item, opts = {}) { return await req('metaped.probe', { ped: await handleOf(this), item, ...opts }); }
+      async looks() { return await req('looks.list', { ped: await handleOf(this) }); }
+      async wearLook(index = 0, donorModel) { return await req('looks.apply', { ped: await handleOf(this), index, ...(donorModel ? { donorModel } : {}) }); }
+      async body() { return await req('body.read', { ped: await handleOf(this) }); }
+      async setBody(controlOrMap, val) {
+        const values = (typeof controlOrMap === 'string') ? { [controlOrMap]: val } : controlOrMap;
+        return await req('body.apply', { ped: await handleOf(this), values });
+      }
+      // Take the wheel (or the stick) of a vehicle and go somewhere, with the game's own drive tasks (see STYLES).
+      // to: [x, y, z], a place name, or nothing to cruise around (cars).
+      async drive(vehicle, { to, speedKmh, style = 'calm' } = {}) {
+        if (!(vehicle instanceof Vehicle)) throw new GtaError('ped.drive(vehicle, { to, speedKmh, style }): the first argument is the Vehicle to drive.');
+        const st = STYLES[lower(style)];
+        if (!st) throw new GtaError(`Unknown driving style "${style}": calm, fast, aggressive or offroad.`);
+        const type = await vehicle.type();
+        const driver = await vehicle.driver();
+        const mine = await handleOf(this);
+        const seated = !driver || driver.handle !== mine ? await vehicle.put(this, 'driver') : null;
+        let dest = null, place = null;
+        if (typeof to === 'string' || (to && typeof to === 'object' && !Array.isArray(to))) {
+          const rec = await E.resolve('place', to, { strict: true, kinds: ['place', 'interior', 'area'] });
+          dest = recPos(rec);
+          place = rec.name;
+        } else if (Array.isArray(to)) {
+          dest = to.length === 2 ? [to[0], to[1], (await vehicle.pos())[2]] : vec(to);
+        }
+        if (!dest && type !== 'car') throw new GtaError(`A ${type} needs somewhere to go: ped.drive(vehicle, { to: [x, y, z] }) or a place name. Only cars can cruise around.`);
+        const speed = (speedKmh || { car: 90, boat: 80, helicopter: 150, plane: 300 }[type]) / 3.6;
+        const pre = [{ name: 'SET_DRIVER_ABILITY', args: [this, 1] }, { name: 'SET_DRIVER_AGGRESSIVENESS', args: [this, st.aggression] },
+          { name: 'SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', args: [this, true] }, { name: 'SET_PED_KEEP_TASK', args: [this, true] }];
+        if (type !== 'car') pre.push({ name: 'SET_VEHICLE_ENGINE_ON', args: [vehicle, true, true, false] });
+        let task;
+        if (!dest) task = [{ name: 'TASK_VEHICLE_DRIVE_WANDER', args: [this, vehicle, speed, st.flags, false] }, { name: 'SET_DRIVE_TASK_CRUISE_SPEED', args: [this, speed] }];
+        else if (type === 'boat') task = [{ name: 'TASK_BOAT_MISSION', args: [this, vehicle, 'none', 'none', dest, 4, speed, st.flags, 7.5, 0] }];
+        else if (type === 'helicopter') task = [{ name: 'TASK_HELI_MISSION', args: [this, vehicle, 'none', 'none', dest, 4, speed, 20, -1, 150, 40, 0, [0, 0, 0], [0, 0, 0]] }];
+        else if (type === 'plane') task = [{ name: 'TASK_PLANE_MISSION', args: [this, vehicle, 'none', 'none', [dest[0], dest[1], dest[2] + 150], 4, Math.max(speed, 250 / 3.6), 50, -1, 300, [0, 0, 0], [0, 0, 0]] }];
+        else task = [{ name: 'TASK_VEHICLE_DRIVE_TO_COORD', args: [this, vehicle, dest, speed, 1, 0, st.flags, 7.5, -1] },
+          { name: 'SET_DRIVE_TASK_DRIVING_STYLE', args: [this, st.flags] }, { name: 'SET_DRIVE_TASK_CRUISE_SPEED', args: [this, speed] }];
+        // The game's pilot can hold a plane in the air but not take one off (it ran off the runway when tried), so
+        // a plane on or near the ground is put 900 m up with flying speed first.
+        let lifted = false;
+        if (type === 'plane' && (await call1('GET_ENTITY_HEIGHT_ABOVE_GROUND', vehicle, false)) < 150) {
+          const p = await vehicle.pos();
+          await vehicle.setPos([p[0], p[1], p[2] + 900]);
+          await call1('SET_VEHICLE_FORWARD_SPEED', vehicle, Math.max(speed, 80), false);
+          lifted = true;
+        }
+        await calls([...pre, ...task]);
+        // The outcome, not the dispatch: the vehicle has to be moving within a few seconds.
+        let moving = await awaitConds([cond.faster(vehicle, 4)], { timeout: 6000 });
+        let note, retried = false;
+        if (moving.timed_out) {
+          if (!(await vehicle.exists())) note = 'Vehicle disappeared. Choose a vehicle that still exists.';
+          else if ((await vehicle.driver())?.handle !== mine) note = 'Driver lost the seat. Check vehicle.seats() before retrying.';
+          else if (await vehicle.$.IS_ENTITY_DEAD()) note = 'Vehicle is wrecked. Choose another vehicle.';
+          else if (type === 'car') {
+            retried = true;
+            await calls([...pre, ...task]);
+            moving = await awaitConds([cond.faster(vehicle, 4)], { timeout: 6000 });
+          }
+        }
+        return { driving: type, to: place || dest || 'cruising', speedKmh: round(speed * 3.6, 0), style: lower(style), moving: !moving.timed_out,
+          retried, ...(moving.timed_out ? { note: note || 'No speed above 4 km/h observed. Check the route and retry from clear ground.' } : {}),
+          ...(dest ? { arrive: 'await until.near(vehicle, destination, 40, { timeout: 600000 }) waits for the arrival inside the game' } : {}),
+          ...(lifted ? { lifted: 'the plane was on the ground: put 900 m up with flying speed, then handed over' } : {}), ...(seated && seated.moved ? { moved: seated.moved } : {}) };
+      }
+      async stopDriving() { await calls([{ name: 'CLEAR_PED_TASKS', args: [this, true, true] }]); }
+    }
+    class Vehicle extends Entity {
+      get kind() { return 'vehicle'; }
+      // Seats -1 (driver) to passengers - 1, each with the ped in it. The count is the game's for this vehicle.
+      async seats() {
+        const passengers = await call1('GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS', this);
+        if (typeof passengers !== 'number' || passengers < 0) return [];  // a trailer: nobody sits in it
+        const n = Math.min(passengers, 30);
+        const list = [];
+        for (let i = -1; i < n; i++) list.push({ name: 'GET_PED_IN_VEHICLE_SEAT', args: [this, i] }, { name: 'IS_VEHICLE_SEAT_FREE', args: [this, i] });
+        const res = await calls(list);
+        const out = [];
+        for (let i = -1; i < n; i++) {
+          const ped = res[(i + 1) * 2], free = res[(i + 1) * 2 + 1];
+          out.push({ seat: i, role: i === -1 ? 'driver' : i === 0 ? 'front passenger' : 'passenger', ped: ped ? new Ped(ped.handle) : null, free: !!free });
+        }
+        return out;
+      }
+      async occupants() { return (await this.seats()).filter(x => x.ped); }
+      // 'car' (anything on wheels), 'boat', 'helicopter' or 'plane', from the type the game's data gives the model.
+      async type() {
+        const rec = files.modelRecord(await this.model());
+        const t = rec ? rec.type : '';
+        return t === 'heli' ? 'helicopter' : t === 'plane' ? 'plane' : t === 'boat' || t === 'canoe' ? 'boat' : 'car';
+      }
+      async driver() { const p = await call1('GET_PED_IN_VEHICLE_SEAT', this, -1); return p ? new Ped(p.handle) : null; }
+      // Seats a ped at once and waits (inside the game) until the seat holds them. Someone already in that seat is
+      // moved, never left behind: they take the seat the ped came from (a swap), or else the first free seat.
+      async put(ped, seat = 'driver') {
+        const index = seatIndex(seat);
+        const want = await handleOf(ped);
+        const seats = await this.seats();
+        const target = seats.find(x => x.seat === index);
+        if (!target) throw new GtaError(`This vehicle has no seat ${index}: its seats are ${seats.map(x => x.seat).join(', ') || 'none'} (-1 is the driver).`);
+        if (target.ped && target.ped.handle === want) return { seat: index };
+        const from = seats.find(x => x.ped && x.ped.handle === want);
+        const steps = [];
+        let moved = null;
+        if (target.ped) {
+          const spare = from || seats.find(x => !x.ped && x.free && x.seat !== index);
+          steps.push({ name: 'CLEAR_PED_TASKS_IMMEDIATELY', args: [target.ped, true, true] });
+          steps.push({ name: 'SET_PED_INTO_VEHICLE', args: [ped, this, index] });
+          if (spare) { steps.push({ name: 'SET_PED_INTO_VEHICLE', args: [target.ped, this, spare.seat] }); moved = { ped: target.ped, toSeat: spare.seat }; }
+          else moved = { ped: target.ped, toSeat: null };
+        } else {
+          steps.push({ name: 'SET_PED_INTO_VEHICLE', args: [ped, this, index] });
+        }
+        await calls(steps);
+        const took = await awaitConds([condOf(['GET_PED_IN_VEHICLE_SEAT', this, index], '==', 1, { as: 'same', cells: cellsOf(want) })], { timeout: 1500 });
+        if (took.timed_out) throw new GtaError(`Seat ${index} didn't take the ped: the game lists it but nobody can sit there (true of the cabin seats of some aircraft and extra slots of cars). Seats that work show free: true in vehicle.seats() while empty.`);
+        return { seat: index, ...(moved ? { moved } : {}) };
+      }
+      async topSpeed() { return round((await call1('GET_VEHICLE_ESTIMATED_MAX_SPEED', this)) * 3.6, 0); }
+      async facts() { const K = await E.know(); if (!K) return null; const m = files.modelRecord(await this.model()); return m ? K.get('vehicle', m.model) : null; }
+      async repair() { await call1('SET_VEHICLE_FIXED', this); }
+      async engine(on = true) { await call1('SET_VEHICLE_ENGINE_ON', this, !!on, true, false); }
+      async parts() { return await req('vehicle.parts', { vehicle: await handleOf(this) }); }
+      async presets() { return await req('vehicle.presets', { vehicle: await handleOf(this) }); }
+      async applyPreset(preset) { return await req('vehicle.applyPreset', { vehicle: await handleOf(this), preset }); }
+      async fit(item) { return await req('vehicle.fit', { vehicle: await handleOf(this), item }); }
+      async removePart(item) { return await req('vehicle.removePart', { vehicle: await handleOf(this), item }); }
+      async paint(slot, paint) { return await req('vehicle.paint', { vehicle: await handleOf(this), slot, paint }); }
+      async snapshot() { return await req('vehicle.snapshot', { vehicle: await handleOf(this) }); }
+      async restore() { return await req('vehicle.restore', { vehicle: await handleOf(this) }); }
+    }
+    const seatIndex = seat => {
+      if (typeof seat === 'number' && Number.isInteger(seat)) return seat;
+      const i = SEATS[lower(seat)];
+      if (i === undefined) throw new GtaError(`Unknown seat ${JSON.stringify(seat)}: use "driver", "passenger", or a seat index (-1 driver, 0 front passenger, 1.. rear).`);
+      return i;
+    };
+    const vec = p => {
+      if (Array.isArray(p) && p.length === 3 && p.every(n => typeof n === 'number' && Number.isFinite(n))) return p;
+      if (Array.isArray(p) && p.length === 2 && p.every(n => typeof n === 'number' && Number.isFinite(n))) return [p[0], p[1], 0];
+      if (p && typeof p === 'object' && typeof p.x === 'number') return [p.x, p.y, p.z ?? 0];
+      if (p && typeof p === 'object' && Array.isArray(p.pos)) return vec(p.pos);
+      throw new GtaError(`Expected a position [x, y, z], got ${JSON.stringify(ser(p))}.`);
+    };
+    const recPos = rec => (Array.isArray(rec.pos) ? vec(rec.pos) : typeof rec.x === 'number' ? [rec.x, rec.y, rec.z ?? 0] : (() => { throw new GtaError(`"${rec.name}" has no coordinates on file: me.goto() it, or pass [x, y, z].`); })());
+    // A position from [x, y, z], an entity, a record with pos, or a place name.
+    const point = async p => {
+      if (p instanceof Entity) return await p.pos();
+      if (typeof p === 'string') return recPos(await E.resolve('place', p, { strict: true, kinds: ['place', 'interior', 'area'] }));
+      return vec(p);
+    };
+    const handleOf = async e => (e.handle === 'player' ? s.player || await me.ref() : e.handle);
+    const typed = async handle => {
+      const e = new Entity(handle);
+      const [exists, isPed, isVeh] = await calls([{ name: 'DOES_ENTITY_EXIST', args: [e] }, { name: 'IS_ENTITY_A_PED', args: [e] }, { name: 'IS_ENTITY_A_VEHICLE', args: [e] }]);
+      if (!exists) throw new GtaError(`Entity ${handle} is not in the world (any more).`);
+      return isVeh ? new Vehicle(handle) : isPed ? new Ped(handle) : e;
+    };
+
+    // ---- the player ----
+    class Player extends Ped {
+      constructor() { super('player'); }
+      async ref() { const value = await call1('PLAYER_PED_ID'); return value.handle || value; }
+      // Where the player is, in the game's own names: areas smallest first, and the nearest named place.
+      async where() {
+        const pos = await this.pos();
+        const K = await E.know();
+        return { pos, ...(K ? { areas: K.whereIs(pos), nearest: K.nearestPlace(pos) } : {}) };
+      }
+      async teleport(p, { exact = false } = {}) {
+        if (!Array.isArray(p) || p.length < 2 || p.some(n => typeof n !== 'number' || !Number.isFinite(n))) throw new GtaError('me.teleport([x, y]) or me.teleport([x, y, z]).');
+        if (exact && p.length !== 3) throw new GtaError('me.teleport(..., { exact: true }) needs [x, y, z].');
+        let unavailable = 'the addon that is running has no world.teleport operation';
+        if ((s.h.protocol || 3) >= 4) {
+          const r = await req('world.teleport', { pos: p, exact: !!exact }, { timeout: 25000 });
+          if (r.ok && r.value && Array.isArray(r.value.pos)) {
+            return { pos: r.value.pos, ...(r.value.groundZ !== undefined ? { groundZ: r.value.groundZ } : {}), ...(r.value.water ? { water: true } : {}), state: r.state };
+          }
+          if (r.state === 'failed' || r.state === 'timed_out') {
+            throw new GtaError(`Teleport to [${p.map(n => round(n, 1)).join(', ')}] failed (${r.state}): ${r.reason || 'landing verification failed (rolled back)'}`);
+          }
+          unavailable = `world.teleport answered ${r.state || 'without a position'}${r.reason ? ': ' + r.reason : ''}`;
+        }
+        // Without the ground-aware operation only an exact position can be honoured.
+        if (!exact) throw new GtaError(`me.teleport([x, y]) needs the engine's ground-aware teleport, and ${unavailable}. me.teleport([x, y, z], { exact: true }) puts you at an exact point.`);
+        const v = await this.vehicle();
+        const subject = v || this;
+        await subject.setPos(p);
+        await awaitConds([cond.near(subject, p, 4)], { timeout: 2000 });
+        const pos = await this.pos();
+        const off = Math.hypot(pos[0] - p[0], pos[1] - p[1]);
+        if (off > 60) throw new GtaError(`The teleport to [${p.map(n => round(n, 1)).join(', ')}] left the player at [${pos.join(', ')}], ${Math.round(off)} m away: the game refused the spot (in a mission, a cutscene, or the world there did not load).`);
+        return { pos };
+      }
+      // Go to a named place: a map location, an interior (put inside it, exactly), or an area (its centre, on the ground).
+      async goto(place) {
+        const rec = await E.resolve('place', place, { strict: true, kinds: ['place', 'interior', 'area'] });
+        const directPos = recPos(rec);
+        const r = rec.kind === 'interior' ? await this.teleport(directPos, { exact: true }) : await this.teleport(directPos.slice(0, 2));
+        return { place: rec.name, kind: rec.kind, pos: r.pos.map(n => round(n, 1)), ...(rec.kind === 'interior' ? { note: 'put at the interior\'s own position; if the room is not drawn, walk a step or use its entrance' } : {}) };
+      }
+      async give(weapon, { equip = true, fillAmmo = true, count = 1, fit = 'auto' } = {}) {
+        const rec = await E.resolve('weapon', weapon).catch(() => null);
+        if (rec) picked('me.give', weapon, rec);
+        const idStr = rec ? String(rec.hash || rec.id || '') : (typeof weapon === 'string' ? weapon.trim() : '');
+        const id = /^0x[0-9a-f]{1,8}$/i.test(idStr)
+          ? parseInt(idStr, 16)
+          : (/0x([0-9A-Fa-f]{8})/.exec((rec && rec.desc) || '') ? parseInt(RegExp.$1, 16) : null);
+        let why = 'the addon that is running has no ped.giveWeapon operation';
+        if ((s.h.protocol || 3) >= 4 && (id !== null || typeof weapon === 'string')) {
+          const r = await req('ped.giveWeapon', {
+            ped: await handleOf(this),
+            weapon: id !== null ? '0x' + (id >>> 0).toString(16).toUpperCase() : String(weapon),
+            equip: !!equip, fillAmmo: !!fillAmmo, count, fit,
+          }, { timeout: 20000 }).catch(e => ({ state: 'unsupported', reason: e.message }));
+          if (r && r.state !== 'unsupported') {
+            if (!r.ok) throw new GtaError(`me.give("${(rec && rec.name) || weapon}") failed: ${r.reason || r.state}`);
+            return { weapon: (rec && rec.name) || String(weapon), carried: !!(r.value && (r.value.carried || r.value.has)), ...(r.value || {}) };
+          }
+          if (r && r.reason) why = r.reason;
+        }
+        throw new GtaError(`me.give("${weapon}"): the weapon could not be given (${why}).`);
+      }
+      async weapons() {
+        const list = files.weaponList();
+        const have = [];
+        for (let i = 0; i < list.length; i += 400) {
+          const part = list.slice(i, i + 400);
+          const got = await calls(part.map(w => ({ name: 'HAS_PED_GOT_WEAPON', args: [this, w.hash, 0, false] })));
+          part.forEach((w, k) => { if (got[k]) have.push(w.name); });
+        }
+        return have;
+      }
+      async heal() {
+        const r = await req('entity.heal', { entity: await handleOf(this) });
+        return r.value || { health: await this.health(), appearancePreserved: true };
+      }
+      // The real protagonist switch: control and camera move to the other story character's own ped.
+      async switchTo(who, { keepPosition = true } = {}) {
+        const want = /^\s*j/i.test(String(who)) ? 'Jason' : /^\s*l/i.test(String(who)) ? 'Lucia' : null;
+        if (!want) throw new GtaError('me.switchTo("Jason") or me.switchTo("Lucia"): the two story characters. To look like anyone else use me.wearLook(index, donorModel).');
+        const was = await this.ref();
+        const at = await this.pos();
+        const isWanted = name => new RegExp(want, 'i').test(String(name || ''));
+        const nowPed = async () => { const h = await this.ref(); s.player = h; return h; };
+        const changed = async () => { for (let i = 0; i < 40; i++) { const h = await nowPed(); if (h && h !== was) return h; await sleep(150); } return null; };
+        let method = 'protagonist.switch', extra = {};
+        try {
+          // protagonist.switch { to }: the addon brings the other lead in if the game has them parked, moves control,
+          // waits until the game reports it and answers verified, refused (with the reason) or failed.
+          const r = await engineOp('me.switchTo', ['protagonist.switch'], { to: want.toLowerCase() }, { timeout: 90000 });
+          extra = settled('me.switchTo("' + want + '")', r) || {};
+          if (r && r.evidence && r.evidence.method) method = r.evidence.method;
+          const ped = await nowPed();
+          if (extra.switched === false) return { ...extra, character: want, ped, switched: false, already: true, method, was };
+          if (keepPosition && !extra.simulated) { const p = await this.pos(); if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) > 3) await this.setPos(at); }
+          return { ...extra, character: want, ped, switched: true, method, was };
+        } catch (e) {
+          if (!(e instanceof GtaError) || !/is not in the addon build/.test(e.message)) throw e;
+          // An addon without the operation: the game's own native, given the other protagonist's ped (the way the
+          // game's scripts call it: _CHANGE_PLAYER_TO_PED(GET_PLAYER_INDEX(), ped, ...)).
+          method = 'natives (_CHANGE_PLAYER_TO_PED)';
+          if (isWanted(await this.name())) return { character: want, ped: was, switched: false, already: true, method, was };
+          const find = async radius => (await scan({ radius, hops: 2, kinds: 'peds' })).peds.find(p => isWanted(p.label) && /player|protag|^jason$|^lucia$/i.test(String(p.label)));
+          const other = await find(400);
+          if (!other) throw new GtaError(`me.switchTo("${want}"): ${want}'s own ped is not in the world, and this addon build cannot bring a parked story character in (that is the protagonist.switch operation of the current addon: tools\\sync.ps1).`);
+          const index = await call1('GET_PLAYER_INDEX');
+          await call1('_CHANGE_PLAYER_TO_PED', index, other, false, false, false);
+        }
+        const ped = await changed();
+        if (!ped) throw new GtaError(`me.switchTo("${want}"): the game still reports the same player ped after 6 s; control did not move (a mission, a cutscene or a fade can refuse a switch).`);
+        if (keepPosition) { const p = await this.pos(); if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) > 3) await this.setPos(at); }
+        return { ...extra, character: want, ped, switched: true, method, was };
+      }
+      async enter(vehicle, seat = 'driver') {
+        if (!(vehicle && typeof vehicle.put === 'function')) vehicle = await typed(vehicle && vehicle.handle ? vehicle.handle : vehicle);
+        return await vehicle.put(this, seat);
+      }
+      async leave() {
+        const v = await this.vehicle();
+        if (!v) return { onFoot: true };
+        const [beside] = await calls([{ name: 'GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', args: [v, [-3, 0, 0.5]] }]);
+        await calls([{ name: 'CLEAR_PED_TASKS_IMMEDIATELY', args: [this, true, true] }, { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [this, beside, false, false, false, -1] }]);
+        const out = await awaitConds([cond.inVehicle(this, false)], { timeout: 2000 });
+        return { onFoot: !out.timed_out };
+      }
+    }
+    const me = new Player();
+
+    // ---- first-class Group & scene ----
+    class Group {
+      constructor(name, members) {
+        this.name = name;
+        this.members = members;
+        this._lastReport = null;
+      }
+      get length() { return this.members.length; }
+      toJSON() { return { group: this.name, count: this.members.length, members: this.members.map(m => m.toJSON()) }; }
+      async inspect() {
+        const r = await req('group.inspect', { name: this.name });
+        return (r.value && r.value.members) || [];
+      }
+      async layout(opts = {}) {
+        const body = { name: this.name, ...opts };
+        if (opts.at !== undefined) body.at = await point(opts.at);
+        return (this._lastReport = await req('group.layout', body));
+      }
+      async hold(opts = {}) { return (this._lastReport = await req('group.apply', { name: this.name, action: 'hold', ...opts })); }
+      async release() { return (this._lastReport = await req('group.apply', { name: this.name, action: 'release' })); }
+      async face(targetOrDeg, opts = {}) {
+        const body = { name: this.name, action: 'face', ...opts };
+        if (typeof targetOrDeg === 'number') body.heading = targetOrDeg;
+        else if (targetOrDeg instanceof Entity) body.target = await handleOf(targetOrDeg);
+        else body.target = await point(targetOrDeg);
+        return (this._lastReport = await req('group.apply', body));
+      }
+      async scenario(nameOrHash, opts = {}) {
+        const hash = await resolveScenarioHash(nameOrHash);
+        const r = await req('group.apply', { name: this.name, action: 'scenario', scenario: hash, ...opts });
+        this._lastReport = r;
+        return { ...(r.value || {}), state: r.state, ok: r.ok };
+      }
+      async strip(opts = {}) {
+        const r = await req('group.apply', { name: this.name, action: 'strip', ...opts }, { timeout: 30000 });
+        this._lastReport = r;
+        return { ...(r.value || {}), state: r.state, ok: r.ok };
+      }
+      async freeze(on = true) { return (this._lastReport = await req('group.apply', { name: this.name, action: 'freeze', on })); }
+      async delete({ deleteEntities = true } = {}) { return await req('group.destroy', { name: this.name, deleteEntities }); }
+      report() { return { group: this.name, count: this.members.length, last: this._lastReport }; }
+    }
+    const group = async (entities, name) => {
+      const list = [];
+      for (const e of entities || []) list.push(e instanceof Entity ? await handleOf(e) : String(e));
+      const r = await req('group.create', { ...(name ? { name } : {}), entities: list });
+      const gName = (r.value && r.value.name) || name || 'group';
+      const wrapped = (entities || []).map(e => (e instanceof Entity ? e : new Ped(String(e))));
+      return new Group(gName, wrapped);
+    };
+    const scene = {
+      start: async (nameOrOpts, opts = {}) => {
+        const body = typeof nameOrOpts === 'object' && nameOrOpts ? { ...nameOrOpts } : { name: nameOrOpts, ...opts };
+        if (Array.isArray(body.members)) {
+          body.entities = await Promise.all(body.members.map(m => handleOf(m)));
+          delete body.members;
+        }
+        return await req('scene.start', body);
+      },
+      status: async name => await req('scene.status', { name }),
+      stop: async (name, { cleanup = true } = {}) => await req('scene.stop', { name, cleanup }),
+    };
+
+    // ---- spawn ----
+    const spawn = {
+      vehicle: async (what, { inside = true, keepPrevious = false, at, heading } = {}) => {
+        const rec = await E.resolve('vehicle', what).catch(() => null);
+        if (rec) picked('spawn.vehicle', what, rec);
+        const model = (rec && (rec.model || rec.id)) || (typeof what === 'string' ? what : what?.model || what?.id || rec?.name);
+        const pos = at !== undefined ? await point(at) : undefined;
+        const r = await req('spawn.create', {
+          kind: 'vehicle', model, inside: !!inside, keepPrevious: !!keepPrevious,
+          ...(pos ? { at: pos } : {}), ...(heading !== undefined ? { heading } : {}),
+        }, { timeout: 30000 });
+        if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.vehicle("${(rec && rec.name) || model}") failed: ${r.reason || 'unknown error'}`);
+        const v = new Vehicle(r.value.handle);
+        v.label = (rec && rec.name) || String(model);
+        return v;
+      },
+      ped: async (what, opts = {}) => {
+        const { at, heading, keepPrevious = true, hold = false, tags } = opts;
+        const rec = await E.resolve('ped', what).catch(() => null);
+        if (rec) picked('spawn.ped', what, rec);
+        const model = (rec && (rec.model || rec.id)) || (typeof what === 'string' ? what : what?.model || what?.id);
+        const pos = at !== undefined ? await point(at) : undefined;
+        const r = await req('spawn.create', {
+          kind: 'ped', model, keepPrevious: !!keepPrevious,
+          ...(pos ? { at: pos } : {}), ...(heading !== undefined ? { heading } : {}), ...(tags ? { tags } : {}),
+        }, { timeout: 30000 });
+        if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.ped(${JSON.stringify(what)}) failed: ${r.reason || 'unknown error'}`);
+        const p = new Ped(r.value.handle);
+        p.label = (rec && rec.name) || String(model);
+        if (hold) await p.hold();
+        return p;
+      },
+      peds: async (whatOrList, countOrOpts = 1, maybeOpts = {}) => {
+        const opts = typeof countOrOpts === 'object' ? countOrOpts : { count: countOrOpts, ...maybeOpts };
+        const models = [];
+        if (Array.isArray(whatOrList)) {
+          for (const w of whatOrList) {
+            const rec = await E.resolve('ped', w).catch(() => null);
+            models.push((rec && (rec.model || rec.id)) || String(w));
+          }
+        } else {
+          const rec = await E.resolve('ped', whatOrList).catch(() => null);
+          const m = (rec && (rec.model || rec.id)) || String(whatOrList);
+          const n = Math.trunc(Number(opts.count) || 1);
+          if (!(n >= 1 && n <= 1024)) throw new GtaError(`spawn.peds(model, count): count is 1 to 1024, got ${JSON.stringify(opts.count)}.`);
+          for (let i = 0; i < n; i++) models.push(m);
+        }
+        if (!models.length) throw new GtaError('spawn.peds(modelOrList, count, opts): give a model, or a list with one model per ped.');
+        const body = {
+          kind: 'ped',
+          formation: opts.formation || 'line',
+          ...(opts.spacing !== undefined ? { spacing: opts.spacing } : {}),
+          ...(opts.cols !== undefined ? { cols: opts.cols } : {}),
+          ...(opts.heading !== undefined ? { heading: opts.heading } : {}),
+          ...(opts.hold !== undefined ? { hold: !!opts.hold } : {}),
+          ...(opts.tags ? { tags: opts.tags } : {}),
+          ...(opts.positions ? { positions: opts.positions } : {}),
+        };
+        if (opts.at !== undefined) body.at = await point(opts.at);
+        if (opts.facing !== undefined) body.facing = opts.facing === me || opts.facing === 'me' ? 'me' : await point(opts.facing);
+        // The engine creates at most 64 per request: a larger cast is made in batches, then laid out as one formation.
+        const made = [], problems = [];
+        for (let i = 0; i < models.length; i += 64) {
+          const r = await req('spawn.many', { ...body, models: models.slice(i, i + 64) }, { timeout: 60000 });
+          if (r && (r.ok === false || r.state === 'failed') && r.reason) problems.push(r.reason);
+          for (const x of (r.value && r.value.entities) || []) {
+            if (!x.exists || !x.handle) continue;
+            const p = new Ped(x.handle);
+            p.label = files.modelName(x.model) || x.id;
+            made.push(p);
+          }
+        }
+        const g = await group(made, opts.name);
+        g.requested = models.length;
+        if (models.length > 64 && made.length) {
+          const lay = { formation: body.formation, ...(opts.spacing !== undefined ? { spacing: opts.spacing } : {}), ...(opts.cols !== undefined ? { cols: opts.cols } : {}), ...(opts.heading !== undefined ? { heading: opts.heading } : {}) };
+          if (body.at) lay.at = body.at;
+          await g.layout(lay);
+          if (opts.facing !== undefined) await g.face(opts.facing === 'me' ? me : opts.facing);
+          if (opts.hold) await g.hold();
+        }
+        // Fewer than asked for is said, never left for the caller to find out.
+        if (made.length < models.length) log(`spawn.peds: ${made.length} of ${models.length} exist${problems.length ? ' (' + [...new Set(problems)].slice(0, 2).join('; ') + ')' : ''}. Check group.length; a model that is not streamed in yet can be retried.`);
+        return g;
+      },
+      bodyguard: async ({ type, weapons, toughness, model, at, heading } = {}) => {
+        {
+          let guardModel = model;
+          if (!guardModel && type) {
+            const rec = await E.resolve('ped', type).catch(() => null);
+            guardModel = rec ? (rec.model || rec.id) : type;
+          }
+          if (!guardModel) guardModel = 'cs_valentinabodyguard';
+          const guard = await spawn.ped(guardModel, { at, heading, keepPrevious: true, tags: ['bodyguard'] });
+          if (toughness && /invincible|god/i.test(String(toughness))) {
+            await call1('SET_ENTITY_INVINCIBLE', guard, true).catch(() => {});
+          }
+          // Add to player's group so they follow, ride along, and defend the player (best-effort)
+          try {
+            const pid = await call1('GET_PLAYER_INDEX');
+            const grp = await call1('GET_PLAYER_GROUP', pid);
+            if (grp) await call1('SET_PED_AS_GROUP_MEMBER', guard, grp);
+          } catch { /* native optional in sim or certain states */ }
+          if (weapons && !/^none$/i.test(String(weapons))) {
+            const wRec = await E.resolve('weapon', weapons).catch(() => null);
+            const wId = wRec ? String(wRec.hash || wRec.id || weapons) : String(weapons);
+            await req('ped.giveWeapon', { ped: await handleOf(guard), weapon: wId, equip: true, fillAmmo: true }, { timeout: 15000 }).catch(() => {});
+          }
+          return guard;
+        }
+      },
+      model: async (model, { kind = 'object', at, heading = 0 } = {}) => {
+        if (!['object', 'vehicle', 'ped'].includes(kind)) throw new GtaError('spawn.model(name, { kind }): kind is "object", "vehicle" or "ped".');
+        const pos = at ? vec(at) : await call1('GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', me, [0, 2.5, 0]);
+        const key = /^0x[0-9a-f]{9,16}$/i.test(String(model)) ? model : hex(modelKey(model));
+        const r = await req('spawn', { kind, model: key, pos, heading: Number(heading) / RAD }, { timeout: 30000 });
+        const handle = r.cells.join(':');
+        const x = kind === 'vehicle' ? new Vehicle(handle) : kind === 'ped' ? new Ped(handle) : new Entity(handle);
+        x.label = String(model);
+        return x;
+      },
+      list: async (opts = {}) => (await req('spawn.list', opts)).value?.entities || [],
+      recent: async () => {
+        const led = (await req('ledger.list', { owner: 'auteur' })).entities || [];
+        return led.reverse().map(e => {
+          const x = e.kind === 'ped' ? new Ped(e.handle) : e.kind === 'vehicle' ? new Vehicle(e.handle) : new Entity(e.handle);
+          x.label = files.modelName(e.model) || e.id;
+          return x;
+        });
+      },
+    };
+
+    // ---- world: everything around, read in one frame ----
+    const COMMON = [['GET_ENTITY_COORDS', '$e', false], ['GET_ENTITY_MODEL', '$e'], ['GET_ENTITY_SPEED', '$e'], ['GET_ENTITY_HEALTH', '$e'], ['GET_ENTITY_HEADING', '$e'], ['IS_ENTITY_DEAD', '$e']];
+    const FOR_PEDS = [['GET_VEHICLE_PED_IS_USING', '$e', false], ['IS_PED_A_PLAYER', '$e']];
+    const FOR_VEHICLES = [['GET_PED_IN_VEHICLE_SEAT', '$e', -1]];
+    const tpl = list => buildTemplate(E.natives, list.map(c => ({ name: c[0], args: c.slice(1) })));
+    // The player, the vehicle they are in and every ped and vehicle discovered (ledger + nearby + seats).
+    const scan = async ({ radius = 150, hops = 1, max = 256, kinds = 'all', extra, as } = {}) => {
+      if ((s.h.protocol || 3) >= 4 && !extra) {
+        const d = await req('world.discover', { radius, hops, max, kinds }, { timeout: 30000 });
+        if (d && d.ok && d.value) {
+          const K = await E.know();
+          const wrapDisc = (Cls, list) => (list || []).map(it => {
+            const label = files.modelName(it.model) || `model ${it.model}`;
+            if (as === 'records') return { handle: it.handle, id: it.id, kind: it.kind, name: label, model: it.model, pos: it.pos, distanceM: it.distanceM, speedKmh: it.speedKmh, health: it.health, heading: it.headingDeg, dead: it.dead, owner: it.owner };
+            const e = new Cls(it.handle);
+            e.label = label;
+            e.seen = { pos: it.pos, distanceM: it.distanceM, speedKmh: it.speedKmh, health: it.health, heading: it.headingDeg, ...(it.dead ? { dead: true } : {}), ...(it.occupied !== undefined ? { occupied: it.occupied, ...(it.driver ? { driver: it.driver } : {}) } : {}), ...(it.vehicle ? { inVehicle: it.vehicle } : {}), ...(it.isPlayer ? { isPlayer: true } : {}) };
+            return e;
+          });
+          const m = d.value.me || {};
+          return {
+            me: { ped: m.handle, pos: m.pos, heading: m.headingDeg, health: m.health, vehicle: m.vehicle ? new Vehicle(m.vehicle) : null, ...(K && m.pos ? { areas: K.whereIs(m.pos) } : {}) },
+            vehicles: wrapDisc(Vehicle, d.value.vehicles),
+            peds: wrapDisc(Ped, d.value.peds),
+            objects: wrapDisc(Entity, d.value.objects),
+            coverage: d.value.coverage,
+          };
+        }
+      }
+      const common = tpl([...COMMON, ...(extra || [])]), peds = tpl(FOR_PEDS), vehicles = tpl(FOR_VEHICLES);
+      const head = buildCalls(E.natives, [{ name: 'PLAYER_PED_ID', args: [] }, { name: 'GET_ENTITY_COORDS', args: ['$1', false] }, { name: 'GET_VEHICLE_PED_IS_USING', args: ['$1', false] }, { name: 'GET_ENTITY_HEADING', args: ['$1'] }, { name: 'GET_ENTITY_HEALTH', args: ['$1'] }]);
+      const b = await req('batch', { steps: [...head.steps, { op: 'each', nearby: { kind: kinds, hops, max }, calls: common.steps, ped_calls: peds.steps, vehicle_calls: vehicles.steps }] }, { timeout: 30000 });
+      const [ped, here, mine, heading, health] = readCalls(head.plan, b.results).map(r => r.result);
+      const found = b.results[head.steps.length];
+      if (!found || !found.ok) throw new GtaError((found && found.error) || 'the game did not answer the scan');
+      if (found.result.list_read === false) throw new GtaError('The game\'s nearby lists could not be read right now (the world may still be loading): try again in a moment.');
+      const nExtra = (extra || []).length;
+      const make = (Cls, items, ownPlan) => {
+        const out = [];
+        for (const it of items || []) {
+          const handle = it.e.join(':');
+          if (handle === ped || handle === mine) continue;
+          const vals = readTemplate([...common.plan, ...ownPlan.plan], it.r);
+          const [pos, model, speed, hp, hd, dead] = vals;
+          if (!pos) continue;
+          const distanceM = round(Math.hypot(pos[0] - here[0], pos[1] - here[1], pos[2] - here[2]), 1);
+          if (distanceM > radius) continue;
+          const e = new Cls(handle);
+          e.label = files.modelName(modelText(model)) || `model ${modelText(model)}`;
+          e.seen = { pos, distanceM, speedKmh: round((speed || 0) * 3.6, 1), health: hp, heading: deg(hd || 0), ...(dead ? { dead: true } : {}) };
+          if (nExtra) e.seen.extra = vals.slice(COMMON.length, COMMON.length + nExtra);
+          const own = vals.slice(COMMON.length + nExtra);
+          if (Cls === Ped) { if (own[0]) e.seen.inVehicle = own[0]; if (own[1]) e.seen.isPlayer = true; }
+          else { e.seen.occupied = !!own[0]; if (own[0]) e.seen.driver = own[0]; }
+          out.push(e);
+        }
+        return out.sort((a, b2) => a.seen.distanceM - b2.seen.distanceM);
+      };
+      const K = await E.know();
+      return {
+        me: { ped, pos: here, heading: deg(heading), health, vehicle: mine ? new Vehicle(mine) : null, ...(K ? { areas: K.whereIs(here) } : {}) },
+        vehicles: kinds === 'peds' ? [] : make(Vehicle, found.result.vehicles, vehicles),
+        peds: kinds === 'vehicles' ? [] : make(Ped, found.result.peds, peds),
+      };
+    };
+    const world = {
+      scan,
+      vehicles: async (radius = 100, o = {}) => (await scan({ radius, kinds: 'vehicles', ...o })).vehicles,
+      peds: async (radius = 60, o = {}) => (await scan({ radius, kinds: 'peds', ...o })).peds,
+      ground: async pos => await req('world.ground', { pos: await point(pos) }),
+      scenarios: async (opts = {}) => await req('world.scenarios', opts),
+      // Everything the engine holds, from its own pools; what a scan reaches where this addon build has no pool walker.
+      pools: async (opts = {}) => {
+        const r = await req('world.pools', opts).catch(e => ({ state: 'unsupported', reason: e.message }));
+        const v = (r && r.value) || {};
+        const wrapAll = (Cls, list) => (Array.isArray(list) ? list : []).map(it => {
+          const e = new Cls(typeof it === 'string' ? it : it.handle);
+          if (it && typeof it === 'object') { e.label = files.modelName(it.model) || (it.model ? `model ${it.model}` : undefined); e.seen = { ...(it.pos ? { pos: it.pos } : {}), ...(it.distanceM !== undefined ? { distanceM: it.distanceM } : {}), ...(it.health !== undefined ? { health: it.health } : {}), ...(it.dead ? { dead: true } : {}) }; }
+          return e;
+        }).filter(e => e.handle);
+        if (r && r.state !== 'unsupported' && r.ok !== false && [v.peds, v.vehicles, v.objects].some(Array.isArray)) {
+          const out = { supported: true, source: 'engine pools', peds: wrapAll(Ped, v.peds), vehicles: wrapAll(Vehicle, v.vehicles), objects: wrapAll(Entity, v.objects) };
+          return {
+            ...out,
+            counts: v.counts || { peds: out.peds.length, vehicles: out.vehicles.length, objects: out.objects.length },
+            ...(v.stats ? { stats: v.stats } : {}),
+            ...(v.rawCounts ? { rawCounts: v.rawCounts } : {}),
+          };
+        }
+        const w = await scan({ radius: opts.radius ?? 500, hops: 2, max: 512, kinds: opts.kinds && opts.kinds !== 'all' ? opts.kinds : 'all' });
+        return { supported: false, source: 'world.scan', reason: (r && r.reason) || 'this addon build has no entity pool walker', peds: w.peds, vehicles: w.vehicles, objects: w.objects || [],
+          counts: { peds: w.peds.length, vehicles: w.vehicles.length, objects: (w.objects || []).length }, ...(w.coverage ? { coverage: w.coverage } : {}) };
+      },
+      blips: {
+        add: async opts => {
+          const body = { ...opts };
+          if (opts.entity instanceof Entity) body.entity = await handleOf(opts.entity);
+          else if (opts.pos !== undefined) body.pos = await point(opts.pos);
+          return await req('blip.add', body);
+        },
+        update: async (blipId, opts = {}) => await req('blip.update', { blipId, ...opts }),
+        remove: async blipId => await req('blip.remove', { blipId }),
+      },
+      suspicion: async ped => await req('ped.suspicion', ped ? { ped: await handleOf(ped) } : { all: true }),
+      setStealth: async level => await req('stealth.set', { level: Number(level) || 0 }),
+      explode: async (at, { type = 2, size = 1, audible = true } = {}) => { await call1('ADD_EXPLOSION', await point(at), type, size, !!audible, false, 1); },
+    };
+
+    // ---- metaped, cam, anim, scripts, trace ----
+    const metaped = {
+      inspect: async ped => await req('metaped.inspect', { ped: await handleOf(ped ?? me) }),
+      components: async ped => await req('metaped.components', { ped: await handleOf(ped ?? me) }),
+      probe: async (ped, item, opts = {}) => await req('metaped.probe', { ped: await handleOf(ped ?? me), item, ...opts }),
+      equip: async (ped, item, opts = {}) => await req('metaped.equip', { ped: await handleOf(ped ?? me), item, ...opts }),
+      remove: async (ped, item) => await req('metaped.remove', { ped: await handleOf(ped ?? me), item }),
+      strip: async (pedOrList, opts = {}) => {
+        if (pedOrList instanceof Group) return await pedOrList.strip(opts);
+        if (Array.isArray(pedOrList)) {
+          const entities = [];
+          for (const p of pedOrList) entities.push(p instanceof Entity ? await handleOf(p) : String(p));
+          return await req('metaped.strip', { entities, ...opts }, { timeout: 30000 });
+        }
+        return await req('metaped.strip', { ped: await handleOf(pedOrList ?? me), ...opts }, { timeout: 30000 });
+      },
+      restore: async ped => await req('metaped.restore', { ped: await handleOf(ped ?? me) }),
+      policy: async (ped, opts) => opts ? await req('policy.set', { ped: await handleOf(ped ?? me), ...opts }) : await req('policy.get', { ped: await handleOf(ped ?? me) }),
+    };
+
+    const cam = {
+      acquire: async (opts = {}) => await req('camera.acquire', opts),
+      lookAt: async (target, opts = {}) => {
+        const t = target instanceof Entity ? await handleOf(target) : await point(target);
+        return await req('camera.lookAt', { target: t, ...opts });
+      },
+      closeup: async (ped, part = 'face', opts = {}) => {
+        const zOff = part === 'face' ? 0.65 : 0.1;
+        const dist = part === 'face' ? 1.4 : 2.6;
+        return await req('camera.lookAt', { target: await handleOf(ped), distance: dist, height: 0.1, lookZOffset: zOff, fov: 42, ...opts });
+      },
+      status: async () => await req('camera.status', {}),
+      release: async () => await req('camera.release', {}),
+    };
+
+    const resolveScenarioHash = async nameOrHash => {
+      if (typeof nameOrHash === 'number' || /^0x[0-9a-f]+$/i.test(String(nameOrHash))) return nameOrHash;
+      const K = await E.know();
+      if (K) {
+        const hits = K.search(String(nameOrHash), { kinds: ['animation'], limit: 5 });
+        const hit = hits.find(h => h.hash || (h.summary && /0x[0-9a-f]{8}/i.test(h.summary)));
+        if (hit) {
+          if (hit.hash) return hit.hash;
+          const m = /0x[0-9a-f]{8}/i.exec(hit.summary);
+          if (m) return m[0];
+        }
+      }
+      return String(nameOrHash);
+    };
+
+    const anim = {
+      resolve: async (query, opts = {}) => {
+        const K = await E.know();
+        const hits = K ? K.search(String(query), { kinds: ['animation'], limit: 12 }) : [];
+        const sc = await req('animscene.describe', { scene: String(query) }).catch(() => null);
+        // A scenario is a record with a hash a ped can be given. A dictionary name is an asset: it holds clips, and
+        // nothing plays "a dictionary".
+        const isDict = x => x.mechanism === 'dictionary' || (!x.hash && /@/.test(String(x.name)));
+        const clips = await anim.clips(String(query), { limit: 4, clipsPerDict: 6 }).catch(() => null);
+        return {
+          query,
+          candidates: [
+            ...hits.filter(x => !isDict(x)).map(x => ({ mechanism: 'scenario', playable: true, available: true, name: x.name, hash: x.hash || (/0x[0-9a-f]{8}/i.exec(x.summary || '') || [])[0], summary: x.summary, use: 'await ped.scenario(hash, { atPosition: true })' })),
+            ...hits.filter(isDict).slice(0, 4).map(x => ({ mechanism: 'dictionary', playable: false, available: false, name: x.name, summary: 'a clip dictionary (an asset): anim.clips(name) lists its clips; not something a ped is told to "play" by name' })),
+          ],
+          ...(clips && clips.available ? { dictionaries: clips.dicts } : {}),
+          animscene: sc && sc.value ? { mechanism: 'animscene', ...sc.value, available: false } : null,
+          actor: opts.actor ? await handleOf(opts.actor) : undefined,
+        };
+      },
+      scenario: async (ped, nameOrHash, opts = {}) => {
+        const hash = await resolveScenarioHash(nameOrHash);
+        return await req('ped.scenario', { ped: await handleOf(ped), scenario: hash, ...opts });
+      },
+      // The game's clip dictionaries and the clips inside them, from the catalogue read out of its files (no game
+      // call). A dictionary's exact name lists that dictionary; words search dictionary and clip names.
+      clips: async (queryOrDict, { limit = 20, clipsPerDict = 12 } = {}) => {
+        const C = await clipsIndex();
+        const summary = C && C.clipsIndexSummary ? C.clipsIndexSummary() : { available: false };
+        if (!summary.available) return { available: false, dicts: [], reason: 'the clip catalogue (mcp/knowledge/data/clips-<build>.json) is not on this machine yet: it is read out of the game\'s anim archives with OpenRage' };
+        const q = String(queryOrDict ?? '').trim();
+        if (!q) return { available: true, ...summary, dicts: [] };
+        const exact = C.getDictClips(q);
+        if (exact) return { available: true, query: q, exact: true, dicts: [{ dict: exact.dict, clipCount: exact.clips.length, clips: exact.clips.slice(0, Math.max(clipsPerDict, 200)) }] };
+        const r = C.searchClips(q, { limit, clipsPerDict });
+        return { available: true, query: q, dicts: (r.matches || []).map(m => ({ dict: m.dict, clipCount: m.clipCount, clips: m.clips || m.matchedClips || [] })), ...(r.matches && r.matches.length ? {} : { reason: 'no dictionary or clip has all of those words: try fewer, or a part of the name' }) };
+      },
+      dictionary: async (dict, action = 'status') => await req('anim.dictionary', { dict, action }),
+      play: async (ped, dict, clip) => await req('anim.play', { ped: await handleOf(ped), dict, clip }),
+      state: async ped => await req('anim.state', { ped: await handleOf(ped) }),
+      scenarios: async (opts = {}) => await req('scenario.find', opts),
+      usePoint: async (ped, pt, opts = {}) => await req('scenario.use', { ped: await handleOf(ped), point: pt, ...opts }),
+      sceneState: async (ped, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped ?? me), sceneId }),
+      scene: {
+        describe: async name => await req('animscene.describe', { scene: name }),
+        create: async name => await req('animscene.create', { scene: name }),
+        bind: async (name, actors) => await req('animscene.bind', { scene: name, actors }),
+        start: async name => await req('animscene.start', { scene: name }),
+        state: async (ped, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped ?? me), sceneId }),
+        stop: async name => await req('animscene.stop', { scene: name }),
+      },
+    };
+
+    const scripts = {
+      threads: async () => await req('script.threads', {}),
+      describe: async script => await req('script.describe', { script }),
+      start: async script => await req('script.start', { script }),
+      status: async threadId => await req('script.status', { threadId }),
+      stop: async (threadId, { force = false } = {}) => await req('script.stop', { threadId, force }),
+      types: async (limit = 64) => await req('script.types', { limit }),
+      type: async hash => await req('script.type', { hash }),
+      // The game's own scripts, decompiled (knowledge/scripts_index.mjs): no game call.
+      index: async () => { const S = await scriptsIndex(); return S ? S.scriptsStatus() : { indexed: false, reason: 'mcp/knowledge/scripts_index.mjs is missing' }; },
+      search: async (query, opts = {}) => { const S = await scriptsIndex(); return S ? await S.searchScripts(query, opts) : { indexed: false, reason: 'mcp/knowledge/scripts_index.mjs is missing', results: [] }; },
+      source: async (nameOrHash, opts = {}) => { const S = await scriptsIndex(); return S ? await S.getScriptSource(nameOrHash, opts) : { indexed: false, found: false, reason: 'mcp/knowledge/scripts_index.mjs is missing', text: '' }; },
+      // Which scripts call a native. The native's id goes along, so one the decompiler shows by hash is found by name.
+      callers: async (nativeName, opts = {}) => {
+        const S = await scriptsIndex();
+        if (!S) return { indexed: false, reason: 'mcp/knowledge/scripts_index.mjs is missing', callers: [] };
+        const n = E.natives.list.length || E.natives.load() ? E.natives.find(String(nativeName)) : null;
+        return await S.findNativeCallers(nativeName, { ...opts, ...(n && opts.id === undefined ? { id: n.id } : {}) });
+      },
+    };
+
+    // ---- hooks: what the game itself calls, recorded by the addon's in-process hook engine ----
+    const NO_HOOKS = 'trace.start({ include: ["TASK", "ANIMSCENE"] }) is the older recorder (capped per native, no arguments of blocked calls), and scripts.callers(native) shows the game\'s own calls in its source.';
+    const expandHookTargets = targets => {
+      if (!E.natives.list.length) E.natives.load();
+      const out = [];
+      const seen = new Set();
+      for (const t of targets) {
+        const n = E.natives.find(t);
+        if (n) {
+          if (!seen.has(n.id)) { seen.add(n.id); out.push({ name: n.name, id: n.id }); }
+          continue;
+        }
+        if (/^0x[0-9a-f]+$/i.test(t)) {
+          out.push({ id: t });
+          continue;
+        }
+        const ns = t.toUpperCase();
+        const inNs = E.natives.list.filter(x => x.ns === ns);
+        if (inNs.length) {
+          for (const x of inNs) {
+            if (!seen.has(x.id)) { seen.add(x.id); out.push({ name: x.name, id: x.id }); }
+          }
+        } else {
+          out.push({ namespace: ns });
+        }
+      }
+      return out;
+    };
+    const hooks = {
+      status: async () => settled('hooks.status', await engineOp('hooks.status', ['hook.status', 'hooks.status'], {}, undefined, NO_HOOKS)),
+      watch: async (what, { for: forMs = 15000, max = 2000, args = true, inspectObjects = false, all = false, name } = {}) => {
+        const targets = what === '*' || all ? [] : (Array.isArray(what) ? what : [what]).filter(x => x !== undefined && x !== null && x !== '').map(String);
+        if (!all && what !== '*' && !targets.length) throw new GtaError('hooks.watch(what): a native name ("CREATE_ANIM_SCENE"), a namespace ("ANIMSCENE"), "*", or a list of them.');
+        const natives = expandHookTargets(targets);
+        return settled('hooks.watch', await engineOp('hooks.watch', ['hook.watch', 'hooks.watch'], {
+          targets, natives,
+          all: all || what === '*',
+          inspectObjects: !!inspectObjects,
+          for_ms: Math.max(100, Math.min(600000, Number(forMs) || 15000)),
+          max, args: !!args,
+          ...(name ? { name: String(name) } : {}),
+        }, undefined, NO_HOOKS));
+      },
+      read: async (nameOrOpts, opts = {}) => {
+        const o = (nameOrOpts && typeof nameOrOpts === 'object') ? nameOrOpts : { ...opts, ...(nameOrOpts ? { name: String(nameOrOpts) } : {}) };
+        const body = { ...(o.name ? { name: String(o.name) } : {}), ...(o.since !== undefined ? { since: o.since } : {}), ...(o.native ? { native: (E.natives.find(String(o.native))?.id ?? o.native) } : {}), ...(o.scriptHash ? { scriptHash: o.scriptHash } : {}), limit: o.limit ?? 200 };
+        const v = settled('hooks.read', await engineOp('hooks.read', ['hook.events', 'hook.read', 'hooks.read'], body, undefined, NO_HOOKS));
+        if (!E.natives.list.length) E.natives.load();
+        const list = (v && (Array.isArray(v.events) ? v.events : Array.isArray(v.calls) ? v.calls : null));
+        if (list) {
+          for (const c of list) {
+            const nid = c && (c.nativeId || c.id);
+            if (c && !c.native && nid) { const n = E.natives.byId(nid); if (n) c.native = n.name; }
+          }
+          if (!v.calls) v.calls = v.events;
+        }
+        return v;
+      },
+      events: async (opts = {}) => await hooks.read(opts),
+      override: async (nativeNameOrId, { mode = 'return', value = 0, valueType = 'int' } = {}) => {
+        if (!E.natives.list.length) E.natives.load();
+        const n = E.natives.find(String(nativeNameOrId));
+        return settled('hooks.override', await engineOp('hooks.override', ['hook.override'], {
+          native: n ? n.id : nativeNameOrId, mode, value, valueType,
+        }, undefined, NO_HOOKS));
+      },
+      list: async () => settled('hooks.list', await engineOp('hooks.list', ['hook.list', 'hooks.list'], {}, undefined, NO_HOOKS)),
+      clear: async () => settled('hooks.clear', await engineOp('hooks.clear', ['hook.clear'], {}, undefined, NO_HOOKS)),
+      stop: async name => settled('hooks.stop', await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], name === undefined ? { all: true } : { natives: expandHookTargets([String(name)]) }, undefined, NO_HOOKS)),
+    };
+
+    // ---- mem: the game's memory, through the addon's guarded reader ----
+    const NO_MEM = 'natives (native.*) and entity.inspect() cover what the engine exposes without raw memory.';
+    const address = a => {
+      if (typeof a === 'bigint') return hex(a);
+      if (typeof a === 'number' && Number.isInteger(a) && a >= 0) return hex(a);
+      if (typeof a === 'string' && /^(0x[0-9a-f]+|(?:base|image)\s*\+\s*0x[0-9a-f]+)$/i.test(a.trim())) return a.trim().replace(/\s+/g, '').replace(/^image/i, 'base');
+      throw new GtaError(`An address is a number, "0x..." or "base+0x..." (an offset in the game's image), got ${JSON.stringify(ser(a))}.`);
+    };
+    const MEM_TYPES = ['u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'u64', 'i64', 'f32', 'f64', 'vec3', 'bytes', 'ptr', 'cstr'];
+    const mem = {
+      base: async () => settled('mem.base', await engineOp('mem.base', ['mem.base', 'mem.module'], {}, undefined, NO_MEM)),
+      module: async name => settled('mem.module', await engineOp('mem.module', ['mem.module', 'mem.base', 'memory.module'], name ? { name: String(name) } : {}, undefined, NO_MEM)),
+      read: async (addr, typeOrBytes = 16, { count = 1 } = {}) => {
+        const typedRead = typeof typeOrBytes === 'string';
+        if (typedRead && !MEM_TYPES.includes(typeOrBytes)) throw new GtaError(`mem.read(address, type): type is one of ${MEM_TYPES.join(', ')}, or a number of bytes.`);
+        if (!typedRead && !(Number.isInteger(typeOrBytes) && typeOrBytes > 0 && typeOrBytes <= 65536)) throw new GtaError('mem.read(address, bytes): 1 to 65536 bytes.');
+        return settled('mem.read', await engineOp('mem.read', ['mem.read', 'memory.read'], { address: address(addr), ...(typedRead ? { type: typeOrBytes, count: Math.max(1, Math.min(4096, Math.trunc(count) || 1)) } : { size: typeOrBytes }) }, undefined, NO_MEM));
+      },
+      deref: async (addr, offsets = [], { finalType = 'u64', size = 32 } = {}) => {
+        return settled('mem.deref', await engineOp('mem.deref', ['mem.deref'], { address: address(addr), offsets, finalType, size }, undefined, NO_MEM));
+      },
+      scan: async (pattern, { limit = 8, from, size } = {}) => {
+        if (typeof pattern !== 'string' || !/^\s*(?:[0-9a-f]{2}|\?{1,2})(?:\s+(?:[0-9a-f]{2}|\?{1,2}))*\s*$/i.test(pattern)) throw new GtaError('mem.scan(pattern): bytes in hex separated by spaces, ?? for any byte, e.g. "48 8B ?? 05".');
+        return settled('mem.scan', await engineOp('mem.scan', ['mem.scan', 'memory.scan'], { pattern: pattern.trim().replace(/\s+/g, ' ').replace(/\?+/g, '??'), limit, ...(from !== undefined ? { from: address(from) } : {}), ...(size !== undefined ? { size } : {}) }, { timeout: 60000 }, NO_MEM));
+      },
+      // Writing the game's memory can crash it or spoil a save: only with { confirm: true }.
+      write: async (addr, value, { type, confirm = false, allowCode = false } = {}) => {
+        if (confirm !== true) throw new GtaError('mem.write changes the game\'s memory and can crash it or corrupt a save: it runs only with { confirm: true }, after the user has been told what will be written and where.');
+        const bytes = typeof value === 'string' && /^(?:[0-9a-f]{2}\s*)+$/i.test(value) && !type;
+        if (!bytes && !MEM_TYPES.includes(type) ) throw new GtaError(`mem.write(address, value, { type, confirm: true }): type is one of ${MEM_TYPES.filter(t => t !== 'cstr').join(', ')}; or pass the bytes as a hex string with no type.`);
+        return settled('mem.write', await engineOp('mem.write', ['mem.write', 'memory.write'], { address: address(addr), confirm: true, ...(allowCode ? { allowCode: true } : {}), ...(bytes ? { hex: value.replace(/\s+/g, '') } : { type, value: typeof value === 'bigint' ? hex(value) : value }) }, undefined, NO_MEM));
+      },
+    };
+
+    // ---- looks: the authored variants of a ped model, worn by handle ----
+    const looks = {
+      list: async target => {
+        if (typeof target === 'string' && !cellsOf(target)) {
+          const rec = await E.resolve('ped', target).catch(() => null);
+          const model = (rec && (rec.model || rec.id)) || target;
+          try { return await req('looks.list', { model }); }
+          catch (e) { if (!(e instanceof GameError)) throw e; throw new GtaError(`looks.list("${target}"): this addon build reads the Looks of a live ped only (${e.message}). Make one and pass it: const ped = await spawn.ped("${model}", { hold: true }); await looks.list(ped).`); }
+        }
+        return await req('looks.list', { ped: await handleOf(target ?? me) });
+      },
+      wear: async (ped, index = 0, donorModel) => await req('looks.apply', { ped: await handleOf(ped ?? me), index, ...(donorModel ? { donorModel } : {}) }),
+      copy: async (from, to, index = 0) => await req('looks.copy', { from: await handleOf(from), to: await handleOf(to), index }),
+      // Looks by what they consist of. Decided only where the addon describes each Look beyond its index and id.
+      query: async (target, { has, lacks, where, limit } = {}) => {
+        const r = await looks.list(target);
+        const all = (r && r.value && r.value.looks) || [];
+        const described = all.some(l => Object.keys(l).some(k => k !== 'index' && k !== 'id'));
+        if (!described && typeof where !== 'function') return { looks: [], of: all.length, decided: false, reason: 'this addon build lists Looks by index and id only, with no parts to filter on: wear one on a ped (ped.wearLook(index)) and read ped.metaped() to see its components, or pass where: look => ... over the ids' };
+        const words = v => (v === undefined ? [] : [].concat(v)).map(w => String(w).toLowerCase());
+        const text = l => JSON.stringify(l).toLowerCase();
+        const hits = all.filter(l => words(has).every(w => text(l).includes(w)) && !words(lacks).some(w => text(l).includes(w)) && (typeof where !== 'function' || where(l)));
+        return { looks: limit ? hits.slice(0, limit) : hits, of: all.length, decided: true };
+      },
+    };
+
+    const trace = {
+      start: async (opts = {}) => await req('trace.start', opts),
+      status: async () => await req('trace.status', {}),
+      stop: async () => await req('trace.stop', {}),
+    };
+
+    // ---- wardrobe: the engine's clothing and body operations for a ped (default: the player), by piece ----
+    const wardrobe = {
+      wearing: async ped => {
+        const r = await metaped.inspect(ped ?? me);
+        const items = (r && r.value && (r.value.items || r.value.components)) || [];
+        return items.map(x => ({ name: x.name || x.id || String(x.hash ?? x), slot: x.slot || x.category || '' }));
+      },
+      // Put pieces on, in order; each is reported as on, or with the reason it was not.
+      wear: async (...items) => {
+        const recs = [];
+        for (const it of items.flat()) recs.push(await E.resolveClothing(it));
+        const on = [], notListed = [];
+        for (const rec of recs) {
+          const itemHash = rec.id || rec.hash;
+          if (!itemHash) { notListed.push({ name: rec.name, why: 'no item id on its record' }); continue; }
+          const r = await metaped.equip(me, itemHash).catch(e => ({ ok: false, reason: e.message }));
+          if (r && r.ok !== false && r.state !== 'failed') on.push(rec.name);
+          else notListed.push({ name: rec.name, why: (r && r.reason) || 'metaped.equip did not apply' });
+        }
+        return { on, notListed };
+      },
+      takeOff: async (...items) => {
+        for (const it of items.flat()) {
+          const rec = await E.resolveClothing(it).catch(() => null);
+          await metaped.remove(me, (rec && (rec.id || rec.hash)) || (typeof it === 'string' ? it : it.id || it.name));
+        }
+        return await wardrobe.wearing();
+      },
+      undress: async ped => await metaped.strip(ped ?? me),
+      for: ped => ({
+        inspect: () => metaped.inspect(ped),
+        probe: (item, opts) => metaped.probe(ped, item, opts),
+        equip: (item, opts) => metaped.equip(ped, item, opts),
+        remove: item => metaped.remove(ped, item),
+        strip: opts => metaped.strip(ped, opts),
+        undress: opts => metaped.strip(ped, opts),
+        restore: () => metaped.restore(ped),
+        policy: opts => metaped.policy(ped, opts),
+      }),
+      dress: async ped => await metaped.restore(ped ?? me),
+      restore: async () => await metaped.restore(me),
+      body: async (values, ped) => await (ped ? ped.setBody(values) : me.setBody(values)),
+    };
+
+    // ---- game ----
+    // A job's steps from a list of native calls ([NAME, ...args]) and things to draw ({ text } / { rect }).
+    const jobSteps = list => {
+      const natives = [], order = [];
+      for (const item of list || []) {
+        if (Array.isArray(item)) { refuse(item[0], false); order.push({ native: natives.length }); natives.push({ name: item[0], args: item.slice(1) }); }
+        else if (item && typeof item.text === 'string') order.push({ draw: { op: 'text', x: 0.5, y: 0.06, size: 0.02, ...item, ...(item.vals ? { vals: item.vals } : {}) } });
+        else if (item && item.rect) order.push({ draw: { op: 'rect', ...item.rect } });
+        else throw new GtaError('A job step is a native call [NAME, ...args], { text: "...", x, y, size } or { rect: { x, y, w, h, rgba } }.');
+      }
+      const built = buildCalls(E.natives, natives);
+      // The prelude (the lookups "player" / "vehicle" / "here" need) comes first; draws go after the calls.
+      const steps = [...built.steps, ...order.filter(o => o.draw).map(o => o.draw)];
+      return { steps, plan: built.plan };
+    };
+    const game = {
+      status: async () => {
+        const h = await req('hello');
+        const [hours, minutes] = await calls([{ name: 'GET_CLOCK_HOURS', args: [] }, { name: 'GET_CLOCK_MINUTES', args: [] }]);
+        return { build: h.game_build, protocol: h.protocol || 3, instance: h.instance, simulator: !!h.simulator,
+          clock: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+          fps: h.frame_ms ? Math.round(1000 / h.frame_ms) : undefined, gameSideJobs: h.jobs, waitingRequests: h.waiting };
+      },
+      clock: async () => { const [hours, minutes] = await calls([{ name: 'GET_CLOCK_HOURS', args: [] }, { name: 'GET_CLOCK_MINUTES', args: [] }]); return { hours, minutes }; },
+      setClock: async (hours, minutes = 0) => { await call1('SET_CLOCK_TIME', Math.trunc(hours), Math.trunc(minutes), 0, false); },
+      notify: async text => { await req('notify', { text: String(text) }); },
+      log: async ({ lines = 30, filter } = {}) => files.logTail(s.h, { lines, filter }).lines,
+      // A small program that runs inside the game, every frame (0) or every N ms, with no round trip: calls is a list
+      // of native calls and things to draw. It ends after `for` ms, when a condition of `until` holds, or when
+      // stopped; onStop runs once then. Results of its last run (and the last `keep` runs) are read with game.job().
+      every: async (ms, list, { for: forMs = 60000, until: stopWhen, name, onStop, keep = 0 } = {}) => {
+        const { steps, plan } = jobSteps(list);
+        const conds = stopWhen ? (isCond(stopWhen) ? { it: stopWhen } : stopWhen) : null;
+        if (conds && !Object.values(conds).every(isCond)) throw new GtaError('game.every(..., { until }): a condition from cond.*, or { name: condition, ... }.');
+        const jobName = String(name || `job${++E.jobSeq || (E.jobSeq = 1)}`);
+        const stop = onStop ? jobSteps(onStop).steps : undefined;
+        const r = await req('job.start', { name: jobName, steps, every: Math.max(0, Number(ms) || 0), for_ms: forMs, ...(conds ? { conds: Object.values(conds) } : {}), ...(stop ? { on_stop: stop } : {}), keep });
+        E.jobPlans.set(jobName, { plan, conds: conds ? Object.keys(conds) : null });
+        return { name: r.name, state: r.state, everyMs: Math.max(0, Number(ms) || 0), forMs };
+      },
+      // Lines of text on the game's screen for a while (drawn inside the game each frame). {0}, {1}.. in a line stand
+      // for live numbers: values: [[NAME, ...args, { mul, dp }]...] are natives read each frame.
+      hud: async (lines, { for: forMs = 15000, x = 0.5, y = 0.07, size = 0.022, name = 'hud', values = [] } = {}) => {
+        const text = [].concat(lines).map(String);
+        const natives = values.map(v => v.filter(a => !(a && typeof a === 'object' && !Array.isArray(a) && ('mul' in a || 'dp' in a))));
+        const how = values.map(v => v.find(a => a && typeof a === 'object' && !Array.isArray(a) && ('mul' in a || 'dp' in a)) || {});
+        const built = buildCalls(E.natives, natives.map(c => ({ name: c[0], args: c.slice(1) })));
+        const offset = built.steps.length - natives.length;  // lookups put in front
+        const vals = built.plan.map((p, i) => ({ step: p.step, as: p.ret === 'float' ? 'float' : p.ret === 'bool' ? 'bool' : 'int', mul: how[i].mul ?? 1, dp: how[i].dp ?? 0 }));
+        void offset;
+        const steps = [...built.steps, { op: 'rect', x: x - 0.17, y: y - 0.008, w: 0.34, h: size * 1.45 * text.length + 0.012, rgba: 0x000000A8 },
+          ...text.map((t, i) => ({ op: 'text', text: t, x, y: y + i * size * 1.45, size, align: 1, ...(vals.length ? { vals } : {}) }))];
+        const r = await req('job.start', { name, steps, every: 0, for_ms: forMs });
+        return { name: r.name, forMs };
+      },
+      jobs: async () => (await req('job.list', {})).jobs,
+      job: async name => {
+        const j = (await req('job.list', { name: String(name) })).jobs[0];
+        if (!j) throw new GtaError(`No job named "${name}". game.jobs() lists them.`);
+        const known = E.jobPlans.get(String(name));
+        const read = results => (known && Array.isArray(results) ? readCalls(known.plan, results.map(r => ({ ok: true, result: r }))).map(r => r.result) : results);
+        const ranOut = j.state === 'done' && known && known.conds;
+        return { name: j.name, state: ranOut ? 'timed_out' : j.state, ticks: j.ticks, ageMs: j.age_ms, ...(j.left_ms !== undefined ? { leftMs: j.left_ms } : {}), ...(j.fired !== undefined ? { fired: known && known.conds ? known.conds[j.fired] : j.fired, value: round(j.value, 3) } : {}),
+          ...(j.error ? { error: j.error } : {}), last: read(j.last), ...(j.history ? { history: j.history.map(read) } : {}) };
+      },
+      stopJob: async name => (await req('job.stop', name === undefined ? { all: true } : { name: String(name) })).stopped,
+      capabilities: async () => await req('capabilities', {}),
+      stats: async () => await req('runtime.stats', {}),
+      evidence: async () => await req('evidence.list', {}),
+      operations: async () => await req('operation.list', {}),
+      when: async (trigger, { then = [], once = true, cooldownMs = 500, debounceMs = 0, forMs = 60000, name } = {}) => {
+        const rName = String(name || `rule${++E.jobSeq || (E.jobSeq = 1)}`);
+        const body = { name: rName, then, maxFires: once ? 1 : 0, cooldownMs, debounceMs, forMs, ...(typeof trigger === 'object' ? trigger : { trigger }) };
+        return await req('rule.start', body);
+      },
+      rules: async name => await req('rule.list', name ? { name } : {}),
+      stopRule: async name => await req('rule.stop', name === undefined ? { all: true } : { name: String(name) }),
+    };
+
+    // ---- natives ----
+    const nativeCall = async (name, args = [], { ret, unsafe = false } = {}) => (await calls([{ name, args, ...(ret ? { ret } : {}) }], { unsafe }))[0];
+    const native = new Proxy({}, {
+      get: (_, prop) => {
+        if (prop === 'call') return nativeCall;
+        if (prop === 'batch') return (list, o) => calls(list.map(c => (Array.isArray(c) ? { name: c[0], args: c.slice(1) } : c)), o);
+        if (prop === 'find') return (query, limit = 15) => E.natives.search(query, limit).map(n => ({ name: n.name, signature: E.natives.signature(n), ...(unitsOf(n.name) ? { unit: unitsOf(n.name).unit, preferred: unitsOf(n.name).preferred } : {}), trust: E.trust(n.name), ...(n.desc ? { about: n.desc } : n.note ? { evidence: n.note } : {}) }));
+        if (prop === 'probe') return async (name, opts = {}) => await req('probe.run', { name, ...opts });
+        if (prop === 'probes') return async name => await req('probe.plan', name ? { name } : {});
+        if (prop === 'info') return name => { const n = E.natives.find(name); if (!n) throw new GtaError(`No native named "${name}". native.find("words") searches.`); return { name: n.name, id: n.id, signature: E.natives.signature(n), params: n.params.map((t, i) => ({ type: t, ...(n.pnames && n.pnames[i] ? { name: n.pnames[i] } : {}) })), returns: n.ret, ...(unitsOf(n.name) || {}), ...(auditedSignature(n) ? { audited: auditedSignature(n) } : {}), trust: E.trust(n.name), evidence: E.learned ? E.learned.evidenceOf(n.name) : null, ...(n.desc ? { about: n.desc } : {}), ...(n.note ? { evidenceNote: n.note } : {}) }; };
+        // A native that hands back one of the game's own lists (a pointer in a buffer): its elements.
+        if (prop === 'list') return async (name, args, { of = 'entity' } = {}) => {
+          refuse(name, false);
+          const { steps } = buildCalls(E.natives, [{ name, args }]);
+          steps[steps.length - 1].managed = true;
+          steps[steps.length - 1].stride = of === 'entity' ? 16 : of === 'u64' ? 8 : 4;
+          const b = await req('batch', { steps });
+          const r = b.results[b.results.length - 1];
+          if (!r.ok) throw new GtaError(`${name}: ${r.error}`);
+          const arr = (r.result.arrays || []).find(Boolean);
+          if (!arr) return [];
+          const buf = Buffer.from(arr.hex, 'hex');
+          const out = [];
+          for (let i = 0; i < arr.count; i++) {
+            if (of === 'entity') { const a = buf.readBigUInt64LE(i * 16), b2 = buf.readBigUInt64LE(i * 16 + 8); if (a || b2) out.push(new Entity(`${hex(a)}:${hex(b2)}`)); }
+            else if (of === 'u64') out.push(hex(buf.readBigUInt64LE(i * 8)));
+            else out.push('0x' + buf.readUInt32LE(i * 4).toString(16).toUpperCase().padStart(8, '0'));
+          }
+          return out;
+        };
+        if (typeof prop !== 'string' || prop === 'then') return undefined;
+        return (...args) => nativeCall(prop, args);
+      },
+    });
+
+    // ---- knowledge ----
+    const needK = async () => { const K = await E.know(); if (!K) throw new GtaError('The knowledge base is not built yet (node mcp/knowledge/build.mjs --all). native.find() still works.'); return K; };
+    // A catalog query must never stream an entire fleet. Several variants may
+    // share one key, so acquire and release the model just once. Only read
+    // dimensions and seats after the game confirms the model is resident.
+    const measure = async (kind, recs, fields) => {
+      const O = E.observed;
+      // A model's key is on its record, or follows from its name.
+      const keyOf = r => r.key || (r.model ? hex(modelKey(r.model)) : null);
+      const todo = recs.filter(r => keyOf(r) && fields.some(f => !O.has(kind, r.id, f)));
+      if (!todo.length) return 0;
+      const keys = new Set(todo.map(keyOf));
+      if (keys.size > 1) throw new GtaError('Measure one model at a time. Use where: { id: record.id } or omit measure for cached results.');
+      const key = keyOf(todo[0]);
+      await call1('REQUEST_MODEL', key, false);
+      try {
+        const ready = await awaitConds([cond.native(['HAS_MODEL_LOADED', key], '==', true)], { timeout: 6000 });
+        if (ready.timed_out) return 1;
+        const [dim, seats] = await calls([{ name: 'GET_MODEL_DIMENSIONS', args: [key, { buf: 32 }, { buf: 32 }] },
+          { name: 'GET_VEHICLE_MODEL_NUMBER_OF_SEATS', args: [key] }]);
+        for (const r of todo) {
+          if (dim?.bufs) ['widthM','lengthM','heightM'].forEach((field, a) => {
+            const size = round(dim.bufs[1].floats[a] - dim.bufs[0].floats[a], 2);
+            if (size > 0) O.set(kind, r.id, field, size, 'model dimensions, loaded');
+          });
+          if (typeof seats === 'number' && seats > 0) O.set(kind, r.id, 'seatSlots', seats, 'seat count, loaded');
+        }
+        O.save();
+      } finally {
+        // Cleanup is independent of the cancelled wait. Do not reconnect to a new process.
+        if (E.bridge.hello === s.h) {
+          const { steps } = buildCalls(E.natives, [{name:'SET_MODEL_AS_NO_LONGER_NEEDED',args:[key]}]);
+          s.calls++;
+          await E.bridge.request('batch',{steps},{noConnect:true});
+        }
+      }
+      return 1;
+    };
+    // One query over anything known: filter, order, pick fields, count, in one call.
+    const query = async (kind, opts = {}) => {
+      const K = await needK();
+      const { where, sort, select, limit, group, explain, measure: measureModel = false, ...filter } = opts;
+      const k = String(kind) === 'clothes' ? 'clothing' : K.kindNames().includes(String(kind)) ? String(kind) : String(kind).replace(/s$/, '');
+      if (!K.kindNames().includes(k)) throw new GtaError(`Unknown kind "${kind}". Kinds: ${K.kindNames().join(', ')}. facts.schema() shows the fields of each.`);
+      if (filter.near !== undefined) filter.near = (await point(filter.near)).slice(0, 2);
+      const F = K.FIELDS[k] || {};
+      const holds = K.holds;  // the same evaluator help uses for the answers it shows
+      let rows = K.all(k, filter);
+      if (typeof where === 'function') rows = rows.filter(where);
+      else if (where && typeof where === 'object') {
+        const unknown = Object.keys(where).filter(f => f !== 'tag' && rows.length && !rows.some(r => f in r) && !F[f]);
+        if (unknown.length) throw new GtaError(`${k} records have no field ${unknown.map(f => `"${f}"`).join(', ')}. Fields: ${Object.keys(K.schema(k).fields).join(', ')}.`);
+        rows = rows.filter(r => holds(r, Object.fromEntries(Object.entries(where).filter(([f]) => !(F[f] && F[f].live)))));
+      }
+      const sortKey = typeof sort === 'string' ? sort.replace(/^-/, '') : null;
+      const liveWanted = [...new Set([sortKey, ...(select || []), ...Object.keys(where && typeof where === 'object' ? where : {})].filter(f => f && F[f] && F[f].live))];
+      let asked = 0;
+      const warnings = E.evidence().warnings;
+      if (liveWanted.length && E.observed) {
+        if (measureModel) asked = await measure(k, rows, liveWanted);
+        for (const r of rows) Object.assign(r, E.observed.fields(k, r.id) || {});
+        const missing = rows.filter(r=>liveWanted.some(f=>r[f]==null)).length;
+        if (missing) {
+          const message = liveWanted.join(', ') + ': incomplete for ' + missing + ' of ' + rows.length + ' records. Unknown values cannot establish a match or rank. Use measure: true with a single model ID to request it.';
+          log(message);
+          warnings.push(message);
+        }
+      }
+      if (where && typeof where === 'object' && liveWanted.length) rows = rows.filter(r => holds(r, where));
+      if (sortKey && rows.length && !rows.some(r => sortKey in r) && !F[sortKey]) throw new GtaError(k + ' has no field ' + sortKey + '. Check facts.schema("' + k + '").');
+      const result = K.select(k, { source: rows, sort, group, limit });
+      const { matched, ranked } = result;
+      if (ranked < matched) log(sortKey + ': known for ' + ranked + ' of ' + matched + ' ' + k + 's; only those are ranked.');
+      if (group) return explain ? { groups: result.groups, matched, ranked, askedTheGame: asked, warnings } : result.groups;
+      rows = result.rows;
+      const picked2 = Array.isArray(select) ? rows.map(r => Object.fromEntries(['id', 'name', ...select, ...(r.distanceM !== undefined ? ['distanceM'] : []), 'pos'].filter((f, i, a) => a.indexOf(f) === i && r[f] !== undefined).map(f => [f, r[f]]))) : rows;
+      if (!explain) return picked2;
+      const fieldsUsed = [...new Set([sortKey, ...(select || []), ...Object.keys(where && typeof where === 'object' ? where : {})].filter(Boolean))];
+      return { warnings, rows: picked2, matched, ranked, askedTheGame: asked,
+        fields: Object.fromEntries(fieldsUsed.map(f => [f, { ...(F[f] && F[f].unit ? { unit: F[f].unit } : {}), from: F[f] ? F[f].from : 'the record', known: K.schema(k).fields[f] ? K.schema(k).fields[f].known : undefined, of: K.schema(k).records }])),
+        gameData: K.status().gameData ? K.status().gameData.build : undefined };
+    };
+    const facts = {
+      find: async (q, o) => (await needK()).search(q, o),
+      get: async (kind, id) => { const K = await needK(); const r = K.get(kind, id); if (r && E.observed) { const f = E.observed.fields(r.kind, r.id); if (f) Object.assign(r, f); } return r; },
+      query,
+      count: async (kind, { by, ...rest } = {}) => (by ? await query(kind, { ...rest, group: by }) : (await query(kind, rest)).length),
+      schema: async kind => (await needK()).schema(kind),
+      where: async pos => { const K = await needK(); const p = await point(pos ?? me); return { pos: p, areas: K.whereIs(p), nearest: K.nearestPlace(p) }; },
+      vehicles: f => query('vehicle', f),
+      weapons: f => query('weapon', f),
+      places: f => query('place', f),
+      peds: f => query('ped', f),
+    };
+    const wiki = {
+      search: async (q, o) => (await needK()).wikiSearch(q, o),
+      page: async (t, o) => (await needK()).wikiPage(t, o),
+    };
+
+    // entity(handle): immediately usable Entity reference AND still supports `await entity(handle)` for typed resolution!
+    const entity = handle => {
+      const h = typeof handle === 'object' && handle ? handle.handle || handle.vehicle || handle.ped || handle.entity : handle;
+      const base = new Entity(h);
+      base.then = (resolve, reject) => typed(h).then(resolve, reject);
+      return base;
+    };
+    // Wrap calls, never property reads. Keep synchronous methods synchronous.
+    const wrap = (fn, key, fallback) => {
+      const entry = operations.get(key) || operations.get(fallback);
+      if (!entry || typeof fn !== 'function') return fn;
+      return new Proxy(fn, { apply(target, self, args) {
+        const finish = value => {
+          if (key === entry.name) for (const field of entry.contract.verify.required) {
+            if (value?.[field] === undefined) throw new GtaError(key + ' returned no ' + field + '. Check help for its result and status for build compatibility.');
+          }
+          if (key === 'shot' && !s.images.at(-1)?.data) throw new GtaError('No image returned. Check the game window.');
+          if (self === me) s.invoked.add('me');
+          const verified = !entry.contract.verify.truthy || value?.[entry.contract.verify.truthy];
+          s.methods.add(key);
+          // The reference groups related methods. Reading a list of slots,
+          // for example, cannot verify the operation that writes a slot.
+          const primary = key === entry.name || !entry.name.includes('.');
+          if (primary && verified && !(key === 'check' && !value)) s.invoked.add(entry.name);
+          return value;
+        };
+        const value = Reflect.apply(target, self, args);
+        return value instanceof Promise ? value.then(finish) : finish(value);
+      } });
+    };
+    for (const cls of [Entity, Ped, Vehicle, Player, Group]) {
+      for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(cls.prototype))) {
+        if (k === 'constructor' || k === 'toJSON' || typeof d.value !== 'function') continue;
+        cls.prototype[k] = wrap(d.value, cls === Player ? 'me.' + k : cls.name + '.' + k, cls.name);
+      }
+    }
+    const globals = { sleep, until, cond, log, shot, check, expect, game, me, entity, Group, group, scene, spawn, world, looks, metaped, cam, anim, scripts, hooks, trace, mem, native, facts, wiki, wardrobe };
+    for (const [name, obj] of Object.entries(globals)) {
+      if (obj === me || name === 'Group') continue;
+      if (typeof obj === 'function') globals[name] = wrap(obj, name);
+      if (name === 'native') globals.native = new Proxy(obj, { get: (o, k) => wrap(o[k], 'native.' + String(k), 'native') });
+      else for (const k of Object.keys(obj)) obj[k] = wrap(obj[k], name + '.' + k, name);
+    }
+    return { ...globals, console: { log: globals.log, info: globals.log, warn: globals.log, error: globals.log } };
+  }
+}
+
+// A buffer a native wrote into, as its floats and its 64-bit cells (which of the two it holds depends on the native).
+function readBuf(hexText) {
+  const b = Buffer.from(hexText, 'hex');
+  const floats = [], cells = [];
+  for (let i = 0; i + 4 <= b.length && i < 64; i += 4) floats.push(round(b.readFloatLE(i), 4));
+  for (let i = 0; i + 8 <= b.length && i < 64; i += 8) cells.push('0x' + b.readBigUInt64LE(i).toString(16).toUpperCase());
+  return { floats, cells };
+}
+
+class Session {
+  invoked = new Set();
+  methods = new Set();
+  controller = new AbortController();
+  stop(reason) {
+    this.stopped = reason;
+    this.controller.abort(new GtaError('Script stopped: ' + reason));
+  }
+  constructor(engine) {
+    this.engine = engine;
+    this.logs = [];
+    this.images = [];
+    this.checks = [];
+    this.calls = 0;         // requests to the game (each is served within a frame, or parked until its wait is over)
+    this.nativeCalls = 0;   // natives those requests carried
+    this.flying = 0;        // game calls sent and not answered yet
+    this.player = null;     // the player ped's handle when the script started
+    this.stopped = null;
+    this.h = null;
+    this.logFrom = 0;
+    this.deadline = 0;
+  }
+}
+
+// What a script returns, as plain data of a sensible size.
+export function ser(v, depth = 0) {
+  if (v === undefined || v === null) return v ?? null;
+  if (typeof v === 'number') return Number.isInteger(v) ? v : round(v, 3);
+  if (typeof v === 'bigint') return '0x' + v.toString(16).toUpperCase();
+  if (typeof v === 'string') return v.length > 6000 ? v.slice(0, 6000) + '...' : v;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'function') return '[function]';
+  if (typeof v.then === 'function') return '[a Promise: this call needs await]';
+  if (typeof v.toJSON === 'function') return ser(v.toJSON(), depth + 1);
+  if (depth > 7) return '[nested too deep]';
+  if (Array.isArray(v)) {
+    const out = v.slice(0, 300).map(x => ser(x, depth + 1));
+    if (v.length > 300) out.push(`... ${v.length - 300} more`);
+    return out;
+  }
+  if (v instanceof Error || (typeof v.message === 'string' && typeof v.stack === 'string')) return { error: v.message };
+  const out = {};
+  for (const [k, x] of Object.entries(v)) out[k] = ser(x, depth + 1);
+  return out;
+}
+
+function describeError(e, code) {
+  const message = (e && e.message) || String(e);
+  let line = null;
+  const m = e && typeof e.stack === 'string' && /script:(\d+)(?::(\d+))?/.exec(e.stack);
+  if (m) line = Number(m[1]);
+  const src = line ? (code.split('\n')[line - 1] || '').trim() : null;
+  let hint = '';
+  const undef = /^(\w+) is not defined$/.exec(message);
+  const instead = undef && { player: 'me', vehicle: 'await me.vehicle()', car: 'await me.vehicle()', plane: 'await me.vehicle()', teleport: 'me.teleport / me.goto',
+    weapons: 'me.give / me.weapons / facts.weapons', weapon: 'me.give / facts.weapons', ped: 'spawn.ped / world.peds', peds: 'world.peds()',
+    vehicles: 'world.vehicles() / facts.vehicles()', gta: 'the globals themselves (me, spawn, world...)', natives: 'native', time: 'game.clock / game.setClock',
+    weather: 'native.SET_WEATHER_TYPE_NOW_PERSIST("CLEAR" | "EXTRASUNNY" | "RAIN" | "THUNDER" | "FOGGY")', require: 'nothing: there are no modules, only the globals', fetch: 'wiki.* for the wiki; there is no network', setTimeout: 'sleep(ms)', setInterval: 'game.every(ms, calls) inside the game, or a loop with sleep()' }[undef[1]];
+  if (instead) {
+    hint = ` "${undef[1]}" is not part of the GTA language: use ${instead}.`;
+  } else if (undef) {
+    const near = API.map(a => a.name).filter(n => n.toLowerCase().includes(undef[1].toLowerCase())).slice(0, 5);
+    hint = near.length ? ` Did you mean ${near.join(', ')}?` : ' The language\'s globals: sleep, until, cond, log, shot, check, expect, game, me, entity, group, scene, spawn, world, looks, metaped, cam, anim, scripts, hooks, trace, mem, native, facts, wiki, wardrobe.';
+  } else if (/is not a function$/.test(message)) {
+    hint = ' A missing await gives this too: every call that touches the game returns a Promise. On an entity, entity.$.NATIVE_NAME(...) calls any native that takes it first.';
+  } else if (/Cannot read properties of (null|undefined)/.test(message)) {
+    hint = ' Something returned nothing (me.vehicle() is null on foot; a seat can be empty), or an await is missing.';
+  } else if (/no native named/.test(message)) {
+    hint = ' native.find("words") searches all 6,829 natives of this build by name.';
+  }
+  return (e instanceof GtaError || e instanceof GameError ? message : `${(e && e.name) || 'Error'}: ${message}`) + hint + (line ? `  [line ${line}${src ? `: ${src.slice(0, 140)}` : ''}]` : '');
+}
+
+export { API, byName };

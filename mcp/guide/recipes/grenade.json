@@ -1,0 +1,12 @@
+{
+  "name": "Find grenade launchers",
+  "aliases": [
+    "grenade launcher"
+  ],
+  "query": "grenade launcher",
+  "summary": "The catalog distinguishes full-size and compact variants.",
+  "api": [
+    "facts.weapons"
+  ],
+  "use": "return await facts.weapons({type:\"grenade launcher\"})"
+}

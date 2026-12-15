@@ -1,0 +1,4 @@
+[submodule "upstream/vicehook"]
+	path = upstream/vicehook
+	url = https://github.com/ACDevkit/vicehook.git
+	branch = larp-support

@@ -1,0 +1,20 @@
+{
+  "name": "Wait for something to happen, or tell me when",
+  "aliases": [
+    "tell me when",
+    "wait until",
+    "notify me when",
+    "when i arrive",
+    "watch for",
+    "alert me",
+    "keep an eye"
+  ],
+  "query": "until",
+  "summary": "A condition is checked inside the game every frame and costs one request however long it takes: until.any({ name: cond... }) answers with the one that happened. Run it with background: true when the user should not wait, and say it on screen with game.notify().",
+  "api": [
+    "until",
+    "cond",
+    "game.notify"
+  ],
+  "use": "const car = await me.vehicle(); const r = await until.any({ fast: cond.faster(car || me, 150), wrecked: cond.dead(car || me), airborne: cond.higher(car || me, 30) }, { timeout: 5000, soft: true }); if (r.timedOut) return r; await game.notify(\"Happened: \" + r.fired); return r"
+}

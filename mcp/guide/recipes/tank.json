@@ -1,0 +1,14 @@
+{
+  "name": "Spawn a tank",
+  "aliases": [
+    "tank",
+    "rhino"
+  ],
+  "query": "tank",
+  "summary": "Use the model name: an everyday word can fit several things.",
+  "api": [
+    "spawn.vehicle",
+    "Entity"
+  ],
+  "use": "return (await spawn.vehicle(\"rhino\")).info()"
+}

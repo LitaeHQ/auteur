@@ -1,0 +1,15 @@
+{
+  "name": "Find nearby interiors",
+  "aliases": [
+    "nearby interiors",
+    "nearest interior",
+    "nearby places"
+  ],
+  "query": "interiors",
+  "summary": "Distances use horizontal map coordinates. Enterable flags do not guarantee an open door or accurate pin.",
+  "api": [
+    "facts.places",
+    "me.pos"
+  ],
+  "use": "return await facts.places({near:await me.pos(),within:1500,interior:true,limit:5})"
+}

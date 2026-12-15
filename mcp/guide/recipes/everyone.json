@@ -1,0 +1,22 @@
+{
+  "name": "Do something to every vehicle or person around",
+  "aliases": [
+    "every car",
+    "all cars",
+    "everyone around",
+    "all vehicles around me",
+    "every ped",
+    "all nearby",
+    "traffic around me",
+    "blow up every car",
+    "stop all traffic"
+  ],
+  "query": "nearby",
+  "summary": "world.scan() reads everything around in one frame (name, position, speed, health, driver); native.batch() then acts on all of it in one more frame. Any native that takes a vehicle or a ped can be the action.",
+  "api": [
+    "world.scan",
+    "native",
+    "check"
+  ],
+  "use": "const w = await world.scan({ radius: 120, hops: 2 }); const cars = w.vehicles.filter(v => !v.seen.dead); if (!cars.length) return []; await native.batch(cars.map(v => [\"SET_VEHICLE_FORWARD_SPEED\", v, 0, false])); return await Promise.all(cars.map(v=>v.speed()))"
+}
