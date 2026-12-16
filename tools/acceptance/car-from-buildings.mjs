@@ -5,6 +5,7 @@
 // then stage 7 (remove the assembly, restore camera and player) unless --keep. Every stage reports pass/fail with
 // evidence; a failing stage stops the later build stages but never skips cleanup. Pictures and measurements go to
 // .local/acceptance/<timestamp>/ (git-ignored).
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ import { LanguageHost } from '../../mcp/lang/host.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Building pieces with glass, tried in order; the first whose live materials show a glass shader is used.
 const CANDIDATES = ['td_resi_wall_windows_a_3', 'ds_13_bglass02'];
+const SHELL_FACES = ['front', 'back', 'left', 'right', 'top'];
 // entity.attachments reports a ledger ID for a tracked parent, a raw handle otherwise.
 // Await entity(...) in the stage so stale references and name aliases cannot count as a match.
 const ATTACHED_TO_CAR = `
@@ -67,7 +69,7 @@ for (let i = 0; i < 5; i++) {
   parts.push(await spawn.model(model, { at: [p[0], p[1], p[2] + 20 + i * 6] }));
   await state.set(${JSON.stringify(K)} + 'parts', parts.map(x => x.handle));
 }
-const order = ["front", "back", "left", "right", "top"];
+const order = ${JSON.stringify(SHELL_FACES)};
 const r = await place.around(parts, car, order);
 const faces = Object.fromEntries(order.map((f, i) => {
   const x = r.placed?.[f] || {};
@@ -101,11 +103,30 @@ const fitted = parts.map(entity => ({ entity, scale: scales?.[entity.handle] }))
 if (parts.length !== 5 || new Set(parts.map(p => p.handle)).size !== 5 || fitted.some(p => !Number.isFinite(p.scale) || p.scale <= 0 || p.scale >= 2))
   return { pass: false, evidence: { reason: "missing parts or fitted scales" } };
 ${ATTACHED_TO_CAR}
-const relations = [];
-for (const part of fitted) {
-  const r = await spatial.relation(part, car);
-  relations.push({ handle: part.entity.handle, scale: part.scale, axes: r.axes, touching: r.touching, separationM: r.separationM, inside: r.inside });
-}
+const order = ${JSON.stringify(SHELL_FACES)};
+// Match the flush fit tolerance in place.around. Scales are the stage-2 estimates,
+// not new scale measurements. Recheck all faces at each bearing, not just at spawn.
+const touchM = 0.05;
+const measureShell = async () => {
+  const rows = [];
+  for (const [i, part] of fitted.entries()) {
+    const face = order[i];
+    const r = await spatial.relation(part, car, { touchM });
+    // relationOf allows 1 mm slack for "inside"; a wafer on the outer face
+    // can fall in that band. Do not count a thin panel buried deeper in the car.
+    const onFace = r?.contact === true && r.suppliedScales?.a === part.scale &&
+      (r.inside === false || (r.inside === true && Math.abs(r.separationM) <= 0.001)) &&
+      Number.isFinite(r.separationM) && Math.abs(r.separationM) <= touchM &&
+      Array.isArray(r.touching) && r.touching.includes(face);
+    rows.push({ handle: part.entity.handle, face, scale: part.scale, onFace, axes: r?.axes,
+      touching: r?.touching, separationM: r?.separationM, inside: r?.inside });
+  }
+  return rows;
+};
+// Reject all-speck views: one clear projected hull per view must cover at least
+// 8x8 pixels' worth of area in the saved still. Other parts can be tiny or edge-on.
+// These are estimated box footprints, never evidence of visible mesh or colour.
+const minProjectedPx = 64;
 const angles = [];
 let lastClock = 0;
 try {
@@ -116,6 +137,8 @@ try {
         fix: async (got, n) => { pose = await cam.lookAt(car, { distance: 9 + n * 3, height: 3 + n, angleDeg }); } },
       ...parts.map((part, i) => ({ name: "part " + i + " attached to car", read: () => attachedToCar(part), want: true })),
     ], { budgetMs: 4000, settleMs: 300 });
+    const relations = await measureShell();
+    const offFace = relations.filter(r => !r.onFace).map(r => r.handle);
     const shotRows = await spatial.inShot([car, ...fitted]);
     const pos = shotRows.camera?.pos, pivot = await car.pos();
     const dx = pos?.[0] - pivot[0], dy = pos?.[1] - pivot[1];
@@ -123,23 +146,34 @@ try {
     const distinct = pose?.state === "verified" && pose.value?.rendering === true &&
       Number.isFinite(bearing) && Math.hypot(dx, dy) > 0.5 &&
       angles.every(a => Math.abs((bearing - a.bearing + 540) % 360 - 180) >= 60);
-    const picture = await shot({ fresh: true });
-    const shell = shotRows.slice(1).map((r, i) => ({ handle: parts[i].handle, scale: r.scale, screenBox: r.screenBox,
-      onScreen: r.onScreen, coverage: r.coverage, silhouetteCoverage: r.silhouetteCoverage, occluded: r.occluded,
-      framed: r.scale === fitted[i].scale && r.onScreen && r.centreOnScreen && !r.cameraInside &&
-        r.coverageConfidence === "projected" && r.silhouetteCoverage > 0 && r.occluded === false }));
+    const picture = await shot({ fresh: true, overlay: false });
+    const { width, height } = picture;
+    const pixels = [width, height].every(x => Number.isSafeInteger(x) && x > 0) ? width * height : 0;
+    const shell = shotRows.slice(1).map((r, i) => {
+      const area = r.silhouetteCoverage;
+      const projectedPx = Number.isFinite(area) && area > 0 && area <= 1 ? area * pixels : 0;
+      const handle = parts[i]?.handle;
+      const matched = !!handle && r.entity?.handle === handle && r.scale === fitted[i].scale;
+      const framed = matched && r.onScreen === true && r.centreOnScreen === true && !r.cameraInside &&
+        r.coverageConfidence === "projected" && projectedPx > 0 && r.occluded === false;
+      return { handle, matched, scale: r.scale, screenBox: r.screenBox, onScreen: r.onScreen,
+        coverage: r.coverage, silhouetteCoverage: area, occluded: r.occluded, projectedPx, framed };
+    });
     const visible = shell.filter(r => r.framed).map(r => r.handle);
+    const reviewable = shell.some(r => r.framed && r.projectedPx >= minProjectedPx);
     const clock = picture.frame?.clockMs;
     const fresh = picture.via === "helper" && !picture.freshNote && picture.window?.minimized === false
       && Number.isFinite(clock) && clock > lastClock;
     if (Number.isFinite(clock)) lastClock = Math.max(lastClock, clock);
-    angles.push({ angleDeg, bearing, distinct, ok: fixed.ok && distinct && shell.length === 5 && visible.length > 0 && fresh,
-      visible, wrong: fixed.wrong || fixed.failed, shell, fresh, clock });
+    angles.push({ angleDeg, bearing, distinct,
+      ok: fixed.ok && distinct && !offFace.length && shell.length === 5 && shell.every(r => r.matched) && reviewable && fresh,
+      relations, offFace, visible, wrong: fixed.wrong || fixed.failed, shell, width, height, reviewable, fresh, clock });
   }
 } finally { await cam.release(); }
 const seen = new Set(angles.flatMap(a => a.visible));
 return { pass: angles.length === 3 && angles.every(a => a.ok) && parts.every(p => seen.has(p.handle)),
-  evidence: { relations, angles, missing: parts.filter(p => !seen.has(p.handle)).map(p => p.handle) } };
+  evidence: { visualConfirmed: null, touchM, minProjectedPx, relations: angles[0]?.relations, angles,
+    missing: parts.filter(p => !seen.has(p.handle)).map(p => p.handle) } };
 ` },
 
   5: { name: 'drive and turn the car, filmed', timeoutS: 120, code: `
@@ -240,6 +274,14 @@ return { pass: errors.length === 0, evidence: { done, errors, remainingState: er
   };
 }
 
+// A helper can return the same frozen picture under three increasing clocks.
+// Reject byte-identical stills; different bytes still require visual review.
+export function shellFrameHashes(directory, files) {
+  if (files.length !== 3 || !files.every(f => hasEvidence(directory, f))) return null;
+  const hashes = files.map(f => createHash('sha256').update(fs.readFileSync(path.join(directory, f))).digest('hex'));
+  return new Set(hashes).size === 3 ? hashes : null;
+}
+
 function main() {
   const argv = process.argv.slice(2);
   const stageArg = argv.indexOf('--stage');
@@ -272,11 +314,12 @@ async function runAcceptance({ STAGES, argv, upTo, keep, outDir }) {
       fs.writeFileSync(path.join(outDir, file), Buffer.from(im.data, 'base64'));
       row.pictures.push(file);
     });
-    const needed = n === 4 ? row.pictures.length >= 3 && row.pictures.every(f => hasEvidence(outDir, f))
+    if (n === 4) row.pictureSha256 = shellFrameHashes(outDir, row.pictures);
+    const needed = n === 4 ? !!row.pictureSha256
       : n === 5 ? hasEvidence(outDir, 'drive.mp4') : true;
     if (row.pass && !needed) {
       row.pass = false;
-      row.error = 'Required visual evidence was not saved.';
+      row.error = n === 4 ? 'Expected three distinct nonempty shell stills.' : 'Required visual evidence was not saved.';
     }
     fs.writeFileSync(path.join(outDir, `stage${n}.json`), JSON.stringify(row, null, 1));
     results.push(row);

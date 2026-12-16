@@ -1,6 +1,6 @@
 // Blind trials (roadmap item 4): a fresh headless agent gets only a task's sentence and the Auteur MCP server.
 //   node tools/bench/blind.mjs --dry                       validate task files + parse the canned stream fixture (seconds, no game)
-//   node tools/bench/blind.mjs --task paint-street-pink    one blind trial against the running game (long: minutes)
+//   node tools/bench/blind.mjs --task orbit-camera         one blind trial against the running game (long: minutes)
 //   node tools/bench/blind.mjs --check-only <id> [--setup <js>] [--cleanup]
 //                                                          run only the task's check against the live game (seconds), no agent;
 //                                                          --setup makes a success state by hand first (positive control)
@@ -8,7 +8,7 @@
 // Results are appended to .local/bench/trials.jsonl (git-ignored). Compare with tools/bench/compare.mjs.
 import fs from 'node:fs';
 import { beginRecording } from './record.mjs';
-import { assertIdle, finishTrial } from './trial-state.mjs';
+import { assertExternalTrial, assertIdle, finishTrial } from './trial-state.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
@@ -159,6 +159,7 @@ if (import.meta.main) {
   } else if (process.argv.includes('--check-only')) {
     const task = tasks.find(t => t.id === arg('--check-only'));
     if (!task) { console.error('--check-only <id>: one of ' + tasks.map(t => t.id).join(', ')); process.exit(2); }
+    assertExternalTrial(task);
     // [--setup <js>] makes a success state by hand first (a positive control); [--cleanup] runs the task's cleanup after.
     const baseline = await takeBaseline(); const prepared = await prepare(task);
     if (arg('--setup')) console.log('setup:', JSON.stringify(await gameRun(arg('--setup'))));
@@ -168,6 +169,7 @@ if (import.meta.main) {
   } else {
     const id = arg('--task'); const task = tasks.find(t => t.id === id);
     if (!task) { console.error(`--task <id> required; one of: ${tasks.map(t => t.id).join(', ')}`); process.exit(2); }
+    assertExternalTrial(task);
     const mode = arg('--mode', 'blind'), model = arg('--model', null);
     // A clean working directory: no repo, no CLAUDE.md, no prior solutions; only the Auteur MCP server.
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-blind-'));

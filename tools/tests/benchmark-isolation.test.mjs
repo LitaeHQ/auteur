@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import { loadTasks, withBaseline, trialOutcome } from '../bench/blind.mjs';
 import { assertIdle, finishTrial } from '../bench/trial-state.mjs';
 
@@ -47,27 +50,131 @@ test('failed restores, exceptions or an unconfirmed readback defeat an otherwise
   assert.equal(done.cleanupError, null);
 });
 
-test('cleanup skips baseline handles and verifies each trial deletion rather than counting attempts', async () => {
+test('no deletion from a ledger difference, guessed setup claims or missing receipts', async () => {
   const e = env();
   const attempted = [];
-  const spawned = ['mine', 'stuck', 'gone', 'ok', 'throws'].map(handle => ({
+  const spawned = ['before', 'other'].map(handle => ({
     handle,
-    exists: async () => handle !== 'gone' && !(handle === 'ok' && attempted.includes(handle)),
-    delete: async () => {
-      attempted.push(handle);
-      if (handle === 'throws') throw Error('failed delete');
-      return { deleted: true };
-    },
+    exists: async () => true,
+    delete: async () => { attempted.push(handle); return { deleted: true }; },
   }));
   e.spawn = { recent: async () => spawned };
   for (const id of ['car-from-buildings', 'peds-shake-hands']) {
-    attempted.length = 0;
-    const r = await finishTrial(script(e), withBaseline(task(id).cleanup, ['mine']));
-    assert.deepEqual(attempted, ['stuck', 'ok', 'throws']);
-    assert.equal(r.cleanup.value.deleted, 1);
-    assert.equal(r.cleanup.value.failed, 2);
-    assert.match(r.cleanupError, /failure/);
+    const r = await finishTrial(script(e), withBaseline(task(id).cleanup, ['before'], { owned: ['other'] }));
+    assert.deepEqual(attempted, []);
+    assert.equal(r.cleanup.value.deleted, 0);
+    assert.ok(r.cleanupError);
   }
+});
+
+function fixtureRoot(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-scope-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.cpSync(new URL('../bench/', import.meta.url), path.join(root, 'tools/bench'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tools/mcp-call.mjs'), "throw Error('must not connect');");
+  return root;
+}
+
+test('external trials without trusted receipts or complete paint snapshots stop before connecting', t => {
+  const cli = path.join(fixtureRoot(t), 'tools/bench/blind.mjs');
+  for (const id of ['car-from-buildings', 'peds-shake-hands', 'paint-street-pink']) {
+    for (const args of [['--task', id, '--mode', 'rehearsed'], ['--check-only', id, '--setup', 'return true', '--cleanup']]) {
+      const r = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, id === 'paint-street-pink' ? /truncate the paint baseline/ : /trusted spawn receipts/);
+    }
+  }
+});
+
+// Run the actual reference programs, task JSON and CLI, not a reconstruction of cleanup.
+// A second client spawns while the trial is running. It shares the ledger and owner.
+function fixture() {
+  const entities = new Map(), attempts = [];
+  let instance = 'original';
+  function make(n, kind = 'object') {
+    const handle = '0x1:0x' + n.toString(16);
+    let exists = true, reads = 0;
+    const e = {
+      handle, kind, pos: async () => [0, 0, 0], exists: async () => exists,
+      inspect: async () => {
+        reads++;
+        if (process.env.SCENARIO === 'reload' && n === 3 && reads === 2) instance = 'new session';
+        const replaced = process.env.SCENARIO === 'reused' && n === 3 && reads > 1;
+        return ok({ handle, kind, exists, model: '0x123', owner: 'auteur', source: 'direct_spawn',
+          id: (kind === 'ped' ? 'ped:' : 'obj:') + (replaced ? 100 : n) });
+      },
+      delete: async () => {
+        attempts.push(n);
+        if (process.env.SCENARIO === 'errors' && n === 3) throw Error('failed delete');
+        if (process.env.SCENARIO === 'reconnect' && n === 3) instance = 'new session';
+        if (process.env.SCENARIO !== 'errors' || n !== 4) exists = false;
+        return { deleted: true, state: 'verified' };
+      },
+    };
+    entities.set(handle, e);
+    return e;
+  }
+  make(1);
+  function create(kind) {
+    if (entities.size === 1) make(2, kind); // foreign client, after baseline
+    return make(entities.size + 1, kind);
+  }
+  process.on('exit', () => fs.writeFileSync('attempts.json', JSON.stringify(attempts)));
+  return {
+    ...env(), me: { pos: async () => [0, 0, 0] },
+    game: { jobs: async () => [], status: async () => ({ build: 1, instance, protocol: 4, simulator: false }) },
+    entity: async handle => entities.get(handle),
+    spawn: { recent: async () => [...entities.values()], model: async () => create('object'), ped: async () => create('ped') },
+    anim: {
+      resolve: async () => ({ animscene: { hash: '0xabc' } }),
+      scene: {
+        planCast: async () => ({ sites: [{ missing: ['a', 'b'] }] }),
+        play: async () => { throw Error('interrupted handshake'); },
+      },
+    },
+  };
+}
+
+test('rehearsed CLI counts and deletes only verified trial IDs; stale, incomplete and interrupted runs fail closed', t => {
+  const root = fixtureRoot(t);
+  fs.mkdirSync(path.join(root, 'mcp/lang'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'mcp/lang/host.mjs'), `
+    import fs from 'node:fs';
+    const ok = ${ok}, free = ${JSON.stringify(free)}, env = ${env};
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    const execute = ${execute}, e = (${fixture})();
+    export class LanguageHost {
+      async run(code) { return ok(await execute(code, e)); }
+    }
+  `);
+  const run = (scenario, id = 'car-from-buildings') => {
+    const r = spawnSync(process.execPath, ['tools/bench/rehearsed/run.mjs', id], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, SCENARIO: scenario },
+    });
+    assert.equal(r.status, scenario === 'ok' ? 0 : 1, r.stderr + r.stdout);
+    return { ...JSON.parse(r.stdout), attempts: JSON.parse(fs.readFileSync(path.join(root, 'attempts.json'))) };
+  };
+  const clean = run('ok');
+  assert.equal(clean.check.count, 6);
+  assert.equal(clean.cleanup.deleted, 6);
+  assert.deepEqual(clean.attempts, [3, 4, 5, 6, 7, 8]);
+  const stale = run('reused');
+  assert.equal(stale.outcome, 'cleanup-error');
+  assert.deepEqual(stale.attempts, [4, 5, 6, 7, 8]);
+  const errors = run('errors');
+  assert.equal(errors.cleanup.deleted, 4);
+  assert.equal(errors.cleanup.failed, 2);
+  assert.equal(errors.outcome, 'cleanup-error');
+  const reload = run('reload');
+  assert.match(reload.cleanupError, /session changed/);
+  assert.deepEqual(reload.attempts, []);
+  const reconnect = run('reconnect');
+  assert.match(reconnect.cleanupError, /session changed/);
+  assert.deepEqual(reconnect.attempts, [3]);
+  const interrupted = run('interrupted', 'peds-shake-hands');
+  assert.equal(interrupted.outcome, 'fail');
+  assert.deepEqual(interrupted.attempts, [3, 4]);
+  assert.equal(interrupted.cleanupError, null);
 });
 
 test('orbit rehearsal releases only its own camera on success or exception', async () => {

@@ -36,6 +36,9 @@ import { axesFromRotation, toLocal } from '../../mcp/lang/modules/spatial.mjs';
 const stages = buildingCarStages('/not-used', 'test.');
 const runStage = (n, env) => new AsyncFunction(...Object.keys(env), stages[n].code)(...Object.values(env));
 
+const contact = (i, scale) => ({ contact: true, inside: false, separationM: 0, suppliedScales: { a: scale },
+  touching: [['front', 'back', 'left', 'right', 'top'][i]] });
+
 test('a visible chassis cannot pass the framing stage without a visible shell', async () => {
   const handles = ['a', 'b', 'c', 'd', 'e'];
   const car = { handle: 'car', pos: async () => [0, 0, 0] };
@@ -48,11 +51,12 @@ test('a visible chassis cannot pass the framing stage without a visible shell', 
   const env = {
     state: new Map([['test.parts', handles], ['test.car', 'car'], ['test.scales', Object.fromEntries(handles.map(h => [h, 0.25]))]]),
     entity: handle => handle === 'car' ? car : { handle, attachments: async () => ({ value: { parent: 'car' } }) },
-    spatial: { relation: async () => ({}), inShot: async () => Object.assign([yes, ...handles.map(() => visible ? yes : { ...yes, occluded: null })],
+    spatial: { relation: async ({ entity, scale }) => contact(handles.indexOf(entity.handle), scale),
+      inShot: async () => Object.assign([yes, ...handles.map(handle => ({ ...yes, entity: { handle }, occluded: visible ? false : null }))],
       { camera: { pos: [[0, 9, 3], [9, 0, 3], [0, -9, 3]][shots % 3] } }) },
     intent: { correct: async () => ({ ok: true }), reads: { inShot: () => true } },
     cam: { lookAt: async () => ({ state: 'verified', value: { rendering: true } }), release: async () => { release++; } },
-    shot: async () => { shots++; return { via: stale ? 'powershell' : 'helper', window: { minimized: false }, frame: { clockMs: shots } }; },
+    shot: async () => { shots++; return { width: 1280, height: 720, via: stale ? 'powershell' : 'helper', window: { minimized: false }, frame: { clockMs: shots } }; },
   };
   const missing = await runStage(4, env);
   assert.equal(missing.pass, false);
@@ -88,13 +92,13 @@ test('fit scales follow each handle into three distinct rendered views; stale pa
         state: 'verified', scale: 0.5, ...(i === 0 ? { scaleApplied: 0.25 } : {}), measured: { gapM: 0, overlapM: 0 },
       }]).reverse()) };
     } },
-    shot: async () => ({ via: 'helper', window: { minimized: false }, frame: { clockMs: ++clock } }),
+    shot: async () => ({ width: 1280, height: 720, via: 'helper', window: { minimized: false }, frame: { clockMs: ++clock } }),
     spatial: {
-      relation: async ({ entity, scale }) => { assert.equal(scale, entity.handle === 'p1' ? 0.25 : 0.5); return {}; },
+      relation: async ({ entity, scale }) => { assert.equal(scale, entity.handle === 'p1' ? 0.25 : 0.5); return contact(state.get('test.parts').indexOf(entity.handle), scale); },
       inShot: async ([vehicle, ...shell]) => {
         assert.equal(vehicle, car);
         assert.deepEqual(shell.map(p => p.scale), [0.25, 0.5, 0.5, 0.5, 0.5]);
-        const rows = shell.map(({ scale }, i) => ({ scale: wrongScale && i === 0 ? 1 : scale, onScreen: true,
+        const rows = shell.map(({ entity, scale }, i) => ({ entity, scale: wrongScale && i === 0 ? 1 : scale, onScreen: true,
           centreOnScreen: true, coverageConfidence: 'projected', silhouetteCoverage: 0.01, occluded: false }));
         return Object.assign([{}, ...rows], { camera: { pos: [-9 * Math.sin(angle), 9 * Math.cos(angle), 3] } });
       },

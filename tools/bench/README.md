@@ -22,3 +22,12 @@ The reports contain counts and outcomes only. Calls include help and find. Reque
 ## Blind trials
 
 `node tools/bench/blind.mjs` gives a fresh headless agent only a task's sentence and the Auteur MCP server, then records time to first successful run, total time, calls, retries, interventions and the outcome in `.local/bench/trials.jsonl`. `node tools/bench/compare.mjs --task <id>` compares runs across builds, commits and modes. `--dry` validates the task files and the stream parser in seconds. For a visual trial, add `--record` to save fresh media locally before cleanup; the capture does not decide the result. See [the trial guide](../../docs/bench.md).
+
+Of the supplied tasks, only `orbit-camera` currently supports an external agent or `--check-only`.
+The shared spawn list cannot prove who created a prop or actor, and the MCP text result can truncate
+the street-paint snapshot. The CLI refuses these cases before setup, even with `--mode rehearsed`.
+For a scripted reference run use `node tools/bench/rehearsed/run.mjs car-from-buildings` or
+`peds-shake-hands`. It counts and deletes only spawns returned directly to that run, after checking
+the game instance and ledger identity again. Keep other clients idle: inspection and deletion are
+separate game operations. If a timeout loses the receipts, cleanup fails rather than guessing;
+inspect the disposable session manually. Dry runs and historical reviews remain available.

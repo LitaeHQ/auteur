@@ -5,7 +5,7 @@
 // a row with mode:"rehearsed" to .local/bench/trials.jsonl in blind.mjs's schema.
 import fs from 'node:fs';
 import { beginRecording } from '../record.mjs';
-import { assertIdle, finishTrial } from '../trial-state.mjs';
+import { assertIdle, beginSpawnTrial, finishTrial, spawnPrelude } from '../trial-state.mjs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -27,24 +27,37 @@ const run = (code, s = 60) => host.run(code, { timeoutMs: s * 1000 }).catch(e =>
 
 
 await assertIdle(run);
-const build = (await run('return (await game.status()).build ?? null')).value ?? null;
-const b = await run('return ((await spawn.recent()) || []).map(e => e.handle)');
-if (!b.ok || !Array.isArray(b.value)) { console.error('baseline failed:', b.error); process.exit(1); }
-const baseline = b.value;
+const scope = task.spawnReceipts ? await beginSpawnTrial(run) : null;
+const build = scope?.build ?? (await run('return (await game.status()).build ?? null')).value ?? null;
+let baseline = scope?.baseline;
+if (!scope) {
+  const b = await run('return ((await spawn.recent()) || []).map(e => e.handle)');
+  if (!b.ok || !Array.isArray(b.value)) { console.error('baseline failed:', b.error); process.exit(1); }
+  baseline = b.value;
+}
 const prepared = await prepare(task, run);
 
 const timeout = Number(arg('--timeout-s', 90));
-const code = withBaseline(fs.readFileSync(file, 'utf8'), baseline, prepared);
+const script = src => withBaseline((scope ? spawnPrelude(scope) : '') + src, baseline, prepared);
+const source = fs.readFileSync(file, 'utf8');
+const code = script(scope ? `return await trial.rehearse(async spawn => {
+${source}
+});` : source);
 const finishRecording = process.argv.includes('--record') ? await beginRecording(run, task, resultsFile, timeout) : null;
 let sol, totalMs, recording, check = null, cleanup = null, cleanupError = null;
 try {
   const t0 = Date.now();
   sol = await run(code, timeout);
   totalMs = Date.now() - t0;
-  check = process.argv.includes('--no-check') ? null : await run(withBaseline(task.check, baseline, prepared));
+  if (scope && sol.ok) {
+    scope.proof = sol.value?.proof;
+    const error = sol.value?.error || (!scope.proof && 'Missing trial spawn receipts');
+    sol = { ...sol, ok: !error, error, value: sol.value?.solution };
+  }
+  check = process.argv.includes('--no-check') ? null : await run(script(task.check));
 } finally {
   recording = await finishRecording?.();
-  ({ cleanup, cleanupError } = await finishTrial(run, withBaseline(task.cleanup, baseline, prepared)));
+  ({ cleanup, cleanupError } = await finishTrial(run, script(task.cleanup)));
 }
 const success = sol.ok && !sol.value?.error && sol.value?.ok !== false && sol.value !== false;
 const outcome = success ? trialOutcome(task, check, false, null, { cleanupError, recording }) : 'fail';
