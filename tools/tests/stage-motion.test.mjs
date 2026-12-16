@@ -3,6 +3,7 @@ import test from 'node:test';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { Engine } from '../../mcp/lang/engine.mjs';
 import { install } from '../../mcp/lang/modules/stage_motion.mjs';
 import { hex, modelKey } from '../../mcp/natives.mjs';
 
@@ -133,9 +134,11 @@ function rig(change={}) {
     if(active) state.time+=.044;
     return xs.map(({name,args})=>{
       if(name==='PLAYER_PED_ID') return new Entity(player);
-      const h=args[0].handle,r=state.rows.get(h), tr=active&&state.tracks.find(t=>t.entity===h);
+      const h=args[0]==='$1'?player:args[0].handle,r=state.rows.get(h), tr=active&&state.tracks.find(t=>t.entity===h);
       const k=tr && tr.keys.findLast(k=>k.at<=was);
       if(name==='DOES_ENTITY_EXIST') return !!r;
+      if(name==='IS_ENTITY_DEAD') return r.dead;
+      if(name==='GET_VEHICLE_PED_IS_USING') return null;
       if(name==='GET_ENTITY_MODEL') return r.model;
       if(name==='GET_ENTITY_COLLISION_DISABLED') return r.disabled;
       if(name==='GET_ENTITY_COORDS') return k?[k.x,k.y,k.z]:r.pos.map((v,i)=>v+(state.stopped && change.restoreMiss && i===0 ? .12 : 0));
@@ -203,6 +206,88 @@ test('no effect without explicit stage clearance; unknown start or stop does not
     assert.deepEqual(b.state.rows.get(spectator),b.known);
     await assert.rejects(()=>b.motionTake(spec,clear),/unresolved cleanup/);
   }
+});
+
+// Use the actual lazy player cache, language VM, native encoder/decoder and request path.
+async function clearanceInEngine({current=player, pos=[0,0,2], car=false, dead=false}={}) {
+  const ops=[], batches=[];
+  const h={protocol:4,pid:42,game_build:1794606036,instance:'real-host-fixture',simulator:false,player};
+  const old={id:'ped:1',handle:player,exists:true,isPlayer:true,kind:'ped',dead:false,pos:[0,0,2]};
+  const verified=value=>({ok:true,state:'verified',value});
+  const engine=new Engine();
+  const defs=[
+    ['PLAYER_PED_ID',[],'entity'],
+    ['DOES_ENTITY_EXIST',['entity'],'bool'],
+    ['IS_ENTITY_DEAD',['entity'],'bool'],
+    ['GET_VEHICLE_PED_IS_USING',['entity','bool'],'entity'],
+    ['GET_ENTITY_COORDS',['entity','bool'],'vector3'],
+  ].map(([name,params,ret],i)=>({name,params,ret,id:hex(i+1),cells:params.reduce((n,x)=>n+(x==='entity'?2:1),0)}));
+  engine.natives.load=()=>true;
+  engine.natives.build=h.game_build;
+  engine.natives.list=defs;
+  engine.natives.byName=new Map(defs.map(x=>[x.name,x]));
+  engine.observed={build:String(h.game_build)};
+  const nothing=()=>{};
+  engine.learned={takeJournal:()=>[],takeEndings:()=>[],endings:nothing,isStopped:nothing,ran:nothing};
+  const pack=v=>{
+    const f=Buffer.alloc(16);
+    v.forEach((x,i)=>f.writeFloatLE(x,4*i));
+    return [hex(f.readBigUInt64LE()),hex(f.readBigUInt64LE(8))];
+  };
+  engine.bridge={hello:h,notices:[],noticesTold:0,connect:async()=>{},
+    async request(op,o) {
+      ops.push(op);
+      if(op==='camera.status') return verified({active:false,exists:false,rendering:false,leaseHeld:false,ownedCamCount:0});
+      if(op==='job.list') return {jobs:[]};
+      if(op==='ledger.list') return {entities:[old]};
+      if(op==='entity.inspectMany') return verified({entities:o.entities.map(()=>structuredClone(old))});
+      if(op==='spawn.many') return {ok:false,state:'failed',reason:'fixture reached spawn boundary',
+        value:{spawned:0,entities:o.slots.map((_,slot)=>({slot,exists:false,error:'fixture does not spawn'}))}};
+      if(op==='batch'){
+        batches.push(o.steps);
+        return {results:o.steps.map(step=>{
+          const name=engine.natives.byId(step.id).name;
+          if(name!=='PLAYER_PED_ID') assert.deepEqual(step.args.slice(0,2),['$0.0','$0.1']);
+          const cells={
+            PLAYER_PED_ID:current?.split(':')??['0x0','0x0'], DOES_ENTITY_EXIST:[current?'0x1':'0x0'],
+            IS_ENTITY_DEAD:[dead?'0x1':'0x0'], GET_VEHICLE_PED_IS_USING:car?['0xF','0x1']:['0x0','0x0'],
+            GET_ENTITY_COORDS:pack(pos),
+          }[name];
+          return {ok:true,result:{cells}};
+        })};
+      }
+      throw Error('unanticipated bridge read '+op);
+    },
+  };
+  assert.equal((await engine.run('return 1')).ok,true);
+  assert.equal(engine.playerHandle,player);
+  const code='return await stage.motionTake('+JSON.stringify(spec)+', {confirmClearStage:true})';
+  assert.doesNotMatch(code,/\bme\b|player/i);  // the engine will not trigger its textual refresh hint
+  const result=await engine.run(code);
+  assert.equal(result.ok,true,JSON.stringify(result.error));
+  return {r:result.value,ops,batches};
+}
+
+test('Engine.run refuses a stale player cache and current unsafe poses before the first spawn',async()=>{
+  for(const [fixture,reason] of [
+    [{current:'0xCC:0xC',pos:[10,0,2]},/player identity/],
+    [{current:null},/player identity/],
+    [{pos:[10,0,2]},/entire stage at least/],
+    [{pos:[-16,0,2]},/within 25 m/],
+    [{car:true},/on foot/],
+    [{dead:true},/on foot/],
+    [{pos:[NaN,0,2]},/on foot/],
+  ]) {
+    const {r,ops,batches}=await clearanceInEngine(fixture);
+    assert.ok(!ops.includes('spawn.many'),'must not attempt to spawn');
+    assert.equal(r.cleanup.status,'no_changes');
+    assert.match(r.reason,reason);
+    assert.equal(batches.length,1);
+    assert.equal(batches[0].length,5);
+  }
+  const {r,ops}=await clearanceInEngine();
+  assert.equal(r.reason,'stage motion: fixture reached spawn boundary');
+  assert.equal(ops.indexOf('batch')+1,ops.indexOf('spawn.many'));
 });
 
 test('real MCP stdio exposes and runs the plan with zero addon requests',{timeout:15000},async()=>{

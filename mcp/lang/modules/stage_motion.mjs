@@ -176,11 +176,30 @@ export function install({E,s,req,calls,Entity,globals,GtaError,sleep}) {
       row.kind === 'ped' && row.isPlayer === true && row.dead === false && !row.vehicle && point(row.pos);
     function playerClear(row) {
       need(currentPlayer(row),'local player is not confirmed on foot');
+      clearOfPosition(row.pos);
+    }
+    function clearOfPosition(pos) {
       // Conservative stage envelope for every sampled frame: distance to a cylinder around the origin.
       const bounds=Math.max(...names.flatMap(k => [plan.start[k], ...plan.moves.map(m=>m.poses[k])]
         .map(p => Math.hypot(p.pos[0]-plan.origin[0],p.pos[1]-plan.origin[1])+plan.radii[k])));
-      const d=Math.hypot(row.pos[0]-plan.origin[0],row.pos[1]-plan.origin[1]);
-      need(d >= bounds+2 && distance(row.pos,plan.origin) <= 25,'keep the entire stage at least 2 m away and its origin within 25 m');
+      const d=Math.hypot(pos[0]-plan.origin[0],pos[1]-plan.origin[1]);
+      need(d >= bounds+2 && distance(pos,plan.origin) <= 25,'keep the entire stage at least 2 m away and its origin within 25 m');
+    }
+    async function clearForSpawn() {
+      // An ordinary motionTake script need not mention the player, so the language VM
+      // can enter with an old handle. Resolve the real local ped and read that same
+      // result's pose in one frame, not the pose of the ped from hello or the ledger.
+      const [current,exists,dead,vehicle,pos]=await calls([
+        {name:'PLAYER_PED_ID',args:[]},
+        {name:'DOES_ENTITY_EXIST',args:['$1']},
+        {name:'IS_ENTITY_DEAD',args:['$1']},
+        {name:'GET_VEHICLE_PED_IS_USING',args:['$1',false]},
+        {name:'GET_ENTITY_COORDS',args:['$1',false]},
+      ],{stopIfNull:0});
+      same();
+      need(entityKey(current?.handle ?? current) === player,'current player identity changed or was not confirmed');
+      need(exists === true && dead === false && vehicle === null && point(pos),'local player position on foot was not confirmed');
+      clearOfPosition(pos);
     }
     async function permit() {
       const camera=await wire('camera.status');
@@ -287,8 +306,8 @@ export function install({E,s,req,calls,Entity,globals,GtaError,sleep}) {
       need(Array.isArray(ledger?.entities) && ledger.truncated !== true && ledger.entities.every(x=>x?.id && entityKey(x.handle)),
         'pre-existing ledger was not completely read');
       const prior=new Set(ledger.entities.flatMap(x=>[x.id,entityKey(x.handle)]));
-      playerClear((await inspect([s.player]))[0]);
       const slots=names.map((k,i)=>({model:plan.models[k],pos:plan.start[k].pos,heading:plan.start[k].yawDeg,tags:[tag+'-'+i]}));
+      await clearForSpawn();
       spawnUnknown=true;
       stageChanged=true;
       addReceipts(await wire('spawn.many',{kind:'object',slots,persistent:true,groundSnap:false},30000),slots,prior);

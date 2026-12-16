@@ -6,6 +6,8 @@ const methods = [
   'game.readiness', 'world.survey', 'world.changes', 'continuity.watch', 'continuity.analyse',
   'capture.observe', 'capture.colourChange', 'coverage.audit', 'blocking.check', 'blocking.take',
   'intent.expect', 'intent.correct', 'intent.undo', 'materials.palette', 'materials.undoPalette',
+  'stage.motionTake', 'practical.take', 'blocking.walkCheck', 'setLayout.plan', 'setLayout.export',
+  'prefab.build', 'Assembly.delete', 'composition.audit',
 ];
 
 export const api = [{
@@ -202,10 +204,195 @@ function correctionCleanup(r,ctx) {
   return out;
 }
 
+const keyList = (r,max) => {
+  if (!record(r)) return null;
+  const ks = Object.keys(r);
+  return ks.length <= max ? ks : null;
+};
+function msPair(lo,hi) {
+  return lo !== null && hi !== null && lo <= hi ? [lo,hi] : null;
+}
+function spanFields(x) {
+  return msPair(num(get(x,'min')),num(get(x,'max')));
+}
+function relativeSpan(x) {
+  const values = list(x,2);
+  return values?.length === 2 ? msPair(...values.map(n => num(n,0,60000))) : null;
+}
+
+// A mark witness has an ordinal and errors, never the prop's role or coordinates.
+function poseIssue(map) {
+  const ks = keyList(map,3);
+  const i = ks?.findIndex(k => get(get(map,k),'ok') !== true) ?? -1;
+  if (i < 0) return null;
+  const p = get(map,ks[i]);
+  return {prop:i,posErrorM:num(get(p,'posErrorM')),yawErrorDeg:num(get(p,'yawErrorDeg'),0,180),
+    levelErrorDeg:num(get(p,'levelErrorDeg'),0,180)};
+}
+function stageTake(r,ctx) {
+  const {plan,beats,baseline,cleanup} = fields(r,'plan','beats','baseline','cleanup');
+  const state = pick(get(r,'state'),['observed','failed']), ok = bool(get(r,'ok'));
+  const props = keyList(get(plan,'models'),3)?.length ?? null;
+  const planned = list(get(plan,'moves'),6)?.length ?? null;
+  const reports = list(beats,6);
+  const expected = planned === null ? [] : Array.from({length:planned},(_,i) => i+1);
+  const firstMissing = expected.find(i => !reports?.some(b => get(b,'beat') === i)) ?? null;
+  const bad = reports?.find(b => get(b,'ok') !== true || poseIssue(get(b,'poses')));
+  const onMarks = bool(get(baseline,'ok')), startingPoseProblem = poseIssue(get(baseline,'poses'));
+  const status = pick(get(cleanup,'status'),['not_started','no_changes','checked','incomplete']);
+  const hasTimelineReceipt = typeof get(r,'timeline') === 'string';
+  const restoreProblem = poseIssue(get(cleanup,'restoration'));
+  const c = {status,ok:bool(get(cleanup,'ok')),timelineReceiptPresent:hasTimelineReceipt,
+    timelineStopped:bool(get(cleanup,'timelineStopped')),baselineRestored:bool(get(cleanup,'baselineRestored')),
+    removed:list(get(cleanup,'removed'),3)?.length ?? null,uncertain:length(get(cleanup,'uncertain')),
+    cameraIdle:bool(get(cleanup,'cameraIdle')),restoreProblem};
+  const removedAllReported = !!props && c.removed === props;
+  if (c.ok !== true || status === null || status === 'not_started' || status === 'incomplete' ||
+      c.uncertain !== 0 || restoreProblem ||
+      (hasTimelineReceipt && (c.timelineStopped !== true || c.baselineRestored !== true || !removedAllReported)) ||
+      (status === 'no_changes' && (c.removed !== 0 || hasTimelineReceipt || state === 'observed')) ||
+      (status === 'checked' && (c.cameraIdle !== true || c.removed === null)))
+    ctx.gap('cleanup-risk');
+  if (state !== 'observed' || ok !== true || onMarks !== true || startingPoseProblem || !planned || !props ||
+      !hasTimelineReceipt || firstMissing !== null || reports?.length !== planned || bad) ctx.gap('stage-motion-unconfirmed');
+  return {runtime:reported(r),state,ok,props,plannedBeats:planned,reportedBeats:reports?.length ?? null,
+    onStartingMarks:onMarks,startingPoseProblem,firstMissingBeat:firstMissing,
+    firstFailedBeat:bad ? {beat:count(get(bad,'beat'),1,6),firstS:num(get(bad,'firstS'),0,15),lastS:num(get(bad,'lastS'),0,15),
+      problem:poseIssue(get(bad,'poses'))} : null,cleanup:c};
+}
+
+function practicalTake(r,ctx) {
+  const state = pick(get(r,'state'),['blocked','partial','measured']), ok = bool(get(r,'ok'));
+  const chronology = ['off','colour','off'];
+  const rawFrames = list(get(r,'frames'),3);
+  const frames = rawFrames?.map(f => ({phase:pick(get(f,'phase'),['off','colour']),image:count(get(f,'image'),1,12),
+    clockMs:num(get(f,'clockMs'))})) ?? null;
+  const invalidPhase = frames?.findIndex((f,i) => f.phase !== chronology[i] || f.image === null || f.clockMs === null ||
+    (i && (f.image <= frames[i-1].image || f.clockMs <= frames[i-1].clockMs))) ?? -1;
+  const measure = get(r,'measurement'), raw = get(r,'cleanup'), stage = get(r,'stage');
+  const positionRead = bool(get(stage,'positionRead'));
+  const c = {ok:bool(get(raw,'ok')),state:pick(get(raw,'state'),['not-needed','uncertain','pending','unconfirmed','verified-absent']),
+    scopedUndoPresent:typeof get(raw,'undo') === 'string'};
+  if (c.ok !== true || c.scopedUndoPresent || (c.state === 'not-needed'
+    ? state !== 'blocked' || frames?.length !== 0 || record(stage)
+    : c.state !== 'verified-absent')) ctx.gap('cleanup-risk');
+  const measurement = record(measure) ? {state:pick(get(measure,'state'),['partial','measured']),
+    score:num(get(measure,'score'),-1,1),isolatedGain:bool(get(measure,'isolatedGain')),backToBaseline:bool(get(measure,'backToBaseline'))} : null;
+  if (state !== 'measured' || ok !== true || positionRead !== true || frames?.length !== 3 || invalidPhase >= 0 ||
+      measurement?.state !== 'measured' || measurement?.score === null || measurement?.isolatedGain !== true ||
+      measurement?.backToBaseline !== true) ctx.gap('practical-light-unconfirmed');
+  if (measurement && measurement.backToBaseline !== true) ctx.gap('pixel-return-unknown');
+  return {runtime:reported(r),state,ok,positionRead,frames,firstMissingOrInvalidPhase:invalidPhase >= 0 ? invalidPhase
+    : frames?.length === 3 ? null : frames?.length ?? 0,measurement,cleanup:c};
+}
+
+function arrival(r,ctx) {
+  const state = pick(get(r,'state'),['observed','contradicted','not_observed','inconclusive']);
+  const m = get(r,'measured'), w = get(r,'witnesses'), hold = get(w,'hold');
+  const sampled = count(get(r,'sampled'),0,120), gaps = list(get(r,'gaps'),120)?.length ?? null;
+  const index = k => sampled > 0 ? count(k,0,sampled-1) : null;
+  const last = index(get(hold,'to')), start = index(get(hold,'from'));
+  const dwell = record(hold) ? {from:start,to:last,spanMs:spanFields(get(hold,'spanMs'))} : null;
+  const s = {start:index(get(w,'start')),progress:index(get(w,'progress')),invalid:index(get(w,'invalid')),hold:dwell};
+  const provider = pick(get(get(r,'provider'),'state'),['unsupported']);
+  const reason = pick(get(r,'reason'),['wrong_start','left_corridor','too_fast_for_walk','sampling_gap','incomplete_trace',
+    'deadline_exceeded','no_sample_in_middle','not_on_final_mark','dwell_too_short','clock_bounds','sampled_arrival_and_dwell']);
+  if (provider === 'unsupported') ctx.gap('arrival-provider-unavailable');
+  if (state !== 'observed' || gaps !== 0 || s.invalid !== null || s.start !== 0 || s.progress === null ||
+      !dwell?.spanMs || start === null || last !== sampled-1 || start <= s.progress)
+    ctx.gap('arrival-unconfirmed');
+  return {runtime:reported(r),state,reason,provider,sampled,gaps,witnesses:s,measured:{
+    startErrorM:num(get(m,'startErrorM')),finalErrorM:num(get(m,'finalErrorM')),maxOffM:num(get(m,'maxOffM')),
+    maxSpeedLowerBoundMps:num(get(m,'maxSpeedLowerBoundMps')),clockMs:spanFields(get(m,'clockMs'))}};
+}
+
+function setPlanOrExport(r,exporting,ctx) {
+  const state = pick(get(r,'state'),exporting ? ['ready','blocked'] : ['planned','blocked']);
+  const ok = bool(get(r,'ok')), estimates = list(get(r,'estimateNames'),32)?.length ?? null;
+  const omissions = list(get(r,exporting?'omitted':'placeholders'),32)?.length ?? null;
+  const props = exporting ? list(get(get(r,'spec'),'parts'),32)?.length ?? null : keyList(get(r,'marks'),32)?.length ?? null;
+  ctx.gap('set-model-only');
+  if (estimates > 0) ctx.gap('estimated-set-bounds');
+  if (omissions > 0) ctx.gap(exporting?'set-props-omitted':'set-placeholders');
+  if (ok !== true || state === null || state === 'blocked' || !props) ctx.gap('set-layout-blocked');
+  if (exporting) return {state,ok,props,estimates,omitted:omissions,problems:length(get(r,'reasons'))};
+  const conflict = get(get(r,'conflicts'),0), kind = pick(get(conflict,'kind'),['support','clearance']);
+  const conflicts = count(get(r,'conflictCount'));
+  if (conflicts !== 0) ctx.gap('set-layout-blocked');
+  return {state,ok,props,estimates,placeholders:omissions,conflicts,truncated:bool(get(r,'conflictsTruncated')),
+    firstConflict:kind === 'support' ? {kind,actualInsetM:num(get(conflict,'actualInsetM'),-1e6,1e6),
+      requiredInsetM:num(get(conflict,'requiredInsetM'))} : kind === 'clearance' ? {kind,gapM:num(get(conflict,'gapM'),-1e6,1e6),
+      shortM:num(get(conflict,'shortM'))} : null};
+}
+
+function materialized(r,ctx) {
+  // prefab.build returns an Assembly. Its report is the actual readback, not its toJSON() branding.
+  const available = get(r,'report');
+  const report = record(available) ? available : r;
+  const state = pick(get(report,'state'),['verified','partial']);
+  const made = count(get(report,'made'),0,64), expected = count(get(report,'ofParts'),1,64);
+  const parts = list(get(report,'parts'),64), settings = get(report,'settings'), attached = count(get(report,'attached'),0,63);
+  const mismatch = count(get(settings,'mismatched')), noGetter = count(get(settings,'sentNoGetter'));
+  const bad = parts?.findIndex((p,i) => {
+    const at = get(p,'attach');
+    return get(p,'exists') !== true || get(p,'made') !== true ||
+      (i > 0 && (get(at,'attached') !== true || get(at,'toParent') !== true || get(at,'posOk') === false));
+  }) ?? -1;
+  // A build cannot settle whether it was later undone. Never join separate build/delete records by order.
+  ctx.gap('assembly-cleanup-unlinked');
+  if (state !== 'verified' || !expected || made !== expected || attached !== expected-1 || parts?.length !== expected ||
+      mismatch !== 0 || noGetter !== 0 || bad >= 0) ctx.gap('materialized-set-unconfirmed');
+  return {state,made,expected,attached,mismatch,noGetter,
+    firstProblem:bad < 0 ? null : {part:bad,exists:bool(get(parts[bad],'exists')),
+      posErrorM:num(get(get(parts[bad],'attach'),'posErrorM'))}};
+}
+
+const compositionStates = ['sampled','contradicted','inconclusive','not-observed','manual'];
+const laneKinds = ['travel','hold','camera','frame','clearance','visual'];
+function composition(r,ctx) {
+  const state = pick(get(r,'state'),compositionStates.slice(0,4)), complete = bool(get(r,'complete'));
+  const lanes = list(get(r,'lanes'),12), overlaps = list(get(r,'overlaps'),8);
+  const bad = xs => xs?.find(x => get(x,'state') === 'contradicted') ??
+    xs?.find(x => get(x,'state') === 'not-observed') ??
+    xs?.find(x => !['sampled','manual'].includes(get(x,'state')));
+  const laneState = l => pick(get(l,'state'),compositionStates);
+  function details(l,next) {
+    const p = get(l,'firstProblem');
+    const reason = pick(get(p,'reason'),['outside-hold-radius','not-rendering','camera-lock-deviation',
+      'projection-outside-region','reported-obstruction']);
+    return {...next,kind:pick(get(l,'kind'),laneKinds),state:laneState(l),samples:count(get(l,'samples'),0,120),
+      missingWindows:count(get(l,'missingWindows'),0,48),maxDisplacementM:num(get(l,'maxDisplacementM')),
+      problem:reason ? {reason,spanMs:relativeSpan(get(p,'spanMs')),metres:num(get(p,'metres'))} : null};
+  }
+  const whole = bad(lanes), overlap = bad(overlaps), group = list(get(overlap,'lanes'),12), inOverlap = bad(group);
+  const laneIdx = lanes?.findIndex(l => get(l,'id') === get(inOverlap,'id')) ?? -1;
+  const manualLanes = list(get(r,'manualLanes'),12)?.length ?? null;
+  if (state !== 'sampled' || !lanes?.length || !overlaps || whole || overlap || complete !== true)
+    ctx.gap('composition-unconfirmed');
+  if (overlap) ctx.gap('overlap-unconfirmed');
+  if (manualLanes !== 0) ctx.gap('composition-manual-review');
+  return {runtime:reported(r),state,complete,lanes:lanes?.length ?? null,manualLanes,overlaps:overlaps?.length ?? null,
+    wholeLaneProblem:whole ? details(whole,{lane:lanes.indexOf(whole)}) : null,
+    overlapProblem:overlap ? {overlap:overlaps.indexOf(overlap),state:laneState(overlap),spanMs:relativeSpan(get(overlap,'spanMs')),
+      minimumPlannedMs:count(get(overlap,'minPlannedMs'),1,60000),lane:inOverlap ? details(inOverlap,{
+        lane:group.indexOf(inOverlap),wholeLaneState:laneIdx >= 0 ? laneState(lanes[laneIdx]) : null}) : null} : null};
+}
+
 function project(method,r,ctx,row) {
   const state = get(r,'state'), ok = bool(get(r,'ok'));
   const tokenPresent = get(r,'undo') === null ? false : typeof get(r,'undo') === 'string' ? true : null;
   switch (method) {
+    case 'stage.motionTake': return stageTake(r,ctx);
+    case 'practical.take': return practicalTake(r,ctx);
+    case 'blocking.walkCheck': return arrival(r,ctx);
+    case 'setLayout.plan': case 'setLayout.export': return setPlanOrExport(r,method === 'setLayout.export',ctx);
+    case 'prefab.build': return materialized(r,ctx);
+    case 'Assembly.delete': {
+      const left = length(get(r,'left')), deleted = count(get(r,'deleted'));
+      if (state !== 'verified' || ok !== true || left !== 0 || deleted === null) ctx.gap('cleanup-risk');
+      return {state:pick(state,['verified','partial']),ok,left,deleted};
+    }
+    case 'composition.audit': return composition(r,ctx);
     case 'game.readiness': {
       const evidence = get(r,'evidence');
       const issues = length(get(r,'issues'));
@@ -349,6 +536,16 @@ function followups(used,gaps) {
   if (has('materials.')) next.push({methods:['materials.overrides','Entity.materials'],check:'Check bindings again on target and untouched copies. Check actual appearance separately.'});
   if (has('blocking.') || has('continuity.')) next.push({methods:['blocking.check','continuity.watch','continuity.analyse'],
     check:'Repeat mark and movement checks with new subjects. Use observed timing gaps and first counterexample to refine sampling.'});
+  if (has('blocking.walk')) next.push({methods:['continuity.watch','blocking.walkCheck'],
+    check:'Recheck arrival and dwell in an independent trace. Sampled positions cannot supply a missing walk provider.'});
+  if (has('stage.')) next.push({methods:['timeline.status','Entity.inspect'],
+    check:'Check the scoped timeline stop, starting pose and prop absence separately. Do not retake if any is unconfirmed.'});
+  if (has('practical.')) next.push({methods:['cam.status','capture.observe','capture.colourChange'],
+    check:'Check fixed-view off-colour-off evidence and the control patch. Binding or hue evidence does not establish visible illumination.'});
+  if (has('setLayout.') || used.has('prefab.build') || used.has('Assembly.delete'))
+    next.push({methods:['setLayout.plan','Entity.inspect'],check:'Recheck actual model bounds, attach readbacks and retained parts. A ready export is not a build; unrelated removal does not clear a build receipt.'});
+  if (has('composition.')) next.push({methods:['composition.plan','composition.audit'],
+    check:'Collect independent reads inside the overlap, not just elsewhere in the take. Review any visual lane separately.'});
   if (has('coverage.')) next.push({methods:['coverage.audit'],check:'Use a new uninterrupted clock and that take’s own observations. Inspect any missed cut or cue.'});
   next.push({methods:['capture.status','capture.observe'],check:'Use new timed pictures. Review the intended action and unchanged controls in the actual footage.'});
   return next;

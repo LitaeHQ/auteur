@@ -127,6 +127,59 @@ A lead is an independent, partial check. Neither the lead nor a successful
 rehearsal supplies the missing interval, permission or evidence. Phrase
 recognition is limited; compare the source spans even when a plan drafts.
 
+## Separate static set geometry from the picture
+
+“Design a static layout with two plinths around an anchor, export it as a
+prefab spec, then keep the urn in the upper-right quadrant while the cart
+rolls behind” has two different kinds of work. The layouts and timed
+constraints stay unbound in prose; the plan doesn't build, move or film
+anything. The review spans can point to these separate contracts:
+
+- `setLayout.plan` checks supplied world anchors, model-local boxes and
+  geometric clearances. `setLayout.export` reevaluates the **original spec**
+  and can produce prefab input, subject to the model-estimate and
+  omission checks. A successful export doesn't build a set or confirm
+  support, actual collision geometry, or appearance.
+- `composition.plan` gives a proposed take independent measurement lanes.
+  Choose the screen region, overlap, role bindings and evidence thresholds
+  yourself. `composition.audit` uses the original same-script plan and
+  supplied common-clock receipts. Declaring a region doesn't align a
+  camera, and supplied unclipped projections do not prove that the urn
+  was visible there. Inspect the actual footage separately.
+
+A subject can remain in one world position and still leave a screen
+region as the camera moves. “Stationary on the left of the frame” may
+therefore need both measurements. “Left of the plinth” is not a screen
+region. Neither authoring lead removes an unmet obligation or authorizes
+`stage.motionTake`; a disposable live take needs its own reviewed spec
+and clear-stage confirmation.
+
+## Keep arrival separate from a timed cue
+
+“Rehearse the host walking to a chalk mark and waving on arrival” is
+**blocked**. The planner records the requested walk and the dependent cue
+as separate unmet obligations. A fixed animation timestamp cannot stand
+in for arrival. A game-authored scene point, pose write or idle clip is not
+a way to walk a named actor to an arbitrary mark.
+
+For a suitable short on-foot leg, look up `blocking.walkPlan` and
+`blocking.walkCheck`. Read [how mark evidence works](walk-marks.md).
+Supply the named role, world-space actor origins and tolerances. The
+first call describes geometry and an **unsupported** movement provider;
+it doesn't bind actors, move them or provide collision clearance. The check
+consumes independently observed or supplied poses. It needs start,
+progress and settled dwell at the destination, not a single visit. It
+doesn't prove gait, visibility, an exact arrival instant or task ownership.
+A supplied trace remains replay even if it matches all the measurements.
+
+Neither method arms a cue. If authoring your own take, define the
+arrival witness first and leave the dependent action unissued on a miss,
+insufficient dwell or unclear timing. The planner doesn't assume two spans
+refer to the same entity or infer a movement provider. A request to do
+something **on a vehicle's arrival** can also stay blocked, but won't
+suggest the on-foot tools. An independent journey watch is still a read,
+not a new conditional command.
+
 ## Keep the visual requirements when planning
 
 “Compare two dusk takes of a neon canopy to a reference still then pick whichever

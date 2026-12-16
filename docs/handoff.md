@@ -44,6 +44,12 @@ It does not reopen a previous worker's state.
 | `blocking.check`, `blocking.take` | On-mark and clearance reports, cleanup uncertainty and whether a token was reported. Include callback evidence as separate records. |
 | `intent.expect`, `intent.correct`, `intent.undo` | Check counts, attempts, selected round and undo counts. Up to 64 correction rounds are reviewed for unrecorded edits and rollback problems; more require reviewing the original. Callback names and data stay local. |
 | `materials.palette`, `materials.undoPalette` | Binding and control summaries, restoration and pending counts, and whether a temporary swatch was reported. No swatch reference or proof of appearance. |
+| `stage.motionTake` | First failed or missing beat, sampled pose errors, scoped timeline stop, starting-pose restoration, removal count and uncertainty. |
+| `practical.take` | Off/colour/off timings, gain and return readouts, fixture absence and whether scoped undo was left. Timing stamps do not identify images in other reports. |
+| `blocking.walkCheck` | Arrival, dwell or failed sample indices and measured distance, drift/speed, and timing bounds. An observed arrival cannot supply the missing walk provider. |
+| `setLayout.plan`, `setLayout.export` | Numerical clearance or support counterexample, estimated bounds and omitted props. A ready export is still just a build specification. |
+| `prefab.build`, `Assembly.delete` | Pass the Assembly or its `.report` for the first; pass the deletion result for the second. Build and removal readbacks stay separate, including part counts and attachment error. |
+| `composition.audit` | Whole-lane and overlap outcomes stay separate, with relative timing and observed displacement. Any visual lanes still require separate review. |
 
 A `pass_sampled` row carries `coverage-subset-only` even when every window in
 that pass matched. It is not a failed pass or proof of a whole take. Incomplete
@@ -56,6 +62,24 @@ field names, entity/session identifiers and actual undo tokens. This is
 **not** a redactor for unrelated logs. Keep original receipts and recovery
 tokens with the operator; resolve uncertain cleanup before trying again.
 Even a successful undo report is not linked to an earlier edit by position.
+
+## Hand off a new scope without inheriting the last result
+
+For a transferred set and an actor cue, include the new `setLayout.export`,
+the original `blocking.walkCheck` result, and `composition.audit` for the
+take. Keep a materialized set separate by also passing
+`{method:"prefab.build",result:assembly.report}` after a build.
+An overlap's failed travel can coexist with a sampled whole travel lane;
+look at `overlapProblem.lane` and `wholeLaneState`. Arrival evidence is an
+independent measurement, not task dispatch or proof of gait.
+
+Use `stage.motionTake` or `practical.take` after a temporary action. Check
+`cleanup` separately from the result's readout. A stopped timeline does not
+imply baseline restoration; a measured lamp does not imply removal. Keep
+any scoped retry token in the original operator's session, never in the card.
+Role and part ordinals are local to the supplied report, not transferable
+bindings. The card does not try to authenticate matching build, delete,
+camera or actor identities between reports.
 
 ## Match pixels without shipping pictures
 

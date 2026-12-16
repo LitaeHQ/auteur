@@ -24,6 +24,7 @@
 
 #include "main.h"
 #include "sim_ids.h"
+#include "stage_motion_profile.h"
 #include "engine/engine.h"
 #include "engine/builds/b1794606036.h"
 
@@ -97,6 +98,7 @@ int g_nextCamId = 1;
 uint64_t g_nextId = 100;
 uint64_t g_nextBlipId = 500;
 constexpr uint64_t kPlayer = 1;
+bool g_stageMotionFixture = false;
 int g_hours = 12, g_minutes = 0;
 double g_clockAcc = 0;
 uint64_t g_frame = 0, g_draws = 0;
@@ -1038,6 +1040,13 @@ void runNative() {
     case N_GET_MODEL_DIMENSIONS: {
         auto* lo = reinterpret_cast<float*>(a[1]);
         auto* hi = reinterpret_cast<float*>(a[2]);
+        if (g_stageMotionFixture && a[0] == sim_stage_motion::kModel) {
+            if (lo && hi) {
+                std::copy_n(sim_stage_motion::kMin, 3, lo);
+                std::copy_n(sim_stage_motion::kMax, 3, hi);
+            }
+            break;
+        }
         const float w = 1.6f + float(a[0] % 7) * 0.1f, l = 3.5f + float((a[0] >> 8) % 40) * 0.2f, hgt = 1.2f + float((a[0] >> 16) % 10) * 0.1f;
         if (lo && hi) { lo[0] = -w / 2; lo[1] = -l / 2; lo[2] = 0; hi[0] = w / 2; hi[1] = l / 2; hi[2] = hgt; }
         break;
@@ -1178,7 +1187,8 @@ VH_API void* getGameBase() { return GetModuleHandleW(nullptr); }
 extern "C" __declspec(dllexport) uint64_t simDraws() { return g_draws; }
 
 // Loads Auteur.asi from this folder and runs it for `seconds` (0: until a file named sim.stop appears here).
-extern "C" __declspec(dllexport) int simMain(int seconds) {
+static int runSim(int seconds, bool stageMotionFixture) {
+    g_stageMotionFixture = stageMotionFixture;
     wchar_t path[MAX_PATH * 2];
     GetModuleFileNameW(GetModuleHandleW(L"ViceHook.dll"), path, DWORD(std::size(path)));
     g_dir = path;
@@ -1191,12 +1201,12 @@ extern "C" __declspec(dllexport) int simMain(int seconds) {
     populateDefaultPedData(me);
     g_world[kPlayer] = me;
     const char* traffic[] = {"emerus", "zorrusso", "rancher", "boxville", "nimbus", "rhino", "bison", "granger"};
-    for (int i = 0; i < 26; ++i) {
+    for (int i = 0; !g_stageMotionFixture && i < 26; ++i) {
         Ent& v = make(2, modelKey(traffic[i % 8]), me.x + float((i * 37) % 200 - 100), me.y + float((i * 53) % 200 - 100), 5, float(i) * 0.7f);
         v.seats = 2 + (i % 3) * 2;
         if (i % 2) { Ent& d = make(1, modelKey("a_m_y_genpop_01"), v.x, v.y, v.z); d.inVeh = v.id; d.seat = -1; v.wander = true; v.speed = 6 + float(i % 5); }
     }
-    for (int i = 0; i < 22; ++i) make(1, modelKey(i % 2 ? "a_f_y_genpop_01" : "a_m_m_genpop_02"), me.x + float((i * 29) % 160 - 80), me.y + float((i * 41) % 160 - 80), 5);
+    for (int i = 0; !g_stageMotionFixture && i < 22; ++i) make(1, modelKey(i % 2 ? "a_f_y_genpop_01" : "a_m_m_genpop_02"), me.x + float((i * 29) % 160 - 80), me.y + float((i * 41) % 160 - 80), 5);
 
     HMODULE addon = LoadLibraryW((g_dir + L"Auteur.asi").c_str());
     if (!addon) { printf("Auteur.asi could not be loaded (%lu)\n", GetLastError()); return 2; }
@@ -1204,6 +1214,7 @@ extern "C" __declspec(dllexport) int simMain(int seconds) {
 
     g_mainFiber = ConvertThreadToFiber(nullptr);
     g_scriptFiber = CreateFiber(1 << 20, scriptThunk, nullptr);
+    if (g_stageMotionFixture) printf("Auteur simulator profile: %s (synthetic)\n", sim_stage_motion::kName);
     printf("simulated game running: %zu entities\n", g_world.size());
     fflush(stdout);
     const ULONGLONG end = seconds > 0 ? GetTickCount64() + ULONGLONG(seconds) * 1000 : ~0ull;
@@ -1218,4 +1229,19 @@ extern "C" __declspec(dllexport) int simMain(int seconds) {
         Sleep(8);
     }
     return 0;
+}
+
+extern "C" __declspec(dllexport) int simMain(int seconds) {
+    return runSim(seconds, false);
+}
+
+extern "C" __declspec(dllexport) int simMainProfile(int seconds, const char* profile) {
+    if (!sim_stage_motion::named(profile)) return 4;
+    wchar_t pipe[96] = {};
+    const DWORD n = GetEnvironmentVariableW(L"AUTEUR_PIPE", pipe, DWORD(std::size(pipe)));
+    if (!n || n >= std::size(pipe) || !sim_stage_motion::dedicatedPipe(pipe)) {
+        fprintf(stderr, "Synthetic stage-motion profile requires its dedicated named pipe.\n");
+        return 4;
+    }
+    return runSim(seconds, true);
 }

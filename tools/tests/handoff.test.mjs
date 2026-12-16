@@ -297,3 +297,143 @@ test('recorded busy resources and observed sequence witnesses survive a separate
   assert.deepEqual(c.records[0].busy,['camera-busy']);
   assert.deepEqual(c.records[2].firstWitness,{beat:0,holdMs:100,from:1,to:2});
 });
+
+test('authoring cards separate stage stop, pose rollback, removal, and lamp absence', () => {
+  const prop = {ok:false,posErrorM:.36,yawErrorDeg:8,levelErrorDeg:0,handle:hidden,pos:[100,200,300]};
+  const stage = row('stage.motionTake',{ok:false,state:'failed',source:'simulator',timeline:'timeline-7',
+    tag:hidden,reason:hidden,plan:{models:{privateModel:hidden},moves:[{beat:1},{beat:2},{beat:3}]},baseline:{ok:true},
+    beats:[{beat:1,ok:true,firstS:1,lastS:1.2},{beat:2,ok:false,firstS:2,lastS:2.2,poses:{privateModel:prop}}],
+    cleanup:{ok:false,status:'incomplete',timelineStopped:true,baselineRestored:false,restoration:{privateModel:prop},
+      removed:[hidden],uncertain:[hidden],cameraIdle:true}});
+  const practical = row('practical.take',{ok:false,state:'partial',source:'game',stage:{positionRead:true,id:hidden},
+    frames:[{phase:'off',image:1,clockMs:10},{phase:'colour',image:2,clockMs:20},{phase:'off',image:3,clockMs:30}],
+    measurement:{state:'measured',score:.44,isolatedGain:true,backToBaseline:false},
+    cleanup:{ok:false,state:'unconfirmed',undo:hidden,take:hidden,receipt:{id:hidden}}});
+  const c = handoff([stage,practical]);
+  conservative(c);
+  assert.doesNotMatch(JSON.stringify(c),/privateModel|timeline-7|100,200,300/);
+  assert.equal(c.records[0].firstMissingBeat,3);
+  assert.deepEqual(c.records[0].firstFailedBeat,{beat:2,firstS:2,lastS:2.2,
+    problem:{prop:0,posErrorM:.36,yawErrorDeg:8,levelErrorDeg:0}});
+  assert.deepEqual(c.records[0].cleanup,{ok:false,status:'incomplete',timelineReceiptPresent:true,timelineStopped:true,baselineRestored:false,
+    removed:1,uncertain:1,cameraIdle:true,restoreProblem:{prop:0,posErrorM:.36,yawErrorDeg:8,levelErrorDeg:0}});
+  assert.equal(c.records[1].cleanup.scopedUndoPresent,true);
+  assert.ok(c.gaps.includes('cleanup-risk') && c.gaps.includes('pixel-return-unknown') && c.gaps.includes('mixed-sources'));
+  assert.match(c.next[0].check,/Stop before retrying/);
+});
+
+test('blocked no-write lamp does not invent cleanup; ordered phases and unknown absence cannot pass', () => {
+  const base = {ok:false,state:'blocked',source:'simulator',frames:[],cleanup:{ok:true,state:'not-needed'}};
+  const c = handoff([row('practical.take',base)]);
+  conservative(c);
+  assert.ok(c.gaps.includes('practical-light-unconfirmed') && !c.gaps.includes('cleanup-risk'));
+  const lab = {ok:true,state:'measured',source:'game',stage:{positionRead:true},
+    frames:[{phase:'off',image:1,clockMs:1},{phase:'colour',image:2,clockMs:2},{phase:'off',image:3,clockMs:3}],
+    measurement:{state:'measured',score:.54,isolatedGain:true,backToBaseline:true},cleanup:{state:'verified-absent',ok:true}};
+  assert.ok(!handoff([row('practical.take',lab)]).gaps.includes('practical-light-unconfirmed'));
+  lab.frames[2].clockMs = 2;
+  const reusable = handoff([row('practical.take',lab)]);
+  assert.equal(reusable.records[0].firstMissingOrInvalidPhase,2);
+  assert.ok(reusable.gaps.includes('practical-light-unconfirmed'));
+  lab.cleanup.state = 'not-needed';
+  assert.ok(handoff([row('practical.take',lab)]).gaps.includes('cleanup-risk'));
+});
+
+test('layout geometry, build readback and independent deletion are not the same receipt', () => {
+  const c = handoff([row('setLayout.export',{state:'ready',ok:true,spec:{root:{name:hidden},parts:[{model:hidden}]},
+    omitted:[hidden],estimateNames:[],reasons:[]}),
+    row('prefab.build',{report:{state:'partial',ofParts:2,made:2,attached:0,settings:{mismatched:1,sentNoGetter:1},
+      parts:[{made:true,exists:true},{made:true,exists:true,attach:{toParent:false,posErrorM:1.42,reason:hidden}}]}}),
+    row('Assembly.delete',{assembly:hidden,state:'verified',ok:true,deleted:2,left:[]}),
+    row('Assembly.delete',{assembly:hidden,state:'partial',ok:true,deleted:1,left:[hidden]}),
+  ],{source:'fixture'});
+  conservative(c);
+  assert.equal(c.records[0].omitted,1);
+  assert.deepEqual(c.records[1].firstProblem,{part:1,exists:true,posErrorM:1.42});
+  assert.equal(c.records[2].left,0);
+  assert.equal(c.records[3].left,1);
+  for (const k of ['set-model-only','set-props-omitted','materialized-set-unconfirmed','assembly-cleanup-unlinked','cleanup-risk'])
+    assert.ok(c.gaps.includes(k),k);
+});
+
+test('real disconnected MCP packages authored scenes and preserves disagreement and bounded check history', {timeout:45000}, async () => {
+  const name = 'auteur-authoring-handoff-' + randomUUID();
+  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
+  process.env.AUTEUR_DATA = join(tmpdir(),name + '-absent');
+  process.env.AUTEUR_BENCH = '1';
+  const {call,close} = await import('../mcp-call.mjs?authoring-handoff');
+  const code = `
+    const input={anchors:{privateAnchor:{pos:[100,200,300]}},
+      assets:{base:{model:"private_stand",source:"model",box:{min:[-.5,-.5,0],max:[.5,.5,1]}},
+        fake:{label:"private_model_label",source:"placeholder",box:{min:[-1,-1,0],max:[1,1,1]}}},
+      props:{base:{asset:"base",anchor:"privateAnchor",offset:[0,0,0]},
+        fake:{asset:"fake",anchor:"privateAnchor",offset:[4,0,0]}}};
+    const conflicting = JSON.parse(JSON.stringify(input));
+    conflicting.props.fake.offset = [0,0,0];
+    const layout=setLayout.plan(conflicting), exported=setLayout.export(input,{omitPlaceholders:true});
+    const {spec} = blocking.walkPlan({role:"privateActor",from:[0,0,0],to:[2,0,0]});
+    const walk = blocking.walkCheck(spec,[0,3].map((x,i)=>({startMs:i*200,endMs:i*200+5,
+      poses:{privateActor:{pos:[x,0,0],rotDeg:[0,0,0]}}})));
+    const slate = composition.plan({durationMs:2000,lanes:[{id:"privateTravel",kind:"travel",role:"privateActor",spanMs:[0,2000],metres:4},
+      {id:"privateHold",kind:"hold",role:"privateOther",spanMs:[0,1500],metres:.1},
+      {id:"privateVisual",kind:"visual",role:"privateOther",spanMs:[0,1500]}],
+      together:[{lanes:["privateTravel","privateHold","privateVisual"],minMs:1000}]});
+    const late = composition.audit(slate,{clock:{startMs:10000,endMs:12000},poses:slate.windows.map(({spanMs:[a,b]})=>{
+      const t=(a+b)/2; return {startMs:10000+t-1,endMs:10000+t+1,poses:{privateActor:{pos:[+(t>1500)*5,0,0]},privateOther:{pos:[1,0,0]}}};
+    })});
+    const proof = await game.readiness("world.survey");
+    const rows = [
+      {method:"setLayout.plan",result:layout}, {method:"setLayout.export",result:exported},
+      {method:"blocking.walkCheck",result:walk},{method:"composition.audit",result:late},
+      {method:"game.readiness",result:proof},
+      {method:"prefab.build",result:{state:"verified",ofParts:2,made:2,attached:1,parts:[{made:true,exists:true},{made:true,exists:true,attach:{attached:true,toParent:true,posOk:true}}],
+        settings:{mismatched:0,sentNoGetter:0}}},
+      {method:"Assembly.delete",result:{state:"verified",ok:true,deleted:1,left:[]}},
+      {method:"practical.take",result:{ok:false,state:"partial",source:"game",frames:[{phase:"off",image:1,clockMs:11000}],
+        cleanup:{state:"unconfirmed",ok:false,undo:"private_token",receipt:{id:"private_handle"}}}}
+    ];
+    const checks=Object.fromEntries(Array.from({length:1024},(_,i)=>["private_log_"+i,{
+      where:i%2?"game":"sim",ok:i!==1,at:"2026-01-01T10:00:00.000Z",invoked:rows.map(x=>x.method)
+    }]));
+    return game.handoff(rows,{source:"fixture",revision:"3986ee4",verification:{format:2,game_build:35,checks}});
+  `;
+  try {
+    const r = await call('run',{code});
+    const t = r.content.find(x=>x.type==='text').text;
+    assert.ok(!r.isError,t);
+    assert.equal(r._meta.requests,0,t);
+    assert.equal(r.content.length,1,t);
+    assert.doesNotMatch(t,/\(cut:|nested too deep|private/);
+    const c = JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
+    conservative(c);
+    assert.equal(c.records.length,8);
+    assert.equal(c.records[0].firstConflict.kind,'clearance');
+    assert.equal(c.records[0].firstConflict.gapM,-1);
+    assert.equal(c.records[1].state,'ready');
+    assert.equal(c.records[2].reason,'left_corridor');
+    assert.equal(c.records[2].witnesses.invalid,1);
+    assert.equal(c.records[2].measured.maxOffM,1);
+    assert.equal(c.records[3].wholeLaneProblem,null);
+    assert.deepEqual(c.records[3].overlapProblem.spanMs,[0,1500]);
+    assert.equal(c.records[3].overlapProblem.lane.state,'not-observed');
+    assert.equal(c.records[3].overlapProblem.lane.maxDisplacementM,0);
+    assert.equal(c.records[3].overlapProblem.lane.wholeLaneState,'sampled');
+    assert.equal(c.records[7].firstMissingOrInvalidPhase,1);
+    assert.match(c.next[0].check,/Stop before retrying/);
+    assert.equal(c.tests.rows.length,16);
+    assert.ok(c.tests.rows.filter(r=>r.where==='game').every(r=>r.passed===511 && r.failed===1));
+  } finally { close(); }
+});
+
+test('composition prioritizes a measured contradiction over earlier missing lanes', () => {
+  const absent = {id:hidden,kind:'travel',state:'inconclusive',missingWindows:4,samples:0};
+  const shifted = {id:'private_shifted',kind:'hold',state:'contradicted',missingWindows:0,samples:6,
+    maxDisplacementM:.71,firstProblem:{reason:'outside-hold-radius',spanMs:[420,434],metres:.71}};
+  const c = handoff([row('composition.audit',{source:'provided',state:'contradicted',complete:true,
+    lanes:[absent,shifted],overlaps:[{state:'inconclusive',spanMs:[10,200],lanes:[absent]},
+      {state:'contradicted',spanMs:[400,800],minPlannedMs:300,lanes:[absent,shifted]}],manualLanes:[]})]);
+  conservative(c);
+  assert.deepEqual(c.records[0].wholeLaneProblem.problem,{reason:'outside-hold-radius',spanMs:[420,434],metres:.71});
+  assert.equal(c.records[0].overlapProblem.overlap,1);
+  assert.equal(c.records[0].overlapProblem.lane.lane,1);
+});

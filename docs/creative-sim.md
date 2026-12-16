@@ -68,3 +68,75 @@ lighting, camera composition, animation performance, or action and rollback
 in the real game. Those need independent offline Story Mode evidence. In
 particular, **no** actor actually walked the planned route and no extra was
 spawned. The harness never promotes a result to visual confirmation.
+
+## Why the ordinary simulator cannot run the prop take
+
+[Stage motion](stage-motion.md) has a working offline score, but no positive
+`stage.motionTake` case on the ordinary simulator profile. This is a model-readback
+limit, not evidence that the Windows timeline cannot move props.
+
+A take allows `radiusM` up to 2 m and requires that radius to cover the
+farthest model-box corner from the pivot, plus 0.01 m. The simulator's
+[GET_MODEL_DIMENSIONS](../tools/sim/sim.cpp) assigns generic dimensions to
+**every** model: at least 1.6 m wide, 3.5 m long and 1.2 m tall, with the
+pivot at the bottom centre. Even this lower bound needs
+`hypot(0.8, 1.75, 1.2) + 0.01`, about **2.28 m**. If the take reaches
+this check, it must refuse before starting the timeline, even with
+`radiusM:2` and a prop that is small in Story Mode. Do not loosen the guard
+or use plausible-looking fixture data to claim a simulator pass.
+
+```sh
+node --test tools/tests/stage-motion-simulator-gap.test.mjs
+```
+
+This checks a 90° rebase and two refusal paths through real MCP stdio (no
+addon), and feeds an oversized box through the real language's native
+decoder with a synthetic bridge. It requires a precise refusal, zero
+timeline operations and cleanup restricted to the two trial-owned objects.
+It is not a run of the Windows simulator. The read-only Windows command above
+still checks staging, poses and continuity, not prop animation.
+
+Use the named, isolated synthetic profile below for a positive control.
+Rendered visibility, interpolation and cleanup in Story Mode remain a
+separate check even after that passes.
+
+## Optional synthetic model profile for staged motion
+
+The ordinary Windows simulator still has the model-bounds limit above.
+A separate **opt-in** rehearsal uses the simulator's `stage-motion-v1`
+profile. Its fixture prop uses the reserved synthetic key `0x53494D50524F5031`.
+The profile supplies a fixed, small box and an entity type for that test
+object, and starts with no ambient traffic. Neither answer is GTA model
+data. The standard simulator profile, stage admission checks and game
+addon are unchanged.
+
+Use a separate, clean checkout and a local SDK pin, as above. Run alone
+after other Windows tests have stopped:
+
+```powershell
+node tools/stage-motion-sim.mjs --windows --profile stage-motion-v1 --expect $sha --sdk-from $sdk
+if ($LASTEXITCODE -ne 0) { throw 'Synthetic simulator stage rehearsal failed.' }
+```
+
+Omit `--sdk-from $sdk` for an already checked-out, pinned submodule.
+This command builds a new private slot and requires the profile banner,
+compiled simulator PID, addon's instance and protocol, and measured fixture
+box before running the score. There is no live mode and there is no
+fallback pipe. It shares the Windows preflight lock; it is not part of
+preflight. It tests the actual addon/timeline through the ordinary MCP
+server, not a fake animation driver.
+
+It requires the undersized-radius control to refuse and clean up before any
+timeline starts. Two scores then slide, turn and lift a prop beside an
+unchanged twin at stage headings 0° and 90°. The receipt must show advancing
+playhead around both hold samples in each take, independent position and
+yaw readback, timeline stop, both starting poses restored, and exact
+trial-owned removal. A passing run ends with JSON that names the exact
+commit, `source:"simulator"`, `profile:"stage-motion-v1"`,
+`syntheticModel:true`, and `visualConfirmed:null`.
+
+This checks the compiled control path with synthetic shapes, not physical
+contact, real model dimensions, every frame, or rendered motion. Story
+Mode still needs a separately approved clear test set and footage.
+`node --test tools/tests/stage-motion-sim-cli.test.mjs` checks the CLI and
+receipt gate on other hosts; it does not start the simulator.

@@ -101,3 +101,73 @@ Offline checks: `node --test tools/tests/set-layout.test.mjs` uses real MCP
 for the new calls and a synthetic addon reply to check the existing prefab
 input boundary. Live model, support, path and appearance validation remain
 open.
+
+## Is the real set on its marks?
+
+A hold check proves an object stayed where it **started**, not where it was
+supposed to be. Use `setLayout.check` on the original (or originally rebased)
+layout. Do not shift the spec to match the observed object. This call does
+not fetch a game state or search by approximate location.
+
+```js
+// A synthetic evidence packet, NOT a report about a real object.
+// Use the assembly's retained object ID and handle for the expected binding,
+// and independently recorded pose, model box and hit for the observation.
+const example = {
+  anchors:{deck:{pos:[10,20,1]}},
+  assets:{base:{model:"ceramic_pedestal",source:"model",
+    box:{min:[-0.5,-0.5,0],max:[0.5,0.5,0.75]}}},
+  props:{pedestal:{asset:"base",anchor:"deck",offset:[0,0,0]}}
+};
+return setLayout.check(example, {
+  bindings:{session:"fixture",roles:{pedestal:{id:"obj:8",handle:"0xC:0x9"}}},
+  observation:{session:"fixture",sample:"start-1",rows:[{
+    id:"obj:8",handle:"0xC:0x9",kind:"object",model:"ceramic_pedestal",exists:true,
+    pos:[10,20,1],rotDeg:[0,0,0],
+    baseBox:{model:"ceramic_pedestal",min:[-0.5,-0.5,0],max:[0.5,0.5,0.75]},
+    scaleEvidence:{method:"collision-top",sample:"start-1",hit:"0xC:0x9",point:[10,20,1.75]}
+  }]}
+});
+```
+
+- Bind actual identities first. The modeled role's handle, ledger object ID
+  and model must match its snapshot row. Names, similar silhouettes, matching
+  model only and nearest objects are not identity. Read the actual world
+  pivot and rotation in degrees, not the command you sent. Ambiguous or
+  missing rows cannot pass; an explicit different identity or a confirmed
+  disappearance contradicts the supplied binding.
+- `baseBox` must be the observed object's unscaled model-local bounds.
+  Compare to the planned asset, not the planned **scaled** box.
+  `scaleEvidence` is a same-sample observation of a true top collision hit
+  on that handle, supplied as a world XYZ point. The check divides the
+  height above the measured pivot by the unscaled model top, and checks
+  the hit falls within the resulting footprint. It is a proxy for **uniform
+  collision scale**, not mesh appearance. A requested scale number,
+  `spatial.box(obj,{scale})` estimate, stale hit, absent collision, hit on a
+  neighbour, appreciably tilted object or model with top less than 20 cm
+  above its pivot cannot establish scale. Omit missing evidence rather than
+  filling it in with plan values.
+- Measured-solid analysis checks the top-contact gap and footprint inset
+  relative to the **observed** support. It also checks clearances to other
+  measured solids and the declared keep-outs. This says nothing about
+  weight, friction, geometry outside the supplied set, or whether the props
+  look like they touch. Placeholders remain explicitly excluded and cannot
+  serve as observed supports. A held but displaced group can preserve its
+  internal contacts and still contradict its world marks.
+- `sampled` means the supplied snapshot matches the modeled layout and
+  checked geometry; `contradicted` reports a specific disagreement;
+  `inconclusive` withholds an answer where evidence is missing. `roles`
+  lists individual mark, bounds, scale and support results. `mismatches`
+  and `uncertain` count individual checks; `observedConflicts` is the
+  separate clearance result. `start` / `limit` page role rows, not which
+  roles count. All model roles must pass, not just those on the first page.
+  A blocked authored layout cannot become `sampled`.
+- Session/sample labels and all measurements are caller-supplied. Keep each
+  packet to one observation of the same stable set; changing a label does
+  not make a stale report fresh. `runtimeTrusted` is always false, and
+  `visualConfirmed` and `worldClearance` are null. Combine a genuine
+  independent snapshot with a timed hold check and fresh footage to answer
+  whether a shot worked. This check doesn't modify the game.
+
+`node --test tools/tests/set-layout-readback.test.mjs` includes the
+held-but-2-metres-off case in real offline MCP.

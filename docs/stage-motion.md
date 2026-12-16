@@ -44,6 +44,9 @@ each prop a generous radius around its **pivot**, including its height and
 asymmetric extents. A declared radius that does not contain its model box
 stops the take. Keep the player on foot, the entire marked stage at least two
 metres away, and the origin within 25 metres. No camera or job may be active.
+Immediately before spawning, the take reads the actual player ID and position
+together, rather than trusting a previous scene's player handle. If the
+character changed, refresh with `await me.ref()`, recheck the set, and retry.
 
 When the plan is sound and the area is clear, run the same code defining
 `score` with this last line instead:

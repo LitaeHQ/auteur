@@ -19,6 +19,11 @@ export const api = [{
   returns: '{ok,state:"ready"|"blocked",spec:prefab build input or null,omitted,reasons,visualConfirmed:null}',
   summary: 'Offline. Revalidate the original layout and make a plain input for prefab.build on one invisible anchor. Flattens all object pivots, headings and scales, preserving their world pose. Placeholder shapes are omitted only with consent; no real part may rest on an omitted placeholder. Estimated boxes require allowEstimates:true. Ready means the request is representable, not that any model, attachment, collision or visibility is verified.',
   example: example+'return setLayout.export(spec,{anchor:"floor",omitPlaceholders:true})',
+}, {
+  name: 'setLayout.check', sig: 'setLayout.check(spec,{bindings,observation,tolM=0.05,tolDeg=2,tolScale=0.05,tolBoundsM=0.02,tolSupportM=0.025,start=0,limit=8})', tags:[...tags,'verify mark','identity','static readback'],
+  returns: '{ok,state:"sampled"|"contradicted"|"inconclusive",source:"supplied",roles,firstMismatch,posedSolids,observedConflicts,next,visualConfirmed:null,worldClearance:null}',
+  summary: 'Offline. Compare independently supplied, explicitly bound object poses against absolute authored prop marks. Bind {session,roles:{name:{handle,id}}}; supply {session,sample,rows:[{handle,id,kind,model,exists,pos,rotDeg,baseBox,scaleEvidence}]}. Missing/aliased bindings, inferred dimensions and requested scale cannot pass. With same-sample identity-matched collision-top reads, recompute support/inset and clearances over observed solids. Supplied geometry only, never evidence of pixels, runtime identity or motion. See docs/set-layout.md.',
+  example: example+'return setLayout.check(spec,{bindings:{session:"fixture",roles:{}},observation:{session:"fixture",sample:"start",rows:[]}})',
 }];
 
 const eps = 1e-8, maxCoord = 100000;
@@ -34,6 +39,14 @@ function rotate([x,y,z],yaw) {
   const c=Math.cos(yaw*rad),s=Math.sin(yaw*rad);
   return [x*c-y*s,x*s+y*c,z];
 }
+const validStamp = s => typeof s==='string' && s.length>0 && s.length<=96 && s.trim()===s;
+const handleKey = h => {
+  if (typeof h!=='string' || !/^0x[\da-f]{1,16}:0x[\da-f]{1,16}$/i.test(h)) return null;
+  const key=h.split(':').map(hex).join(':');
+  return key==='0x0:0x0'?null:key;
+};
+const ledgerId = id => typeof id==='string' && /^obj:[1-9]\d{0,15}$/.test(id);
+const observedModel = m => typeof m==='string' && (/^0x[\da-f]{1,16}$/i.test(m) ? BigInt(m)!==0n : !/^0x/i.test(m) && /^[\w-]{1,128}$/.test(m));
 const dot = (a,b) => a[0]*b[0]+a[1]*b[1];
 
 function solid(pos,yawDeg,box,scale) {
@@ -156,6 +169,15 @@ export function install({GtaError}) {
     };
   }
 
+  function resolveKeepOut(spec, anchor) {
+    return Object.entries(spec.keepOut).map(([name,q])=>{
+      const a=q.anchor===undefined?null:anchor(q.anchor);
+      const pos=a?add(a.pos,rotate(q.offset,a.yawDeg)):q.pos;
+      vec(pos,name+' keep-out resolved pos');
+      return [name,solid(pos,norm((a?.yawDeg??0)+q.yawDeg),q.box,1)];
+    });
+  }
+
   function compile(spec) {
     const anchors={}, stage=new Set();
     function anchor(name) {
@@ -201,12 +223,7 @@ export function install({GtaError}) {
     }
     const names=Object.keys(spec.props);
     for (const name of names) prop(name);
-    const obstacles=Object.entries(spec.keepOut).map(([name,q])=>{
-      const a=q.anchor===undefined?null:anchor(q.anchor);
-      const pos=a?add(a.pos,rotate(q.offset,a.yawDeg)):q.pos;
-      vec(pos,name+' keep-out resolved pos');
-      return [name,solid(pos,norm((a?.yawDeg??0)+q.yawDeg),q.box,1)];
-    });
+    const obstacles=resolveKeepOut(spec,anchor);
     function check(a,b,other) {
       const gapM=clearance(all[a],b);
       minGapM=minGapM===null?gapM:Math.min(gapM,minGapM);
@@ -282,5 +299,168 @@ export function install({GtaError}) {
     return {...failure,ok:true,state:'ready',spec:{root:{anchor:true,name:rootName},parts,at:frame.pos,heading:frame.yawDeg,
       ...(name?{name}:{})},omitted:r.placeholders};
   }
-  return {globals:{setLayout:{plan,rebase,export:asPrefab}}};
+
+  function markCheck(input,evidence) {
+    fields(evidence,['bindings','observation','tolM','tolDeg','tolScale','tolBoundsM','tolSupportM','start','limit'],'check');
+    const {bindings,observation,tolM=.05,tolDeg=2,tolScale=.05,tolBoundsM=.02,tolSupportM=.025,start=0,limit=8}=evidence;
+    const source=normalize(input), draft=compile(source);
+    const names=Object.keys(draft.marks).filter(name=>draft.marks[name].source!=='placeholder');
+    fields(bindings,['session','roles'],'bindings');
+    fields(observation,['session','sample','rows'],'observation');
+    need(validStamp(bindings.session) && validStamp(observation.session) && validStamp(observation.sample),
+      'bind one named session and observe one named sample');
+    need(obj(bindings.roles) && Object.keys(bindings.roles).every(k=>names.includes(k)),
+      'bind only modeled props by name');
+    need(Array.isArray(observation.rows) && observation.rows.length<=64,'supply at most 64 observed rows');
+    need(Number.isInteger(start) && within(start,0,names.length) &&
+      Number.isInteger(limit) && within(limit,1,16),'invalid check page');
+    for (const [label,v,max] of [['tolM',tolM,2],['tolDeg',tolDeg,20],['tolScale',tolScale,.3],
+      ['tolBoundsM',tolBoundsM,.5],['tolSupportM',tolSupportM,.25]]) number(v,0,max,label);
+    const bound={};
+    for (const [name,b] of Object.entries(bindings.roles)) {
+      fields(b,['handle','id'],name+' binding');
+      need(handleKey(b.handle) && ledgerId(b.id),name+' needs a concrete handle and object ledger ID');
+      bound[name]={handle:handleKey(b.handle),id:b.id};
+    }
+    const ids=Object.values(bound);
+    const validSession=bindings.session===observation.session;
+    const roles={}, measured={}, problems=[], conflicts=[];
+    let uncertain=0,mismatches=0;
+    const note=(role,kind,reason)=>problems.push({role,kind,reason});
+    const unknown=(r,name,kind,why)=>{
+      r[kind]='unconfirmed';
+      uncertain++;
+      note(name,kind,why);
+    };
+    const differ=(r,name,kind,why)=>{
+      r[kind]='mismatch';
+      mismatches++;
+      note(name,kind,why);
+    };
+    for (const name of names) {
+      const expected=draft.marks[name], r=roles[name]={expected:{pos:expected.pos,yawDeg:expected.headingDeg,scale:expected.scale},
+        identity:'unconfirmed',mark:'unconfirmed',scale:'unconfirmed',bounds:'unconfirmed'};
+      const b=bound[name];
+      if (!validSession || !b || ids.some(x=>x!==b && (x.handle===b.handle || x.id===b.id))) {
+        unknown(r,name,'identity',!validSession?'snapshot session differs from bindings':!b?'missing independent binding':'aliased binding');
+        continue;
+      }
+      const rows=observation.rows.filter(x=>x && (handleKey(x.handle)===b.handle || x.id===b.id));
+      if (rows.length!==1) {
+        unknown(r,name,'identity',rows.length?'ambiguous snapshot identity':'no observation of bound object');
+        continue;
+      }
+      const row=rows[0];
+      if (row.error || row.ok===false || row.session!==undefined && row.session!==observation.session ||
+          row.sample!==undefined && row.sample!==observation.sample) {
+        unknown(r,name,'identity','observation row failed or belongs to a different sample/session');
+        continue;
+      }
+      if (!handleKey(row.handle) || !ledgerId(row.id) || !observedModel(row.model) || typeof row.exists!=='boolean') {
+        // An explicit absence from a complete identity row is contrary evidence.
+        // A nil or stale pose does not establish an absence.
+        if (row.exists===false && handleKey(row.handle)===b.handle && row.id===b.id)
+          differ(r,name,'identity','bound object reported gone');
+        else unknown(r,name,'identity','existence, object ID, handle or model unconfirmed');
+        continue;
+      }
+      if (row.exists===false || handleKey(row.handle)!==b.handle || row.id!==b.id ||
+          typeof row.kind==='string' && row.kind!=='object' || modelId(row.model)!==modelId(expected.model)) {
+        differ(r,name,'identity','observed object, model, or identifier differs from binding');
+        continue;
+      }
+      if (row.kind!=='object') {
+        unknown(r,name,'identity','the entity type is not known');
+        continue;
+      }
+      r.identity='match';
+      const validPose=uniform(row.pos,maxCoord) && uniform(row.rotDeg,maxCoord);
+      if (!validPose) {
+        unknown(r,name,'mark','observed pivot or rotation is missing');
+      } else {
+        const [pitch,roll,yawDeg]=row.rotDeg.map(signed);
+        const posErrorM=Math.hypot(...sub(row.pos,expected.pos));
+        const yawErrorDeg=Math.abs(signed(yawDeg-expected.headingDeg));
+        const tiltErrorDeg=Math.max(Math.abs(pitch),Math.abs(roll));
+        r.actual={pos:[...row.pos],rotDeg:[...row.rotDeg]};
+        r.errors={posErrorM,yawErrorDeg,tiltErrorDeg};
+        if (posErrorM>tolM+eps || yawErrorDeg>tolDeg+eps || tiltErrorDeg>tolDeg+eps)
+          differ(r,name,'mark','pivot or rotation differs from authored mark');
+        else r.mark='match';
+      }
+      const base=row.baseBox;
+      const baseValid=obj(base) && base.scale===undefined && base.scaleSource===undefined &&
+        uniform(base.min,500) && uniform(base.max,500) && base.min.every((x,k)=>base.max[k]-x>=.001) &&
+        observedModel(base.model) && modelId(base.model)===modelId(row.model);
+      if (!baseValid) unknown(r,name,'bounds','need independent, unscaled model bounds for this object');
+      else {
+        const {box}=source.assets[expected.asset];
+        const maxBoundsErrorM=Math.max(...sub(base.min,box.min).map(Math.abs),...sub(base.max,box.max).map(Math.abs));
+        (r.errors??={}).maxBoundsErrorM=maxBoundsErrorM;
+        if (maxBoundsErrorM>tolBoundsM+eps) differ(r,name,'bounds','observed model extents differ from authored asset');
+        else r.bounds='match';
+      }
+      const scale=row.scaleEvidence;
+      let used=null;
+      if (validPose && baseValid && scale?.method==='collision-top' && scale.sample===observation.sample &&
+          handleKey(scale.hit)===b.handle && uniform(scale.point,maxCoord) &&
+          Math.max(...row.rotDeg.slice(0,2).map(d=>Math.abs(signed(d))))<=.001 && base.max[2]>=.2) {
+        // An upright collision-top readback is a proxy for uniform scale,
+        // never the mesh size or an acknowledgement of the requested scale.
+        const m=(scale.point[2]-row.pos[2])/base.max[2];
+        const local=rotate(sub(scale.point,row.pos),-row.rotDeg[2]);
+        if (within(m,.001,4) && local.slice(0,2).every((x,k)=>x>=base.min[k]*m-.002 && x<=base.max[k]*m+.002))
+          used=m;
+      }
+      if (used===null)
+        unknown(r,name,'scale','need a same-sample collision-top hit on this upright object, not requested or estimated scale');
+      else {
+        r.actual.scale=used;
+        r.scaleBasis='collision-top proxy';
+        r.errors.scaleError=Math.abs(used-expected.scale);
+        if (r.errors.scaleError>tolScale+eps) differ(r,name,'scale','collision-top scale proxy differs from authored scale');
+        else r.scale='match';
+        measured[name]=solid(row.pos, row.rotDeg[2], base, used);
+      }
+    }
+    for (const n of names) {
+      const o=source.props[n], r=roles[n];
+      if (o.on===undefined) continue;
+      const a=measured[n], b=measured[o.on];
+      if (!a || !b) {
+        unknown(r,n,'support','cannot measure both bound support solids; placeholders are not physical supports');
+        continue;
+      }
+      const gapM=a.z[0]-b.z[1], insetM=inset(a,b);
+      r.contact={on:o.on,gapM,insetM};
+      if (Math.abs(gapM)>tolSupportM+eps || insetM<o.insetM-tolSupportM-eps)
+        differ(r,n,'support','the supplied solids do not meet at the requested top contact');
+      else r.support='match';
+    }
+    let comparedGaps=0, minObservedGapM=null;
+    const obstacles=resolveKeepOut(source,name=>draft.anchors[name]);
+    function measuredGap(a,b,against) {
+      const gapM=clearance(measured[a],b);
+      comparedGaps++;
+      minObservedGapM=minObservedGapM===null?gapM:Math.min(minObservedGapM,gapM);
+      if (gapM<source.clearanceM-eps) conflicts.push({prop:a,...against,gapM,shortM:source.clearanceM-gapM});
+    }
+    for (const [i,a] of names.entries()) if (measured[a]) {
+      for (const b of names.slice(i+1)) {
+        if (measured[b] && source.props[a].on!==b && source.props[b].on!==a) measuredGap(a,measured[b],{against:b});
+      }
+      for (const [k,o] of obstacles) measuredGap(a,o,{keepOut:k});
+    }
+    if (!draft.ok) note(null,'plan','the original plan has geometry conflicts');
+    if (!names.length) note(null,'identity','no modeled props to check');
+    const state=mismatches || conflicts.length?'contradicted':!draft.ok || uncertain || !names.length?'inconclusive':'sampled';
+    const page=Object.fromEntries(names.slice(start,start+limit).map(n=>[n,roles[n]]));
+    const firstMismatch=problems.find(p=>p.role && roles[p.role]?.[p.kind]==='mismatch')??null;
+    return {ok:state==='sampled',state,source:'supplied',runtimeTrusted:false,sample:observation.sample,
+      roles:page,next:start+limit<names.length?start+limit:null,modeled:names.length,mismatches,uncertain,firstMismatch,
+      problems:problems.slice(0,12),problemCount:problems.length,posedSolids:Object.keys(measured).length,
+      excludedPlaceholders:draft.placeholders,comparedGaps,minObservedGapM,observedConflictCount:conflicts.length,
+      observedConflicts:conflicts.slice(0,12),visualConfirmed:null,worldClearance:null,executed:false};
+  }
+  return {globals:{setLayout:{plan,rebase,export:asPrefab,check:markCheck}}};
 }

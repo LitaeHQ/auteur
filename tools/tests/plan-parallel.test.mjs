@@ -21,6 +21,7 @@ const violin = 'Have one violinist pivot and another strike a note at the same t
 const sequential = 'Film an orbit around the tower then push in';
 const reportOnly = 'Review saved footage to see if the dancer is visible through the whole take';
 const overlap = 'simultaneous-action', screen = 'screen-hold', pose = 'pose-hold', camera = 'camera-hold';
+const coordinated = ['composition.plan','composition.audit'];
 const visualLead = 'capture.observe', poseLead = 'continuity.analyse', dollyLead = 'dolly.plan';
 
 function blocked(p) {
@@ -37,26 +38,26 @@ function check(p, codes, leads, clause = 0) {
 
 test('overlap, screen hold, actor hold and camera hold are separate obligations', () => {
   const p = plan(original);
-  check(p, [overlap,screen], [visualLead]);
+  check(p, [overlap,screen], [...coordinated,visualLead]);
   assert.match(p.blockers.join(' '), /shared clock.*screen-space hold/);
   assert.match(p.contractLeads[visualLead], /camera readbacks.*cannot establish continuous/);
   assert.deepEqual(p.review[0].span, [0,original.length]);
 
-  check(plan(violin), [overlap,pose], [poseLead]);
-  check(plan('Record a juggling act while holding the camera still'), [overlap,camera], [visualLead]);
+  check(plan(violin), [overlap,pose], [...coordinated,poseLead]);
+  check(plan('Record a juggling act while holding the camera still'), [overlap,camera], [...coordinated,visualLead]);
   check(plan('Film a lantern; hold it in the same part of frame for the whole shot.'), [screen], [visualLead], 1);
-  check(plan('Film acrobatics while someone stays on the marked footprint by the rail.'), [overlap,pose], [poseLead,'blocking.plan']);
+  check(plan('Film acrobatics while someone stays on the marked footprint by the rail.'), [overlap,pose], [...coordinated,poseLead,'blocking.plan']);
   check(plan(choir), [overlap], ['anim.rehearse']);
   check(plan('Zoom in on the lead throughout the take and keep its screen size fixed and the other actor on the marked footprint.'), [screen,pose], [visualLead,poseLead,'blocking.plan']);
 });
 
 test('stationary-box lens solver is a partial lead, never a tracker for a moving subject', () => {
   const p = plan(sculpture);
-  check(p, [overlap,screen], [dollyLead,visualLead]);
+  check(p, [overlap,screen], [...coordinated,dollyLead,visualLead]);
   assert.match(p.contractLeads[dollyLead], /stationary.*height band.*not a fixed pixel position/);
   assert.doesNotMatch(JSON.stringify(p), /sculpture|🪞/);
-  check(plan(dancer), [overlap,screen], [visualLead]);
-  const absent = new Set([dollyLead,visualLead]);
+  check(plan(dancer), [overlap,screen], [...coordinated,visualLead]);
+  const absent = new Set([...coordinated,dollyLead,visualLead]);
   const sparse = [...API.filter(x => !absent.has(x.name)), ...[...absent].map(name => ({name,dynamic:true}))];
   const q = plan(sculpture, {}, sparse);
   check(q, [overlap,screen], undefined);
@@ -90,7 +91,7 @@ test('simple serial camera work, independently driven observations and earlier r
   assert.equal(p.review.length,8);
   for (const row of p.review) {
     assert.deepEqual(row.unmet,[overlap,screen]);
-    assert.deepEqual(row.leads,[dollyLead,visualLead]);
+    assert.deepEqual(row.leads,[...coordinated,dollyLead,visualLead]);
   }
   assert.ok(JSON.stringify(p,null,1).length < 14000);
 });
@@ -120,9 +121,9 @@ test('real MCP: compound hold hints and original scope alongside measurable offl
       'return results;',
     ].join('\n'));
     assert.deepEqual(out, [
-      ['blocked',[[overlap,screen]],[],[visualLead],[],'not-probed',[]],
-      ['blocked',[[overlap,screen]],[],[dollyLead,visualLead],[],'not-probed',[]],
-      ['blocked',[[overlap,pose]],[],[poseLead],[],'not-probed',[]],
+      ['blocked',[[overlap,screen]],[],[...coordinated,visualLead],[],'not-probed',[]],
+      ['blocked',[[overlap,screen]],[],[...coordinated,dollyLead,visualLead],[],'not-probed',[]],
+      ['blocked',[[overlap,pose]],[],[...coordinated,poseLead],[],'not-probed',[]],
       ['draft',[[],[]],['capture.start','cam.orbit','cam.push'],null,null,null,null],
       ['blocked',[['continuous-visibility']],[],null,null,'not-probed',[]],
     ]);

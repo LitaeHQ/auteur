@@ -41,6 +41,13 @@ const profiles = new Map(Object.entries({
     'Require ok and spec; inspect plan.ok separately. One frame of offsets and yaw, not identity, gaze or movement.', ['Entity.inspect']),
   'blocking.plan': offline('Supply a spec: world origin, named stage offsets, radii and world keep-outs. Keep the input spec.',
     'Check ok, conflicts and minGapM. Returns computed marks, not a spec or evidence of terrain, placement or visibility.'),
+  'blocking.walkPlan': offline('Supply a named role, level-set actor origins and explicit tolerances. Retain the supplied spec, not a task handle.',
+    'Require explicit provider state. A blocked authoring result is not permission or ability to move the actor.'),
+  'blocking.walkCheck': {
+    ...offline('Use the explicit leg spec and original same-script watch or supplied pose rows. Check only one actor and leg.',
+      'Require independently witnessed start, progress, arrival and dwell. Supplied samples are replay; no cue is gated or task confirmed.'),
+    before: ['continuity.analyse','continuity.frames'],
+  },
   'blocking.fit': offline('Use a spec and bounded local shifts and turns. Keep world obstacles fixed.',
     'Require ok and spec. The least conflicting failed plan is not usable. A fit moves no actors and tests only declared footprints.'),
   'blocking.check': read('Bind distinct existing entities to the spec by role. Choose position and heading tolerances.',
@@ -72,6 +79,17 @@ const profiles = new Map(Object.entries({
   'anim.rehearse': offline('Name roles and time the cues.', 'Inspect timing conflicts and warnings. No playback evidence.'),
   'dolly.plan': offline('Supply stationary boxes and authored keys. Choose the permitted projected height band and camera/lens rates.',
     'Inspect blocked time/segment and sampled bounds. Does not choose new paths, move the camera, prove a pixel lock or cover moving subjects.'),
+  'setLayout.plan': offline('Supply named anchors, unscaled model-local bounds, static props and keep-outs. Pick explicit clearances.',
+    'Inspect every conflict count and provider limits. Geometry cannot confirm a model, actual collision, visual placement or physical support.'),
+  'setLayout.export': offline('Use the original layout spec and select the root anchor. Decide intentionally whether estimates or placeholder omissions are allowed.',
+    'Ready means a representable prefab input, not a build or a scene change. Review omitted parts and reasons.'),
+  'composition.plan': offline('Supply role lanes, numeric regions, time spans and minimum overlaps for one proposed take.',
+    'Inspect blocked reasons, active windows and sampling budget. This is an evidence design, not an action schedule or proof of rendering.'),
+  'composition.audit': {
+    ...offline('Use the original same-script plan and supplied, independently read receipts on the same host clock.',
+      'Require mechanical witnesses within the declared overlap; preserve gaps and counterexamples. Review actual visuals separately.'),
+    before: ['composition.plan'],
+  },
   'coverage.edit': offline('Supply named boxes, static views and timed beats. Include any rehearsal cues. Keep the original planned edit in this script.',
     'Require planned, not blocked. Inspect cuts, roles and clearance. Projected boxes do not prove visibility or move the camera.'),
   'coverage.audit': {
@@ -188,6 +206,8 @@ const observations = new Map([
   ['continuity.at', ['continuity.watch', 1]],
   ['scout.plan', ['scout.scan', 1]],
   ['coverage.edit', ['anim.rehearse', 1]],
+  ['composition.audit', ['composition.plan', 1]],
+  ['blocking.walkCheck', ['blocking.walkPlan', 1]],
 ]);
 const reports = new Set([
   'scout.scan', 'scout.plan', 'world.survey', 'world.select', 'world.changes',
