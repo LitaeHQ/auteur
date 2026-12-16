@@ -80,3 +80,7 @@ multipliers for the original successful offline plan, not playback.
 clip offsets and fades, known/unknown screen paths, a between-grid
 headroom failure, real exclusive CLI writes, and disconnected
 MCP gain lookup.
+
+For a short fixed listening position, use the
+[offline room reflection renderer](room-reflections.md) to add explicit
+finite-wall early arrivals. It is separate from the moving dry mix.
