@@ -81,6 +81,7 @@ const parts = (await state.get(${JSON.stringify(K)} + 'parts')).map(h => entity(
 const relations = [];
 for (const part of parts) { const r = await spatial.relation(part, car); relations.push({ handle: part.handle, axes: r.axes, touching: r.touching, separationM: r.separationM, inside: r.inside }); }
 const angles = [];
+let lastClock = 0;
 try {
   for (const angleDeg of [30, 150, 270]) {
     await cam.lookAt(car, { distance: 9, height: 3, angleDeg });
@@ -94,8 +95,12 @@ try {
     const shell = shotRows.slice(1).map((r, i) => ({ handle: parts[i].handle,
       onScreen: r.onScreen, coverage: r.coverage, occluded: r.occluded }));
     const visible = shell.filter(r => r.onScreen && r.coverage > 0 && r.occluded === false).map(r => r.handle);
-    angles.push({ angleDeg, ok: fixed.ok && visible.length > 0 && picture.window?.minimized !== true,
-      visible, wrong: fixed.wrong || fixed.failed, shell });
+    const clock = picture.frame?.clockMs;
+    const fresh = picture.via === "helper" && !picture.freshNote && picture.window?.minimized === false
+      && Number.isFinite(clock) && clock > lastClock;
+    if (fresh) lastClock = clock;
+    angles.push({ angleDeg, ok: fixed.ok && visible.length > 0 && fresh,
+      visible, wrong: fixed.wrong || fixed.failed, shell, fresh, clock });
   }
 } finally { await cam.release(); }
 const seen = new Set(angles.flatMap(a => a.visible));

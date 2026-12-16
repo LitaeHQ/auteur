@@ -43,13 +43,14 @@ test('a visible chassis cannot pass the framing stage without a visible shell', 
   let release = 0;
   let shots = 0;
   let visible = false;
+  let stale = false;
   const env = {
     state: { get: k => k.endsWith('parts') ? handles : 'car' },
     entity: handle => handle === 'car' ? car : { handle, attachments: async () => ({ value: { parent: 'car' } }) },
     spatial: { relation: async () => ({}), inShot: async () => [yes, ...handles.map(() => visible ? yes : { ...yes, occluded: null })] },
     intent: { correct: async () => ({ ok: true }), reads: { inShot: () => true } },
     cam: { lookAt: async () => {}, release: async () => { release++; } },
-    shot: async () => { shots++; return {}; },
+    shot: async () => { shots++; return { via: stale ? 'powershell' : 'helper', window: { minimized: false }, frame: { clockMs: shots } }; },
   };
   const missing = await runStage(4, env);
   assert.equal(missing.pass, false);
@@ -57,8 +58,10 @@ test('a visible chassis cannot pass the framing stage without a visible shell', 
   visible = true;
   const framed = await runStage(4, env);
   assert.equal(framed.pass, true);
-  assert.equal(release, 2);
-  assert.equal(shots, 6);
+  stale = true;
+  assert.equal((await runStage(4, env)).pass, false);
+  assert.equal(release, 3);
+  assert.equal(shots, 9);
 });
 test('cleanup reads back deletion and keeps failed cleanup state for recovery', async () => {
   const data = new Map([['test.car', 'car'], ['test.parts', ['stuck', 'gone']], ['test.probes', ['probe']]]);

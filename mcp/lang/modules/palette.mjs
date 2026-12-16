@@ -338,7 +338,7 @@ export const checks = [
       const parts = [], removed = [], frames = [];
       const frame = async label => {
         const f = await shot({ focus: centre, distance: 12, height: 2, fresh: true, save: prefix + label + ".jpg" });
-        frames.push({ saved: !!f.saved, focused: f.focusVerified, via: f.via, minimized: f.window?.minimized });
+        frames.push({ saved: !!f.saved, focused: f.focusVerified, via: f.via, minimized: f.window?.minimized, freshNote: f.freshNote, clockMs: f.frame?.clockMs });
       };
       let preview, r, u;
       try {
@@ -365,5 +365,5 @@ export const checks = [
       }
       return preview.state === "planned" && r?.ok && r.edits.every(e => e.changed && e.confirmed) &&
         r.isolationConfirmed === true && r.visualConfirmed === null && u?.ok && u.restored.length === 1 &&
-        removed.length === 2 && removed.every(Boolean) && frames.length === 3 && frames.every(f => f.saved && f.focused && !f.minimized);` },
+        removed.length === 2 && removed.every(Boolean) && frames.length === 3 && frames.every((f, i) => f.saved && f.focused && f.via === "helper" && !f.freshNote && f.minimized === false && Number.isFinite(f.clockMs) && f.clockMs > (i === 0 ? 0 : frames[i - 1].clockMs));` },
 ];
