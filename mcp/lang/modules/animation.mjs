@@ -14,26 +14,38 @@ export const api = [{
   summary: 'Stream a dictionary, play a named clip and check that exact pair on the actor. Names and 32-bit hashes work. Blends in seconds. A verified start does not prove a clip ran to completion. Use anim.sequence for several actors. If a clip cannot play, anim.resolve searches scenarios and scripts.callers("PLAY_ENTITY_SCRIPTED_ANIM") shows game examples.',
   example: 'return await anim.play(me, "gameplay@sports@pool@proto@outro", "outro_fwd_0")',
 }, {
+  name: 'anim.rehearse',
+  sig: 'anim.rehearse({ actors, cues, duration, timeline? })',
+  returns: '{ state: "planned", duration, dictionaries, batches: [{ at, cues }] }',
+  required: ['state', 'duration', 'dictionaries', 'batches'],
+  tags: ['actors', 'rehearsal', 'choreography', 'schedule', 'preflight', 'dry run', 'offline'],
+  summary: 'Preview an anim.sequence cue sheet in seconds without running callbacks, loading assets, starting the timeline or touching the game. Use real actors or an array of unique role names before casting. Batches include checks and original zero-based cue indices. Rejects conflicting tasks and checks after a replacement on the same actor. This checks scheduling only, not timeline validity, asset availability or performance.',
+  example: 'return anim.rehearse({ actors: ["host", "guest"], duration: 3, cues: ["host", "guest"].map(actor => ({ at: 0, actor, dict: "welcome", clip: "wave", checkAt: [0.5, 1] })) })',
+}, {
   name: 'anim.sequence',
-  sig: 'await anim.sequence({ actors, cues: [{ at, actor, dict, clip, checkAt? } | { at, actor, scenario } | { at, run }], duration, timeline? })',
-  returns: '{ state, cues, cleanup }',
+  sig: 'await anim.sequence({ actors, cues: [{ at, actor, dict, clip, checkAt? } | { at, actor, scenario, checkAt? } | { at, checkCamera: true } | { at, run }], duration, timeline? })',
+  returns: '{ state, reason?, cues, skipped, cleanup }',
   tags: ['scene', 'animscene', 'direct', 'sequence', 'choreography', 'animation', 'actors', 'cutscene'],
-  summary: 'Direct a cast by role. Times in seconds. Preload clips, start an optional timeline, then run simultaneous cues together. checkAt checks that clip again at an absolute scene time. run(actors) can call any language feature, return false to abort. Finally stop the timeline and the requested clips and scenarios. Use idle NPCs because stopping scenarios clears ped tasks. Callbacks own their side effects. JS scheduling is approximate and reports lateness.',
+  summary: 'Direct a cast by role. Preview with anim.rehearse. Preload clips, start an optional timeline (no sheet), then run simultaneous cues together. checkAt: one absolute second or an array of seconds checks the exact clip or scenario activity (not scenario identity). checkCamera reads timeline playback and rendering, not framing. JS timing is approximate; inspect kind, index, lateMs and result. A failed check or run(actors) returning false skips later batches. Finally stop the timeline and tasks. Use idle NPCs because stopping scenarios clears ped tasks. Callbacks own their side effects.',
   example: 'return await anim.sequence({ actors: { lead: me }, duration: 3, cues: [{ at: 0, actor: "lead", dict: "gameplay@sports@pool@proto@outro", clip: "outro_fwd_0" }, { at: 1, run: ({lead}) => lead.pos() }] })',
 }];
 
 export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
   const valid = x => typeof x === 'string' ? !!x.trim() && (!/^0x/i.test(x) || /^0x[\da-f]{1,8}$/i.test(x) && Number(x) > 0) :
     Number.isInteger(x) && x > 0 && x <= 0xffffffff;
-  function validate(ped, dict, clip, { durationMs = 5500, blendIn = .125, blendOut = .125, rate, phase, flags }) {
-    if (!(ped instanceof Ped) || !valid(dict) || !valid(clip)) throw new GtaError('Expected a ped, dictionary and clip name or nonzero hash');
+  function validate(ped, dict, clip, opts) {
+    if (!(ped instanceof Ped)) throw new GtaError('Expected a ped');
+    validateClip(dict, clip, opts);
+  }
+  function validateClip(dict, clip, { durationMs = 5500, blendIn = .125, blendOut = .125, rate, phase, flags }) {
+    if (!valid(dict) || !valid(clip)) throw new GtaError('Expected dictionary and clip names or nonzero hashes');
     if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 600000 ||
         ![blendIn, blendOut].every(x => Number.isFinite(x) && x >= 0 && x <= 10))
       throw new GtaError('Use durationMs 1..600000 and blends 0..10 seconds');
     if (rate !== undefined && !(Number.isFinite(rate) && rate >= 0 && rate <= 10)) throw new GtaError('rate must be 0..10');
     if (phase !== undefined && !(Number.isFinite(phase) && (phase === -1 || phase >= 0 && phase <= 1)))
       throw new GtaError('phase must be 0..1 (or -1 for the default)');
-    if (flags !== undefined && !(Array.isArray(flags) && flags.length === 3 && flags.every(f => Number.isSafeInteger(f) && f >= 0)))
+    if (flags !== undefined && !(Array.isArray(flags) && flags.length === 3 && [...flags].every(f => Number.isSafeInteger(f) && f >= 0)))
       throw new GtaError('flags must be three non-negative integers (default [1, 1, 32768])');
   }
   async function action(kind, ped, dict, clip, opts = {}) {
@@ -77,54 +89,111 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
     return { state: 'failed', attempts: tried, reason: matches.reason ||
       'No confirmed playback. Try fewer words, anim.resolve for scenarios or game.routes for script examples.' };
   }
-  async function sequence({ actors = {}, duration, cues, timeline }) {
+  // One schedule for rehearsal and playback. Only the public event goes into a report;
+  // never serialise actors, callback functions or their options.
+  function schedule({ actors = {}, duration, cues, timeline } = {}, preview = false) {
     if (!Array.isArray(cues) || !cues.length || !Number.isFinite(duration) || duration <= 0 || duration > 600)
       throw new GtaError('Provide cues and a duration in seconds (0 < duration <= 600)');
-    const batches = new Map(), dictionaries = new Set();
+    // Keep numeric cues over an array of peds working. A list of names is rehearsal-only.
+    const uncast = Array.isArray(actors) && !actors.every(actor => actor instanceof Ped);
+    const roles = preview && uncast ? new Set(actors) : null;
+    if (roles && (roles.size !== actors.length || [...roles].some(r => typeof r !== 'string' || !r.trim())))
+      throw new GtaError('Rehearsal needs distinct, nonempty role names');
+    if (!actors || typeof actors !== 'object' || (uncast && !roles))
+      throw new GtaError('Provide actors as a map of roles to peds');
+    // timeline.start({ sheet }) waits for the shot to end and stops it before returning.
+    if (timeline?.sheet) throw new GtaError('timeline.sheet finishes before actors can start. Omit sheet from anim.sequence');
+    const events = [], dictionaries = new Set();
     for (const [index, cue] of cues.entries()) {
-      const { at, actor, dict, clip, scenario, run } = cue;
-      if (cue.checkAt !== undefined && (clip === undefined || !Number.isFinite(cue.checkAt) ||
-          cue.checkAt <= at || cue.checkAt >= duration)) throw new GtaError('checkAt must be after the clip starts and before the scene ends');
-      const ped = Object.hasOwn(actors, actor) ? actors[actor] : null;
+      if (!cue || typeof cue !== 'object') throw new GtaError('Invalid cue ' + index);
+      const { at, actor, dict, clip, scenario, run, checkAt, checkCamera } = cue;
       if (!Number.isFinite(at) || at < 0 || at >= duration ||
-          [run !== undefined, scenario !== undefined, dict !== undefined || clip !== undefined].filter(Boolean).length !== 1)
-        throw new GtaError('Cue ' + index + ' needs at in [0, duration) and one of run, scenario or dict + clip');
-      if (run !== undefined) {
-        if (typeof run !== 'function') throw new GtaError('Cue ' + index + ' needs a run function');
-      } else {
-        if (!(ped instanceof Ped)) throw new GtaError('Unknown ped role ' + actor);
-        if (scenario !== undefined) {
-          if (!valid(scenario)) throw new GtaError('Invalid scenario for ' + actor);
+          [run !== undefined, checkCamera !== undefined, scenario !== undefined, dict !== undefined || clip !== undefined].filter(Boolean).length !== 1)
+        throw new GtaError('Cue ' + index + ' needs at in [0, duration) and one of run, checkCamera, scenario or dict + clip');
+      if (run !== undefined || checkCamera !== undefined) {
+        if (checkAt !== undefined) throw new GtaError('checkAt needs a clip or scenario');
+        if (run !== undefined) {
+          if (typeof run !== 'function') throw new GtaError('Cue ' + index + ' needs a run function');
+          const event = { index, at, kind: 'run' };
+          if (typeof actor === 'string' || Number.isInteger(actor)) event.actor = actor;
+          events.push({ event, run });
         } else {
-          validate(ped, dict, clip, cue);
-          dictionaries.add(dict);
+          if (checkCamera !== true || !Array.isArray(timeline?.tracks) || !timeline.tracks.some(t => t?.kind === 'camera'))
+            throw new GtaError('Cue ' + index + ' needs checkCamera: true and a camera timeline track');
+          events.push({ event: { index, at, kind: 'checkCamera' } });
         }
+        continue;
       }
-      if (!batches.has(at)) batches.set(at, []);
-      const batch = batches.get(at);
-      if (!run && batch.some(c => !c.run && c.ped.handle === ped.handle))
-        throw new GtaError('Two tasks for ' + actor + ' at ' + at + 's');
-      batch.push({ ...cue, index, ped, probe: false });
-      if (cue.checkAt !== undefined) {
-        if (!batches.has(cue.checkAt)) batches.set(cue.checkAt, []);
-        const checks = batches.get(cue.checkAt);
-        if (checks.some(c => !c.run && c.ped.handle === ped.handle))
-          throw new GtaError('Clip check conflicts with another task for ' + actor);
-        checks.push({ index, actor, ped, dict, clip, probe: true });
+
+      const named = typeof actor === 'string' ? actor.trim() : Number.isInteger(actor);
+      const ped = named && !roles && Object.hasOwn(actors, actor) ? actors[actor] : null;
+      if (!(roles ? roles.has(actor) : ped instanceof Ped))
+        throw new GtaError('Unknown ped role ' + actor);
+      const isClip = scenario === undefined;
+      if (isClip) {
+        validateClip(dict, clip, cue);
+        dictionaries.add(dict);
+      } else {
+        if (!valid(scenario)) throw new GtaError('Invalid scenario for ' + actor);
+        if (cue.options && (Object.hasOwn(cue.options, 'ped') || Object.hasOwn(cue.options, 'scenario')))
+          throw new GtaError('Scenario options cannot override the actor or scenario');
+      }
+      const event = { index, actor, at, ...(isClip ? { kind: 'clip', dict, clip } : { kind: 'scenario', scenario }) };
+      const target = roles ? actor : ped.handle;
+      const options = isClip ? { ...cue, flags: cue.flags?.slice() } : { ...cue.options };
+      events.push({ event, target, ped, options });
+      if (checkAt === undefined) continue;
+      const checks = Array.isArray(checkAt) ? checkAt : [checkAt];
+      if (!checks.length) throw new GtaError('checkAt needs at least one time');
+      for (const time of checks) {
+        if (!Number.isFinite(time) || time <= at || time >= duration)
+          throw new GtaError('checkAt must be after the task starts and before the scene ends');
+        events.push({ event: { ...event, at: time, kind: isClip ? 'checkClip' : 'checkScenario' }, target, ped });
       }
     }
 
+    // Sort before checking: input can be out of order and two roles can alias one ped.
+    const batches = [], current = new Map(), busy = new Set();
+    for (const job of events.sort((a, b) => a.event.at - b.event.at)) {
+      const { event: { index, actor, at, kind }, target } = job;
+      if (batches.at(-1)?.at !== at) {
+        batches.push({ at, jobs: [] });
+        busy.clear();
+      }
+      if (kind !== 'run' && kind !== 'checkCamera') {
+        if (busy.has(target)) throw new GtaError('Conflicting tasks or checks for ' + actor + ' at ' + at + 's');
+        busy.add(target);
+        if (kind === 'clip' || kind === 'scenario') current.set(target, index);
+        else if (current.get(target) !== index)
+          throw new GtaError('Cue ' + index + ' checks ' + actor + ' after replacement by cue ' + current.get(target));
+      }
+      batches.at(-1).jobs.push(job);
+    }
+    return { batches, dictionaries: [...dictionaries] };
+  }
+  function rehearse(scene) {
+    const { batches, dictionaries } = schedule(scene, true);
+    return { state: 'planned', duration: scene.duration, dictionaries,
+      batches: batches.map(({ at, jobs }) => ({ at, cues: jobs.map(j => j.event) })) };
+  }
+  async function sequence({ actors = {}, duration, cues, timeline } = {}) {
+    const { batches, dictionaries } = schedule({ actors, duration, cues, timeline });
     const results = [], cleanup = [], release = [], tasks = [];
     let track, failure;
-    async function clean(label, fn) {
-      try { cleanup.push({ label, result: await fn() }); }
-      catch (e) { cleanup.push({ label, error: e?.message || String(e) }); }
+    async function clean(info, fn, check) {
+      const row = { ...info };
+      try {
+        row.result = await fn();
+        const problem = check?.(row.result);
+        if (problem) row.error = problem;
+      } catch (e) { row.error = e?.message || String(e); }
+      cleanup.push(row);
     }
     try {
       for (const dict of dictionaries) {
         const load = await globals.anim.dictionary(dict, 'load');
         if (load.value?.waitedMs != null) release.push(dict);
-        if (!load.value?.loaded) throw new GtaError(load.reason || 'Could not load ' + dict);
+        if (load.ok === false || !load.value?.loaded) throw new GtaError(load.reason || 'Could not load ' + dict);
       }
       if (timeline) track = await globals.timeline.start({ ...timeline, duration });
       const start = performance.now();
@@ -132,56 +201,87 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
         const left = start + at * 1000 - performance.now();
         if (left > 0) await sleep(Math.ceil(left));
       };
-      for (const at of [...batches.keys()].sort((a, b) => a - b)) {
+      for (const { at, jobs } of batches) {
         await wait(at);
-        const batch = await Promise.all(batches.get(at).map(async cue => {
-          const { index, actor, ped, run, scenario, dict, clip } = cue;
-          const row = { index, actor, at, lateMs: Math.max(0, Math.round(performance.now() - start - at * 1000)) };
+        const batch = await Promise.all(jobs.map(async job => {
+          const { event, ped, run, options } = job;
+          const { actor, kind, scenario, dict, clip } = event;
+          const row = { ...event, lateMs: Math.max(0, Math.round(performance.now() - start - at * 1000)) };
           try {
             if (performance.now() - start >= duration * 1000) throw new GtaError('Scene duration exceeded');
-            if (cue.probe) {
+            if (kind === 'checkClip') {
               row.result = await playing(ped, dict, clip);
-              if (row.result.ok && !row.result.value.playing) row.error = actor + ' stopped playing ' + clip + ' before the check';
+              if (row.result.value?.playing === false) row.error = actor + ' stopped playing ' + clip + ' before the check';
+              else if (row.result.value?.playing !== true) row.error = 'No playback readback for ' + actor;
+            } else if (kind === 'checkScenario') {
+              row.result = await ped.scenarioState();
+              if (row.result.value?.active !== true) row.error = actor + ' has no confirmed active scenario';
+            } else if (kind === 'checkCamera') {
+              row.result = await track.status();
+              if (row.result.playback !== 'playing' || row.result.camera?.rendering !== true)
+                row.error = 'Timeline camera is not confirmed rendering during playback';
             } else if (run) {
               row.result = await run(actors);
               if (row.result === false) row.error = 'Callback returned false';
             } else {
-              row.result = scenario !== undefined ? await ped.scenario(scenario, cue.options) :
-                await action('play', ped, dict, clip, cue);
-              if (row.result.ok || row.result.state === 'dispatched') tasks.push(cue);
+              row.result = kind === 'scenario' ? await ped.scenario(scenario, options) :
+                await action('play', ped, dict, clip, options);
+              if (row.result.state === 'dispatched' || row.result.ok ||
+                  (row.result.ok !== false && ['verified', 'partial'].includes(row.result.state))) tasks.push(job);
+              if (kind === 'clip' && row.result.state === 'verified' && row.result.value?.playing !== true)
+                row.error = actor + ' did not start playing ' + clip;
             }
             if (row.result?.ok === false || ['failed', 'unsupported', 'refused', 'timed_out'].includes(row.result?.state))
-              row.error = row.result.reason || row.result.state;
+              row.error = row.result.reason || row.result.problems?.[0] || row.error || row.result.state || 'Cue failed';
           } catch (e) { row.error = e?.message || String(e); }
           return row;
         }));
         results.push(...batch);
         const bad = batch.find(r => r.error);
-        if (bad) throw new GtaError('Cue ' + bad.index + ': ' + bad.error);
+        if (bad) throw new GtaError('Cue ' + bad.index + ' at ' + at + 's: ' + bad.error);
       }
       await wait(duration);
     } catch (e) { failure = e?.message || String(e); }
     finally {
-      if (track) await clean('timeline', () => track.stop());
-      for (const { actor, ped, scenario, dict, clip } of tasks.reverse()) {
-        await clean(actor, async () => {
-          if (scenario === undefined) return stop(ped, dict, clip);
-          await ped.stop();
-          await sleep(50);
-          const state = await ped.scenarioState();
-          return state.value?.active || state.value?.hasTask ? { state: 'partial', reason: 'Scenario still active' } : state;
-        });
+      if (track) await clean({ label: 'timeline', kind: 'timeline' }, () => track.stop(),
+        r => (r?.holding || !['completed', 'stopped'].includes(r?.playback)) && 'Timeline stop not confirmed');
+      for (const { event, ped } of tasks.reverse()) {
+        const { actor, scenario, dict, clip } = event;
+        const info = { ...event, label: actor };
+        if (scenario === undefined) {
+          await clean(info, () => stop(ped, dict, clip),
+            r => r?.value?.playing !== false && 'Clip stop not confirmed');
+        } else {
+          await clean(info, async () => {
+            await ped.stop();
+            await sleep(50);
+            return ped.scenarioState();
+          }, r => (r?.value?.active !== false || r.value.hasTask !== false) && 'Scenario stop not confirmed');
+        }
       }
-      for (const dict of release) await clean(dict, () => globals.anim.dictionary(dict, 'remove'));
+      for (const dict of release) await clean({ label: dict, kind: 'dictionary' }, () => globals.anim.dictionary(dict, 'remove'));
     }
-    const partial = [...results, ...cleanup].some(r => r.error || r.result?.ok === false ||
-      (r.result?.state && r.result.state !== 'verified'));
-    return { state: failure ? 'failed' : partial ? 'partial' : 'completed', reason: failure, cues: results, cleanup };
+    const partial = [...results, ...cleanup].some(({ kind, error, result }) => {
+      if (error || result?.ok === false) return true;
+      if (kind === 'run' && !result?.state) return false; // callbacks may return nothing
+      return result?.state !== 'verified';
+    });
+    const skipped = failure ? batches.flatMap(b => b.jobs.map(j => j.event)).slice(results.length) : [];
+    return { state: failure ? 'failed' : partial ? 'partial' : 'completed', reason: failure, cues: results, skipped, cleanup };
   }
-  return { into: { anim: { play, playing, stop, perform, sequence } } };
+  return { into: { anim: { play, playing, stop, perform, rehearse, sequence } } };
 }
 
 export const checks = [
+  { name: 'rehearsal batches cast and camera checks without running callbacks', code: `
+    let ran = false;
+    const r = anim.rehearse({ duration: 2, actors: ["host", "guest"],
+      timeline: { tracks: [{ name: "shot", kind: "camera", pos: [1,2,3] }] },
+      cues: [{ at: 1, checkCamera: true }, { at: 0, run: () => ran = true },
+        { at: 0, actor: "host", dict: "welcome", clip: "wave", checkAt: [1, .5] },
+        { at: 0, actor: "guest", scenario: "wait", checkAt: 1 }] });
+    return !ran && r.state === "planned" && r.batches.map(b => b.at).join() === "0,0.5,1" &&
+      r.batches[2].cues.map(c => c.kind).join() === "checkCamera,checkClip,checkScenario";` },
   { name: 'a scene the simulator cannot play fails cleanly; an authored sequence cleans up its scenario', in: ['sim'], changes: true, code: `
     const managed = await anim.scene.play("auteur_test", { wait: "start" });
     const ped = await spawn.ped("cs_mandy");
