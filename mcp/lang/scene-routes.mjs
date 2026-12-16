@@ -70,7 +70,26 @@ export function sceneRoutes(goal, plan, api) {
   const parts = /\b(?:parts?|pieces?|panels?|props?|models?|buildings?)\b/.test(q) &&
     /\b(?:find|choose|pick|source|catalog\w*|match\w*|search|suitable|select)\b/.test(q);
 
-  if (/\b(?:weather|rain(?:ing|y)?|fog(?:gy)?|thunder(?:storm)?|sunny|overcast|drizzle|hail)\b/.test(q))
+  // A route preview and an observation are not permission to give the driver a new task.
+  const trip = /\b(?:journey|road trip|waypoints?|cars?|vans?|trucks?|vehicles?|drive|drives|driving|driver|chauffeur|taxi|cab|passenger)\b/.test(q) &&
+    /\b(?:journey|road trip|route|waypoints?|stops?|arriv\w*|destination|drop off|drive me|drive us|via|checkpoints?)\b/.test(q);
+  if (trip && !shell) {
+    const observe = /\b(?:watch|observe|monitor|track|check (?:if|whether)|follow my|time my|my drive|i drive|i am driving|i['’]m driving|without driving|do not drive|don['’]t drive|read only)\b/.test(q);
+    const order = /\b(?:drive me|drive us|npc|chauffeur|taxi|cab|(?:have|tell|ask) (?:the |my )?driver)\b/.test(q);
+    const use = observe ? 'journey.watch' : !order || /\b(?:plan|preview|offline|preflight)\b/.test(q) ? 'journey.plan' : 'journey.drive';
+    add('Journey', use, use === 'journey.plan' ? { note: 'Validate stops in order. A valid plan does not establish road access or arrival.' } :
+      { before: ['journey.plan', 'Vehicle.driver'], verify: ['Entity.pos', 'Entity.speed'],
+        note: (observe ? 'Read only; no driving orders.' : 'NPC already at the wheel. Replaces its task; no position or task undo.') +
+          ' Check arrived, reached and the final dwell; speed alone is not arrival.' });
+  }
+  const lighting = /\b(?:lighting|time of day|golden hour|dawn|sunrise|sunset|dusk|twilight|day and night|day vs night|neon rain)\b/.test(q);
+  if (lighting) {
+    const preview = /\b(?:plan|list|preview|offline|without changing|do not change|don['’]t change|read only)\b/.test(q);
+    add('Lighting', preview ? 'game.lightPlan' : 'game.lightStudy', preview ?
+      { note: 'Preview times and weather without changing the scene.' } :
+      { before: ['game.lightPlan'], verify: ['game.clock', 'game.weather', 'capture.observe'],
+        note: 'Keep the camera fixed. Check restore.state and review the pictures. Omit weather to preserve overrides.' });
+  } else if (/\b(?:weather|rain(?:ing|y)?|fog(?:gy)?|thunder(?:storm)?|sunny|overcast|drizzle|hail)\b/.test(q))
     add('Weather', 'game.weather', { before: ['game.snapshot'], verify: ['game.weather'], undo: 'game.restore',
       note: 'Read the shown variant after the transition. Restore only weather.' });
   if (shell) {
