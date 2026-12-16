@@ -6,9 +6,9 @@ import { commandEntry, sceneRoutes } from '../scene-routes.mjs';
 export const api = [{
   name: 'game.plan',
   sig: 'await game.plan(goalOrCalls, { readOnly = false, requireUndo = false } = {})',
-  returns: '{ state: "draft" | "blocked", executed: false, source, blockers, preflight, steps, recheck, finally, limits }',
+  returns: '{ state: "draft" | "blocked", executed: false, source, review?, blockers, preflight, steps, recheck, finally, limits }',
   tags: ['planner', 'ordered', 'workflow', 'dependencies', 'preconditions', 'explain', 'recovery', 'read only'],
-  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior surveys, watches, floor grids, mark specs or frozen reports, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
+  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Prose gives leads only: compare every review span with the original brief, not just the steps. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior results, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
   example: 'return await game.plan(["capture.start", "place.fit", "cam.orbit", "journey.watch"])',
 }];
 
@@ -69,6 +69,15 @@ const profiles = new Map(Object.entries({
   'prefab.parts': offline('Choose dimensions and material.', 'Inspect errors and no-match. Catalog estimates are not streamed geometry.'),
   'game.lightPlan': offline('Pick named looks or times.', 'Validate each preset. A time is not a prediction of light.'),
   'anim.rehearse': offline('Name roles and time the cues.', 'Inspect timing conflicts and warnings. No playback evidence.'),
+  'coverage.edit': offline('Supply named boxes, static views and timed beats. Include any rehearsal cues. Keep the original planned edit in this script.',
+    'Require planned, not blocked. Inspect cuts, roles and clearance. Projected boxes do not prove visibility or move the camera.'),
+  'coverage.audit': {
+    ...offline('Use the original same-script planned edit, one uninterrupted 1x clock and ordered capture.observe reports from that take. A JSON edit copy cannot be used.',
+      'Require sampled, not inconclusive. Budget one image per cue time and at least one per beat, 12 total. Supplied camera samples do not prove action or visibility.'),
+    before: ['coverage.edit'],
+  },
+  'capture.matchTones': offline('Supply one complete reference and 1–6 candidate observation reports. Match region, dimensions and HDR settings; set tolerances first.',
+    'Require compared and pick !== null. Review worst drift across frames. Supplied encoded luma does not establish colour, identity or a fresh take.'),
   'journey.plan': offline('Use explicit XYZ stops offline.', 'Check zones, ordering and warnings. Not a road or arrival test.'),
   'journey.watch': { ...trip, effect: 'read' },
   'journey.drive': { ...trip, effect: 'driver task', loss: 'NPC only. Replaces its task; cannot restore route, position or previous task.' },
@@ -173,10 +182,12 @@ const observations = new Map([
   ['continuity.analyse', ['continuity.watch', 1]], ['continuity.frames', ['continuity.watch', 1]],
   ['continuity.at', ['continuity.watch', 1]],
   ['scout.plan', ['scout.scan', 1]],
+  ['coverage.edit', ['anim.rehearse', 1]],
 ]);
 const reports = new Set([
   'scout.scan', 'scout.plan', 'world.survey', 'world.select', 'world.changes',
   'continuity.frames', 'continuity.analyse', 'blocking.plan', 'blocking.fit', 'blocking.copy', 'blocking.check',
+  'coverage.edit', 'coverage.audit', 'capture.matchTones',
 ]);
 function inputs(use, steps) {
   if (use === 'observations.open') {
@@ -186,6 +197,16 @@ function inputs(use, steps) {
   }
   if (use === 'observations.page' || use === 'observations.read')
     return steps.filter(s => s.use === 'observations.open' || s.use === 'observations.page').slice(-1);
+  if (use === 'coverage.audit') {
+    const edit = steps.findLast(s => s.use === 'coverage.edit');
+    // A prior take's observations must not silently follow a changed shot list.
+    return edit ? [edit, ...steps.slice(edit.id).filter(s => s.use === 'capture.observe')] : [];
+  }
+  if (use === 'capture.matchTones') {
+    // A lightStudy's compact frames lack full observation metadata.
+    const shots = steps.filter(s => s.use === 'capture.observe');
+    return shots.length >= 2 ? shots : [];
+  }
   if (['blocking.plan', 'blocking.fit', 'blocking.check', 'blocking.take'].includes(use)) {
     // Only copy and successful fit expose a spec. A new plan supersedes older
     // layouts and a temporary cast cannot escape its callback.
@@ -212,6 +233,35 @@ function handoff(use, steps) {
 const singleCall = /^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/;
 const negative = /\b(?:without|never|avoid|do not|don['’]t|not|no|read[- ]only)\b/i;
 
+// Keep the exact source available to the caller without echoing arbitrary text.
+// Each range indexes the original JS string, not a normalized router query.
+function clauseSpans(brief) {
+  const spans = [];
+  let at = 0;
+  for (const [i, part] of brief.split(/(;|\b(?:and then|then)\b)/i).entries()) {
+    if (i % 2 === 0 && part.trim())
+      spans.push([at + part.length - part.trimStart().length, at + part.trimEnd().length]);
+    at += part.length;
+  }
+  return spans;
+}
+
+// A geometry/brightness lead cannot discharge a visual requirement. These
+// narrow refusals never add actions, guess colours or extract tolerances.
+function visualLimits(s) {
+  const gaps = [];
+  if (/\b(?:readable|legible|readability|legibility)\b/i.test(s))
+    gaps.push('Framing cannot establish text legibility. Read the actual lettering in fresh pictures.');
+  if (/\b(?:same|exact|matching|identical|unchanged) (?:exact )?(?:colou?r|hue|shade|tint)\b/i.test(s))
+    gaps.push('Matching brightness does not establish colour. Check the original region and colour independently.');
+  if (/\b(?:reference|saved|existing|supplied|recorded|stored) (?:takes?|stills?|shots?|images?|pictures?|frames?|captures?)\b/i.test(s) &&
+      /\b(?:compare|match|rank|review|analyse|analyze|pick|choose)\b/i.test(s))
+    gaps.push('Review supplied evidence separately. A comparison does not request new capture or lighting changes.');
+  if (/\bluma\b/i.test(s) && /\d/.test(s))
+    gaps.push('No luma tolerance was bound. For complete observation reports, review capture.matchTones with explicit metrics.');
+  return gaps;
+}
+
 // Disallow unreviewed and dynamic commands even if their names resolve in help.
 export function planScene(input, options, registry, ErrorType = Error) {
   const fail = why => { throw new ErrorType('game.plan: ' + why); };
@@ -219,7 +269,7 @@ export function planScene(input, options, registry, ErrorType = Error) {
       Object.keys(options).some(k => !['readOnly', 'requireUndo'].includes(k) || typeof options[k] !== 'boolean'))
     fail('options are readOnly and requireUndo (booleans)');
   const { readOnly = false, requireUndo = false } = { ...options };
-  const blockers = [], steps = [], recheck = [], cleanup = [];
+  const blockers = [], steps = [], recheck = [], cleanup = [], review = [];
   const explicit = Array.isArray(input) || typeof input === 'string' && singleCall.test(input.trim());
   let names;
   if (explicit) {
@@ -230,9 +280,12 @@ export function planScene(input, options, registry, ErrorType = Error) {
     if (typeof input !== 'string' || !input.trim() || input.length > 600) fail('use a brief of 1–600 characters or a call list');
     names = [];
     // Resolve each beat independently: "orbit, then push in" otherwise picks just the first camera.
-    const clauses = input.split(/\s*(?:;|\b(?:and then|then)\b)\s*/i).filter(Boolean);
+    const clauses = clauseSpans(input);
     if (clauses.length > limit) blockers.push('Split this brief into fewer clauses.');
-    else clauses.forEach((s, i) => {
+    else clauses.forEach((span, i) => {
+      const s = input.slice(...span);
+      review.push({ clause: i+1, span });
+      for (const gap of visualLimits(s)) blockers.push('Clause ' + (i+1) + ': ' + gap);
       const { paths, gaps } = sceneRoutes(s, planFor(s), registry);
       for (const gap of gaps) if (!gap.includes('excluded by the request')) blockers.push(gap);
       if (!paths.length && !gaps.some(g => g.includes('excluded by the request'))) blockers.push('Clause ' + (i + 1) + ' has no independent route. Check help and provide an explicit call list.');
@@ -269,7 +322,7 @@ export function planScene(input, options, registry, ErrorType = Error) {
     }
     const { before = [], verify = [], undo, restore, ...spec } = p;
     const required = new Set([use, ...before, ...verify, ...(undo ? [undo] : [])]);
-    if ([...required].some(n => n.startsWith('capture.'))) preflight.add('capture.status');
+    if (p.effect !== 'offline' && [...required].some(n => n.startsWith('capture.'))) preflight.add('capture.status');
     if (p.effect === 'placement' && use !== 'place.snap' &&
         names.slice(id).some(n => ['journey.drive', 'journey.watch', 'continuity.watch', 'me.enter', 'intent.correct'].includes(n))) {
       required.add('place.recheck');
@@ -297,11 +350,12 @@ export function planScene(input, options, registry, ErrorType = Error) {
   const blocked = !!blockers.length;
   return {
     state: blocked ? 'blocked' : 'draft', executed: false, source: explicit ? 'explicit' : 'heuristic', blockers,
+    ...(!explicit && { review }),
     preflight: blocked ? [] : [...preflight], steps: blocked ? [] : steps,
     recheck: blocked ? [] : recheck, finally: blocked ? [] : cleanup,
     limits: [
       'Advisory only. Check full intent, subjects, permissions and help for each call. No live support or outcome inferred.',
-      ...(explicit ? [] : ['Heuristic order and coverage only. Review omissions and reorder with an explicit list.']),
+      ...(explicit ? [] : ['Recognized leads only. Compare brief.slice(...span) for every review entry with the steps. Constraints may be omitted. Resolve them before using an explicit list.']),
       ...(preflight.size ? ['Offline Story Mode only. One controller; verify build and subject identity. A survey is neither exhaustive nor visibility proof.'] : []),
       ...(steps.some(s => s.use.startsWith('observations.')) ? ['Freeze data before returning. Finish same-script checks and cleanup before paging across runs. Only the last four snapshots survive, for ten minutes on one worker.'] : []),
       'Serial steps. Stop on missing evidence. Close local handles before advancing. In finally unwind only acquired resources by step ID, even on failure. Report every partial restoration.',

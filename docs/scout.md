@@ -76,10 +76,27 @@ between samples. Its path may differ from the live candidate.
 
 Both calls accept `stepM` 0.25–3 m and `maxStepM` 0–0.4 m. For a scan,
 `side` is 3, 5 or 7, `heightM` 1.7–4 m, `radiusM` 0.05–1 m and
-`rayBudget` 9–144 (default 90). Each of the 9–49 `world.surfaces` calls
-itself does multiple probes, **outside** that route budget. Use a small
-grid first, not a per-frame loop.
+`rayBudget` an integer 9–144 when a route is requested.
 
-Offline checks: `node --test tools/tests/scout.test.mjs` exercises the MCP
-stdio planner, exhaustive small grids and synthetic bridge responses. No
-game run or visual outcome is implied.
+## Budget a scan
+
+`route.minRays` is the minimum for a complete route before obstacles:
+nine times the sum of the horizontal and vertical steps between endpoints.
+The default is the larger of 90 and that minimum. On a 7×7 grid, [0,0]
+to [6,6] needs at least 108 rays. A caller-supplied 90 stays 90: even
+on a clear floor the route will be incomplete. No probes are skipped to
+fit a budget. Each of the 9–49 `world.surfaces` calls itself does multiple
+probes, **outside** that route budget. Start small, not in a per-frame loop.
+See [observation budgets](observation-budget.md) for offline estimates.
+
+If `route.state === "incomplete"`, `route.retry.candidateRays` estimates
+the total budget to repeat the scan and finish the current candidate if
+earlier results repeat and remaining edges pass. This includes rejected work
+and counts successful directed edges only once. `route.retry.rayBudget` is
+that value if allowed, otherwise **null**: choose closer endpoints instead
+of passing null or exceeding 144. A retry is a fresh scan, not a continuation;
+it can encounter new blockers or cost more. Scout never reruns a scan automatically.
+
+Offline checks: `node --test tools/tests/scout.test.mjs tools/tests/scout-budget.test.mjs`
+exercises MCP stdio, exhaustive small grids, budget bounds and synthetic
+bridge responses. No game run or visual outcome is implied.

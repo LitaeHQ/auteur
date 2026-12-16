@@ -12,11 +12,22 @@ export const api = [{
   example: 'return scout.plan([[1,1,1],[1,null,1],[1,1,1]], { from:[0,1], to:[2,1] })',
 }, {
   name: 'scout.scan', tags: [...tags, 'surface', 'interior', 'roof', 'obstacle', 'reroute'], returns, required,
-  sig: 'scout.scan(center, { side = 5, stepM = 1, maxStepM = 0.25, from, to, heightM = 1.9, radiusM = 0.3, rayBudget = 90, ignore } = {})',
+  sig: 'scout.scan(center, { side = 5, stepM = 1, maxStepM = 0.25, from, to, heightM = 1.9, radiusM = 0.3, rayBudget, ignore } = {})',
   summary: 'Read-only around a loaded [x,y,z] in world metres. Sample a 3, 5 or 7 wide square of floor stacks near Z; rank nearly level staging patches. ' + indices +
-    'With to, probe three lanes for midpoint floor support and obstacles along shortlisted paths, detouring on a hit or inconclusive evidence. ignore skips one entity on horizontal rays. Inspect route.state and coverage. Sequential samples, not a walkability or visibility verdict. No visit, load or movement. See docs/scout.md.',
+    'With to, probe three lanes for midpoint floor support and obstacles along shortlisted paths, detouring on a hit or inconclusive evidence. ignore skips one entity on horizontal rays. rayBudget 9–144 defaults to max(90, route.minRays): nine per grid step before detours. Check route.state, route.retry on incomplete and coverage. Sequential samples, not a walkability or visibility verdict. No visit, load or movement. See docs/scout.md.',
   example: 'return await scout.scan(await me.pos(), { to:[4,2], ignore:me })',
 }];
+
+const raysPerEdge = 9; // Three lanes, each with two horizontal rays and one support ray.
+const maxRayBudget = 144;
+
+// Shared with the offline budget advisor. Validated endpoints only.
+// Four-neighbour distance is a lower bound, never a promise of a path.
+export function routeCost(from, to) {
+  if (to === undefined) return { minRays: 0, defaultRayBudget: 0 };
+  const minRays = raysPerEdge * (Math.abs(to[0] - from[0]) + Math.abs(to[1] - from[1]));
+  return { minRays, defaultRayBudget: Math.max(90, minRays) };
+}
 
 const directions = [[1,0],[0,1],[-1,0],[0,-1]];
 const finite = n => Number.isFinite(n) && Math.abs(n) <= 100000;
@@ -112,7 +123,7 @@ export function install({ globals, req, GtaError, Entity, handleOf }) {
     const keys = ['from','to','stepM','maxStepM', ...(live ? ['side','heightM','radiusM','rayBudget','ignore'] : ['origin'])];
     if (!options || typeof options !== 'object' || Array.isArray(options)) fail('expected options object');
     for (const k of Object.keys(options)) if (!keys.includes(k)) fail('unknown option ' + k);
-    const { stepM = 1, maxStepM = 0.25, side = 5, heightM = 1.9, radiusM = 0.3, rayBudget = 90, ignore } = options;
+    const { stepM = 1, maxStepM = 0.25, side = 5, heightM = 1.9, radiusM = 0.3, rayBudget, ignore } = options;
     limit('stepM', stepM, 0.25, 3);
     limit('maxStepM', maxStepM, 0, 0.4);
     if (live) {
@@ -120,7 +131,6 @@ export function install({ globals, req, GtaError, Entity, handleOf }) {
       if (![3,5,7].includes(side)) fail('side must be 3, 5 or 7');
       limit('heightM', heightM, 1.7, 4);
       limit('radiusM', radiusM, 0.05, 1);
-      limit('rayBudget', rayBudget, 9, 144, true);
       if (ignore !== undefined && !(ignore instanceof Entity)) fail('ignore must be one entity');
     } else {
       if (!Array.isArray(rows) || !Array.isArray(rows[0])) fail('expected rows of floor heights');
@@ -133,7 +143,7 @@ export function install({ globals, req, GtaError, Entity, handleOf }) {
     const mid = [Math.floor(width/2), Math.floor(height/2)];
     const { origin = [0,0], from = mid, to } = options;
     if (!vector(origin, 2)) fail('origin must be [x,y] in metres');
-    if (to === undefined && (options.from !== undefined || ignore !== undefined || options.rayBudget !== undefined))
+    if (to === undefined && (options.from !== undefined || ignore !== undefined || rayBudget !== undefined))
       fail('give to for route options');
     if (to !== undefined) {
       for (const cell of [from, to]) if (!vector(cell, 2) || !cell.every(Number.isInteger) ||
@@ -141,10 +151,14 @@ export function install({ globals, req, GtaError, Entity, handleOf }) {
         fail('from and to must be [column,row] indices inside the grid');
       if (equal(from, to)) fail('from and to must be distinct cells');
     }
+    const { minRays, defaultRayBudget } = live ? routeCost(from, to) : {};
+    const budget = rayBudget === undefined ? defaultRayBudget : rayBudget;
+    if (live && to !== undefined) limit('rayBudget', budget, raysPerEdge, maxRayBudget, true);
     const heights = live ? Array.from({ length: height }, () => Array(width).fill(null)) : rows.map(r => [...r]);
     const xy = live ? mid.map((v,i) => center[i] - v*stepM) : [...origin];
     return { live, heights, width, height, origin: xy, stepM, maxStepM, from: [...from], to: to && [...to],
-      point: ([x,y]) => [xy[0]+x*stepM, xy[1]+y*stepM, heights[y][x]], hint: center?.[2], heightM, radiusM, rayBudget, ignore };
+      point: ([x,y]) => [xy[0]+x*stepM, xy[1]+y*stepM, heights[y][x]], hint: center?.[2], heightM, radiusM, ignore,
+      minRays, rayBudget: budget };
   }
 
   function plan(rows, options = {}) {
@@ -161,7 +175,7 @@ export function install({ globals, req, GtaError, Entity, handleOf }) {
     const excluded = new Set(), sampled = new Set(), rejected = [];
     const ignore = g.ignore && await handleOf(g.ignore);
     const finish = (state, reason, points = []) => ({ state, reason, points, rejectedCount: rejected.length,
-      rejected: rejected.slice(0, 6), edgesSampled: sampled.size, rayBudget: g.rayBudget });
+      rejected: rejected.slice(0, 6), edgesSampled: sampled.size, minRays: g.minRays, rayBudget: g.rayBudget });
     if ([g.from,g.to].some(cell => g.point(cell)[2] === null)) return finish('none', 'endpoint-unavailable');
 
     async function edge(a, b) {
@@ -197,9 +211,22 @@ export function install({ globals, req, GtaError, Entity, handleOf }) {
       for (let i = 1; i < path.length; i++) {
         const a = path[i-1], b = path[i], id = key(a,b);
         if (sampled.has(id)) continue;
+        const before = coverage.rays;
         const issue = await edge(a,b);
         if (!issue) { sampled.add(id); continue; }
-        if (issue.why === 'ray-budget') return finish('incomplete', issue.why);
+        if (issue.why === 'ray-budget') {
+          // Count whole unsampled edges from their start, not from halfway
+          // through the failing edge. Previously cleared directed edges cost
+          // nothing on this pass. A fresh scan may see different obstacles.
+          let candidateRays = before;
+          for (let j = i; j < path.length; j++)
+            if (!sampled.has(key(path[j-1],path[j]))) candidateRays += raysPerEdge;
+          const retry = { candidateRays, rayBudget: candidateRays <= maxRayBudget ? candidateRays : null,
+            note: candidateRays <= maxRayBudget
+              ? 'If earlier samples repeat and the remaining edges pass. A fresh scan can differ.'
+              : `Candidate exceeds the ${maxRayBudget}-ray cap. Choose closer endpoints and recheck.` };
+          return { ...finish('incomplete', issue.why), retry };
+        }
         excluded.add(id); excluded.add(key(b,a));
         rejected.push({ from:a, to:b, ...issue });
         reroute = true;

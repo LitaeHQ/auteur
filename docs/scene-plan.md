@@ -32,6 +32,37 @@ Here the observer watches an independently driven trip. It doesn't start a drive
 
 For a quick offline-only preview of other operations, request `await game.plan(["prefab.parts", "anim.rehearse", "game.lightPlan"], { readOnly: true })`. The output describes those three operations; it does not perform them.
 
+## Keep the visual requirements when planning
+
+“Compare two dusk takes of a neon canopy to a reference still then pick whichever
+keeps the sky within 8 luma levels and the sign the same shade of violet” is
+**blocked**. Comparing existing evidence doesn't call for changing the time.
+The planner can't choose a luma statistic, bind that tolerance or verify the
+sign's colour. Similarly, a framing estimate can't prove lettering is readable.
+
+For prose within the clause limit, `p.review` indexes the original text:
+`p.review.map(r => brief.slice(...r.span))` returns the trimmed clauses in order.
+The spans are JavaScript string offsets, not a list of understood constraints.
+Compare each clause with the draft. Only some ambiguities are detected; even
+a recognized clause can have unmet requirements. Keep those checks when
+switching to explicit calls.
+
+```js
+return await game.plan([
+  "anim.rehearse", "coverage.edit", "coverage.audit", "capture.matchTones"
+], { readOnly:true, requireUndo:true })
+```
+
+This is an offline draft, **not** a recording plan. Step 2 suggests rehearsal
+1; step 3 needs the original planned [edit](coverage.md) from step 2 in the
+same script, the take's clock and its full ordered observation reports. Count
+one image per distinct cue time and one per beat with no cue, at most 12.
+A sampled camera pose doesn't prove anyone was visible. For
+[tone matching](tone-match.md), pass complete reports with the same sky
+region, not compact lighting-study frames. If the agreed metric is the
+median, use `{median:8}` and check `pick !== null`. Inspect the sign separately.
+Supplying observations doesn't require a capture helper; collecting them does.
+
 ## Follow the same subjects through a take
 
 “Did the couriers stay in formation?” needs more than two endpoints. If the

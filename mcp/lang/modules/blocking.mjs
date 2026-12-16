@@ -29,7 +29,7 @@ export const api = [
     returns: '{ok,state:"completed"|"failed",plan,check?,result?,reason?,cleanup,undo,visualConfirmed:null}',
     changes: 'temporarily spawns a held cast, runs your callback and removes only confirmed new actors',
     tags: ['blocking','stage','take','ensemble','cast','spawn','choreography','temporary','cleanup','undo'],
-    summary: 'Offline Story Mode only, clear loaded exterior. Up to 16 new peds; models maps each role to an exact ped model name or key. Marks specify ped origins (about 1 m above ground). Uses ground snap. Calls await run(cast) only after fresh identities, ground and poses check out. Always attempts cleanup of confirmed receipts. Check cleanup.ok; retry undo with intent.undo(token). Lost/untrusted receipts remain uncertain, never bulk-cleared. A completed callback is not visual proof. See docs/blocking.md.',
+    summary: 'Offline Story Mode only, clear loaded exterior. Up to 16 new peds; models maps each role to an exact ped model name or key. Marks specify ped origins (about 1 m above ground). Uses ground snap. Calls await run(cast) only after fresh identities, ground and poses check out. Return the evidence directly, or {ok, ...} for combined checks. A top-level contradiction, missed or inconclusive check fails the take. Always attempts cleanup of confirmed receipts. Check cleanup.ok; retry undo with intent.undo(token). Lost/untrusted receipts remain uncertain, never bulk-cleared. A completed callback is not visual proof. See docs/blocking.md.',
     example: 'return await blocking.take(spec,{host:hostModel,guest:guestModel},async cast => { await sleep(250); return await blocking.check(spec,cast) })' },
 ];
 
@@ -51,6 +51,24 @@ const dict = x => x && typeof x === 'object' && !Array.isArray(x);
 const vector = x => Array.isArray(x) && x.length === 3 && [x[0],x[1],x[2]].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6);
 const err = e => String(e?.message ?? e);
 const unique = xs => new Set(xs).size === xs.length;
+
+// A callback may just log or return telemetry. Only interpret its direct
+// verdict: nested rows can include earlier, deliberately rejected attempts.
+const negativeStates = new Set([
+  'failed','partial','refused','unsupported','unavailable','timed_out','blocked',
+  'contradicted','not_observed','inconclusive','gap','outside','unconfirmed','mismatch','missed',
+]);
+function callbackProblem(result) {
+  if (result === false) return 'returned false';
+  const state = result?.state;
+  if (negativeStates.has(state)) return state;
+  if (result?.ok === false) return 'ok:false';
+  if (result?.semanticVerdict === false || result?.visualConfirmed === false) return 'negative visual verdict';
+  if (state === 'compared' && result.pick === null) return 'no matching take';
+  if (state === 'measured' && (result.isolatedGain === false || result.backToBaseline === false))
+    return 'colour change or restoration not confirmed';
+  return null;
+}
 
 // The same circle test is applied to intended marks and to the fresh measurements.
 function gaps(marks, keepOut, clearanceM) {
@@ -359,8 +377,8 @@ export function install({ GtaError, Entity, Ped, handleOf, req, globals, s, E, l
         clearOfPlayer(playerNow,current.map((r,i) => ({pos:r.pos,radiusM:p.marks[names[i]].radiusM})));
         const cast = Object.fromEntries(names.map((name,i) => [name,Object.assign(new Ped(ids[i].handle),{id:ids[i].id})]));
         out.result = await run(cast);
-        need(out.result !== false && out.result?.ok !== false &&
-          !['failed','partial','refused','unsupported','timed_out','blocked'].includes(out.result?.state), 'callback reported failure');
+        const problem = callbackProblem(out.result);
+        if (problem) throw new GtaError('blocking: callback reported failure: ' + problem);
       } catch (e) { out.reason = err(e); }
       finally {
         canRemove = true;

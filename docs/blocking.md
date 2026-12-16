@@ -73,6 +73,18 @@ await all work, do not overlap controllers, and unwind your own changes. `comple
 was on mark before the cue, the callback finished without reporting failure, and cleanup succeeded.
 It does not prove a hold persisted, the performance worked or anyone was visible. Check the picture.
 
+Return a single check directly, for example `return continuity.analyse(t, rules)`.
+The original callback result stays in `r.result`. A contradiction, missed event or inconclusive
+camera audit fails the take even if the opening marks and cleanup passed. This includes
+`not_observed`, a timestamp in a gap or outside the watch, a tone comparison with no pick,
+and a failed colour gain or restoration check. Missing evidence is **not** proof the action failed:
+read the reported state before deciding what to retry.
+
+Only the **top-level** result is judged. For multiple requirements return an explicit verdict,
+e.g. `return {ok: motion.state === "observed" && audit.state === "sampled", motion, audit}`.
+Plain telemetry, arrays and callbacks returning nothing don't assert an outcome. A nested failure
+left inside telemetry won't stop the take. Inspect source and fresh pictures separately.
+
 Inspect `reason`, `slots`, `check`, `cleanup` and `undo` on failure. Cleanup attempts only actors with a
 fresh matching receipt, rechecks identities before removal and confirms absence afterwards.
 A remaining `undo` token can retry failed entries with `await intent.undo(token)` in the same worker

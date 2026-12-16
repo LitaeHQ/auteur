@@ -190,6 +190,66 @@ test('a take binds by slot not response order and cleans only its receipts after
   assert.deepEqual(await w.run('return intent.journals()'),[]);
 });
 
+test('real motion and camera evidence keep their negative verdict after successful cast cleanup', async () => {
+  const rows = `const poses = [0,2,0].map((x,i) => ({startMs:100*i,endMs:100*i,
+    poses:{host:{pos:[x,0,0],rotDeg:[0,0,0]}}}));`;
+  for (const [state, body] of [
+    ['contradicted', rows + 'return continuity.analyse(poses,{always:[{role:"host",metric:"travelM",max:.1}]})'],
+    ['not_observed', rows + 'return continuity.analyse(poses,{sequence:[{role:"host",metric:"travelM",min:3}]})'],
+    ['inconclusive', `const e = coverage.edit({duration:2,
+      boxes:{host:{min:[-.25,-.25,0],max:[.25,.25,2],frame:{pos:[0,0,0],rot:[0,0,0]}}},
+      views:[{pos:[0,-5,1],target:[0,0,1],fov:45}], beats:[{at:0,roles:["host"]}]});
+      return coverage.audit(e,{clock:{playingMs:1000,endedMs:3000},observation:{state:"partial",frames:[]}})`],
+  ]) {
+    const w=stage();
+    const r=await w.run(take(body));
+    assert.equal(r.result.state,state);
+    assert.equal(r.result.source,'provided');
+    assert.equal(r.ok,false);
+    assert.equal(r.state,'failed');
+    assert.ok(r.reason.includes(state));
+    assert.equal(r.check.ok,true);
+    assert.equal(r.visualConfirmed,null);
+    assert.equal(r.cleanup.ok,true);
+    assert.equal(r.undo,null);
+    assert.deepEqual(w.deletes,[a,b]); // fixture returns receipts in reverse slot order
+    assert.deepEqual([...w.db.keys()],[w.h.player]);
+  }
+});
+
+test('only direct check failures veto completion; telemetry may include discarded attempts', async () => {
+  for (const result of [{ok:true,state:'contradicted'},{state:'gap'},{state:'outside'},{state:'unavailable'},
+    {state:'compared',pick:null},{state:'measured',isolatedGain:false},{state:'measured',backToBaseline:false},
+    {semanticVerdict:false},{visualConfirmed:false},{ok:false,motion:{state:'not_observed'}}]) {
+    const r=await stage().run(take('return '+JSON.stringify(result)));
+    assert.equal(r.ok,false,JSON.stringify(result));
+    assert.equal(r.cleanup.ok,true);
+  }
+  for (const body of ['','return 0','return {speed:0,frame:42}','return {state:"observed",semanticVerdict:null}',
+    'return {state:"compared",pick:0}','return {ok:true,previous:{state:"contradicted"}}',
+    'return [{state:"partial"},{state:"sampled"}]']) {
+    const r=await stage().run(take(body));
+    assert.equal(r.state,'completed',body);
+    assert.equal(r.visualConfirmed,null);
+    assert.equal(r.cleanup.ok,true);
+  }
+});
+
+test('an inconclusive callback and an uncertain removal are both retained for scoped retry', async () => {
+  const w=stage();
+  w.lie=handle=>handle===a;
+  const r=await w.run(take('return {state:"inconclusive"}'));
+  assert.equal(r.ok,false);
+  assert.match(r.reason,/inconclusive/);
+  assert.equal(r.cleanup.ok,false);
+  assert.match(r.cleanup.failed.join(' '),/absence not confirmed/);
+  assert.ok(r.undo);
+  w.lie=undefined;
+  const retry=await w.run('return await intent.undo("'+r.undo+'")');
+  assert.equal(retry.ok,true);
+  assert.deepEqual(w.deletes,[a,b,a]);
+});
+
 test('partial spawn cleans successful slots, skips the callback and does not invent a missing actor', async () => {
   const w = stage();
   w.spawn = r => {
