@@ -4,11 +4,28 @@
 // The rules are high precision, and do not infer inputs or run the commands.
 const specs = [
   {
+    topic: 'Offline first take and review archive', use: 'firstTake.rehearse', before: ['firstTake.schema'],
+    verify: ['firstTake.inspect', 'firstTake.options', 'firstTake.repair', 'firstTake.archivePlan'],
+    all: [/\b(?:first take|offline (?:proxy |camera )?review|proxy (?:rehearsal|review|first take)|authored (?:scene|take)|supplied (?:scene|camera views?)|given candidate camera views?)\b/,
+      /\b(?:occlu\w*|visible|visibility|hidden|framing|unobstructed|camera views?|offered views?|protected (?:control|reference|witness))\b/,
+      /\b(?:review\w*|rehears\w*|repair\w*|correc\w*|diagnos\w*|archiv\w*|packag\w*|handoff|preserv\w*|before and after|keep|prove|verify|check\w*|reject\w*)\b/],
+    need: 'Read firstTake.schema() for authored boxes, exact source/edit frames, target and separate control gates, and explicit permitted camera replacements.',
+    proof: 'Diagnose the first failed proxy witness, compare allowed options, and ask firstTake.archivePlan for the sealed local draft command only after a sampled candidate passes. No game query, live approval or generic capture fallback.',
+  },
+  {
     topic: 'Fisheye extraction', use: 'fishLens.extract', before: ['fishLens.model'], verify: ['fishLens.preview'],
     all: [/\bfish\s*eye\b/, /\b(?:rectilinear|perspective crop|rectif\w*|dewarp\w*|unwrap\w*|extract\w*|flatten\w*)\b/],
     exclude: /\b(?:no |not an? |without (?:using )?(?:an? )?)fish\s*eye\b/,
     need: 'Original authored or calibrated fisheye, virtual rotation, output field of view and normalized output samples.',
     proof: 'Read supported sensor coordinates and explicit holes. This maps rays and can preview authored boxes; it does not dewarp real footage or move the game camera.',
+  },
+  {
+    topic: 'Reusable set handoff from a supplied survey', use: 'setJourney.plan', before: ['setLocate.plan'], verify: ['setJourney.handoff', 'setJourney.check'],
+    all: [/\b(?:authored|reusable|scenic|set motif|stage motif|scenery motif)\b/,
+      /\b(?:set|scenery|stage|motif|layout)\b/, /\b(?:survey\w*|supplied scene rows|provided marks)\b/,
+      /\b(?:handoff|hand off|restage|rebase|transfer\w*|mount\w*)\b/, /\b(?:aisle|portal\w*|door\w*|route\w*|passage|clearance)\b/],
+    need: 'Original motif, unlabeled supplied survey rows with withheld roles, separate authored set, scene floor and openings, route envelope and explicit correction choices.',
+    proof: 'Recompute unique registration, authored layout and full route, then replay the exact portable handoff. Runtime remains blocked; no surveyed object is a build target.',
   },
   {
     topic: 'Scenic cue scheduling', use: 'cueWeave.plan', before: ['setLayout.plan'], verify: ['cueWeave.check', 'cueWeave.at'],
@@ -96,12 +113,29 @@ export function productionClauses(goal) {
   if (typeof goal !== 'string' || goal.length > 700) return [];
   const parts = goal.split(/\s*(?:;|\b(?:and then|then)\b)\s*/i).filter(s => s.trim());
   if (!parts.length || parts.length > 8) return [];
-  const classified = parts.map(text => {
+  const match = text => {
     const q = text.toLowerCase().replace(/[-_–—]/g, ' ').replace(/\s+/g, ' ');
     const specsHere = inseparableLive.test(q) || explicitLive.test(q) && liveRuntimeVerb.test(q) ? [] :
       specs.filter(({ all, exclude }) => !exclude?.test(q) && all.every(n => n.test(q)));
     return { text, specs: specsHere };
-  });
+  };
+  const classified = [];
+  for (let i=0;i<parts.length;i++) {
+    const one=match(parts[i]), next=parts[i+1];
+    // A declarative input clause often precedes the set-handoff request.
+    // Bind only that narrow pair; never turn a separate live action into
+    // an offline lead or merge other unrelated production intents.
+    if (!one.specs.length && next && !match(next).specs.length &&
+        /^\s*(?:(?:i|we) (?:have|already have|supplied|provided)|(?:with|given)\b)/i.test(one.text) &&
+        /\b(?:survey\w*|provided marks|supplied scene rows)\b/i.test(one.text) &&
+        !/\b(?:spawn\w*|teleport\w*|drive|film\w*|record\w*|launch\w*|live game|story mode|gameplay)\b/i.test(one.text+' '+next)) {
+      const pair=match(one.text+'; '+next);
+      if (pair.specs.length===1 && pair.specs[0].use==='setJourney.plan') {
+        classified.push(pair);i++;continue;
+      }
+    }
+    classified.push(one);
+  }
   return classified.some(x => x.specs.length) ? classified : [];
 }
 
