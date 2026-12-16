@@ -1,4 +1,5 @@
 // Fit a bounded, supplied SDR colour correspondence. No media or game control.
+import { compileGradeCube, gradeCubeRows, serializeGradeCube } from './grade_cube.mjs';
 const ex=`const spec={
   encoding:"linear01",domain:{min:[.05,.05,.05],max:[.65,.65,.65]},
   patches:[
@@ -26,6 +27,23 @@ export const api=[{
   summary:'Offline. Predict supplied swatches in the same declared SDR encoding from an original matched grade. No clipping outside the proved RGB box, no edits or visual inference. Returns a hex colour for offline proxy work.',
   example:ex+'\nconst q=grade.fit(spec);return q.state==="matched"?grade.apply(q,{accent:[.2,.32,.4]}):q',
 }];
+const lutEx=`const colors=[[.2,.2,.2],[.4,.15,.1],[.15,.42,.18],[.52,.46,.39],[.31,.2,.36]];
+const s={encoding:"linear01",domain:{min:[0,0,0],max:[1,1,1]},
+  patches:colors.map((from,i)=>({id:"patch"+i,use:i<3?"fit":"holdout",from,to:from.map(x=>.8*x)}))};
+const gradeMatch=grade.fit(s); const proof=grade.lut(gradeMatch,{size:17,transfer:"linear"});`;
+api.push({
+  name:'grade.lut',tags,
+  sig:'grade.lut(originalMatchedGrade,{title?,size=33,transfer="srgb",guardFade8=24,maxInterpolationError8=2,neutralPolicy="block"}={})',
+  returns:'{state:"ready"|"blocked",size,title,transfer,support,witnesses,interpolation?,neutral?,visualConfirmed:null}',
+  summary:'Offline. Bake a normalized SDR 3D LUT from an original matched grade. Preserve colors outside the measured support, then recheck actual table interpolation on training, withheld and protected patches. No image, viewer, game or HDR claims. Use tools/export-sdr-lut.mjs to write the portable file.',
+  example:lutEx+'\nreturn proof',
+},{
+  name:'grade.lutRows',tags,
+  sig:'grade.lutRows(originalReadyLut,{from=0,count=12}={})',
+  returns:'{from,next,total,rows}',
+  summary:'Inspect bounded rows of an original successful LUT from this run. Red varies fastest; green and blue choose successive planes. No file or media access.',
+  example:lutEx+'\nreturn proof.state==="ready"?grade.lutRows(proof,{count:3}):proof',
+});
 export const checks=[{name:'a held-out shot colour match selects channel balance and leaves game state alone',
   code:ex+'\nconst q=grade.fit(spec);return q.state==="matched"&&q.calibration.mode==="balance"&&grade.apply(q,{accent:[.2,.32,.4]}).state==="predicted"&&!q.executed'}];
 
@@ -120,7 +138,7 @@ function gamut({min,max},g) {
 }
 
 export function install({GtaError}) {
-  const grades=new WeakMap();
+  const grades=new WeakMap(),luts=new WeakMap();
   const need=(ok,why)=>{if(!ok) throw new GtaError('colour grade: '+why);};
   const fields=(o,keys,where)=>need(obj(o)&&Object.keys(o).every(k=>keys.includes(k)),'unexpected '+where+' fields');
 
@@ -183,7 +201,7 @@ export function install({GtaError}) {
     if(holdout.some(r=>r.state==='unknown'))
       return out('inconclusive',{reason:'withheld-patch-near-endpoint',...metrics});
     const result=out('matched',metrics);
-    grades.set(result,{encoding,box,g,inside});
+    grades.set(result,{encoding,box,g,inside,rows:[...goodTrain,...held,...protect],fitTol8});
     return result;
   }
 
@@ -207,5 +225,22 @@ export function install({GtaError}) {
     }
     return {...scope(),state:Object.values(rows).every(r=>r.state==='predicted')?'predicted':'partial',encoding:m.encoding,swatches:rows};
   }
-  return {globals:{grade:{fit,apply:predict}}};
+  function lut(original,options={}) {
+    const bound=grades.get(original);
+    need(bound,'use an original matched grade from this script');
+    const {report,table}=compileGradeCube(bound,options,need);
+    if(table) {
+      const {title,size,transfer}=report;
+      luts.set(report,{table,header:{title,size,transfer}});
+    }
+    return report;
+  }
+  function stored(o) {
+    const value=luts.get(o);
+    need(value,'use the original ready LUT from this script');
+    return value;
+  }
+  function lutRows(original,options={}) {return gradeCubeRows(stored(original).table,options,need);}
+  function cubeText(original) {const {table,header}=stored(original);return serializeGradeCube(table,header);}
+  return {globals:{grade:{fit,apply:predict,lut,lutRows}},cubeText};
 }

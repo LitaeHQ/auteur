@@ -101,3 +101,7 @@ other scenes remains to be judged independently.
 `node --test tools/tests/colour-grade.test.mjs` uses known matrices,
 independent held-out counterexamples, analytic gamut extremes, and
 disconnected MCP → calibrated swatch → proxy PNG with zero game traffic.
+
+To deliver a matched SDR transform to a finishing editor, see the
+[guarded .cube LUT exporter](grade-lut.md). It checks the baked table
+against the original patches and never reads or grades a game image.
