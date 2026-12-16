@@ -1,93 +1,212 @@
-// Extensions: calls an agent adds to the language itself.
-//
-// When the language lacks something, an agent works it out once (from the game's own scripts, a hook, a few tries)
-// and until now threw it away: the next request started from nothing. ext.define keeps the working sequence as a
-// named call with a description and a check, on this machine, so the next script (and the next agent) just uses it.
-// An extension is a script of the language with arguments: it can do nothing a script could not.
+// Named calls on this machine. Only ext.define runs a supplied check; loading, listing and searching
+// never execute a recipe, its example, check or cleanup notes.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const DATA = process.env.AUTEUR_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data');
 const FILE = path.join(DATA, 'extensions.json');
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-const RESERVED = new Set(['define', 'list', 'source', 'remove']);
+// Promise resolution and JSON serialization can call these implicitly.
+const RESERVED = new Set(['define', 'list', 'source', 'remove', 'then', 'toJSON', ...Object.getOwnPropertyNames(Object.prototype)]);
+const validName = name => typeof name === 'string' && /^[a-z][A-Za-z0-9_]{1,40}$/.test(name) && !RESERVED.has(name);
+const validArg = a => typeof a === 'string' && /^[A-Za-z_$][\w$]*$/.test(a);
+const MAX_BYTES = 8 * 1024 * 1024, MAX_ITEMS = 512;
+const sigOf = x => `ext.${x.name}(${(x.args || []).join(', ')})`;
+
+function notes({ tags = [], prerequisites = [], cleanup = '' }, Err = Error) {
+  function strings(key, values, width) {
+    if (!Array.isArray(values) || values.length > 8 || [...values].some(v => typeof v !== 'string' || !v.trim() || v.length > width))
+      throw new Err(`ext.define: ${key} takes up to 8 nonempty strings of at most ${width} characters each.`);
+    return [...new Set(values.map(v => v.trim()))];
+  }
+  if (typeof cleanup !== 'string' || cleanup.length > 512) throw new Err('ext.define: cleanup is a note of at most 512 characters, not a function.');
+  return { tags: strings('tags', tags, 40), prerequisites: strings('prerequisites', prerequisites, 160), cleanup: cleanup.trim() };
+}
+
+function readRegistry() {
+  try {
+    if (fs.statSync(FILE).size > MAX_BYTES) throw Error('over 8 MiB');
+    return fs.readFileSync(FILE, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
 
 function load() {
   try {
-    const saved = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    return saved && saved.format === 1 && saved.items && typeof saved.items === 'object' ? saved : { format: 1, items: {} };
-  } catch { return { format: 1, items: {} }; }
+    const original = readRegistry();
+    if (original === null) return { items: {}, original };
+    const saved = JSON.parse(original);
+    if (saved?.format !== 1 || !saved.items || typeof saved.items !== 'object' || Array.isArray(saved.items)) throw Error('expected format 1');
+    if (Object.keys(saved.items).length > MAX_ITEMS) throw Error(`more than ${MAX_ITEMS} recipes`);
+    for (const [name, x] of Object.entries(saved.items)) {
+      if (!validName(name) || x?.name !== name || !Array.isArray(x.args) || !x.args.every(validArg) ||
+          typeof x.summary !== 'string' || typeof x.code !== 'string' || (x.check != null && typeof x.check !== 'string'))
+        throw Error(`invalid extension "${name.slice(0, 42)}"`);
+      Object.assign(x, notes(x));
+    }
+    return { items: saved.items, original };
+  } catch (e) {
+    // Don't break unrelated calls, or silently replace someone's work with an empty registry.
+    const reason = e instanceof SyntaxError ? 'invalid JSON' : e.message;
+    return { items: {}, error: `Cannot read extensions.json (${reason}). Repair it and restart Auteur.` };
+  }
 }
-function save(store) {
+
+function save(store, items) {
+  if (Object.keys(items).length > MAX_ITEMS) throw Error(`Remove an unused call first (maximum ${MAX_ITEMS}).`);
+  const data = JSON.stringify({ format: 1, items }, null, 1);
+  if (Buffer.byteLength(data) > MAX_BYTES) throw Error('extensions.json would exceed 8 MiB. Remove unused calls first.');
   fs.mkdirSync(DATA, { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(store, null, 1));
+  const temp = FILE + '.' + randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(temp, data, { mode: 0o600, flag: 'wx' });
+    // A user or another worker may have changed the registry while the check was running.
+    if (readRegistry() !== store.original) throw Error('extensions.json changed outside this session. Restart Auteur before saving.');
+    fs.renameSync(temp, FILE);
+    store.items = items;
+    store.original = data;
+  } finally { fs.rmSync(temp, { force: true }); }
 }
-const sigOf = x => `ext.${x.name}(${(x.args || []).join(', ')})`;
+
+// A fingerprint invalidates stale check results after a manual edit. It is not a signature:
+// everything in this local file (including the assertion itself) comes from its author.
+function fingerprint(x) {
+  const { where, build, at, exercised } = x.checked;
+  return createHash('sha256').update(JSON.stringify([
+    x.name, x.args, x.summary, x.code, x.check, x.tags, x.prerequisites, x.cleanup, where, build, at, exercised,
+  ])).digest('hex');
+}
+function environment(s) {
+  const h = s.h;
+  const where = s.offline || h?.offline ? 'offline' : h?.simulator === true ? 'simulator' : h?.simulator === false ? 'game' : 'unknown';
+  const build = where !== 'offline' && h?.game_build != null ? String(h.game_build).trim() || null : null;
+  return { where, build };
+}
+function status(x, current) {
+  const c = x.checked;
+  // Old records didn't distinguish a simulator run, or a skipped check, from a game run.
+  if (!c.fingerprint) return 'legacy';
+  if (c.fingerprint !== fingerprint(x)) return 'changed';
+  if (c.exercised !== true) return 'not-exercised';
+  if (!c.at || c.where === 'unknown' || current.where === 'unknown') return 'unknown';
+  if (c.where !== current.where) return 'different-environment';
+  if (c.where === 'offline') return 'offline';
+  if (!current.build || !c.build) return 'unknown-build';
+  return current.build === c.build ? 'checked-here' : 'different-build';
+}
+function evidence(x, current) {
+  const c = x.checked;
+  if (!x.check || c?.ok !== true) return { checked: 'no check', verification: null, compatibility: 'untested', checkedHere: false };
+  const where = ['simulator', 'game', 'offline'].includes(c.where) ? c.where : 'unknown';
+  const build = typeof c.build === 'string' || typeof c.build === 'number' ? String(c.build).slice(0, 64) || null : null;
+  const at = typeof c.at === 'string' && Number.isFinite(Date.parse(c.at)) ? c.at.slice(0, 32) : null;
+  const exercised = typeof c.exercised === 'boolean' ? c.exercised : null;
+  const compatibility = status(x, current);
+  const checked = compatibility === 'changed' ? 'edited since check' : compatibility === 'not-exercised' ? 'check did not exercise the call' :
+    `author check passed (${where}${build ? ', build ' + build : ''}; ${compatibility})`;
+  return { checked, verification: { source: 'author-check', where, build, at, exercised }, compatibility, checkedHere: compatibility === 'checked-here' };
+}
 
 export const api = [
-  { name: 'ext', sig: 'ext.define({ name, args = [], summary, code, check, example })  |  ext.list()  |  ext.source(name)  |  ext.remove(name)  |  ext.<name>(...args)', returns: 'define: { name, use, checked }; list: [{ name, sig, summary, checked }]; a defined call: whatever its code returns', tags: ['extend', 'define', 'reuse', 'save', 'recipe', 'macro', 'function', 'new call', 'keep', 'teach', 'missing'],
-    summary: 'Add a call to the language when it lacks one, and keep it. After working something out (which natives, in what order, with what arguments), ext.define saves it as ext.<name>(...) for every later script on this machine: code is the body of an async function in this language whose parameters are the names in args; summary says what it does and what it returns, in a sentence someone else can act on; check is a script that uses the new call and returns true when it worked (it runs once now, and define refuses a call whose check fails, so what is saved has worked at least once in this game build). ext.list() shows what exists; look there before working something out again. An extension can do nothing a script could not.',
-    example: 'await ext.define({ name: "honk", args: ["vehicle", "ms"], summary: "Sounds a vehicle\'s horn for ms milliseconds. Returns { honked: true }.", code: "await vehicle.$.START_VEHICLE_HORN(ms, 0, false); return { honked: true }", check: "const car = await me.vehicle(); if (!car) return true; return (await ext.honk(car, 300)).honked" }); return await ext.list()' },
-  // What was defined on this machine reads like any other call (help finds it by its summary).
+  { name: 'ext', sig: 'ext.define({ name, args = [], summary, code, check, example, tags, prerequisites, cleanup })  |  ext.source(name)  |  ext.remove(name)  |  ext.<name>(...args)', returns: 'define: { name, use, checked, verification, compatibility, checkedHere }; a defined call: whatever its code returns', tags: ['extend', 'define', 'reuse', 'save', 'recipe', 'macro', 'function', 'new call', 'keep', 'teach', 'missing'],
+    summary: 'Save a local recipe after working it out. code is an async function body with parameters named by args. Only pass trusted code and checks: check runs now and must return true. A skipped check is not evidence. tags and prerequisites are lists of up to 8 short strings; cleanup is a note, not a script. Search with ext.list() first. Inspect code and check with ext.source(name) before reuse. Re-define to check again.',
+    example: 'return await ext.define({ name: "seconds", args: ["frames", "fps"], summary: "Convert a frame count to seconds.", tags: ["timing"], prerequisites: ["Positive frame rate"], cleanup: "None", code: "return frames / fps", check: "return await ext.seconds(60, 30) === 2" })' },
+  { name: 'ext.list', sig: 'ext.list()  |  ext.list(words, { checkedHere = false, limit = 8 } = {})', returns: '[{ name, sig, summary, tags, prerequisites, cleanup, checked, verification, compatibility, checkedHere }]', tags: ['recipe', 'lookup', 'search', 'reuse', 'prerequisites', 'cleanup', 'build', 'extension'],
+    summary: 'List all local calls, or find up to 25 by name, summary, tags, prerequisites and cleanup. All words must match. No code runs. checkedHere requires a completed call in its author’s passing check on this same simulator or game build. This is self-reported evidence, not proof of any game or visual effect. Other builds, legacy checks and offline runs are still listed unless filtered.',
+    example: 'return ext.list("timing", { checkedHere: true, limit: 3 })' },
+  // Help is built before we know the session. Do not imply that old evidence applies here.
   ...Object.values(load().items).map(x => ({
     name: `ext.${x.name}`, sig: sigOf(x), returns: 'what its code returns', dynamic: true,
-    tags: ['extension', ...String(x.summary || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3).slice(0, 12)],
-    summary: `${x.summary} (Defined on this machine ${String(x.created).slice(0, 10)}; ${x.checked && x.checked.ok ? `its check passed on game build ${x.checked.build}` : 'it has no check'}. ext.source("${x.name}") shows its code.)`,
-    example: x.example || `await ${sigOf(x)}`,
+    tags: ['extension', ...x.tags, ...x.summary.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3).slice(0, 12)],
+    summary: `${x.summary} (Local recipe. Check prerequisites, cleanup and current build with ext.list("${x.name}").)`,
+    example: `return ext.list("${x.name}")`,
   })),
 ];
 
-export function install(ctx) {
-  const { s, GtaError, globals } = ctx;
+export function install({ s, GtaError, globals }) {
   const store = load();
+  const ready = () => { if (store.error) throw new GtaError(store.error); };
   const compile = (x, what = 'code') => {
     try { return new AsyncFunction(...Object.keys(globals), ...(what === 'code' ? x.args || [] : []), x[what]); }
     catch (e) { throw new GtaError(`ext "${x.name}": its ${what} does not parse (${e.message}).`); }
   };
-  const callable = x => async (...args) => {
+  const callable = (x, scope = globals) => async (...args) => {
     const fn = compile(x);
-    try { return await fn(...Object.values(globals), ...args); }
+    try { return await fn(...Object.values(scope), ...args); }
     catch (e) { throw new GtaError(`ext.${x.name}: ${e.message}`); }
   };
+  const describe = x => ({ name: x.name, sig: sigOf(x), summary: x.summary, ...notes(x), ...evidence(x, environment(s)) });
   const ext = {
     async define(def = {}) {
+      ready();
       const { name, args = [], summary, code, check, example } = def;
-      if (typeof name !== 'string' || !/^[a-z][A-Za-z0-9_]{1,40}$/.test(name) || RESERVED.has(name)) throw new GtaError('ext.define: name is a new identifier starting with a lower-case letter (letters, digits, _), such as "honk".');
-      if (!Array.isArray(args) || args.some(a => typeof a !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(a) || a in globals)) throw new GtaError('ext.define: args is a list of parameter names that are not names of the language (["vehicle", "ms"]).');
-      if (typeof summary !== 'string' || summary.trim().length < 20) throw new GtaError('ext.define: summary says what the call does and what it returns, in a sentence another agent can act on.');
+      if (!validName(name)) throw new GtaError('ext.define: name is a new identifier starting with a lower-case letter (letters, digits, _), such as "honk".');
+      if (!Array.isArray(args) || [...args].some(a => !validArg(a) || a in globals)) throw new GtaError('ext.define: args is a list of parameter names that are not names of the language (["vehicle", "ms"]).');
+      if (typeof summary !== 'string' || summary.trim().length < 20 || summary.length > 512) throw new GtaError('ext.define: summary says what the call does and what it returns in 20–512 characters.');
       if (typeof code !== 'string' || !code.trim()) throw new GtaError('ext.define: code is the body of an async function in this language (its parameters are the names in args).');
-      const x = { name, args, summary: summary.trim(), code, ...(example ? { example: String(example) } : {}), ...(check ? { check: String(check) } : {}), created: new Date().toISOString() };
+      if (check && typeof check !== 'string') throw new GtaError('ext.define: check is a script that exercises the call and returns true.');
+      const x = { name, args: [...args], summary: summary.trim(), code, ...(example ? { example: String(example) } : {}), ...(check ? { check } : {}), ...notes(def, GtaError), created: new Date().toISOString() };
       compile(x);
-      const fn = callable(x);
-      const had = ext[name];
-      ext[name] = fn;  // the check uses the call it is checking
+      const prior = store.items[name];
+      if (!prior && Object.keys(store.items).length >= MAX_ITEMS) throw new GtaError(`ext.define: remove an unused call first (maximum ${MAX_ITEMS}).`);
       if (x.check) {
-        let passed, why = '';
-        try { passed = (await compile(x, 'check')(...Object.values(globals))) === true; if (!passed) why = 'it did not return true'; }
-        catch (e) { passed = false; why = e.message; }
-        if (!passed) {
-          if (had) ext[name] = had; else delete ext[name];
-          throw new GtaError(`ext.define("${name}"): not saved, its check failed (${why}). Fix the code, or the check if it tests the wrong thing.`);
+        // The worker shares globals across concurrent scripts. Only this check can see the candidate.
+        const scope = { ...globals, ext: { ...ext } };
+        const invoke = callable(x, scope);
+        let exercised = false;
+        scope.ext[name] = async (...values) => { const result = await invoke(...values); exercised = true; return result; };
+        const first = s.checks?.length || 0;
+        try {
+          if (await compile(x, 'check')(...Object.values(scope)) !== true) throw Error('it did not return true');
+          if (s.checks?.slice(first).some(c => !c.ok)) throw Error('an assertion failed');
+        } catch (e) {
+          throw new GtaError(`ext.define("${name}"): not saved, its check failed (${e.message}). Fix the code, or the check if it tests the wrong thing.`);
         }
-        x.checked = { ok: true, build: s.h && s.h.game_build, at: x.created };
+        x.checked = { ok: true, ...environment(s), at: new Date().toISOString(), exercised };
+        x.checked.fingerprint = fingerprint(x);
       }
-      store.items[name] = x;
-      save(store);
-      return { name, use: `await ${sigOf(x)}`, checked: x.checked ? true : 'no check was given: it is saved untested' };
+      if (s.stopped || s.lost || store.items[name] !== prior) throw new GtaError(`ext.define("${name}"): session stopped or recipe changed before save.`);
+      save(store, { ...store.items, [name]: x });
+      ext[name] = callable(x);
+      return { name, use: `await ${sigOf(x)}`, ...evidence(x, environment(s)), checked: x.checked?.exercised || (x.check ? 'check did not exercise the call' : 'no check was given: it is saved untested') };
     },
-    list() { return Object.values(store.items).map(x => ({ name: x.name, sig: sigOf(x), summary: x.summary, checked: x.checked ? `passed on build ${x.checked.build}` : 'no check' })); },
+    list(words = '', { checkedHere = false, limit = 8 } = {}) {
+      ready();
+      const items = Object.values(store.items);
+      if (!arguments.length) return items.map(describe); // original unfiltered list, in definition order
+      if (typeof words !== 'string' || words.length > 160 || !Number.isInteger(limit) || limit < 1 || limit > 25 || typeof checkedHere !== 'boolean')
+        throw new GtaError('ext.list: use up to 160 characters, checkedHere true or false and a limit from 1 to 25.');
+      const query = words.trim().toLowerCase().replace(/^ext\./, '');
+      const terms = query.split(/\s+/);
+      const hits = [];
+      for (const x of items) {
+        const haystack = [x.name, x.summary, ...x.tags, ...x.prerequisites, x.cleanup].join(' ').toLowerCase();
+        if (!terms.every(w => haystack.includes(w))) continue;
+        const row = describe(x);
+        if (!checkedHere || row.checkedHere) hits.push(row);
+      }
+      return hits.sort((a, b) => Number(b.name.toLowerCase() === query) - Number(a.name.toLowerCase() === query) ||
+        Number(b.checkedHere) - Number(a.checkedHere) || a.name.localeCompare(b.name)).slice(0, limit);
+    },
     source(name) {
-      const x = store.items[String(name).replace(/^ext\./, '')];
+      ready();
+      const key = String(name).replace(/^ext\./, '');
+      const x = Object.hasOwn(store.items, key) && store.items[key];
       if (!x) throw new GtaError(`There is no ext.${name}. ext.list() shows what is defined.`);
-      return { name: x.name, args: x.args, summary: x.summary, code: x.code, ...(x.check ? { check: x.check } : {}), created: x.created };
+      return { ...describe(x), args: [...x.args], code: x.code, ...(x.check ? { check: x.check } : {}), created: x.created };
     },
     remove(name) {
+      ready();
       const key = String(name).replace(/^ext\./, '');
-      if (!store.items[key]) return false;
-      delete store.items[key];
+      if (!Object.hasOwn(store.items, key)) return false;
+      const next = { ...store.items };
+      delete next[key];
+      save(store, next);
       delete ext[key];
-      save(store);
       return true;
     },
   };
@@ -95,7 +214,23 @@ export function install(ctx) {
   return { globals: { ext } };
 }
 
+// Keep the verification script out of the user's own namespace, even on a machine with a "verifyDouble".
+const probe = 'verifyDouble_' + randomUUID().slice(0, 8);
 export const checks = [
-  { name: 'a call defined once is there for the next script', code: 'await ext.remove("verifyDouble"); const made = await ext.define({ name: "verifyDouble", args: ["n"], summary: "Doubles a number, for the language checks. Returns the number.", code: "return n * 2", check: "return (await ext.verifyDouble(4)) === 8" }); let refused = ""; try { await ext.define({ name: "verifyBroken", args: [], summary: "A call whose check fails, for the language checks.", code: "return 1", check: "return (await ext.verifyBroken()) === 2" }) } catch (e) { refused = e.message } return made.checked === true && (await ext.verifyDouble(21)) === 42 && /check failed/.test(refused) && !ext.list().some(x => x.name === "verifyBroken")' },
-  { name: 'the next script finds and uses it', code: 'const listed = ext.list().find(x => x.name === "verifyDouble"); const v = await ext.verifyDouble(5); const src = ext.source("verifyDouble"); const gone = ext.remove("verifyDouble"); return !!listed && /passed/.test(listed.checked) && v === 10 && src.code === "return n * 2" && gone === true && !ext.list().some(x => x.name === "verifyDouble")' },
+  { name: 'a call defined once is there for the next script', code: `
+    const made = await ext.define({ name: "${probe}", args: ["n"], summary: "Doubles a number, for the language checks. Returns the number.",
+      tags: ["arithmetic"], prerequisites: ["Numeric input"], cleanup: "None", code: "return n * 2",
+      check: "return (await ext.${probe}(4)) === 8" });
+    let refused = "";
+    try {
+      await ext.define({ name: "${probe}", summary: "A replacement whose check fails, for the language checks.",
+        code: "return 1", check: "return (await ext.${probe}()) === 2" });
+    } catch (e) { refused = e.message; }
+    return made.checked === true && (await ext.${probe}(21)) === 42 && /check failed/.test(refused) && !!ext.list().length` },
+  { name: 'the next script finds and uses it', code: `
+    const [listed] = ext.list("${probe} arithmetic numeric", { checkedHere: true, limit: 1 });
+    const v = await ext.${probe}(5), src = ext.source("${probe}");
+    const gone = ext.remove("${probe}");
+    return !!listed && /passed/.test(listed.checked) && listed.cleanup === "None" && !("code" in listed) && v === 10 &&
+      src.code === "return n * 2" && gone === true && !ext.list().some(x => x.name === "${probe}")` },
 ];
