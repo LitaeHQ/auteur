@@ -30,6 +30,12 @@ export const api=[{
   required:['state','rows','visualConfirmed'],tags,
   example:example+'return p.state==="fitted"?lensWarp.rectify(p,view,[marks[6].pixel]):p',
   summary:'Offline: turn distorted pixel marks back into ideal pixel coordinates using a bounded monotone inverse. Never reads or changes an image. Report points beyond the calibrated inverse domain instead of extrapolating.',
+},{
+  name:'lensWarp.sampleST',sig:'lensWarp.sampleST(originalFit,view,"undistort"|"redistort",[[x,y],...])',
+  returns:'{state:"modeled",mode,rows:[{output,sourcePixel,uv,coverage,blue}],visualConfirmed:null,executed:false}',
+  required:['state','rows','visualConfirmed'],tags:[...tags,'STMap','OpenEXR','compositing','pixel warp','VFX lens interchange'],
+  example:example+'return p.state==="fitted"?lensWarp.sampleST(p,view,"undistort",[[500.5,500.5],[725.5,375.5]]):p',
+  summary:'Offline: sample a calibrated destination-to-source STMap without reading an image. Undistort: ideal output samples distorted input. Redistort: distorted output samples ideal input. Explicitly mark out-of-source samples and unverified outer radii. See docs/lens-stmap.md for local 32-bit EXR export.',
 }];
 
 const flags={source:'supplied-lens-marks',visualConfirmed:null,executed:false,runtimeCamera:null,
@@ -54,6 +60,25 @@ function projectIdeal(view,world) {
   if(d<.05||d>500) return null;
   const n=scale([x,-z],view.idealScale/d),radius=norm(n);
   return {n,radius,pixel:add(view.center,scale(n,view.radiusPx))};
+}
+// A single safeguarded inverse is shared by lensWarp.rectify and both interchange surfaces.
+function idealRadius(dist,p) {
+  if(dist===0)return 0;
+  if(dist>p.maxDistorted+edgeTol)return null;
+  let lo=0,hi=p.domainRadius,r=Math.min(dist,hi);
+  const a=p.k[0],b=p.k[1];
+  if(a===0&&b===0)return r;
+  for(let i=0;i<96;i++){
+    const t=r*r,d=r*(1+t*(a+t*b))-dist;
+    if(Math.abs(d)<1e-14)return r;
+    if(d<0)lo=r;
+    else hi=r;
+    if(hi-lo<1e-13)return (lo+hi)/2;
+    const next=r-d/(1+t*(3*a+t*5*b));
+    // Interleave with bisection so a near-boundary Newton step cannot stall the proof.
+    r=(i%2===0&&next>lo&&next<hi)?next:(lo+hi)/2;
+  }
+  return (lo+hi)/2;
 }
 function cameraPixel(v,p){return add(v.center,scale(p,v.radiusPx));}
 function inFrame(v,p){return p.every((x,i)=>0<=x&&x<=v.size[i]);}
@@ -168,7 +193,7 @@ export function install({GtaError}) {
     const supportRadius=Math.min(...coverage.flatMap(v=>[v.fitRadius,v.checkRadius]));
     const model={id,k1:k[0],k2:k[1],domainRadius,supportRadius,aspect,fov,invertibility};
     const result={...flags,state:'fitted',model,coverage,candidates:replies,checks};
-    saved.set(result,{k:[...k],domainRadius,supportRadius,aspect,fov});
+    saved.set(result,{k:[...k],domainRadius,supportRadius,aspect,fov,maxDistorted:domainRadius*gain(domainRadius**2,k)});
     return result;
   }
 
@@ -196,21 +221,40 @@ export function install({GtaError}) {
   function rectify(original,v,pixels) {
     const {p,camera}=basis(original,v);
     need(range(pixels,1,32),'rectify needs 1..32 pixels');
-    const max=p.domainRadius*gain(p.domainRadius**2,p.k);
     const rows=copy(pixels).map(v=>{
       const pixel=readPixels(v,camera,'rectify pixel'),off=sub(pixel,camera.center),dist=norm(off)/camera.radiusPx;
-      if(dist>max+edgeTol) return {state:'outside-model',pixel,reason:'distorted-radius'};
-      let lo=0,hi=p.domainRadius;
-      for(let i=0;i<48;i++){
-        const mid=(lo+hi)/2;
-        if(mid*gain(mid*mid,p.k)<dist) lo=mid;
-        else hi=mid;
-      }
-      const radius=dist===0?0:(lo+hi)/2;
+      const radius=idealRadius(dist,p);
+      if(radius===null) return {state:'outside-model',pixel,reason:'distorted-radius'};
       const ideal=dist===0?[...camera.center]:add(camera.center,scale(off,radius/dist));
       return {state:'modeled',pixel,ideal,inFrame:inFrame(camera,ideal),radius,radialCoverage:support(radius,p)};
     });
     return {...flags,state:'modeled',rows};
   }
-  return {globals:{lensWarp:{fit,project,rectify}}};
+  function pixelSampler(original,v,mode) {
+    const {p,camera}=basis(original,v);
+    need(mode==='undistort'||mode==='redistort','choose undistort or redistort');
+    const [w,h]=camera.size,[cx,cy]=camera.center,rpx=camera.radiusPx;
+    // In image-edge coordinates a real sensor sample has its center in .5 .. width-.5.
+    function at(x,y) {
+      const dx=x-cx,dy=y-cy,dist=Math.hypot(dx,dy)/rpx;
+      const r=mode==='undistort'?dist:idealRadius(dist,p);
+      if(r===null||r>p.domainRadius+edgeTol)return {u:-1,v:-1,b:0,sx:null,sy:null,reason:'outside-model'};
+      const multiplier=mode==='undistort'?gain(r*r,p.k):dist===0?1:r/dist;
+      const sx=cx+dx*multiplier,sy=cy+dy*multiplier;
+      const within=sx>=.5-edgeTol&&sx<=w-.5+edgeTol&&sy>=.5-edgeTol&&sy<=h-.5+edgeTol;
+      return {u:sx/w,v:1-sy/h,b:within?(r<=p.supportRadius+edgeTol?1:.5):0,sx,sy,reason:within?null:'outside-sample-centers'};
+    }
+    return {size:[w,h],at,camera,mode};
+  }
+  function sampleST(original,v,mode,pixels) {
+    const q=pixelSampler(original,v,mode);
+    need(range(pixels,1,32),'sampleST needs 1..32 pixels');
+    const rows=copy(pixels).map(value=>{
+      const output=readPixels(value,q.camera,'sampleST pixel'),r=q.at(...output);
+      return {output,sourcePixel:r.sx===null?null:[r.sx,r.sy],uv:r.sx===null?null:[r.u,r.v],
+        blue:r.b,coverage:r.b===1?'within-witness-radius':r.b===.5?'beyond-witness-radius':r.reason};
+    });
+    return {...flags,state:'modeled',mode,rows};
+  }
+  return {globals:{lensWarp:{fit,project,rectify,sampleST}},pixelSampler};
 }
