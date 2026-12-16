@@ -132,7 +132,7 @@ test('reject malformed or unsupported tracks, sparse arrays, unknown options and
   assert.ok(JSON.stringify(r,null,2).length < 14000);
 });
 
-test('real disconnected MCP: discover both calls, run examples and documented lens correction', {timeout:45000}, async () => {
+test('real disconnected MCP: discover the dolly calls, run examples and documented lens correction', {timeout:45000}, async () => {
   const name = 'auteur-dolly-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
@@ -150,7 +150,7 @@ test('real disconnected MCP: discover both calls, run examples and documented le
       const r = await call('help',{goal:entry.name});
       assert.ok(r.content[0].text.includes(entry.sig),r.content[0].text);
       const result = await run(entry.example);
-      assert.equal(result.state,entry.name === 'dolly.plan' ? 'planned' : 'predicted');
+      assert.equal(result.state,{ 'dolly.plan':'planned', 'dolly.frame':'predicted', 'dolly.audit':'inconclusive' }[entry.name]);
       assert.equal(result.executed,false);
       assert.equal(result.visibility,null);
     }

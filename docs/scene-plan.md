@@ -12,7 +12,7 @@ This draft separates three beats. Fit the existing sign before filming. Start th
 
 ## From intent to a reviewable order
 
-Use `game.routes` for broader discovery. `game.plan` accepts a brief of up to 600 characters or 1–8 reviewed dotted call names in order. Separate prose beats with “then” or semicolons. Within a beat the English router may add checks, miss a clause or offer a related operation, not a literal interpretation. A recording covers that beat and the rest of the take. Use a list to resolve ambiguity, keep intentional repetitions or place the start boundary precisely:
+Use `game.routes` for broader discovery. `game.plan` accepts a brief of up to 600 characters or 1–8 reviewed dotted call names in order. Separate prose beats with “then”, semicolons or ordinary sentences. Within a beat the English router may add checks, miss a clause or offer a related operation, not a literal interpretation. A recording covers that beat and the rest of the take. Use a list to resolve ambiguity, keep intentional repetitions or place the start boundary precisely:
 
 ```js
 const p = await game.plan([
@@ -62,6 +62,43 @@ in its steps. A lead needs a static reference, not a live game. Absent or
 dynamic entries, exact call lists and briefs above the clause limit get no
 such hints for those methods. Optional hints drop out rather than clip the
 plan. Neither a lead nor its absence establishes support.
+
+## Keep prerequisites separate from actions
+
+```js
+const brief = "Film the cyclists beside the market. Before filming, check that the camera path clears the awnings between keys. If you can't verify that the lead stays visible the whole time, report missing evidence."
+return await game.plan(brief)
+```
+
+This stays **blocked**. The first span is the requested action, not permission
+to record. The second flags a prerequisite and camera-path clearance. The
+last flags continuous visibility and the requested report of missing evidence.
+Each `review[].unmet` code is indexed to its original `span`. The output
+doesn't copy the brief, resolve the scope of a condition or claim to understand
+the rest of the text. A detected gate wouldn't become a second recording step.
+
+- A `timeline.probe` lead checks a **supplied** camera track without playing it,
+  in the loaded scene. Review path hits separately from view hits and compare
+  their timeline intervals. Missing or unavailable evidence is not clearance.
+  Sampled line segments cannot guarantee that a moving camera clears all
+  geometry or that following a moving subject will remain safe.
+- A `capture.observe` lead describes **optional later** observations, not
+  footage already collected. Compare the actual pixels, timestamp known
+  coverage against the same take, and report unsampled or unreliable
+  intervals as unverified. A fresh still cannot establish continuous
+  visibility or explain why the subject vanished between samples. If the
+  request is to review saved footage, don't substitute a new capture.
+- An `only if`, `unless`, or explicit prerequisite is not compiled into an
+  executable guard. Decide what to do when a required condition is false or
+  unknown. Don't use a separate draft to erase the obligation.
+
+These are deliberately narrow checks for some prerequisite, collision and
+continuity phrases, including in comma-separated clauses. Compare every
+span with the brief; unrecognized wording can still leave requirements out.
+At most eight methods fit in the index, with evidence leads for the detected
+hard requirements first. As with the offline reference leads, a method
+may be absent or unsuitable; only the user-supplied conditions and actual
+evidence can resolve the refusal.
 
 ## Keep the visual requirements when planning
 

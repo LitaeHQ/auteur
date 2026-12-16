@@ -2,7 +2,7 @@
 // verdict: nested rows can include earlier, deliberately rejected attempts.
 const negativeStates = new Set([
   'failed','partial','refused','unsupported','unavailable','timed_out','blocked',
-  'contradicted','not_observed','inconclusive','gap','outside','unconfirmed','mismatch','missed',
+  'contradicted','not_observed','inconclusive','gap','outside','unconfirmed','mismatch','missed','baseline_missed',
 ]);
 export function callbackProblem(result) {
   if (result === false) return 'returned false';

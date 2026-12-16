@@ -265,3 +265,40 @@ test('opaque callback telemetry does not abort later cues or promote unverified 
     assert.deepEqual(r.skipped, []);
   }
 });
+
+test('a real missed rollback baseline stops later cues even after a clean undo receipt', async () => {
+  const engine = new Engine();
+  engine.hello = async () => { throw new GameError('Offline fixture'); };
+  engine.natives.load = () => false;
+  const r = await engine.run(`
+    const poses = [0,2].map((x,i) => ({startMs:i*100,endMs:i*100,
+      poses:{lead:{pos:[x,0,0],rotDeg:[0,0,0]}}}));
+    const move = continuity.analyse(poses,{sequence:[{role:'lead',metric:'travelM',min:2}]});
+    async function replay(restore) {
+      let control = 'original';
+      const journal = intent.journal('offline comparison');
+      journal.add('control', () => { if (restore) control = 'original'; });
+      control = 'drifted';
+      const p = recovery.assess({move:{use:'continuity.analyse',report:move}},{
+        watch:{control:{before:'original',now:control}},journal:{token:journal.token,changes:journal.entries()}
+      });
+      const undo = await intent.undo(journal.token);
+      return recovery.verify(p,{undo,readings:{control}});
+    }
+    const outcomes = [];
+    for (const restore of [false,true]) {
+      let later = false;
+      const r = await anim.sequence({duration:.6,cues:[{at:0,run:()=>replay(restore)},
+        {at:.05,run:()=>{later=true}}]});
+      outcomes.push({state:r.state,result:r.cues[0].result.state,decision:r.cues[0].result.decision,
+        replay:r.cues[0].result.replay,later,skipped:r.skipped.map(c=>c.index),cleanup:r.cleanup});
+    }
+    return outcomes;
+  `);
+  assert.equal(r.ok,true,r.error);
+  assert.equal(r.calls,0);
+  assert.deepEqual(structuredClone(r.value),[
+    {state:'failed',result:'baseline_missed',decision:'stop',replay:true,later:false,skipped:[1],cleanup:[]},
+    {state:'partial',result:'baseline_matched',decision:'stop',replay:true,later:true,skipped:[],cleanup:[]},
+  ]);
+});

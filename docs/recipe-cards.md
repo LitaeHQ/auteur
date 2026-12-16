@@ -52,8 +52,10 @@ dependencies, the game build, changing world state or author-check results.
 
 Here `card` is the JSON above and `s` is the full result of a previous
 [world.survey](world-survey.md), including source and coverage, not a screen
-excerpt. Replaying saved JSON works with the game closed. Asking for a **new**
-survey separately requires a connected addon and is not part of casting.
+excerpt. The source must report `op: "world.discover"`; a scan or an unlabeled
+list of poses isn't a survey. This checks the declared format, not provenance.
+Replaying saved JSON works with the game closed. Asking for a **new** survey
+separately requires a connected addon and is not part of casting.
 
 ```js
 const values = {zoom:2, angle:"high", cover:false}

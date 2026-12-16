@@ -71,6 +71,8 @@ function sampleOf(survey, select, fail) {
   if (typeof select !== 'function') fail('world.select is unavailable.');
   select(survey); // validate original rows and handles; ignore supplied links and derived coordinates
   const {runtime,session,build,receivedAtMs} = survey.source;
+  // This checks the declared input format, not that any addon produced the rows.
+  if (survey.source.op !== 'world.discover') fail('need a world.survey() result reporting source.op "world.discover".');
   if (!['game','simulator'].includes(runtime) || typeof session !== 'string' || !/^[a-f0-9]{32}$/.test(session) ||
       !Number.isSafeInteger(build) || !Number.isSafeInteger(receivedAtMs) || receivedAtMs < 0 ||
       typeof survey.coverage?.complete !== 'boolean') fail('need a full survey with known session, build, time and coverage.');
@@ -207,7 +209,7 @@ export const checks = [{
       const card=game.recipeCard(name,{guest:{kind:"ped"},host:{kind:"ped",from:"guest",side:"left"}});
       const ped=i=>({kind:"ped",handle:"0x"+i+":0xA",pos:[i,0,0],model:"0xF",headingDeg:0});
       const result=game.castRecipe(card,{schema:"auteur.survey/1",me:ped(1),nearby:[ped(2),ped(3)],coverage:{complete:false},
-        source:{runtime:"simulator",session:"a".repeat(32),build:1,receivedAtMs:10}});
+        source:{op:"world.discover",runtime:"simulator",session:"a".repeat(32),build:1,receivedAtMs:10}});
       return !result.executed && result.draft?.args.join(",")==="0x3:0xA,0x2:0xA";
     } finally { ext.remove(name); }
   `,

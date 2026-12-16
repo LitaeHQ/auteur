@@ -1,7 +1,7 @@
 // Static planning, not an executor. Never infer effects from an absent "changes" field:
 // the reference has grouped entries, overloaded getters/setters and user callbacks.
 import { planFor } from '../../knowledge/intents.mjs';
-import { withConstraintLeads } from '../constraint-leads.mjs';
+import { compoundObligations, obligationBlocker, withConstraintLeads } from '../constraint-leads.mjs';
 import { commandEntry, sceneRoutes } from '../scene-routes.mjs';
 
 export const api = [{
@@ -9,7 +9,7 @@ export const api = [{
   sig: 'await game.plan(goalOrCalls, { readOnly = false, requireUndo = false } = {})',
   returns: '{ state: "draft" | "blocked", executed: false, source, review?, contractLeads?, blockers, preflight, steps, recheck, finally, limits }',
   tags: ['planner', 'ordered', 'workflow', 'dependencies', 'preconditions', 'explain', 'recovery', 'read only'],
-  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Prose gives leads only: compare every review span with the original brief, not just the steps. Optional contractLeads point to partial offline checks, even when blocked; inspect with game.contracts. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior results, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
+  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Prose gives leads only: compare every review span with the original brief, not just the steps. review[].unmet flags recognizable prerequisites and evidence obligations, not a complete parse. Optional contractLeads point to partial checks even when blocked; inspect with game.contracts. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior results, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
   example: 'return await game.plan(["capture.start", "place.fit", "cam.orbit", "journey.watch"])',
 }];
 
@@ -148,6 +148,8 @@ const profiles = new Map(Object.entries({
     close: 'Check released and camera status before proceeding.',
   },
   'cam.orbit': moving, 'cam.push': moving, 'cam.flyover': moving, 'cam.establish': moving,
+  'timeline.probe': read('Supply an authored camera-only timeline and resolve its current follow/aim anchors; ask for the sampled path if needed.',
+    'Inspect separate path and view hits with fromS and toS. Samples are not a swept volume; anchors can move after the probe. No playback.'),
   'timeline.start': { ...moving, before: ['cam.status', 'timeline.probe'], need: 'Only a bounded camera-only track, no cues or other effects. Probe first. Keep the handle.' },
   'anim.sequence': {
     effect: 'cast tasks', before: ['anim.resolve', 'anim.rehearse'],
@@ -239,7 +241,10 @@ const negative = /\b(?:without|never|avoid|do not|don['’]t|not|no|read[- ]only
 function clauseSpans(brief) {
   const spans = [];
   let at = 0;
-  for (const [i, part] of brief.split(/(;|\b(?:and then|then)\b)/i).entries()) {
+  // Plain sentence and newline boundaries, not an English parser. Leave
+  // punctuation in its span, and don't split decimals or common titles.
+  const breaks = /(;|\b(?:and then|then)\b|(?<=[.!?])(?<!\b(?:mr|mrs|ms|dr|prof|st|vs|e\.g|i\.e)\.)\s+|\r?\n+|(?<=,)\s+(?=(?:but |and )?(?:before|after|only if|unless|provided that)\b))/i;
+  for (const [i, part] of brief.split(breaks).entries()) {
     if (i % 2 === 0 && part.trim())
       spans.push([at + part.length - part.trimStart().length, at + part.trimEnd().length]);
     at += part.length;
@@ -282,11 +287,18 @@ export function planScene(input, options, registry, ErrorType = Error) {
     names = [];
     // Resolve each beat independently: "orbit, then push in" otherwise picks just the first camera.
     const clauses = clauseSpans(input);
+    const routable = [];
     if (clauses.length > limit) blockers.push('Split this brief into fewer clauses.');
     else clauses.forEach((span, i) => {
       const s = input.slice(...span);
-      review.push({ clause: i+1, span });
+      const unmet = compoundObligations(s);
+      review.push({ clause: i+1, span, ...(unmet.length && { unmet }) });
+      for (const code of unmet) blockers.push(obligationBlocker(code, i+1));
       for (const gap of visualLimits(s)) blockers.push('Clause ' + (i+1) + ': ' + gap);
+      // Do not recover actions from an evidence requirement. "Before filming"
+      // is a gate, not a second instruction to open the recorder.
+      if (unmet.length) return;
+      routable.push(s);
       const { paths, gaps } = sceneRoutes(s, planFor(s), registry);
       for (const gap of gaps) if (!gap.includes('excluded by the request')) blockers.push(gap);
       if (!paths.length && !gaps.some(g => g.includes('excluded by the request'))) blockers.push('Clause ' + (i + 1) + ' has no independent route. Check help and provide an explicit call list.');
@@ -294,12 +306,12 @@ export function planScene(input, options, registry, ErrorType = Error) {
       if (paths.some(p => p.use === 'capture.start')) names.push('capture.start');
       for (const { use } of paths) if (use !== 'capture.start') names.push(use);
     });
-    if (!names.length) blockers.push('No reviewed scene route. Try game.routes or supply exact call names.');
+    if (!names.length && !review.some(r => r.unmet)) blockers.push('No reviewed scene route. Try game.routes or supply exact call names.');
     if (names.length > limit) blockers.push('Split this brief into at most eight calls per take.');
     // The discovery router cannot establish the scope of exclusions or simultaneous actions.
-    if (negative.test(input) && names.some(n => !['offline', 'read'].includes(profiles.get(n)?.effect)))
+    if (routable.some(s => negative.test(s)) && names.some(n => !['offline', 'read'].includes(profiles.get(n)?.effect)))
       blockers.push('Ambiguous exclusion: pass only the intended actions as an explicit list.');
-    if (/\b(?:while|simultaneous\w*|at the same time|during)\b/i.test(input) &&
+    if (routable.some(s => /\b(?:while|simultaneous\w*|at the same time|during)\b/i.test(s)) &&
         names.filter(n => n !== 'capture.start').length > 1)
       blockers.push('Serial steps cannot promise synchronization. Resolve overlapping actions in a separate timed design.');
     if (/\b(?:restore|undo|reset) (?:everything|all)\b/i.test(input) && names.some(n => profiles.get(n)?.loss))
@@ -364,11 +376,12 @@ export function planScene(input, options, registry, ErrorType = Error) {
   };
   if (!review.length) return result;
   const listed = n => commandEntry(registry, n)?.name === n;
-  const reviewedOffline = name => {
+  const reviewedLead = name => {
     const p = profiles.get(name);
-    return p?.effect === 'offline' && listed(name) && (p.before ?? []).every(listed);
+    return p && ['offline', 'read'].includes(p.effect) && listed(name) &&
+      (p.before ?? []).every(listed);
   };
-  return withConstraintLeads(result, input, reviewedOffline, listed('game.contracts'));
+  return withConstraintLeads(result, input, reviewedLead, listed('game.contracts'));
 }
 
 export function install({ GtaError }) {

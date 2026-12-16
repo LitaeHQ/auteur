@@ -107,6 +107,26 @@ test('verified bindings, failed pixel return and pending material cleanup cannot
   for (const k of ['pixel-return-unknown','colour-not-isolated','cleanup-risk','coverage-incomplete']) assert.ok(c.gaps.includes(k));
 });
 
+test('a remaining temporary swatch or a failed rollback requires reconciliation even without an undo token', () => {
+  const verified = {ok:true,state:'verified',pending:[],problems:[],restored:[hidden],undo:null};
+  const base = {ok:false,state:'partial',isolationConfirmed:false,edits:[],controls:[],problems:[hidden],undo:null};
+  for (const result of [{...base,temporarySource:hidden,rollback:verified},
+    {...base,rollback:{...verified,ok:false,problems:[hidden]}}]) {
+    const c = handoff([row('materials.palette',result)]);
+    conservative(c);
+    assert.ok(c.gaps.includes('cleanup-risk'));
+    assert.equal(c.records[0].temporarySourcePresent,!!result.temporarySource);
+    assert.equal(c.records[0].rollback.problems,result.rollback.problems.length);
+    assert.match(c.next[0].check,/Stop/);
+    assert.doesNotMatch(JSON.stringify(c),/private/);
+  }
+  assert.ok(!handoff([row('materials.palette',{...base,state:'failed',rollback:verified})]).gaps.includes('cleanup-risk'));
+  const r = row('intent.correct',{...base,failed:[],passed:['sample'],rounds:Array(65).fill({unrecorded:[]})});
+  const bounded = handoff([r]);
+  assert.equal(bounded.records[0].cleanup,null);
+  assert.ok(bounded.gaps.includes('cleanup-risk'));
+});
+
 test('preserves actual counterexamples and dwell requirements from the continuity analyser, not role names', () => {
   const {analyse} = continuity({GtaError:Error}).globals.continuity;
   const frames = [0,2,0].map((x,i) => ({startMs:100*i,endMs:100*i,poses:{secret:{pos:[x,0,0],rotDeg:[0,0,0]}}}));
@@ -118,6 +138,13 @@ test('preserves actual counterexamples and dwell requirements from the continuit
   assert.deepEqual(c.records[0].firstProblem,{rule:0,metric:'travelM',at:1,value:2,min:null,max:1});
   assert.deepEqual(c.records[0].firstMissingBeat,{beat:0,holdMs:200});
   assert.ok(c.gaps.includes('motion-sampling') && c.gaps.includes('motion-not-established'));
+  const gap = analyse(frames,{maxGapMs:50,always:[
+    {role:'secret',metric:'travelM',max:3},{role:'secret',metric:'travelM',max:1},
+  ]});
+  assert.equal(gap.always[0].state,'inconclusive');
+  const contradicted = handoff([row('continuity.analyse',gap)]);
+  assert.equal(contradicted.records[0].state,'contradicted');
+  assert.deepEqual(contradicted.records[0].firstProblem,{rule:1,metric:'travelM',at:1,value:2,min:null,max:1});
 });
 
 test('format 2: keep failed checks alongside passes by invocation and runtime, never credit mentions or old entries', () => {
@@ -186,6 +213,59 @@ test('real MCP stdio: discover, process an actual offline survey preflight and a
       assert.equal(c.records[0].runtime,'unavailable');
       assert.equal(c.records[1].firstProblem.at,1);
       assert.ok(c.gaps.includes('motion-not-established'));
+      const scopedText = await ask('run',{code:`
+        const rehearsal = anim.rehearse({duration:5,actors:['lead'],
+          cues:Array.from({length:13},(_,i)=>({at:i*.25,actor:'lead',scenario:i%2?'reply':'talk'}))});
+        const e = coverage.edit({
+          boxes:{lead:{min:[-.3,-.3,0],max:[.3,.3,2],frame:{pos:[0,0,0],rot:[0,0,0]}}},
+          views:[{pos:[0,-4,1],target:[0,0,1],fov:45}],
+          beats:[{at:0,roles:['lead']},{at:3.5,roles:['lead']},{at:4,roles:['lead']}],
+          rehearsal
+        });
+        const pass = coverage.samplePlan(e,{maxImages:12,cueWindowMs:150}).passes[1];
+        const clock = {playingMs:1000,endedMs:6000};
+        const audit = windows => {
+          const frames = windows.map((w,i)=>{
+            const at = clock.playingMs + w.fromMs + 35;
+            return {image:i+1,index:i+11,clockMs:at,requestedMs:at-10,receivedMs:at+5,ageMs:2,
+              window:{hwnd:10,minimized:false},sourceWidth:1920,sourceHeight:1080,crop:'client',
+              fresh:true,issues:[],camera:{status:'verified',camId:3,rendering:true,exists:true,pos:[0,-4,1],rot:[0,0,0],fov:45}};
+          });
+          return coverage.audit(e,{clock,pass,observation:{state:'captured',via:'helper',
+            process:{pid:12,build:10},settings:{maxAgeMs:250},requested:frames.length,attached:frames.length,frames}});
+        };
+        const good = audit(pass.windows);
+        const missing = audit(pass.windows.slice(0,2));
+        const p = await observations.open([{method:'coverage.audit',result:good}]);
+        const saved = game.handoff(observations.read(p.snapshot),{source:'fixture'});
+        const failed = game.handoff([{method:'coverage.audit',result:missing}],{source:'fixture'});
+        return {total:e.evidence.minImages,saved,failed};
+      `});
+      const {total,saved,failed} = JSON.parse(scopedText.slice(scopedText.indexOf('=> ')+3,scopedText.lastIndexOf('\n(')));
+      assert.equal(total,15);
+      conservative(saved); conservative(failed);
+      assert.deepEqual(saved.records[0],{method:'coverage.audit',runtime:'provided',state:'pass_sampled',scope:'pass',
+        passIndex:1,passCount:2,evidence:{minImages:3,matchedWindows:3,maxImages:12},frames:3,badFrames:0,beats:3,firstMissingBeat:null});
+      assert.ok(saved.gaps.includes('coverage-subset-only'));
+      assert.ok(!saved.gaps.includes('coverage-incomplete') && !saved.gaps.includes('report-incomplete'));
+      assert.equal(failed.records[0].state,'inconclusive');
+      assert.equal(failed.records[0].firstMissingBeat,2);
+      assert.deepEqual(failed.records[0].evidence,{minImages:3,matchedWindows:2,maxImages:12});
+      assert.ok(failed.gaps.includes('coverage-subset-only') && failed.gaps.includes('coverage-incomplete'));
+      const cleanupText = await ask('run',{code:`
+        let x = 0;
+        const r = await intent.correct([{name:'privateSample',read:()=>x,want:1,fix:()=>{x=1}}],
+          {keepBest:true,settleMs:0,maxAttempts:1});
+        return game.handoff([{method:'intent.correct',result:r}],{source:'fixture'});
+      `});
+      const cleanup = JSON.parse(cleanupText.slice(cleanupText.indexOf('=> ')+3,cleanupText.lastIndexOf('\n(')));
+      conservative(cleanup);
+      assert.equal(cleanup.records[0].failed,0);
+      assert.equal(cleanup.records[0].tokenPresent,false);
+      assert.deepEqual(cleanup.records[0].cleanup,{rounds:1,unrecorded:1,failedRollbacks:1,rollbackProblems:2});
+      assert.ok(cleanup.gaps.includes('cleanup-risk'));
+      assert.match(cleanup.next[0].check,/Stop/);
+      assert.doesNotMatch(cleanupText,/privateSample/);
     } finally { close(); }
   });
 

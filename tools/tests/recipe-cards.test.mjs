@@ -30,7 +30,7 @@ const h = i => '0x'+i.toString(16).toUpperCase()+':0xA';
 const row = (i,kind,pos=[0,0,0],extras={}) => ({kind,handle:h(i),pos,model:'0xF',headingDeg:0,...extras});
 function sample(offset = 0) {
   const x = offset;
-  return {schema:'auteur.survey/1',source:{runtime:'simulator',session:'a'.repeat(32),receivedAtMs:100+offset,build:100},
+  return {schema:'auteur.survey/1',source:{op:'world.discover',runtime:'simulator',session:'a'.repeat(32),receivedAtMs:100+offset,build:100},
     coverage:{complete:false},me:row(1,'ped',[x,0,0],{isPlayer:true}),
     nearby:[
       row(offset+2,'vehicle',[x,0,0],{driver:h(offset+3)}),row(offset+3,'ped',[x,0,0],{vehicle:h(offset+2)}),
@@ -193,6 +193,20 @@ test('real stdio MCP reuses JSON across runs, never runs a recipe, refuses chang
     assert.equal(result.localCheck,'untested');
     assert.equal(result.state,'draft');
     assert.deepEqual(result.draft.args,[h(6),h(5),h(4),2,'high',false]);
+    assert.equal(result.sample.source,'supplied');
+    assert.equal(result.sample.reportedComplete,false);
+    assert.equal(result.executed,false);
+    assert.equal(result.verified,false);
+    const wrong = sample();
+    wrong.source.op = 'world.scan';
+    const missing = sample();
+    delete missing.source.op;
+    const errors = await run(`
+      return ${JSON.stringify([wrong,missing])}.map(s=>{
+        try { return game.castRecipe(${JSON.stringify(card)},s,${JSON.stringify({values})}).draft; }
+        catch(e) { return e.message; }
+      })`);
+    for (const reason of errors) assert.match(reason,/source\.op "world\.discover"/);
     assert.equal(fs.readFileSync(path.join(dir,'extensions.json'),'utf8'),before);
     const changed = await run('await ext.define('+JSON.stringify({...recipe,code:'return 1'})+'); try { '+cast+' } catch(e) {return {why:e.message}}');
     assert.match(changed.why,/changed/);

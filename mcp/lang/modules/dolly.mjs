@@ -18,6 +18,13 @@ export const api = [{
   required: ['state', 'executed', 'visibility'],
   summary: 'Offline. Scrub an original planned dolly.plan move in the same script at any second, including between grid samples. Get a look-at view, predicted unclipped screen rectangles, movement and lens rates. Does not read the camera or infer visibility.',
   example: example + 'return dolly.frame(move,1.5)',
+}, {
+  name: 'dolly.audit', tags:[...tags,'verify motion','timeline status','camera readback','timed evidence'],
+  sig: 'dolly.audit(move, {samples, final, maxGapMs=250, maxLagMs=100, tolM=0.05, tolDeg=1, tolFov=0.5, start=0, limit=12})',
+  returns: '{state:"sampled"|"contradicted"|"inconclusive",source:"provided",matched,mismatched,unresolved,gaps,largestGap,firstMismatch,firstIssue,rows,next,executed:false,visibility:null}',
+  required: ['state','executed','visibility'],
+  summary: 'Offline. Compare up to 120 supplied chronological timeline.status results to the original dolly move at each reported playhead. Supply the same timeline completed normally as final. Compare position m, orientation and vertical lens degrees. Stale, paused, mixed or out-of-window readings do not count; a partial reply cannot earn a match. Require bounded gaps including both ends. Never infer timing from later capture timestamps. Return one bounded page of rows and totals over all reads. No motion between samples, capture, visibility, or clearance verdict. See docs/dolly.md.',
+  example: example + 'return dolly.audit(move,{samples:[],final:null})',
 }];
 
 const deg = 180 / Math.PI;
@@ -265,5 +272,109 @@ export function install({ GtaError }) {
     return { ...scope,state:'predicted',at,segment:i,view,subjects,speedMps,turnDegSec,zoomDegSec:Math.abs(change)*du };
   }
 
-  return { globals:{ dolly:{ plan,frame } } };
+
+  // Compare clocked engine camera replies, not the command's channel values
+  // or the timestamp of a later image. Never interpolate a missing observation.
+  function audit(move,input) {
+    const scene = planned.get(move);
+    need(scene,'supply an original planned move from this script');
+    options(input,['samples','final','maxGapMs','maxLagMs','tolM','tolDeg','tolFov','start','limit']);
+    const {samples,final,maxGapMs=250,maxLagMs=100,tolM=.05,tolDeg=1,tolFov=.5,start=0,limit=12} = input;
+    need(Array.isArray(samples) && samples.length<=120,'supply up to 120 chronological status samples');
+    need(between(maxGapMs,1,5000) && between(maxLagMs,1,500) &&
+      between(tolM,0,2) && between(tolDeg,0,45) && between(tolFov,0,45),'invalid timing or error limits');
+    need(Number.isInteger(start) && between(start,0,samples.length) &&
+      Number.isInteger(limit) && between(limit,1,16),'invalid sample page');
+    const durationMs = scene.keys.at(-1).at * 1000;
+    const time = t => between(t,0,1e12);
+    const {requestedMs,playingMs,endedMs,nowMs} = final?.clock ?? {};
+    const stable = st => st?.id === final?.id && st.loop === false && st.cycles === 0 &&
+      Number.isFinite(st.duration) && Math.abs(1000*st.duration-durationMs)<=1;
+    const hasClock = typeof final?.id === 'string' && final.id.length>0 && final.id.length<=96 &&
+      [requestedMs,playingMs,endedMs].every(time) && requestedMs <= playingMs && endedMs > playingMs;
+    const complete = !!(hasClock && stable(final) && final.state === 'verified' && final.ok === true &&
+      final.playback === 'completed' && final.endedBy === 'completed' &&
+      Number.isFinite(final.seconds) && Math.abs(final.seconds*1000-durationMs)<=1 &&
+      time(nowMs) && nowMs>=endedMs && endedMs-playingMs>=durationMs-1 && endedMs-playingMs<=durationMs+maxLagMs);
+    const reasons = [];
+    if (!hasClock) reasons.push('no bounded host-clock window from a single take');
+    else if (!complete) reasons.push('normal completion of the planned move is unconfirmed');
+    let matched = 0, mismatched = 0, unresolved = 0, firstMismatch = null, firstIssue = null;
+    let lastAt = -1, lastClock = -1, camId, previous = {index:null,atMs:0};
+    let gaps = 0, maxObservedGapMs = 0, largestGap = null;
+    function observeGap(next) {
+      const ms = next.atMs - previous.atMs;
+      if (ms > maxGapMs + 1e-8) gaps++;
+      if (ms > maxObservedGapMs) {
+        maxObservedGapMs = ms;
+        largestGap = {fromMs:previous.atMs,toMs:next.atMs,ms,after:previous.index,before:next.index};
+      }
+      previous = next;
+    }
+    const rows = Array.from(samples,(st,index) => {
+      const at = st?.seconds, sampleMs = st?.clock?.nowMs, c = st?.camera;
+      const row = {index,at:Number.isFinite(at)?at:null,status:'unknown'};
+      const issue = why => {
+        row.issue = why;
+        unresolved++;
+        firstIssue ??= row;
+        return row;
+      };
+      if (!hasClock) return issue('unknown take window');
+      if (!stable(st) || st.clock?.playingMs !== playingMs || st.clock?.requestedMs !== requestedMs)
+        return issue('different timeline, clock, duration or loop');
+      if (!between(at,0,durationMs/1000) || !time(sampleMs) ||
+          sampleMs < playingMs || sampleMs >= endedMs)
+        return issue('outside take');
+      if (st.playback !== 'playing') return issue('not an active playback observation');
+      if (at<=lastAt || sampleMs<=lastClock) return issue('repeated or out-of-order observation');
+      lastAt=at;
+      lastClock=sampleMs;
+      const lagMs = sampleMs-playingMs-at*1000;
+      if (lagMs < -1 || lagMs > maxLagMs) {
+        row.lagMs = lagMs;
+        return issue('playhead and host clock disagree or read is stale');
+      }
+      if (!['verified','partial'].includes(st.state) || !c || c.exists !== true || c.rendering !== true ||
+          c.leaseHeld !== true || c.leaseOwner !== final.id || !Number.isSafeInteger(c.camId) || c.camId<0 ||
+          !vector(c.pos) || !vector(c.rot) || !between(c.fov,1,179))
+        return issue('scripted camera pose not confirmed');
+      camId ??= c.camId;
+      if (c.camId!==camId) return issue('rendering camera identity changed');
+      const predicted = frame(move,at);
+      if (predicted.state !== 'predicted') {
+        row.conflict = predicted.blocked?.reason;
+        return issue('draft framing fails at this timestamp');
+      }
+      const {pos,target,fov} = predicted.view, [x,y,z] = target.map((n,k) => n-pos[k]);
+      const want = axesFromRotation([deg*Math.atan2(z,Math.hypot(x,y)),0,deg*Math.atan2(-x,y)]);
+      const got = axesFromRotation(c.rot);
+      const metres = Math.hypot(...pos.map((n,k) => n-c.pos[k]));
+      const radians = 2*Math.asin(Math.min(1,Math.hypot(...['right','forward','up'].flatMap(a =>
+        want[a].map((n,k) => n-got[a][k]))) / Math.sqrt(8)));
+      row.error = {m:metres,deg:radians*deg,fov:Math.abs(c.fov-fov)};
+      if (row.error.m > tolM+1e-8 || row.error.deg > tolDeg+1e-8 || row.error.fov > tolFov+1e-8) {
+        row.status = 'mismatch';
+        mismatched++;
+        firstMismatch ??= row;
+      } else {
+        if (st.state!=='verified' || st.ok!==true) return issue('timeline readback was partial');
+        row.status = 'match';
+        matched++;
+      }
+      observeGap({index,atMs:at*1000});
+      return row;
+    });
+    observeGap({index:null,atMs:durationMs});
+    if (matched+mismatched<2) reasons.push('fewer than two usable camera observations');
+    if (gaps) reasons.push('at least one observation gap exceeds maxGapMs');
+    if (unresolved) reasons.push('at least one observation is unusable');
+    const state = mismatched ? 'contradicted' : reasons.length ? 'inconclusive' : 'sampled';
+    return { ...scope,source:'provided',state,complete,durationMs,matched,mismatched,unresolved,
+      limits:'Supplied timeline status and camera readbacks only. No claim between samples, no independent identity, clearance, occlusion or footage proof.',
+      maxGapMs,gaps,largestGap,firstMismatch,firstIssue,reasons,rows:rows.slice(start,start+limit),
+      next:start+limit<rows.length?start+limit:null };
+  }
+
+  return { globals:{ dolly:{ plan,frame,audit } } };
 }

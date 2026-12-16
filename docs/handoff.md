@@ -40,10 +40,14 @@ It does not reopen a previous worker's state.
 | `world.survey`, `world.changes` | Query scope, sample counts, omission and identity warnings. No coordinates or bindings. Not resampled does not mean gone. |
 | `continuity.watch`, `continuity.analyse` | Sampling limits, gaps, first problem, first witnessed and missing beats. Witnesses index samples, not video. |
 | `capture.observe`, `capture.colourChange` | Region, freshness window, reported frame timings and issues, comparison settings, integer gain and drift counts, return claims, links to observation rows. |
-| `coverage.audit` | Camera sample issues and first missing beat. The report lacks frame hashes; no image-number join is attempted. |
+| `coverage.audit` | Camera sample issues, matched/required window counts, and the original index of the first missing beat. Scoped results keep their pass index and count. The report lacks frame hashes; no image-number join is attempted. |
 | `blocking.check`, `blocking.take` | On-mark and clearance reports, cleanup uncertainty and whether a token was reported. Include callback evidence as separate records. |
-| `intent.expect`, `intent.correct`, `intent.undo` | Check counts, attempts, selected round and undo counts. Callback names and data stay local. |
-| `materials.palette`, `materials.undoPalette` | Binding and control summaries, restoration and pending counts. Not proof of appearance. |
+| `intent.expect`, `intent.correct`, `intent.undo` | Check counts, attempts, selected round and undo counts. Up to 64 correction rounds are reviewed for unrecorded edits and rollback problems; more require reviewing the original. Callback names and data stay local. |
+| `materials.palette`, `materials.undoPalette` | Binding and control summaries, restoration and pending counts, and whether a temporary swatch was reported. No swatch reference or proof of appearance. |
+
+A `pass_sampled` row carries `coverage-subset-only` even when every window in
+that pass matched. It is not a failed pass or proof of a whole take. Incomplete
+passes also carry `coverage-incomplete`. Keep different retakes in separate cards.
 
 Unknown methods are rejected. Missing fields are not invented. The
 `auteur.handoff/1` projection uses bounded numbers, fixed labels and optional

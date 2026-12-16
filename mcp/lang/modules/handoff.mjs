@@ -71,7 +71,8 @@ function continuity(r, analyse, ctx) {
   out.rules = rules?.length ?? null;
   out.beats = beats?.length ?? null;
   if (!rules || !beats || !(rules.length + beats.length)) ctx.gap('motion-rules-missing');
-  const i = rules?.findIndex(x => get(x,'state') !== 'observed') ?? -1;
+  const contradicted = rules?.findIndex(x => get(x,'state') === 'contradicted') ?? -1;
+  const i = contradicted >= 0 ? contradicted : rules?.findIndex(x => get(x,'state') !== 'observed') ?? -1;
   const j = beats?.findIndex(x => get(x,'state') !== 'observed') ?? -1;
   if (i >= 0) {
     const rule = rules[i];
@@ -181,6 +182,26 @@ function colour(r,ctx,row) {
   return out;
 }
 
+function correctionCleanup(r,ctx) {
+  const reportedRounds = get(r,'rounds'), rounds = list(reportedRounds,64);
+  if (reportedRounds === undefined) return null;
+  if (!rounds || rounds.some(round => length(get(round,'unrecorded')) === null)) {
+    ctx.gap('cleanup-risk'); // Do not assume too many or unreadable rounds are clean.
+    return null;
+  }
+  const out = {rounds:rounds.length,unrecorded:0,failedRollbacks:0,rollbackProblems:0};
+  for (const round of rounds) {
+    out.unrecorded += length(get(round,'unrecorded'));
+    const rollback = get(round,'rollback');
+    if (rollback === undefined) continue;
+    const problems = length(get(rollback,'failed'));
+    if (get(rollback,'ok') !== true || problems !== 0) out.failedRollbacks++;
+    out.rollbackProblems += problems ?? 0;
+  }
+  if (out.unrecorded || out.failedRollbacks) ctx.gap('cleanup-risk');
+  return out;
+}
+
 function project(method,r,ctx,row) {
   const state = get(r,'state'), ok = bool(get(r,'ok'));
   const tokenPresent = get(r,'undo') === null ? false : typeof get(r,'undo') === 'string' ? true : null;
@@ -208,14 +229,34 @@ function project(method,r,ctx,row) {
     case 'capture.observe': return observation(r,ctx,row);
     case 'capture.colourChange': return colour(r,ctx,row);
     case 'coverage.audit': {
-      const frames = list(get(r,'frames'),12), beats = list(get(r,'beats'),32);
+      const frames = list(get(r,'frames'),12), beats = list(get(r,'beats'),12);
+      const scope = pick(get(r,'scope'),['whole','pass']);
+      // At most 24 cue batches plus 11 beats without cues (one beat has those cues).
+      const maxWindows = 35, scoped = scope === 'pass';
+      const passCount = scoped ? count(get(r,'passCount'),1,maxWindows) : null;
+      const passIndex = passCount === null ? null : count(get(r,'passIndex'),0,passCount-1);
+      const evidence = get(r,'evidence');
+      const minImages = count(get(evidence,'minImages'),1,scoped ? 12 : maxWindows);
+      const maxImages = count(get(evidence,'maxImages'),1,12);
+      const matchedWindows = minImages === null ? null : count(get(evidence,'matchedWindows'),0,minImages);
+      const counts = minImages !== null && maxImages !== null && matchedWindows !== null
+        ? {minImages,matchedWindows,maxImages} : null;
       const badFrames = frames?.filter(f => get(f,'issue') || !positive(get(f,'image'))).length ?? null;
-      const missingBeat = beats?.findIndex(b => !length(get(b,'images')) ||
-        !list(get(b,'cues'),128)?.every(c => positive(get(c,'image')))) ?? -1;
-      if (state !== 'sampled' || !frames?.length || !beats?.length || badFrames !== 0 || missingBeat >= 0 ||
-          get(r,'complete') !== true) ctx.gap('coverage-incomplete');
-      return {runtime:reported(r),state:pick(state,['sampled','inconclusive']),frames:frames?.length ?? null,
-        badFrames,beats:beats?.length ?? null, firstMissingBeat:missingBeat < 0 ? null : missingBeat};
+      const missing = beats?.findIndex(b => !length(get(b,'images')) ||
+        !list(get(b,'cues'),24)?.every(c => positive(get(c,'image')))) ?? -1;
+      const firstMissingBeat = missing < 0 ? null : scoped ? count(get(beats[missing],'beat'),0,11) : missing;
+      const expected = scoped ? 'pass_sampled' : 'sampled';
+      if (scoped) ctx.gap('coverage-subset-only');
+      if (state !== expected || !frames?.length || !beats?.length ||
+          (scope === null && get(r,'scope') !== undefined) ||
+          badFrames !== 0 || missing >= 0 || get(r,'complete') !== true ||
+          (scoped && (passIndex === null || beats.some(b => count(get(b,'beat'),0,11) === null))) ||
+          (scope !== null && (!counts || matchedWindows !== minImages || minImages > maxImages ||
+            matchedWindows > frames.length || frames.length > maxImages)))
+        ctx.gap('coverage-incomplete');
+      return {runtime:reported(r),state:pick(state,[expected,'inconclusive']),scope,
+        ...(scoped && {passIndex,passCount}),evidence:counts,frames:frames?.length ?? null,
+        badFrames,beats:beats?.length ?? null,firstMissingBeat};
     }
     case 'blocking.check': case 'blocking.take': {
       const take = method === 'blocking.take', check = take ? get(r,'check') : r;
@@ -233,7 +274,7 @@ function project(method,r,ctx,row) {
       const out = {ok,passed:length(get(r,'passed')),failed:length(get(r,'failed'))};
       if (!ok || out.failed !== 0 || !out.passed) ctx.gap('checks-incomplete');
       if (method === 'intent.correct') Object.assign(out,{state:pick(state,['verified','partial']),
-        attempts:count(get(r,'attempts')),bestAttempt:count(get(r,'bestAttempt')),tokenPresent});
+        attempts:count(get(r,'attempts')),bestAttempt:count(get(r,'bestAttempt')),tokenPresent,cleanup:correctionCleanup(r,ctx)});
       return out;
     }
     case 'intent.undo': {
@@ -244,8 +285,14 @@ function project(method,r,ctx,row) {
     case 'materials.palette': {
       const isolation = bool(get(r,'isolationConfirmed'));
       if (!ok || state !== 'verified' || !isolation || !length(get(r,'controls'))) ctx.gap('binding-isolation-unconfirmed');
+      const temporarySourcePresent = !!get(r,'temporarySource');
+      const rawRollback = get(r,'rollback');
+      const rollback = rawRollback === undefined ? null : {ok:bool(get(rawRollback,'ok')),
+        pending:length(get(rawRollback,'pending')),problems:length(get(rawRollback,'problems'))};
+      if (temporarySourcePresent || (rollback && (rollback.ok !== true || rollback.pending !== 0 || rollback.problems !== 0)))
+        ctx.gap('cleanup-risk');
       return {state:pick(state,['refused','planned','verified','partial','failed']),ok,edits:length(get(r,'edits')),
-        controls:length(get(r,'controls')),isolation,problems:length(get(r,'problems')),tokenPresent};
+        controls:length(get(r,'controls')),isolation,problems:length(get(r,'problems')),tokenPresent,temporarySourcePresent,rollback};
     }
     case 'materials.undoPalette': {
       const pending = length(get(r,'pending')), problems = length(get(r,'problems'));
