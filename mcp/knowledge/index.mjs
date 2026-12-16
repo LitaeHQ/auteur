@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import { planFor, withoutActions } from './intents.mjs';
 import { API, operations } from '../lang/api.mjs';
+import { sceneRoutes, routeLines, commandEntry } from '../lang/scene-routes.mjs';
 import { FIELDS, KIND_USE } from './fields.mjs';
 import { norm as normText, localSearch, wikiInfo, wikiPage, wikiSearch } from './wiki.mjs';
 // The same as wiki.mjs's norm, faster: plain ASCII (nearly every name, tag and category) skips Unicode
@@ -203,6 +204,15 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
     for (const r of candidates(k, ws, acr)) {
       const s = score(r, q, ws, acr);
       if (s) results.push(hit(r, s));
+    }
+  }
+  // A full question about an API ("is it visible from the camera") may have no literal
+  // match. Require every content word; never loosen asset, model or other catalogue lookups.
+  if (!results.length && selected.length === 1 && selected[0] === 'api') {
+    const content = ws.filter(w => !STOP.test(w));
+    if (content.length && content.length < ws.length) {
+      const hits = search(content.join(' '), { kinds: 'api', limit });
+      if (hits.length) return hits;
     }
   }
   if (selected.includes('wiki') && wiki.mirrored) {
@@ -599,16 +609,23 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
 
   // 2. The plan: what the goal asks for, as labels and constraints, each with the call that does it directly.
   const plan = planFor(goal);
+  const routes = sceneRoutes(goal, plan, API);
+  const routed = routes.paths.length || routes.gaps.length;
   const acts = plan.tags.length > 0;
-  if (acts) {
+  if (acts || routed) {
     const c = plan.constraints;
     const said = [c.count ? `count ${c.count}` : null, c.formation ? `formation ${c.formation}` : null, c.spacing ? `spacing ${c.spacing} m` : null,
       c.facing !== undefined ? `facing ${c.facing}` : null, c.calm ? 'stay put and calm' : null, c.look ? `look "${c.look}"` : null, c.who ? `character ${c.who}` : null].filter(Boolean);
-    const head = `Plan [${plan.tags.join(' + ')}]${said.length ? ': ' + said.join(', ') : ''}. Engine calls, one script:`;
-    const many = plan.steps.length >= 4 || (plan.sketch && plan.steps.length >= 3);
-    const steps = plan.steps.slice(0, 7).map(s => '  - ' + (many ? s.brief : s.hint));
-    put('plan', [head, ...steps, ...(plan.sketch ? ['  Sketch:\n' + plan.sketch.split('\n').map(l => '    ' + l).join('\n')] : [])].join('\n'));
-    for (const a of plan.apis) wantApi(a, 'plan');
+    const remaining = plan.steps.filter(s => !routes.replaced.has(s.tag));
+    const head = routed ? 'Scene leads (not executed; game.routes(goal) for full paths and local recipes)' :
+      'Plan [' + plan.tags.join(' + ') + ']';
+    const many = routed || plan.steps.length >= 4 || (plan.sketch && plan.steps.length >= 3);
+    const steps = [...routeLines(routes), ...remaining.map(s => many ? s.brief : s.hint)].slice(0, 7);
+    put('plan', [head + (said.length ? ': ' + said.join(', ') : '') + (routed ? ':' : '. Engine calls, one script:'),
+      ...steps.map(s => '  - ' + s), ...(plan.sketch ? ['  Sketch:\n' + plan.sketch.split('\n').map(l => '    ' + l).join('\n')] : [])].join('\n'));
+    const calls = [...routes.paths.map(p => p.use), ...remaining.flatMap(s => s.apis),
+      ...routes.paths.flatMap(p => [...p.before, ...p.verify, p.undo].filter(Boolean))];
+    for (const a of calls) wantApi(commandEntry(API, a)?.name || a, 'plan');
   }
 
   // 3. Queries the goal amounts to, answered where the figures are on file. A goal that is an action is read without
@@ -685,7 +702,7 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
   const apiToks = toks.filter(t => t !== 'game' && t !== 'gta');  // "how does the game ..." is not a question about game.*
   const apiHits = API.map(a => ({ a, s: overlap(apiToks, a.name.replace(/[.]/g, ' ') + ' ' + a.tags.join(' ')) * 3 + overlap(apiToks, a.summary) }))
     .filter(x => x.s >= 3).sort((a, b) => b.s - a.s).slice(0, 4);
-  for (const x of apiHits) wantApi(x.a.name);
+  if (!routed) for (const x of apiHits) wantApi(x.a.name);
   const entries = [...apis.keys()].map(n => operations.get(n) || byName.get(n) || byName.get(n.split('.')[0]) || API.find(a => a.sig.includes('.' + n.split('.').pop() + '('))).filter(Boolean)
     .filter((a, i, l) => l.indexOf(a) === i).slice(0, 7);
   // A long signature is cut to the room there is, never the list: every call named stays visible, and help(name)
@@ -719,7 +736,7 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
     for (const a of articles.slice(0, 2)) { put('wiki', `Wiki ${a.name} — ${String(a.summary).replace(/\s+/g, ' ').slice(0, 175)}  (wiki.page(${JSON.stringify(a.name)}))`); found++; }
   }
 
-  if (!found && !acts) put('none', 'No direct catalog or script match for those words. That means "not indexed under these words", not "not in the game": try other words with facts.find(), native.find() or wiki.search().');
+  if (!found && !acts && !routed) put('none', 'No direct catalog or script match for those words. That means "not indexed under these words", not "not in the game": try other words with facts.find(), native.find() or wiki.search().');
   else if (!found) put('none', 'No catalog record matched the remaining words: the plan above is what the language offers for it; facts.find() / scripts.search() look further.');
 
   // Assemble within the limit: parts in order while they fit; a part that does not fit whole is cut at a word.

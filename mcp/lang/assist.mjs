@@ -2,6 +2,7 @@
 // the game's status. They live beside the engine (in its thread) because they need what it holds: the pipe, the
 // natives database, the knowledge base. Each one that looks at the game does so by running a script of the language.
 import { API } from './api.mjs';
+import { commandEntry, sceneRoutes, routeLines } from './scene-routes.mjs';
 import { MODULE_PROBLEMS } from './modules.mjs';
 import * as files from '../gamefiles.mjs';
 import { planFor } from '../knowledge/intents.mjs';
@@ -58,6 +59,9 @@ export async function reference(engine) {
 function entry(goal, ev) {
   const g = goal.trim().replace(/\(.*$/, '').toLowerCase();
   if (/\s/.test(goal.trim())) return null;
+  // Full method names (including grouped signatures and class methods) must win over loose suffixes.
+  const direct = commandEntry(API, goal);
+  if (direct) return apiLine(direct, ev);
   const named = API.filter(a => a.name.toLowerCase() === g || a.name.toLowerCase().endsWith('.' + g) || new RegExp(`\\.${g.replace(/[^\w]/g, '')}\\(`, 'i').test(a.sig));
   return named.length ? named.map(a => apiLine(a, ev)).join('\n') : null;
 }
@@ -94,7 +98,11 @@ export async function orient(engine, goal) {
   if (named) return named;
   const v = down ? { down: down.message } : await look(engine);
   const now = v.down ? `Now: the game is not reachable (${String(v.down).split('.')[0]}). What follows is from the knowledge base.` : nowLine(v, K);
-  if (!K) return now + '\n\nThe knowledge base is not built (node mcp/knowledge/build.mjs --all): this is the language reference only.\n\n' + await reference(engine);
+  if (!K) {
+    const leads = routeLines(sceneRoutes(goal, planFor(goal), API));
+    return now + '\n\nThe knowledge base is not built (node mcp/knowledge/build.mjs --all).\n\n' +
+      (leads.length ? 'Scene leads only (not executed):\n' + leads.slice(0, 7).join('\n') : await reference(engine));
+  }
   if (!engine.natives.list.length) engine.natives.load();
   K.attach({ natives: engine.natives, trust: n => engine.trust(n) });
   // A goal about how the game does something, or about an activity, is answered from the game's own scripts too.
