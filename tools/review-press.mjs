@@ -88,7 +88,7 @@ function selection(src,out,frames,size,encoding){
     'source RGB decode');
   check(statSync(out).size===size*frames.length,'decoder lost or added selected RGB frames');
 }
-function movColor(path,which){
+export function movColor(path,which){
   // The QuickTime muxer can put unspecified 2/2/0 in nclc for PNG samples, despite
   // explicit color options. Set only this fixed-size metadata atom created by our
   // own muxer and verify the resulting stream with an independent decode below.
@@ -150,7 +150,7 @@ function comparePicture(path,shape,clock,hashes,transfer,label){
   return {frames:rows.length,rate:clock.rate,width:shape.w,height:shape.h,transfer:q.transfer,primaries:q.primaries,
     frameListSha256:sha(Buffer.from(hashes.join('\n')+'\n'))};
 }
-function verifyAudio(file,pcm,clock){
+export function verifyAudio(file,pcm,clock){
   const label='MOV PCM proof',hz=clock.sampleRate;
   const r=JSON.parse(proc('ffprobe',['-v','error',...movRead,'-select_streams','a','-show_entries',
     'stream=codec_name,channels,sample_rate,time_base,start_pts,duration_ts:packet=pts,duration',

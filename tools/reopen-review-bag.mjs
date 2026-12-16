@@ -32,8 +32,8 @@ function checkRate(s){
   return s.split('/').map(Number);
 }
 const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<1e-8;
-export function videoShape(file,rate,count,raster,label){
-  const [a,b]=checkRate(rate),q=probeVideo(file,a/b,count,true),[n,d]=q.timeBase,[v,w]=q.frameRate;
+export function videoShape(file,rate,count,raster,label,decodedFrameLimit=360){
+  const [a,b]=checkRate(rate),q=probeVideo(file,a/b,count,true,decodedFrameLimit),[n,d]=q.timeBase,[v,w]=q.frameRate;
   need(v*b===w*a&&q.firstTimestamp==='0'&&String(q.streamStart)==='0'&&
     /^\d{1,15}$/.test(String(q.streamDuration))&&BigInt(q.streamDuration)*BigInt(n)*BigInt(a)===BigInt(count)*BigInt(b)*BigInt(d)&&
     q.width===raster[0]&&q.height===raster[1],label+' exact picture clock or raster differs');
@@ -166,7 +166,7 @@ function officialOTIO(file,clock,links){
     'official OTIO reopen observed different relative links or duration');
   return {version:q.version,openedTracks:2,relinkedClips:q.targets.length+1};
 }
-function decodeShownPacket(d){
+export function decodeShownPacket(d){
   let at=0;
   need(typeof d==='string','decoded subtitle packet missing opaque bytes');
   const parts=d.trimEnd().split('\n').filter(Boolean).map(s=>{

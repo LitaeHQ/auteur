@@ -15,6 +15,10 @@ export const api=[
     required:['state','executed'],returns:'{state,decision,image,sheetSha256,packageSha256,tiles,scorecardSha256,executed:false}',
     example:"const p=storyCasting.audition(authoredStoryBrief); return storyCasting.review(p,{take:takeId,venue:venueId,reviewRefused:true})",
     summary:'Offline. Render existing authored proxy evidence for one comparison. Every refused decision needs explicit negative-review opt-in, even when the underlying contact transfer passed.'},
+  {name:'storyCasting.motion',tags,sig:'storyCasting.motion(originalAudition,{take,venue,frame,joints})',
+    required:['state','executed'],returns:'{state,reason?,frame,poseSha256,replayPoseSha256,joints,executed:false}',
+    summary:'Offline. Independently cross-check selected world joints in the original transfer and rehydrated pose keys. A missed story deadline remains a missed deadline even when this modeled comparison is available.',
+    example:'const p=storyCasting.audition(authoredStoryBrief); if(!p.selected)return p; return storyCasting.motion(p,{take:p.selected,venue:venueId,frame:p.clock.firstFrame,joints:[jointId]});'},
   {name:'storyCasting.handoff',tags,sig:'storyCasting.handoff(originalAudition,{venue,fromIndex=0,limit=4})',
     required:['state','executed'],returns:'{state,take,venue,scorecardSha256,performance,marks,cues,recheckSha256,retargetedKeys,executed:false}',
     example:"const p=storyCasting.audition(authoredStoryBrief); if(!p.selected)return p; return storyCasting.handoff(p,{venue:venueId,fromIndex:0,limit:4})",
@@ -29,6 +33,8 @@ const order=(a,b)=>a<b?-1:a>b?1:0;
 const sort=(a)=>Object.keys(a).sort();
 const round=x=>Math.round(x*1e8)/1e8||0;
 const E=1e-8,proofE=2e-6,unique=x=>[...new Set(x)];
+const samePose=(a,b)=>a&&b&&dist(a.position,b.position)<=proofE&&Math.min(dist(a.quatXYZW,b.quatXYZW),
+  dist(a.quatXYZW,b.quatXYZW.map(q=>-q)))<=proofE;
 const scope=()=>({source:'supplied-offline-story-audition',executed:false,visualConfirmed:null,runtimeContact:null,liveEvidence:null,betweenFrames:null});
 const rates=new Set(['24/1','25/1','30/1','50/1','60/1','24000/1001','30000/1001','60000/1001']);
 function inverse(t,v) {
@@ -188,15 +194,14 @@ export function install({globals,s,GtaError}){
         x.clock.editorial.timeNumerator===expect[0]&&x.clock.editorial.timeDenominator===m.numF&&
         x.clock.presentation.timeNumerator===expect[1]&&x.clock.presentation.timeDenominator===m.numF;
       if(a.state!=='modeled'||b.state!=='modeled'||!time(a)||!time(b)||a.guards.length!==b.guards.length||
-        !a.guards.every((x,i)=>matchesGuard(x,b.guards[i]))||!joints.every(k=>
-          dist(a.joints[k].position,b.joints[k].position)<=proofE&&Math.min(dist(a.joints[k].quatXYZW,b.joints[k].quatXYZW),
-            dist(a.joints[k].quatXYZW,b.joints[k].quatXYZW.map(q=>-q)))<=proofE))return {ok:false,why:'restored-frame-witness-mismatch',frame:f};
+        !a.guards.every((x,i)=>matchesGuard(x,b.guards[i]))||!joints.every(k=>samePose(a.joints[k],b.joints[k])))
+        return {ok:false,why:'restored-frame-witness-mismatch',frame:f};
       samples.push(b);
       checks.push({frame:f,poseSha256:a.poseSha256,replayPoseSha256:b.poseSha256,guardCount:b.guards.length});
     }
     if(replay.package.verification.checkedGuardFrames!==tr.destinationPackage.verification.checkedGuardFrames||
       checks.reduce((z,x)=>z+x.guardCount,0)!==replay.package.verification.checkedGuardFrames)return {ok:false,why:'rebuilt-guard-coverage-mismatch'};
-    return {ok:true,samples,checks,take,replayPackage:replay.package};
+    return {ok:true,samples,checks,take,replay,replayPackage:replay.package};
   }
   function grade(m,v,r){
     const out={},details={};
@@ -301,6 +306,21 @@ export function install({globals,s,GtaError}){
       decision:x.state,reason:x.reason,take:x.take,venue:x.venue,contactMediaState:im.state,
       scorecardSha256:z.receipt.sha256,recheckSha256:x.recheckSha256,...scope()};
   }
+  function motion(p,raw){
+    const z=original(p),o=clone(raw);fields(o,['take','venue','frame','joints'],'motion witness options');
+    const {x,tr,audit}=cell(z,o),f=int(o.frame,z.m.clock.firstFrame,z.m.end-1,'frame');
+    const refuse=reason=>({state:'blocked',reason,frame:f,scorecardSha256:z.receipt.sha256,...scope()});
+    if(!audit?.ok)return refuse(x.reason??'transfer-has-no-independent-motion');
+    need(Array.isArray(o.joints)&&within(o.joints.length,1,18)&&unique(o.joints).length===o.joints.length&&
+      o.joints.every(k=>id(k)&&Object.hasOwn(audit.take.rig,k)),'choose known distinct world joints');
+    const a=globals.setPerformance.frame(tr,f,{joints:o.joints}),b=globals.performanceBridge.frame(audit.replay,f,{joints:o.joints}),
+      w=audit.checks[f-z.m.clock.firstFrame];
+    if(a.state!=='modeled'||b.state!=='modeled'||a.frame!==f||b.frame!==f||
+      performanceDigest(a.clock)!==performanceDigest(b.clock)||a.poseSha256!==w.poseSha256||b.poseSha256!==w.replayPoseSha256||
+      !o.joints.every(k=>samePose(a.joints[k],b.joints[k])))return refuse('world-joint-replay-mismatch');
+    return {state:'modeled',comparisonState:x.state,frame:f,clock:a.clock,joints:b.joints,poseSha256:a.poseSha256,
+      replayPoseSha256:b.poseSha256,recheckSha256:x.recheckSha256,scorecardSha256:z.receipt.sha256,...scope()};
+  }
   function handoff(p,raw){
     const z=original(p),o=clone(raw);fields(o,['venue','fromIndex','limit'],'winner handoff');
     need(z.receipt.selected,'no all-venue winner to hand off');
@@ -310,5 +330,5 @@ export function install({globals,s,GtaError}){
     return structuredClone({state:'authored',take:x.take,venue:x.venue,scorecardSha256:z.receipt.sha256,
       transferSha256:tr.sha256,performance:h.destinationPackage,marks:v.cueMarks,cues:story.out,recheckSha256:x.recheckSha256,retargetedKeys:h.retargetedKeys,...scope()});
   }
-  return {globals:{storyCasting:{audition,inspect,review,handoff}}};
+  return {globals:{storyCasting:{audition,inspect,review,motion,handoff}}};
 }

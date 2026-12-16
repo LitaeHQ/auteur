@@ -72,13 +72,15 @@ function parseTimestamp(x,label) {
   check(typeof x==='string'||Number.isSafeInteger(x),'missing '+label);
   const t=String(x);check(/^-?\d{1,15}$/.test(t),'invalid '+label);return BigInt(t);
 }
-export function probeVideo(path,rate,exactFrames=null,details=false) {
+export function probeVideo(path,rate,exactFrames=null,details=false,decodedFrameLimit=maxFrames) {
+  check(int(decodedFrameLimit,1,576),'invalid bounded frame probe limit');
   const args=['-v','error',...sourceCmd,'-select_streams','v','-of','json'];
   const header=readJson('ffprobe',[...args,'-show_streams',path],'video header probe');
   check(header.streams?.length===1,'require exactly one video track');
   const v=header.streams[0],n=Number(v.nb_frames);
   check(v.disposition?.attached_pic!==1&&int(v.width,2,1920)&&int(v.height,2,1080)&&
-    int(n,1,maxFrames)&&(exactFrames===null||n===exactFrames),'require an ordinary video track, 2x2–1920x1080 and 1–360 declared frames');
+    int(n,1,decodedFrameLimit)&&(exactFrames===null||n===exactFrames),
+    'require an ordinary video track, 2x2–1920x1080 and 1–'+decodedFrameLimit+' declared frames');
   check(frameAspect(v.sample_aspect_ratio)&&supportedOrientation(v),'non-square or rotated media is not supported');
   check(supportedPixels.has(v.pix_fmt)&&sdr(v.color_transfer)&&sdr(v.color_primaries)&&sdr(v.color_space),
     'require an SDR, supported 8-bit source');
