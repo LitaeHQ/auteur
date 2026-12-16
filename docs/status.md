@@ -19,6 +19,17 @@ The [preview guide](preview.md) records the focused Windows palette simulator pa
 | [Material palettes](material-palette.md), [lighting studies](scene-looks.md) and [driving journeys](journey.md) | Fixture readbacks for per-instance changes, restored settings, and timed stops | How colours render in-game or whether an NPC can complete a specific route |
 | Building-car acceptance and [blind trials](bench.md) | Results stay incomplete or pending until the required effects and evidence are recorded | A convincing live building car, a visual pass or blind-agent success |
 
+### What counts for a new revision
+
+A [focused receipt](testing.md#one-check-at-an-exact-revision) names the
+source revision, one registered check and the runtime that answered.
+`runtime:"sim"` describes compiled simulator behaviour, not game footage.
+An offline [motion rehearsal](creative-sim.md) or a generated preview
+does not establish the appearance of an actual take. Even a passing game
+receipt needs independent Story Mode confirmation, review of the original
+media for any visual claim, and a separate restoration check. The table
+below is historical, not a release record.
+
 ## What is checked where
 
 "In the game" means the check passed in the last run against the live game recorded in

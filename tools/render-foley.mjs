@@ -47,7 +47,7 @@ export function parseMonoPCM16(bytes,rate) {
     'source must be mono PCM16 at the explicitly selected sample rate');
   return pcm;
 }
-function encode(pcm,rate) {
+export function encodeStereoPCM16(pcm,rate) {
   const b=Buffer.alloc(44);
   b.write('RIFF',0);b.writeUInt32LE(pcm.length+36,4);b.write('WAVEfmt ',8);
   b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(2,22);
@@ -138,7 +138,7 @@ export function renderFoley(input,loadAsset) {
   const summary={sampleRate:rate,frames,durationMs,peakDb:max.map(db),peakFrame:peakAt,peakCeilingDb,
     uncertainScreenSourceSamples:anyUncertain,trim:p.trim};
   if(violation) return {report:{...policy,state:'blocked',stage:'rendered_samples',failure:violation,summary,measured,limits}};
-  const wav=encode(pcm,rate);
+  const wav=encodeStereoPCM16(pcm,rate);
   return {wav,report:{...policy,state:'rendered',summary,measured,wavBytes:wav.length,sha256:createHash('sha256').update(wav).digest('hex'),limits}};
 }
 

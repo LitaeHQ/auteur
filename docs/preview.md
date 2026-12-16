@@ -103,6 +103,12 @@ Wait for the previous operator to finish and confirm that no other client is sen
 Do not start a second game or stop someone else's jobs. Keep the same worktree and commit
 through cleanup. Use only a designated offline test save.
 
+First confirm playable **offline Story Mode** independently, then make the
+[read-only focused check](testing.md#one-check-at-an-exact-revision) with
+`--one game` on this revision. A loaded add-on or a window alone does not
+prove a player is readable. If that check fails, keep the exact blocker.
+Do not start a take or substitute a simulator result.
+
 Before and after the [two-panel check](material-palette.md#checks), independently record
 `game.status()` (same build and instance, not a simulator), `game.jobs()`, `cam.status()`,
 `materials.overrides()` and the panel handles from `world.find({ model: "ds_13_bglass02" })`.
@@ -111,8 +117,8 @@ camera and no shared overrides before starting. Check that jobs, overrides and p
 return to baseline. If a read fails, is truncated or leaves cleanup uncertain, stop and
 report the gap rather than starting the next trial.
 
-Keep the command, exit code, readings and three same-run JPEGs together in a private run
-folder outside version control. Record the SHA-256 of each file; if another reviewer needs
+Keep the command, exit code, focused receipt, readings and three same-run JPEGs together in a private run
+folder outside version control. Match the ordered JPEG hashes against the receipt; if another reviewer needs
 the evidence, transfer only these test artifacts privately and check the hashes on receipt.
 Hand back the terminal only after confirming cleanup or explicitly reporting a blocked session.
 

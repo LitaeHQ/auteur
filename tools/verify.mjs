@@ -7,17 +7,22 @@
 //                                     end up somewhere else, in another vehicle)
 //   node tools/verify.mjs --only scan,until      only checks whose name holds one of these words
 //   node tools/verify.mjs --sim       against the simulator (starts it; build it first: tools\sim\build.bat)
+//   node tools/verify.mjs --one game --expect FULL_SHA --only "readiness: distinguish simulator"
 // Each check is a script of the language that returns true (or throws): the same thing an agent would write.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn as startProcess } from 'node:child_process';
+import { verifyOptions, selectOne, verifyOne } from './lib/verify-selection.mjs';
+import { candidate } from './preflight.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const args = process.argv.slice(2);
-const flag = n => args.includes(n);
-const only = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : null;
-const sim = flag('--sim') ? await (await import('./sim/session.mjs')).startSim() : null;
+let options;
+try {
+  options = verifyOptions(process.argv.slice(2));
+  if (options.one) candidate(root, options.expect);
+} catch (e) { console.error('Verification stopped:', e.message); process.exit(2); }
+const { only, all } = options;
+const sim = options.sim ? await (await import('./sim/session.mjs')).startSim() : null;
 const { LanguageHost } = await import('../mcp/lang/host.mjs');
 const host = new LanguageHost();
 
@@ -105,17 +110,31 @@ try {
 // What the language modules bring (mcp/lang/modules/*.mjs export `checks` in the same format).
 for (const m of (await import('../mcp/lang/modules.mjs')).MODULES) for (const c of m.checks) CHECKS.push({ ...c, name: `${m.name}: ${c.name}` });
 
+if (options.one) {
+  let receipt;
+  try {
+    try {
+      const { MODULE_PROBLEMS } = await import('../mcp/lang/modules.mjs');
+      const check = selectOne(CHECKS, MODULE_PROBLEMS, options);
+      receipt = await verifyOne(host, check, options, sim?.bridge.hello.instance, console.error);
+    } finally { await sim?.stop(); }
+    candidate(root, options.expect);
+  } catch (e) { console.error('Focused verification stopped:', e.message); process.exit(2); }
+  await new Promise(resolve => process.stdout.write(JSON.stringify(receipt) + '\n', resolve));
+  process.exit(receipt.passed ? 0 : 1);
+}
+
 const hello = await host.run('return await game.status()', { timeoutMs: 20000 }).catch(e => ({ ok: false, error: e.message }));
 if (!hello.ok) { console.log('Nothing to check against: ' + hello.error); await sim?.stop(); process.exit(1); }
 const where = hello.value.simulator ? 'sim' : 'game';
 const build = hello.value.build;
-console.log(`Checking the language against the ${where === 'sim' ? 'simulator' : `game (build ${build})`}${flag('--all') || where === 'sim' ? '' : ' (read-only checks; --all adds the ones that move you and spawn things)'}\n`);
+console.log(`Checking the language against the ${where === 'sim' ? 'simulator' : `game (build ${build})`}${all || where === 'sim' ? '' : ' (read-only checks; --all adds the ones that move you and spawn things)'}\n`);
 
 const file = path.join(process.env.AUTEUR_DATA || path.join(root, 'mcp', 'data'), `verified-${build}.json`);
 let evidence = { format: 2, game_build: build, entries: {}, checks: {} };
 try {
   const prior = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (prior.format === 2 && prior.game_build === build && (only || (!flag('--all') && !sim))) evidence = prior;
+  if (prior.format === 2 && prior.game_build === build && (only || (!all && !sim))) evidence = prior;
 } catch { /* the first run for this build */ }
 let pass = 0, fail = 0, skipped = 0;
 if (sim && !only) {
@@ -125,7 +144,7 @@ if (sim && !only) {
 for (const c of CHECKS) {
   if (only && !only.some(w => c.name.includes(w))) continue;
   if (c.in && !c.in.includes(where)) { skipped++; continue; }
-  if (c.changes && where === 'game' && !flag('--all')) { skipped++; continue; }
+  if (c.changes && where === 'game' && !all) { skipped++; continue; }
   const t0 = Date.now();
   const r = await host.run(c.code, { timeoutMs: 90000 }).catch(e => ({ ok: false, error: e.message, logs: [] }));
   const ok = r.ok && r.value === true && r.checks.every(x => x.ok) && (!c.image || r.images.some(x => x.data));

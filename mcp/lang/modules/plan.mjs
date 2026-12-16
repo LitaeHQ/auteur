@@ -33,6 +33,14 @@ const trip = {
   proof: 'Require arrived, reached == total, ordered legs and final dwell. Report sampling gaps.',
 };
 const profiles = new Map(Object.entries({
+  'workbench.find': offline('Search the closed offline vocabulary by keyword or exact method.',
+    'Inspect upstream names, feeds and units; a text match is not a usable model or proof of coverage.'),
+  'workbench.rehearse': offline('Supply a typed graph of 1–12 models. No extensions or callbacks; match source timebases and expected labels.',
+    'Check each node and frontier. Keep the original in this script. Modeled calculations are not live, audio or visual evidence.'),
+  'workbench.repair': offline('Use an original report from this script and replace complete inputs by node ID. Rehearse again to change links.',
+    'Inspect repair, skipped nodes, clock guards and reused branches. This forks a model, not an undo of a live action.'),
+  'workbench.read': offline('Use the intended original rehearsal or repair receipt in this script and one node ID.',
+    'Read the status before inspecting the detached report. A copied detail is not an upstream receipt.'),
   'scout.scan': read('Choose a loaded world XYZ centre. Check layers without visit or load. Bound the grid and optional route probes.',
     'Inspect coverage. For a path require route.state sampled, never an incomplete prefix. Patches are floor samples, not actor origins, walkability or sight lines.', ['world.surfaces']),
   'scout.plan': offline('Use heights with origin, stepM and maxStepM. Path endpoints are [column,row] indices.',
@@ -234,6 +242,8 @@ const reports = new Set([
   'coverage.edit', 'coverage.audit', 'capture.matchTones',
 ]);
 function inputs(use, steps) {
+  if (use === 'workbench.read' || use === 'workbench.repair')
+    return steps.filter(s => s.use === 'workbench.rehearse' || s.use === 'workbench.repair').slice(-1);
   if (use === 'observations.open') {
     // Suggest projecting the immediately preceding report, never a live wrapper or handle.
     const last = steps.at(-1);

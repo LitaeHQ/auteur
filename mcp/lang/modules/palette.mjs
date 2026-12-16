@@ -330,7 +330,7 @@ export const checks = [
           r.isolationConfirmed === null && r.visualConfirmed === null && r.edits.length === 3 &&
           r.edits.every(e => e.changed && e.confirmed) && u.ok && u.restored.length === 2;
       } finally { for (const part of parts) await part.delete(); }` },
-  { name: 'game: one glass panel beside an untouched copy, check bindings then restore', in: ['game'], changes: true, image: true,
+  { name: 'game: one glass panel beside an untouched copy, check bindings then restore', in: ['game'], changes: true, image: true, imageCount: 3,
     code: `
       const p = await me.pos(), a = (await me.heading()) * Math.PI / 180;
       const centre = [p[0] - 10 * Math.sin(a), p[1] + 10 * Math.cos(a), p[2] + 0.6];

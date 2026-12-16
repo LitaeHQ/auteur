@@ -110,3 +110,8 @@ separate insert. Proxy images remain proxy images, not game capture.
 
 Run `node --test tools/tests/edit-time.test.mjs` for curve, cut, freeze,
 invalid input and real disconnected MCP playblast regressions.
+
+To carry source sound through this edit offline, pass the same authored
+input to [the stereo audio conformer](conform-edit-audio.md). It writes
+a local WAV with varispeed pitch changes and silence on holds. The MCP
+planner itself still reads no media.

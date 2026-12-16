@@ -73,6 +73,59 @@ or a soft timeout. Check the returned outcome before reuse.
 
 The [benchmark protocol](../tools/bench/README.md) describes the agent interface and what the grader observes.
 
+## One check at an exact revision
+
+The ordinary verifier updates **cumulative** coverage. A green entry from an
+older run is not evidence that the current candidate passed. For a release
+receipt use `--one`, a single unambiguous `--only` name fragment and the
+approved lowercase 40-character commit (not a branch or a short ID).
+Start in a clean, separate checkout. The candidate must still match at the end.
+
+```powershell
+# Windows, simulator already built here. Select just its palette check.
+node tools/verify.mjs --sim --one sim --expect $sha --only "palette: materials palette previews"
+
+# Separate session: only after independently establishing offline Story Mode
+# and sole access. This check reads; it does not stage or film a scene.
+node tools/verify.mjs --one game --expect $sha --only "readiness: distinguish simulator"
+```
+
+All modes reject unknown flags, repeated options and blank comma-list items.
+In ordinary mode `--only` still means **any** matching substring, including
+spaces. In focused mode the name must identify exactly one registered check
+*before* runtime filtering. Missing language modules stop the run. Use
+`--sim --one sim` for the newly started simulator, `--one game` for the
+running game. Only add `--all` for a reviewed check that changes the scene.
+
+The one-check path reads [readiness](readiness.md) and status around the
+check in a single language script. The source must match and player evidence
+must be available before dispatch. The status at both boundaries must match
+on runtime, instance, build and protocol. This does not reserve a session,
+prove continuous identity, identify the installed addon binary or confirm
+Story Mode. Verify the setup, other users and restoration separately.
+
+Keep the command, exit code, diagnostics (stderr) and final JSON line
+(stdout) together locally. Do not pipe the result into the tracked tree.
+These receipts never merge or update the ordinary verifier's cumulative credits.
+
+- Require exit 0 and `auteur.focused-check/1` with the expected `revision`,
+  `check`, `runtime`, `boundariesMatched:true` and `passed:true`. A successful
+  **sim** receipt describes only the simulator. The ID, time bounds, SHA-256
+  of the registered script body and ordered attachment digests distinguish
+  runs. These are local records, not signed attestations.
+- `stage:"before"` stopped before the selected check. `"after"` lost a
+  required observation after it ran. `"checked"` means both boundaries
+  matched; check `passed` separately. On any failure, missing receipt or
+  `"unknown"` stage, do not assume there were no effects. Reconcile state
+  in the original session before retrying.
+- The attachment hashes describe decoded file **bytes**, not decoded pixels
+  or a visual verdict. Compare the files from this invocation in order.
+  Story Mode, visual and independent cleanup verdicts remain `null`.
+  [Two-panel example](material-palette.md#checks).
+
+`node --test tools/tests/verify-selection.test.mjs` uses synthetic responses,
+including a temporary Git checkout with a fake host. It cannot certify the game.
+
 ## Against the running game
 
 ```powershell
@@ -86,7 +139,7 @@ node tools\check-help.mjs                 # what help shows against what running
 ```
 
 `--all` and `verify-live.mjs` move the player and spawn things, so use a save you do not mind. `check-help.mjs`
-needs the game or the simulator running. `verify.mjs` writes what passed to `mcp/data/verified-<build>.json` (local):
+needs the game or the simulator running. Outside `--one`, `verify.mjs` writes what passed to `mcp/data/verified-<build>.json` (local):
 a run with `--only`, or without `--all`, updates the checks it ran and keeps the others; `--all` starts the
 record over. A check that no longer exists is dropped from it.
 

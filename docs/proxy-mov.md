@@ -7,6 +7,10 @@ This is useful for reviewing when an authored effect lands against a
 cut. The input paths and file creation are local CLI operations,
 not a game capture, playback, or MCP mutation.
 
+If your stereo WAVs are timed to the original takes rather than the
+edited preview, [conform them to the edit](conform-edit-audio.md) first.
+The muxer itself never retimes sound.
+
 Save the **original animated PNG attachment**, not a screenshot or its
 static contact strip. The PNG must retain the encoded frame durations
 and offline-proxy label. Then run:

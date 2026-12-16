@@ -63,16 +63,22 @@ passed at `787226c` on Windows. The simulator does not render the panels.
 
 **Small live check (not yet run).** In offline Story Mode on a disposable save,
 start on foot with the camera free, an open area 10 m ahead, the game window
-visible and no active shared overrides. From the repository root run:
+visible and no active shared overrides. Follow the [single-operator
+handoff](preview.md#hand-off-one-live-session). From a clean candidate
+checkout, set `$sha` to the approved full commit. Run the
+[focused verifier](testing.md#one-check-at-an-exact-revision) once:
 
 ```powershell
-node tools/verify.mjs --all --only "palette: game:"
+node tools/verify.mjs --one game --expect $sha --all --only "palette: game:"
 ```
 
 This spawns two `ds_13_bglass02` panels 5 m apart, freezes them, previews and
 applies pink to the glass of the first only, then undoes and deletes both. Report
-the game build, verifier line (before/after texture IDs, control, undo and both
-deletions), and the three local `auteur-shot-palette-<time>-*.jpg` pictures:
+the game build, focused receipt, local diagnostics (before/after texture IDs,
+control, undo and both deletions), and the three local `auteur-shot-palette-<time>-*.jpg` pictures:
 before, applied, restored. A pass checks bindings, camera focus, saved files and
-cleanup. Inspect both panels in each picture. Report separately whether just one
-turns pink and returns to its original look, or whether the view is inconclusive.
+cleanup inside the script, not independent restoration. Match the three
+JPEGs to `attachments[0..2].sha256` in that order using
+`(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()`.
+A missing or mismatched file blocks review. Inspect both panels in each
+picture. Report separately whether just one turns pink and returns to its original look, or whether the view is inconclusive.
