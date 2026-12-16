@@ -94,6 +94,13 @@ index; `prior-only` means only the preceding source index is allowed. The
 following index may lie across a declared source cut, outside the selected
 trim or beyond the source. A source frame returned with `sourceS` is a
 coordinate, not evidence that a capture or decoded frame exists.
+An interval whose two tangent rates exactly equal its secant is affine.
+Its native sample positions are evaluated directly, including fractional
+FPS like 24000/1001. Neighboring genuinely fractional queries are not
+rounded onto an integer frame or past an exclusive trim. Receipts from an
+older implementation remain evidence of what that revision checked;
+re-render and re-open a longer native trim if current source-frame checks
+disagree with the original review.
 `editTime.find(p,source,sourceFrame)` deliberately returns every appearance
 across reused clips. Inverse moving coordinates can lie between output
 frames. Preserve the original `p` in the same MCP run; to reuse elsewhere,

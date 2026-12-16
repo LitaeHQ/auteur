@@ -56,18 +56,24 @@ function copy(v,need) {
 
 // Build exact polynomial coefficients in an interval-local coordinate u∈[0,1].
 function interval(a,b,fromRate,toRate,fps,srcFps) {
-  const dt=b.at-a.at, delta=b.frame-a.frame, c=dt*fromRate*srcFps/fps, e=dt*toRate*srcFps/fps;
-  const p=-2*delta+c+e, q=3*delta-2*c-e;
+  const dt=b.at-a.at, delta=b.frame-a.frame;
+  // When both authored tangents equal the exact secant, the Hermite
+  // curve is affine. Use that identity instead of manufacturing tiny
+  // cubic terms from multiply/divide round-off at a native frame clock.
+  const secantRate=delta*fps/(dt*srcFps),affine=fromRate===secantRate&&toRate===secantRate;
+  const c=affine?delta:dt*fromRate*srcFps/fps,e=affine?delta:dt*toRate*srcFps/fps;
+  const p=affine?0:-2*delta+c+e,q=affine?0:3*delta-2*c-e;
   const rate=u=>((3*p*u+2*q)*u+c)/dt*fps/srcFps;
   const vertex=p===0 ? -1 : -q/(3*p);
   const rates=[fromRate,toRate,...(vertex>0 && vertex<1?[rate(vertex)]:[])];
-  return {a,b,dt,p,q,c,rate,min:Math.min(...rates),max:Math.max(...rates),
+  return {a,b,dt,p,q,c,delta,affine,rate,min:Math.min(...rates),max:Math.max(...rates),
     accel:Math.max(Math.abs(2*q),Math.abs(6*p+2*q))*fps*fps/(dt*dt*srcFps)};
 }
-function evaluate(c,u) {
+function evaluate(c,u,offset=u*c.dt) {
   if (u===0) return {sourceFrame:c.a.frame,rate:c.rate(0)};
   if (u===1) return {sourceFrame:c.b.frame,rate:c.rate(1)};
-  return {sourceFrame:c.a.frame+((c.p*u+c.q)*u+c.c)*u,rate:clean(c.rate(u))};
+  const advance=c.affine?(c.delta===c.dt?offset:c.delta*offset/c.dt):((c.p*u+c.q)*u+c.c)*u;
+  return {sourceFrame:c.a.frame+advance,rate:clean(c.rate(u))};
 }
 const secant=(a,b,fps,srcFps)=>(b.frame-a.frame)*fps/((b.at-a.at)*srcFps);
 const harmonic=(p,q)=>2*p*q/(p+q);
@@ -211,7 +217,7 @@ export function install({GtaError}) {
     return {...common,state:'mapped',rows:q.map(atFrame=>{
       const c=clips.find(b=>atFrame<b.end), at=atFrame-c.at;
       const v=c.curves?c.curves.find(x=>at<x.b.at):null;
-      const point=v?evaluate(v,(at-v.a.at)/v.dt):{sourceFrame:c.holdFrame,rate:0};
+      const point=v?evaluate(v,(at-v.a.at)/v.dt,at-v.a.at):{sourceFrame:c.holdFrame,rate:0};
       const from=c.pins?.[0].frame??c.holdFrame, until=c.pins?last(c.pins).frame:c.holdFrame+1;
       // A tiny round-off at the exclusive edge must not authorize its first frame.
       const sourceFrame=point.sourceFrame>=until?beforeFloat(until):Math.max(from,point.sourceFrame);

@@ -58,6 +58,17 @@ const specs = [
     proof: 'Check shared address span and real gaps. MCP plans supplied metadata only; the local ingest CLI checks MOV packets. Neither proves synchronized acquisition.',
   },
   {
+    topic: 'Audition supplied camera edit alternatives', use: 'cutAudition.plan',
+    verify: ['cutAudition.cut', 'cutAudition.preview', 'cutAudition.handoff'],
+    all: [/\b(?:authored|supplied|offline|proxy|previs)\b/,
+      /\b(?:camera schedules?|camera alternatives?|shot schedules?|alternate edits?|cut schedules?|editorial alternatives?)\b/,
+      /\b(?:compar\w*|audition\w*|evaluat\w*|choose|contrast\w*)\b/,
+      /\b(?:eyelines?|match on action|look room|cut continuity|screen direction)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Exact same authored Camera Editorial brief, allowed action side and native cut windows, local action/eye marks and alternate pinned camera schedules.',
+    proof: 'Keep both modeled cut sides and adjacent native pair frames distinct. Require every delivery format and cut mark before emitting the existing draft handoff. No runtime or performance verdict.',
+  },
+  {
     topic: 'Camera editorial repair from an authored brief', use: 'cameraEditorial.repair',
     verify: ['cameraEditorial.compareRepair', 'cameraEditorial.preview', 'cameraEditorial.handoff'],
     all: [/\b(?:authored|supplied|offline|proxy|previs)\b/,
@@ -111,6 +122,15 @@ const specs = [
       /\b(?:twist\w*|swing\w*|facing|frame\w*|orient\w*|quaternions?)\b/],
     need: 'Authored wrist/elbow paths, prop pose keys and candidate local grip frames.',
     proof: 'Audit between-key position, swing and twist. This does not bind bones, articulate fingers or verify a live grip.',
+  },
+  {
+    topic: 'Offline stage evidence closure', use: 'sceneDocket.start', before: ['sceneDocket.schema'],
+    verify: ['sceneDocket.inspect','sceneDocket.advance','sceneDocket.handoff','sceneDocket.check'],
+    all: [/\b(?:supplied|saved|offline|calibrated|displaced|witnessed)\b/,
+      /\b(?:depth|terrain|floor)\b/, /\b(?:stage|staging|placement|layout|scenery)\b/,
+      /\b(?:gaps?|follow.up|additional evidence|missing support|exploratory|uncertain)\b/],
+    need: 'Original authored candidates, a fixed world grid, independently witnessed calibrated depth bundles and declared dated saved survey scope.',
+    proof: 'Append supplied evidence only; keep unsupported or disputed floor unavailable and exploratory placements out of checked handoffs. No game calls, physical clearance or release.',
   },
 ];
 

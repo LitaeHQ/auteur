@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { install } from '../../mcp/lang/modules/review_press.mjs';
 import { packDeliveryBag } from '../pack-delivery-bag.mjs';
+import { reopenReviewDesk } from '../reopen-review-bag.mjs';
 
 const cli=fileURLToPath(new URL('../review-press.mjs',import.meta.url));
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -343,6 +344,12 @@ test('camera-native shot aliases share one BT.709 delivery plate, with separatel
   assert.equal(stopped.data,null);
   assert.match(JSON.stringify(stopped.report.issues),/caption-cue-or-review-clock-mismatch/);
 
+  const reopened=reopenReviewDesk({format:'auteur.review-desk/1',
+    archiveSha256:out.sha256,packageKey:out.packageKey,requireSubtitles:true,requireCameraHandoff:true},readFileSync(archive)).report;
+  assert.equal(reopened.checked.cameraHandoffVerified,true);
+  assert.deepEqual(reopened.links.map(x=>[x.target,x.startFrame]),[['takes/picture-00.mov',0],['takes/picture-00.mov',7]]);
+  assert.equal(reopened.checked.subtitles.cues,2);
+  assert.equal(reopened.checked.pictureFrames,14);
   const stale=structuredClone(spec);stale.camera.shots[0].cues[0].frame=4;
   const no=run(dir,stale,'stale-camera.tar');
   assert.equal(no.status,1);assert.match(no.stderr,/cue frames no longer match/);assert.ok(!existsSync(join(dir,'stale-camera.tar')));
