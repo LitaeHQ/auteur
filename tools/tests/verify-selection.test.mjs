@@ -111,7 +111,8 @@ test('one: bind this check and exact ordered bytes, not a visual verdict, path, 
 test('one: exercise the registered palette script with synthetic bindings and independent attachment loss', async () => {
   const panel = selectOne(paletteChecks.map(c=>({...c,name:'palette: '+c.name})),[],
     {...options,only:['palette: game:']});
-  for (const dropped of [false,true]) {
+  for (const condition of ['sound','missing-picture','legacy-alias-only','unchecked-framing','contradictory-framing','stale','minimized']) {
+    const dropped = condition === 'missing-picture';
     const {data,run}=fixture(), events=[];
     let clock=0;
     data.globals={
@@ -123,15 +124,20 @@ test('one: exercise the registered palette script with synthetic bindings and in
             isolationConfirmed:true,visualConfirmed:null}; },
         undoPalette() { events.push('undo'); return {state:'verified',ok:true,restored:[1]}; }
       },
-      shot({save}) {
+      shot({save,fresh}) {
         const phase = /-(before|applied|restored)\.jpg$/.exec(save)[1]; events.push(phase);
         if (!dropped || phase!=='applied') data.result.images.push({data:Buffer.from(phase).toString('base64')});
-        return {saved:save,focusVerified:true,via:'helper',window:{minimized:false},frame:{clockMs:++clock}};
+        return {saved:save,focusVerified:true,via:'helper',freshRequested:fresh,
+          window:{minimized:condition==='minimized'},frame:{clockMs:++clock},
+          ...(condition==='stale'?{freshNote:'last frame'}:{}),
+          ...(condition==='legacy-alias-only'?{}:{ framingVerified:condition==='unchecked-framing'?null:true,
+            framingEvidence:{source:'director-projection-and-raycast',synchronizedToCapture:false, aimVerified:true,
+              rendering:true, onScreen:true, occlusionChecked:true, occluded:condition==='contradictory-framing'}, opticalFocusVerified:null })};
       },
     };
     const receipt=await run(panel);
     assert.deepEqual(events,['before','apply','applied','undo','restored','delete','delete']);
-    assert.equal(receipt.passed,!dropped);
+    assert.equal(receipt.passed,condition==='sound',condition);
     assert.equal(receipt.attachments.length,dropped?2:3);
     assert.equal(receipt.visualConfirmed,null); assert.equal(receipt.cleanupConfirmed,null);
   }

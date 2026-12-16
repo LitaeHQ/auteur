@@ -61,7 +61,7 @@ addon replies. On Windows run `node tools/verify.mjs --sim --only palette:` for
 mixed colour routes, control checks and undo in the simulator. This [focused check](preview.md)
 passed at `787226c` on Windows. The simulator does not render the panels.
 
-**Small live check (not yet run).** In offline Story Mode on a disposable save,
+**Repeatable small live check.** In offline Story Mode on a disposable save,
 start on foot with the camera free, an open area 10 m ahead, the game window
 visible and no active shared overrides. Follow the [single-operator
 handoff](preview.md#hand-off-one-live-session). From a clean candidate
@@ -76,9 +76,36 @@ This spawns two `ds_13_bglass02` panels 5 m apart, freezes them, previews and
 applies pink to the glass of the first only, then undoes and deletes both. Report
 the game build, focused receipt, local diagnostics (before/after texture IDs,
 control, undo and both deletions), and the three local `auteur-shot-palette-<time>-*.jpg` pictures:
-before, applied, restored. A pass checks bindings, camera focus, saved files and
-cleanup inside the script, not independent restoration. Match the three
+before, applied, restored. A pass needs both director-reported framing at aim
+time (camera rendering, target projected on screen, occlusion checked and
+clear) and a separate fresh helper frame with an increasing clock. The framing
+does not authenticate those pixels or imply optical focus. The timed cut-settle
+wait is also separate from the fresh-frame check. Bindings, saved files and
+script cleanup are checked by the script; inspect independent restoration
+separately. Match the three
 JPEGs to `attachments[0..2].sha256` in that order using
 `(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()`.
 A missing or mismatched file blocks review. Inspect both panels in each
 picture. Report separately whether just one turns pink and returns to its original look, or whether the view is inconclusive.
+
+
+## Historical live evidence
+
+The earlier `787226c` run passed its mechanical gate but did not pass visual
+inspection. Later, the Windows operator reported two successful checks in one
+disposable offline Story Mode session, on build `1794606036` / protocol 4, using
+`c7796b958851362e0404dec15128bafc373f59c5` plus the capture change
+`f3b3e4aea3a1b87c18d128a7d9a637c0e38d4752`. The two angles included a repeat
+at 67°. In those operator-reviewed local stills only the target turned pink;
+the twin stayed unchanged, undo returned the target to blue, and separate
+checks reported no residues, a released camera and zero shared overrides. A
+positive watcher in the repeat saw both panels appear and then disappear.
+The installed add-on binary's source revision was not established.
+
+Those findings are specific to those runs and their original scripts, local
+attachments and runtime. They do not authenticate the captures in this
+checkout, establish optical focus, or verify another branch or the framing
+contract above. Changing the verification script changes its identity;
+do not reclassify older receipts under the new check. The new framing proof
+boundary has fixture coverage and requires a separately pinned live run
+before claiming it passed live.

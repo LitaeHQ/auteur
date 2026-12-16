@@ -17,10 +17,10 @@ const MAX_BYTES = 8 * 1024 * 1024; // their base64, together: a tool result has 
 const OBSERVE_HEIGHT = 720;
 
 export const api = [
-  { name: 'shot', sig: 'shot({ maxWidth = 1280, overlay = true, fresh = false, format = "jpeg", quality = 85, save, focus, distance, height, angleDeg, fov } = {})',
-    returns: '{ via: "helper" | "powershell" | "simulator", width, height, ms, overlay: { requested, included, detail }, window: { minimized, occluded, foreground, coveredBy, width, height }, frame: { clockMs, ageMs }, hdr: { display, toneMapped }, saved?, focusVerified?, camera?, fallbackBecause? }',
+  { name: 'shot', sig: 'shot({ maxWidth = 1280, overlay = true, fresh = false, format = "jpeg", quality = 85, save, focus, distance, height, angleDeg, fov, cutSettleMs = 450 } = {})',
+    returns: '{ via: "helper" | "powershell" | "simulator", width, height, ms, overlay: { requested, included, detail }, window: { minimized, occluded, foreground, coveredBy, width, height }, frame: { clockMs, ageMs }, hdr: { display, toneMapped }, saved?, framingVerified?, framingEvidence?, opticalFocusVerified: null, focusVerified?, cutSettle?, freshRequested, camera?, fallbackBecause? }',
     tags: ['flow', 'see', 'picture', 'screenshot', 'capture', 'overlay', 'hud'],
-    summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. fresh: true waits (up to 250 ms) for a frame drawn after the call. focus points the camera director at an entity, group or [x, y, z] first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits a few frames for the new view, takes the picture and gives the camera back; focusVerified says whether the game reported the camera rendering. save: a file path to keep a copy. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one.',
+    summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. fresh: true waits (up to 250 ms) for a frame drawn after the call. focus points the camera director at an entity, group or [x, y, z] first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits the requested cutSettleMs (bounded 0–3000; opt out with 0) after verified aim, then captures and releases. cutSettle describes the completed wait, not a confirmed transition. freshRequested describes the request, not the result; check freshNote and frame separately. framingVerified checks director-reported rendering, projection, and a clear ray at aim time; framingEvidence identifies this observation as not synchronized to the captured pixels. opticalFocusVerified is always null. Deprecated focusVerified is a legacy camera-only hint, not optical focus. save: a file path to keep a copy. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one.',
     example: 'await game.hud(["Act 1"], { for: 3000 }); const s = await shot(); return [s.via, s.overlay.included, s.window.occluded]' },
   { name: 'capture.observe', sig: 'await capture.observe({ frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false, region = [0,0,1,1], threshold = 12, previous } = {})',
     returns: '{ state: "captured" | "partial", semanticVerdict: null, requested, attached, frames: [{ image, clockMs, index, fresh, repeated, window, crop, camera, issues, tones?, delta? }], stopped? }',
@@ -245,6 +245,24 @@ function tintDelta(before, after, regionPx, axis, minGain) {
   return { regionPx, pixels, gained, gainedFraction: gained / pixels, drifted, driftFraction: drifted / pixels, meanGain: sum / pixels };
 }
 
+// Aim diagnostics arrive before capture. A projected target and clear
+// ray are not optical focus, nor are they registered to captured pixels.
+function directorFraming(aim) {
+  const value = aim.value || {}, f = value.framing || {};
+  const b = x => typeof x === 'boolean' ? x : null;
+  const rendering = b(value.rendering), onScreen = b(f.onScreen);
+  const occlusionChecked = b(f.occlusionChecked), occluded = b(f.occluded);
+  const aimVerified = aim.state === 'verified' && aim.ok !== false;
+  const framingVerified = !aimVerified ? null
+    : rendering === false || onScreen === false || (occlusionChecked === true && occluded === true) ? false
+    : rendering === true && onScreen === true && occlusionChecked === true && occluded === false ? true : null;
+  return { framingVerified, framingEvidence: { source: 'director-projection-and-raycast',
+    observedAt: 'camera-aim', synchronizedToCapture: false, aimVerified, rendering, onScreen, occlusionChecked, occluded },
+    // Preserve the wire boolean for existing camera clients only.
+    focusVerified: typeof value.focusVerified === 'boolean' ? value.focusVerified : framingVerified === true,
+    opticalFocusVerified: null };
+}
+
 export function install(ctx, cap = captureHelper) {
   const { s, req, files, GtaError, Group, Entity, handleOf, sleep, me } = ctx;
 
@@ -311,6 +329,16 @@ export function install(ctx, cap = captureHelper) {
     ensureRoom('another picture');
     const camInfo = focus !== undefined ? await aim(opts) : null;
     try {
+      let cutSettle;
+      const framing = camInfo && directorFraming(camInfo);
+      if (framing?.framingEvidence.aimVerified) {
+        // Observed cut transitions can outlast the helper's frame settling.
+        // This is a timed wait only, not a measurement of the resulting image.
+        const requestedMs = Number.isFinite(opts.cutSettleMs) ? Math.max(0, Math.min(3000, opts.cutSettleMs)) : 450;
+        if (requestedMs) await sleep(requestedMs);
+        s.controller?.signal.throwIfAborted();
+        cutSettle = { requestedMs, waitCompleted: true, transitionVerified: null };
+      }
       let img, info;
       let fallbackBecause = null;
       if (s.h && !s.h.simulator && !s.offline && s.h.pid && cap.built()) {
@@ -346,14 +374,18 @@ export function install(ctx, cap = captureHelper) {
         fs.writeFileSync(p, Buffer.from(img.data, 'base64'));
         info.saved = p;
       }
+      info.freshRequested = fresh === true;
+      info.opticalFocusVerified = null;
       if (camInfo) {
-        img.focusVerified = !!(camInfo.value && camInfo.value.focusVerified);
-        info.focusVerified = img.focusVerified;
-        info.camera = camInfo;
-        // What the director found about the framing, said at the top where it is read.
-        const fr = camInfo.value && (camInfo.value.framing || camInfo.value);
-        if (fr && fr.onScreen === false) info.warning = 'the target is not on screen in this picture';
-        else if (fr && fr.occluded === true) info.warning = `something stands between the camera and the target${fr.occludedBy ? ' (' + fr.occludedBy + ')' : ''}: pass angleDeg (0 = in front of the target, 90 = its left) or a larger height for another side`;
+        Object.assign(img, framing);
+        Object.assign(info, framing, { camera: camInfo, ...(cutSettle ? { cutSettle } : {}) });
+        // The director looked at aim time, not at the attached picture.
+        const fr = framing.framingEvidence;
+        if (fr.aimVerified && fr.onScreen === false) info.warning = 'the director reported the target off screen before capture';
+        else if (fr.aimVerified && fr.occlusionChecked === true && fr.occluded === true) {
+          const blocker = camInfo.value.framing.occludedBy;
+          info.warning = `the director reported an occluded aim-time ray${blocker ? ' (' + blocker + ')' : ''}: pass angleDeg (0 = in front of the target, 90 = its left) or a larger height for another side`;
+        }
       }
       img.via = info.via;
       s.images.push(img);
