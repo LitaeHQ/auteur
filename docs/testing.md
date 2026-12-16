@@ -13,6 +13,7 @@ or an agent account:
 node --test tools/tests/*.test.mjs tools/bench/review.test.mjs
 node tools/bench/blind.mjs --dry
 node tools/acceptance/car-from-buildings.mjs --dry
+node tools/check-journey.mjs
 ```
 
 These check the language registry, deterministic behavior and benchmark evidence rules. Mocked
