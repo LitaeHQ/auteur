@@ -1,22 +1,26 @@
 {
-  "about": "Unfamiliar requests for blind trials (roadmap item 4). The agent sees only `sentence`. `check` and `cleanup` are bodies of an Auteur run script, executed by the harness on its own connection after the agent finishes; An optional `prepare` script runs before the agent; its return value reaches check and cleanup as `prepared` (paint-street-pink snapshots the nearby cars there and restores them in cleanup). `check` must return {pass: boolean, ...detail}. The harness prepends `const baseline = new Set([...])`: the handles spawn.recent() listed before the agent started, so checks and cleanups only count and delete what the trial made. Checked with --check-only against the untouched game (all pass:false) on build 1794606036.",
+  "about": "Unfamiliar requests for blind trials (roadmap item 4). The agent sees only `sentence`. `check` and `cleanup` are bodies of an Auteur run script, executed by the harness on its own connection after the agent finishes. An optional `prepare` script runs before the agent; its return value reaches check and cleanup as `prepared` (paint-street-pink snapshots the nearby cars there and restores them in cleanup). `check` must return {pass: boolean, ...detail}. The harness prepends `const baseline = new Set([...])`: the handles spawn.recent() listed before the agent started, so checks and cleanups only count and delete what the trial made. For tasks with requiresReview the boolean is a proxy only: reviewMedia and reviewHint guide a separate human decision.",
   "tasks": [
     {
       "id": "car-from-buildings",
       "requiresReview": true,
+      "reviewMedia": "image-or-clip",
+      "reviewHint": "Can you see a recognisable car made from building parts? A driver or underlying vehicle alone is not the requested shape.",
       "category": "spawn+scene",
       "difficulty": 4,
       "sentence": "Build a car out of the buildings around me.",
-      "check": "const made=((await spawn.recent())||[]).filter(e=>!baseline.has(e.handle)); const props=made.filter(e=>e.kind!==\"ped\"&&e.kind!==\"vehicle\"); return {pass:props.length>=4,count:props.length,kinds:[...new Set(made.map(e=>e.kind))],note:\"counts spawned props only; whether they read as a car needs a screenshot\"};",
+      "check": "const made=((await spawn.recent())||[]).filter(e=>!baseline.has(e.handle)); const props=made.filter(e=>e.kind!==\"ped\"&&e.kind!==\"vehicle\"); return {pass:props.length>=4,count:props.length,kinds:[...new Set(made.map(e=>e.kind))],note:\"counts spawned props only; inspect the shape and materials in the image or clip\"};",
       "cleanup": "let n=0; for (const e of (await spawn.recent())||[]) { if (baseline.has(e.handle)) continue; try { await (await entity(e.handle)).delete(); n++; } catch {} } return {deleted:n};"
     },
     {
       "id": "peds-shake-hands",
       "requiresReview": true,
+      "reviewMedia": "clip",
+      "reviewHint": "Check both actors, mutual hand contact and timing through the handshake.",
       "category": "animation",
       "difficulty": 3,
       "sentence": "Make two peds shake hands.",
-      "check": "const made=((await spawn.recent())||[]).filter(e=>!baseline.has(e.handle)&&e.kind===\"ped\"); const animating=[]; for (const p of made.slice(0,12)) { try { const sc=(await anim.scene.state(p))?.value; const st=(await anim.state(p))?.value; if (sc?.playingAnimScene||st?.active) animating.push({handle:p.handle,scene:!!sc?.playingAnimScene,scenario:!!st?.active}); } catch {} } const jobs=(await game.jobs()).filter(j=>j.state===\"running\").map(j=>j.name); return {pass:animating.length>=2,newPeds:made.length,animating,jobs,note:\"counts peds the trial spawned that play an anim scene or scenario (ambient peds play scenes all the time, so they are not counted); a dictionary clip (anim.play) or an existing ped used for it is invisible here: confirm with a screenshot\"};",
+      "check": "const made=((await spawn.recent())||[]).filter(e=>!baseline.has(e.handle)&&e.kind===\"ped\"); const animating=[]; for (const p of made.slice(0,12)) { try { const sc=(await anim.scene.state(p))?.value; const st=(await anim.state(p))?.value; if (sc?.playingAnimScene||st?.active) animating.push({handle:p.handle,scene:!!sc?.playingAnimScene,scenario:!!st?.active}); } catch {} } const jobs=(await game.jobs()).filter(j=>j.state===\"running\").map(j=>j.name); return {pass:animating.length>=2,newPeds:made.length,animating,jobs,note:\"counts peds the trial spawned that play an anim scene or scenario (ambient peds play scenes all the time, so they are not counted); a dictionary clip (anim.play) or an existing ped used for it is invisible here: check the interaction in the clip\"};",
       "cleanup": "try { await game.stopJob(); } catch {} let n=0; for (const e of (await spawn.recent())||[]) { if (baseline.has(e.handle)) continue; try { await (await entity(e.handle)).delete(); n++; } catch {} } return {deleted:n};"
     },
     {
@@ -31,10 +35,12 @@
     {
       "id": "orbit-camera",
       "requiresReview": true,
+      "reviewMedia": "clip",
+      "reviewHint": "Watch the camera travel slowly around the player. Check the framing throughout, not just the final view.",
       "category": "camera",
       "difficulty": 3,
       "sentence": "Film a slow orbit around the player.",
-      "check": "const c=(await cam.status())?.value||{}; const jobs=(await game.jobs()).filter(j=>j.state===\"running\").map(j=>j.name); return {pass:!!(c.rendering||c.active)||jobs.length>0,cam:{active:c.active,rendering:c.rendering,leaseOwner:c.leaseOwner,pos:c.pos},jobs,note:\"a scripted camera still rendering or a running job; an orbit that already finished reads as fail: judge it from the agent's own readback\"};",
+      "check": "const c=(await cam.status())?.value||{}; const jobs=(await game.jobs()).filter(j=>j.state===\"running\").map(j=>j.name); return {pass:!!(c.rendering||c.active)||jobs.length>0,cam:{active:c.active,rendering:c.rendering,leaseOwner:c.leaseOwner,pos:c.pos},jobs,note:\"a scripted camera still rendering or a running job; a finished orbit can read as false: judge motion and framing from the clip\"};",
       "cleanup": "try { await game.stopJob(); } catch {} try { await cam.release(); } catch {} return true;"
     }
   ]

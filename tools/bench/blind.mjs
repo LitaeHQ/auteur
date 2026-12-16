@@ -24,6 +24,9 @@ export function loadTasks(file) {
     for (const t of doc.tasks || []) {
       for (const k of ['id', 'sentence', 'check', 'cleanup', 'category']) if (typeof t[k] !== 'string' || !t[k]) problems.push(`${path.basename(f)}:${t.id ?? '?'} missing ${k}`);
       if (!(Number.isInteger(t.difficulty) && t.difficulty >= 1 && t.difficulty <= 5)) problems.push(`${t.id}: difficulty must be 1-5`);
+      if ('requiresReview' in t && typeof t.requiresReview !== 'boolean') problems.push(`${t.id}: requiresReview must be boolean`);
+      if (t.reviewMedia != null && (!t.requiresReview || !['image-or-clip', 'clip'].includes(t.reviewMedia)))
+        problems.push(`${t.id}: reviewMedia needs requiresReview and must be image-or-clip or clip`);
       for (const k of ['check', 'cleanup', 'prepare']) { if (k === 'prepare' && t[k] == null) continue; try { new (Object.getPrototypeOf(async function () {}).constructor)(t[k]); } catch (e) { problems.push(`${t.id}: ${k} does not parse: ${e.message}`); } }
       if (/\b(help\(|find\(|Vehicle\.|Ped\.|me\.\w|spawn\.\w|facts\.\w)/.test(t.sentence)) problems.push(`${t.id}: sentence leaks API hints`);
       if (tasks.some(x => x.id === t.id)) problems.push(`duplicate task id ${t.id}`);
@@ -118,7 +121,7 @@ export function trialOutcome(task, check, timedOut, spawnError) {
   if (spawnError) return 'launch-error';
   if (timedOut) return 'timeout';
   if (check == null) return 'unchecked';
-  if (check.error || typeof check.value?.pass !== 'boolean') return 'check-error';
+  if (check.ok === false || check.error || typeof check.value?.pass !== 'boolean') return 'check-error';
   if (task.requiresReview) return 'review';
   return check.value.pass ? 'pass' : 'fail';
 }
@@ -139,7 +142,7 @@ if (import.meta.main) {
     const want = { toolCalls: 3, auteurCalls: 3, failedCalls: 1, retries: 1, interventions: 0, timeToFirstUsefulMs: 6000, totalMs: 41000, agentEnded: 'success', mcpConnected: true };
     const bad = Object.entries(want).filter(([k, v]) => m[k] !== v);
     if (bad.length) { console.error('parser mismatch:', bad.map(([k, v]) => `${k}=${m[k]} want ${v}`).join(', ')); process.exitCode = 1; }
-    else console.log('dry run ok: task files valid, parser matches fixture');
+    else if (!problems.length) console.log('dry run ok: task files valid, parser matches fixture');
   } else if (process.argv.includes('--check-only')) {
     const task = tasks.find(t => t.id === arg('--check-only'));
     if (!task) { console.error('--check-only <id>: one of ' + tasks.map(t => t.id).join(', ')); process.exit(2); }
@@ -184,7 +187,7 @@ if (import.meta.main) {
     const outcome = trialOutcome(task, check, timedOut, spawnError);
     const row = { at: new Date().toISOString(), task: task.id, category: task.category, difficulty: task.difficulty, mode,
       build: arg('--build', build), auteurCommit: git('git rev-parse --short HEAD'), dirty: !!git('git status --porcelain'),
-      ...metrics, model: metrics.model ?? model, timedOut, wallMs, spawnError, outcome, check: check?.value ?? check?.error ?? null, cleanupError: cleanup?.error ?? null, stream: path.join(work, 'stream.jsonl') };
+      reviewMedia: task.reviewMedia, ...metrics, model: metrics.model ?? model, timedOut, wallMs, spawnError, outcome, check: check?.value ?? check?.error ?? null, cleanupError: cleanup?.error ?? null, stream: path.join(work, 'stream.jsonl') };
     fs.mkdirSync(path.dirname(resultsFile), { recursive: true });
     fs.appendFileSync(resultsFile, JSON.stringify(row) + '\n');
     closeGame();

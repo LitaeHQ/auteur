@@ -43,3 +43,32 @@ which can include individual failures in a batch. A retry means a later invocati
 after a failure. Interventions count plain user messages. Inspect the stream for context.
 
 For simulator prompts and request-cost measurements see the [benchmark guide](../tools/bench/README.md).
+
+## Record a visual decision offline
+
+Save the evidence **during** the run, before cleanup. The harness doesn't record it for you.
+Put the JPEG, PNG or MP4 beside the trial log in `.local/bench/`. One image or clip can show a
+building car; use a clip for handshake timing or camera movement. Inspect it yourself. A count,
+a seated driver, or an active camera doesn't show that the requested scene was visible.
+
+```powershell
+node tools/bench/review.mjs --task car-from-buildings
+# Substitute the printed ID and the filename of the evidence you examined.
+node tools/bench/review.mjs --id <id> --verdict partial --evidence car.png --note "Body visible, but no wheels"
+node tools/bench/compare.mjs --task car-from-buildings
+```
+
+- With no arguments, `review.mjs` lists pending trials, including their mode, proxy result and
+  what to look for. Use `--all` to include decided trials. Both commands accept `--file <log>`.
+- Choose `pass`, `partial` or `fail` based on what you saw. Only a full pass counts toward the pass
+  rate. Leave ambiguous or missing evidence pending. Reopen with `--id <id> --verdict review
+  --note "reason"` (no evidence), or record another decision to supersede the last one.
+- Decisions append to `<log>.reviews.jsonl` without editing the original results. Each is bound
+  to one trial and the evidence file's SHA-256. Missing or changed media put the trial back
+  in review. File signatures and checksums can't verify the picture's content or provenance.
+  Keep all three files local. Run one review command at a time.
+- Older visual proxy passes **and failures** from successful runs also need review. A failed
+  script, timeout, launch error, check error or unchecked run can't be promoted by review.
+
+Run `node --test tools/bench/review.test.mjs` for the offline CLI checks with synthetic logs and
+file signatures. Neither the tests nor the review and comparison commands start an agent or a game.

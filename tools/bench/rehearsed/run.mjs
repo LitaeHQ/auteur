@@ -45,7 +45,7 @@ const row = { at: new Date().toISOString(), task: task.id, category: task.catego
   model: null, mcpConnected: true, timeToFirstUsefulMs: sol.ok ? totalMs : null, totalMs, toolCalls: 1, auteurCalls: 1,
   failedCalls: sol.ok ? 0 : 1, retries: 0, interventions: 0, turns: null, costUsd: null,
   agentEnded: sol.ok ? 'success' : 'error', agentSummary: JSON.stringify(sol.ok ? sol.value : sol.error ?? null)?.slice(0, 500) ?? '',
-  outcome, check: check ? (check.ok ? check.value : check.error) : null, cleanupError: cleanup?.ok ? null : (cleanup?.error ?? 'cleanup failed'),
+  outcome, reviewMedia: task.reviewMedia, check: check ? (check.ok ? check.value : check.error) : null, cleanupError: cleanup?.ok ? null : (cleanup?.error ?? 'cleanup failed'),
   cleanup: cleanup?.ok ? cleanup.value : null, script: path.relative(root, file), gameCalls: sol.calls ?? null };
 fs.mkdirSync(path.dirname(resultsFile), { recursive: true });
 fs.appendFileSync(resultsFile, JSON.stringify(row) + '\n');
