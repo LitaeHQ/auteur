@@ -12,6 +12,11 @@ export const api=[{
   returns:'{state:"mapped",rows:[{atFrame,atS,segment,source,sourceFrame,sourceS,rate,frames,mode}],mediaVerdict:null}',tags,
   summary:'Map 1–12 exact or fractional output frame coordinates to authored source time. Disallow frame blends across cuts, trim edges and missing source frames; no image, playback, or sampling from actual media. Requires original same-run plan.',example:ex+'return editTime.sample(p,[0,24,60,95])',
 },{
+  name:'editTime.boundaries',sig:'editTime.boundaries(plan)',
+  returns:'{state:"mapped",fps,outputFrames,segments:[{id,source,sourceFps,kind,join,atFrame,endFrame}],mediaVerdict:null}',tags,
+  summary:'Read original authored segment bounds and source-grid rates from the same-run edit receipt. Does not read media or trust modified public summaries.',
+  example:ex+'return editTime.boundaries(p)',
+},{
   name:'editTime.find',sig:'editTime.find(plan, source, sourceFrame)',
   returns:'{state:"mapped"|"outside_edit",matches,mediaVerdict:null}',tags,
   summary:'Find all appearances of a source-time moment: a fractional screen frame for a moving ramp, a half-open interval for a freeze, or no match. A source may be reused at different edit positions. Requires the original plan; does not seek or inspect footage.',example:ex+'return editTime.find(p,"wide",75)',
@@ -219,6 +224,12 @@ export function install({GtaError}) {
         rate:point.rate,mode,frames:mode==='bracket'?[lo,hi]:[lo],weight:mode==='bracket'?fraction:null};
     })};
   }
+  function boundaries(p) {
+    const {clips,fps,outputFrames}=get(p);
+    return {...common,state:'mapped',fps,outputFrames,segments:clips.map(c=>({
+      id:c.id,source:c.src.name,sourceFps:c.src.fps,kind:c.pins?'ramp':'freeze',join:c.join,atFrame:c.at,endFrame:c.end,
+    }))};
+  }
   function find(p,source,frame) {
     const {clips,bank,fps}=get(p), src=bank.get(source);
     need(src && num(frame,0,src.frames) && frame<src.frames,'find needs an available source frame coordinate');
@@ -235,5 +246,5 @@ export function install({GtaError}) {
     });
     return {...common,state:matches.length?'mapped':'outside_edit',source,sourceFrame:frame,matches};
   }
-  return {globals:{editTime:{plan,sample,find}}};
+  return {globals:{editTime:{plan,sample,find,boundaries}}};
 }
