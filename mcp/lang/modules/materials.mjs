@@ -98,10 +98,10 @@ const SWATCH_MODELS = {
   black:   { model: 'le_screen_b_ocean_view_hotel_01', rgb: [0.02, 0.02, 0.02] },
 };
 
-function parseColour(c, where, GtaError) {
+export function parseColour(c, where, GtaError) {
   if (typeof c === 'string') {
     const key = c.toLowerCase().replace(/[\s_-]/g, '');
-    if (COLOURS[key]) return { rgba: COLOURS[key], name: key };
+    if (Object.hasOwn(COLOURS, key)) return { rgba: COLOURS[key], name: key };
     const m = /^#?([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(c.trim());
     if (m) {
       const hex = m[1];
@@ -135,6 +135,12 @@ function pickSwatch(parsed) {
     if (d < bestD) { bestD = d; best = { colorName: k, ...s, exact: false }; }
   }
   return best;
+}
+
+// Swatches are source models, not measured RGB. Several labels share one model.
+export function describeSwatch(parsed) {
+  const { model, colorName } = pickSwatch(parsed);
+  return { model, label: colorName, labels: Object.keys(SWATCH_MODELS).filter(k => SWATCH_MODELS[k].model === model) };
 }
 
 function enrichInspectValue(v, onlyNamed) {
@@ -182,7 +188,7 @@ function enrichChangeList(list) {
   }
 }
 
-function matchShaderLocal(s, sel) {
+export function matchShaderLocal(s, sel) {
   if (sel === undefined || sel === null) return true;
   if (Array.isArray(sel)) return sel.some(x => matchShaderLocal(s, x));
   if (typeof sel === 'number') return s.index === sel;
@@ -280,12 +286,27 @@ export function install(ctx) {
   const withTempModel = async (modelName, fn) => {
     const p = await me.pos();
     const tmp = await globals.spawn.model(modelName, { at: [p[0] + 4, p[1], p[2] - 8], keepPrevious: true });
+    let result, failure;
     try {
       await ctx.sleep(200);
-      return await fn(tmp);
-    } finally {
-      await tmp.delete().catch(() => {});
+      result = await fn(tmp);
+    } catch (e) { failure = e; }
+    // A verified binding does not guarantee we cleaned up the temporary source.
+    try {
+      const removed = await tmp.delete();
+      if (!removed?.deleted) throw new Error(removed?.reason || 'deletion not confirmed');
+    } catch (e) {
+      const problem = `temporary swatch ${tmp.handle}: ${e.message}`;
+      if (failure) {
+        const err = new GtaError(`${failure.message}; ${problem}`);
+        err.temporarySource = tmp.handle;
+        throw err;
+      }
+      return { ...result, state: 'partial', temporarySource: tmp.handle,
+        warnings: [...(result.warnings || []), problem] };
     }
+    if (failure) throw failure;
+    return result;
   };
 
   const materials = {
@@ -378,7 +399,7 @@ export function install(ctx) {
           if (colRaw !== undefined && !forceConstant) {
             const parsed = parseColour(colRaw, 'entity.setMaterial', GtaError);
             const emissiveMatches = matchedShaders.filter(s =>
-              s.role === 'emissive' || (s.params || []).some(p => String(p.hash || '').toUpperCase() === '0x7AB0FD74'));
+              s.role === 'emissive' || (s.params || []).some(p => String(p.hash || '').toUpperCase() === '0X7AB0FD74'));
             const texMatches = matchedShaders.filter(s =>
               !emissiveMatches.includes(s) && (s.textures || []).some(t => t.bound));
 

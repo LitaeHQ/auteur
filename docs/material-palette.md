@@ -1,0 +1,77 @@
+# A reversible material palette
+
+Use `materials.palette` for several parts, or for one object whose glass and neon
+need different treatments. Start with **clean entities**, not model names. For an
+assembly, pass `assembly.part("front")` as a target. Use the existing
+`entity.setMaterial` instead for a single low-level parameter or texture edit.
+
+```js
+// panel and copy are two instances of one model; sign is a third entity.
+const edits = [
+  { target: panel, shader: "glass", color: "pink" },
+  { target: sign, shader: "emissive", color: "#23ACFF" }
+]
+const controls = [copy]
+const plan = await materials.palette(edits, { controls })
+if (plan.state !== "planned") return plan
+log(plan.edits)
+const r = await materials.palette(edits, { controls, apply: true })
+try {
+  if (r.ok) await shot({ focus: panel, fresh: true })
+} finally {
+  if (r.undo) log(await materials.undoPalette(r))
+}
+return r
+```
+
+- **Preview** reads the live materials. It does not write or spawn. Apply repeats the
+  preflight. Pass a shader index, role, name substring, hash, list or `"all"`. Every
+  selector must match. Two entries cannot write the same shader. Use opaque RGB
+  (0–1 or 0–255), a named colour or #RRGGBB.
+- **Scope.** No fallback to shared writes. Existing clones on targets or controls,
+  shared overrides in the session, unsupported targets or unreadable colour
+  bindings block the entire plan. Resolve any shared edits with their owner first:
+  entity-wide restoration can also clear shared edits. Do not mix other material
+  writers with this operation. Calls involve multiple frames, not an engine lock.
+- **Evidence.** A verified result compares every requested slot after the last edit.
+  Emissive RGB is checked within 0.0001 per channel. A texture is checked against
+  the chosen opaque swatch's binding, not its colour. Pink, hot pink and magenta
+  currently share one source model (`swatch.labels`). Read `changed` separately:
+  a matching binding may have been present already. `visualConfirmed` is always
+  null. Review pictures for visibility, transparency and colour.
+- **Isolation.** Controls are distinct, untouched copies sharing an original
+  shader group with a target. Each reports `unchanged`. `isolationConfirmed`
+  is true only with coverage for every target, actual changes and all checks
+  passing. In the example the sign lacks a control, so it remains null. A changed
+  control reports false. These comparisons cover the reported texture bindings
+  and parameter values, not undecoded bytes or pixels.
+- **Undo.** Give the result or its `undo` token to `materials.undoPalette` in
+  the same game and language host. It checks for later changes before releasing
+  a clone. It then reads the originals again. If apply fails, check `rollback`;
+  a remaining token retries only unresolved targets. Unknown ownership, a
+  conflicting edit or a missing entity can require manual inspection. Controls
+  are never written. If temporary swatch deletion failed, `temporarySource`
+  identifies that separate prop; inspect it before cleanup. Cancellation or
+  disconnection may interrupt recovery.
+
+## Checks
+
+`node --test tools/tests/palette.test.mjs` uses real language scripts with synthetic
+addon replies. On Windows run `node tools/verify.mjs --sim --only palette:` for
+mixed colour routes, control checks and undo in the simulator.
+
+**Small live check (not yet run).** In offline Story Mode on a disposable save,
+start on foot with the camera free, an open area 10 m ahead, the game window
+visible and no active shared overrides. From the repository root run:
+
+```powershell
+node tools/verify.mjs --all --only "palette: game:"
+```
+
+This spawns two `ds_13_bglass02` panels 5 m apart, freezes them, previews and
+applies pink to the glass of the first only, then undoes and deletes both. Report
+the game build, verifier line (before/after texture IDs, control, undo and both
+deletions), and the three local `auteur-shot-palette-<time>-*.jpg` pictures:
+before, applied, restored. A pass checks bindings, camera focus, saved files and
+cleanup. Inspect both panels in each picture. Report separately whether just one
+turns pink and returns to its original look, or whether the view is inconclusive.
