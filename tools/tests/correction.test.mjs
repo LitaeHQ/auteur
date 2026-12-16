@@ -100,7 +100,7 @@ test('a passing picture must survive even when its associated numerical check us
       fs.writeFileSync(save, String(distance));
       t.after(() => fs.unlinkSync(save));
       frames.push(distance);
-      return { via: 'test', saved: save, frame: { clockMs: frames.length } };
+      return { via: 'helper', saved: save, frame: { clockMs: frames.length } };
     },
   });
   const r = await intent.correct([{
@@ -123,7 +123,9 @@ test('missing evidence, a stale frame and invalid look verdicts never authorize 
   let fixes = 0;
   const fix = () => { fixes++; };
   for (const [result, reason] of [[{}, /no image/], [{ window: { minimized: true } }, /minimized/],
-    [{ freshNote: 'old' }, /no fresh frame/], [{ via: 'test' }, /look must give/]]) {
+    [{ via: 'helper', frame: { clockMs: 1 }, freshNote: 'old' }, /no fresh frame/],
+    [{ via: 'powershell' }, /no fresh frame/], [{ via: 'helper' }, /no fresh frame/],
+    [{ via: 'helper', frame: { clockMs: 1 } }, /look must give/]]) {
     const intent = api({ shot({ save }) {
       if (Object.keys(result).length) {
         fs.writeFileSync(save, 'frame');
@@ -140,6 +142,52 @@ test('missing evidence, a stale frame and invalid look verdicts never authorize 
   const r = await spatial.correct([{ name: 'offscreen', read: spatial.reads.inShot(1), want: false, fix }], guard);
   assert.match(r.wrong, /no on-screen verdict/);
   assert.equal(fixes, 0);
+});
+
+test('the simulator picture exercises transport, never authorizes a guarded edit', async t => {
+  const engine = new Engine();
+  engine.hello = async () => ({ simulator: true });
+  engine.bridge.connect = async () => {};
+  engine.bridge.request = async () => { throw Error('unexpected bridge call'); };
+  const run = await engine.run(`
+    let edited = false, looked = false;
+    const r = await intent.correct([{
+      name: "visible", look() { looked = true; return edited; },
+      fix(got, n, { journal }) { journal.add("edit", () => { edited = false; }); edited = true; }
+    }], { keepBest: true, settleMs: 0 });
+    return { edited, looked, r };
+  `);
+  assert.equal(run.ok, true, run.error?.message);
+  const { edited, looked, r } = run.value;
+  for (const p of r.pictures) if (p.saved) t.after(() => fs.unlinkSync(p.saved));
+  assert.equal(run.images.length, 1);
+  assert.equal(r.pictures[0].via, 'simulator');
+  assert.match(r.pictures[0].error, /no fresh frame/);
+  assert.equal(r.state, 'partial');
+  assert.equal(r.attempts, 0);
+  assert.equal(looked, false);
+  assert.equal(edited, false);
+});
+
+test('a fallback midway through a guarded round rejects the edit and rechecks the rollback', async t => {
+  for (const rollbackClock of [3, 1]) {
+    let frame = 0, x = 0;
+    const intent = api({ shot({ save }) {
+      fs.writeFileSync(save, 'fixture');
+      t.after(() => fs.unlinkSync(save));
+      if (++frame === 2) return { via: 'powershell' };
+      return { via: 'helper', frame: { clockMs: frame === 1 ? 1 : rollbackClock } };
+    } });
+    const r = await intent.correct([{
+      name: 'mark', look: () => x === 1,
+      fix(got, n, { journal }) { journal.add('mark', () => { x = 0; }); x = 1; },
+    }], { ...guard, maxAttempts: 1 });
+    assert.equal(r.state, 'partial');
+    assert.deepEqual(r.rounds[0].missing, ['mark']);
+    assert.equal(r.rounds[0].rollback.ok, rollbackClock > 1);
+    assert.equal(x, 0);
+    assert.equal(frame, 3);
+  }
 });
 
 test('a failed post-write read rejects the candidate; rollback must re-read every check', async () => {
