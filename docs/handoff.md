@@ -49,6 +49,8 @@ It does not reopen a previous worker's state.
 | `blocking.walkCheck` | Arrival, dwell or failed sample indices and measured distance, drift/speed, and timing bounds. An observed arrival cannot supply the missing walk provider. |
 | `setLayout.plan`, `setLayout.export` | Numerical clearance or support counterexample, estimated bounds and omitted props. A ready export is still just a build specification. |
 | `setLayout.check` | Supplied absolute-mark check, independent of timed hold: modeled vs. measured counts, absolute mismatch kind and scalar error when available, observed clearance contradictions and page scope. No coordinates or bindings. |
+| `setLayout.rehearse` | Draft prop count and blocked execution. No assembly specification, role names or permission is carried forward. |
+| `setLayout.auditTake` | Supplied build/staged identity scope count, phase outcomes and independent post-take anchor state and part counts. Retained or unknown parts keep their zero-based ordinals where the detail is present. No receipts, entity identities or original coordinates. |
 | `prefab.build`, `Assembly.delete` | Pass the Assembly or its `.report` for the first; pass the deletion result for the second. Build and removal readbacks stay separate, including part counts and attachment error. |
 | `composition.audit` | Whole-lane and overlap outcomes stay separate, with relative timing and observed displacement. Any visual lanes still require separate review. |
 
@@ -82,6 +84,17 @@ is zero-based within the original modeled-role sequence. If that role's
 row isn't in the supplied page, the ordinal is null and no measurement is
 invented. Clearance here covers only the supplied solids and obstacles.
 Neither check confirms placement now, visual success, or cleanup.
+
+For an owned-set rehearsal, also pass `{method:"setLayout.auditTake",result:audit}`
+after [auditing the original rehearsal](set-layout.md#rehearse-a-scoped-owned-set-without-running-a-take).
+This differs from separate build and deletion receipts: the audit compares
+which supplied identities were observed before, during and after one take.
+The card records only the resulting counts and whether the anchor, each
+retained part, or each unobserved part was accounted for. A missing read is
+`unknown`, not absence. Part ordinals exclude the anchor. An unavailable
+after packet has no per-part detail. A complete `sampled` result is still
+provided evidence; execution remains blocked, and no cleanup authority,
+ambient restoration, or present state transfers with it.
 
 Use `stage.motionTake` or `practical.take` after a temporary action. Check
 `cleanup` separately from the result's readout. A stopped timeline does not

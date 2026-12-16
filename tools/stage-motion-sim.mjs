@@ -32,6 +32,7 @@ export function options(args, platform = process.platform) {
 export function verifyTake(take, origin, headingDeg) {
   const need = (condition, label) => { if (!condition) throw Error('stage take: ' + label); };
   const clean = take?.cleanup;
+  need(headingDeg === 0 || headingDeg === 90, 'unknown fixture heading');
   need(take?.source === 'simulator' && take.state === 'observed' && take.ok === true &&
     take.visualConfirmed === null, take?.reason || 'not observed in isolated simulation');
   need(/^timeline-[1-9]\d*$/.test(take.timeline), 'no scoped timeline ID');
@@ -40,12 +41,14 @@ export function verifyTake(take, origin, headingDeg) {
     clean.removed?.length === 2 && new Set(clean.removed).size === 2 &&
     clean.removed.every(id=>/^obj:[1-9]\d*$/.test(id)), 'scoped restoration/removal not verified');
   const wrap = d => ((d % 360) + 360) % 360;
+  const signedTurn = d => wrap(d+180)-180;
+  const round = n => Number(n.toFixed(3)) || 0;
   const close = (p,q,tol) => Array.isArray(p) && p.length === q.length &&
     p.every((v,i)=>Number.isFinite(v) && Math.abs(v-q[i]) < tol);
   const mark = (p,pos,yaw,tolM, tolDeg) => close(p?.pos,pos,tolM) && Array.isArray(p.rotDeg) &&
     p.rotDeg.length === 3 && p.rotDeg.every(Number.isFinite) &&
-    p.rotDeg.slice(0,2).every(d=>Math.abs(wrap(d+180)-180)<tolDeg) &&
-    Math.abs(wrap(p.rotDeg[2]-yaw+180)-180)<tolDeg;
+    p.rotDeg.slice(0,2).every(d=>Math.abs(signedTurn(d))<tolDeg) &&
+    Math.abs(signedTurn(p.rotDeg[2]-yaw))<tolDeg;
   const twin = headingDeg === 0 ? [origin[0],origin[1]+3,origin[2]] : [origin[0]-3,origin[1],origin[2]];
   const slide = headingDeg === 0 ? [origin[0]+2,origin[1],origin[2]] : [origin[0],origin[1]+2,origin[2]];
   const lift = [slide[0],slide[1],slide[2]+1.25];
@@ -64,7 +67,31 @@ export function verifyTake(take, origin, headingDeg) {
   });
   need(mark(clean.restoration?.panel,origin,headingDeg,.08,2) &&
     mark(clean.restoration?.twin,twin,headingDeg,.08,2), 'starting poses were not independently observed after stop');
-  return { headingDeg, timeline:take.timeline, holds, removed:clean.removed };
+  // Compare identical choreography across two world orientations. Use the same
+  // independently sampled poses the gate consumed, not the timeline's written keys.
+  const local = (pos,yaw) => {
+    const [x,y,z] = pos.map((v,i)=>v-origin[i]);
+    return [...(headingDeg === 0 ? [x,y,z] : [y,-x,z]), signedTurn(yaw-headingDeg)].map(round);
+  };
+  const pair = (row,pos,yaw) => ({ target:local(pos,yaw), observed:local(row.pos,row.rotDeg[2]) });
+  const sample = (phase,rows,wantedPos,wantedYaw) => ({
+    phase, panel:pair(rows.panel,wantedPos,wantedYaw), twin:pair(rows.twin,twin,headingDeg),
+  });
+  const delta = (a,b) => ({
+    positionM:round(Math.hypot(...a.pos.map((v,i)=>v-b.pos[i]))),
+    yawDeg:round(Math.abs(signedTurn(a.rotDeg[2]-b.rotDeg[2]))),
+  });
+  const poseEvidence = {
+    format:'stage-local-xyzyaw/1',
+    samples:[
+      sample('start',baseline,origin,headingDeg),
+      ...take.beats.map((b,i)=>sample('hold-'+(i+1),b.poses,points[i],yaws[i])),
+      sample('restored',clean.restoration,origin,headingDeg),
+    ],
+    twinVsStart:take.beats.map(b=>delta(b.poses.twin,baseline.twin)),
+    restoredVsStart:{panel:delta(clean.restoration.panel,baseline.panel),twin:delta(clean.restoration.twin,baseline.twin)},
+  };
+  return { headingDeg, timeline:take.timeline, holds, removed:clean.removed, poseEvidence };
 }
 
 // Strings below are ordinary Auteur run scripts, not a replacement driver.
@@ -103,16 +130,39 @@ async function exercise(instance, model, proof) {
   }
   await status();
   const after = await me.pos();
-  if (Math.hypot(...p.map((x,i)=>x-after[i])) > .01) throw Error('The player moved.');
+  const playerDeltaM = Math.hypot(...p.map((x,i)=>x-after[i]));
+  if (!Number.isFinite(playerDeltaM) || playerDeltaM > .01) throw Error('The player pose changed or was unreadable.');
   if (receipts[0].timeline === receipts[1].timeline ||
       new Set([...denied.cleanup.removed,...receipts.flatMap(r=>r.removed)]).size !== 6)
     throw Error('Trial receipts were not distinct.');
-  return { bounds, receipts, undersized:'refused-and-cleaned', playerMoved:false, visualConfirmed:null };
+  return { bounds, receipts, undersized:'refused-and-cleaned', undersizedRemoved:denied.cleanup.removed,
+    playerDeltaM, playerMoved:false, visualConfirmed:null };
 }
 
 export function stageCode(instance) {
   if (typeof instance !== 'string' || !instance) throw Error('Missing simulator instance.');
   return `return await (${exercise})(${JSON.stringify(instance)},${JSON.stringify(fixtureModel)},${verifyTake})`;
+}
+
+// The MCP display may shorten deeply nested JSON or return less than was produced.
+export function requirePoseEvidence(receipt) {
+  const values = (v,n) => Array.isArray(v) && v.length === n && [...v].every(Number.isFinite);
+  const delta = d => Number.isFinite(d?.positionM) && Number.isFinite(d?.yawDeg);
+  const phases = ['start','hold-1','hold-2','restored'];
+  const takes = receipt?.receipts;
+  if (!Array.isArray(takes) || takes.length !== 2 ||
+      [...takes].some((take,i) => {
+        const e = take?.poseEvidence;
+        return take?.headingDeg !== i*90 || e?.format !== 'stage-local-xyzyaw/1' ||
+          !Array.isArray(e.samples) || e.samples.length !== phases.length || !phases.every((phase,j)=>{
+            const s=e.samples[j];
+            return s?.phase === phase && ['panel','twin'].every(role=>
+              values(s[role]?.observed,4) && values(s[role]?.target,4));
+          }) || !Array.isArray(e.twinVsStart) || e.twinVsStart.length !== 2 || ![...e.twinVsStart].every(delta) ||
+          !delta(e.restoredVsStart?.panel) || !delta(e.restoredVsStart?.twin);
+      }))
+    throw Error('The MCP receipt lacks complete stage pose evidence.');
+  return receipt;
 }
 
 async function throughMcp(instance) {
@@ -132,7 +182,7 @@ async function throughMcp(instance) {
     if (receipt.receipts?.length !== 2 || receipt.undersized !== 'refused-and-cleaned' ||
         receipt.playerMoved !== false || receipt.visualConfirmed !== null)
       throw Error('The MCP receipt lacks required checkpoints.');
-    return {requests:r._meta.requests,...receipt};
+    return {requests:r._meta.requests,...requirePoseEvidence(receipt)};
   } finally { clearTimeout(timer); client?.close(); }
 }
 

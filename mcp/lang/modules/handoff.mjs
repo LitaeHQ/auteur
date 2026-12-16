@@ -6,7 +6,7 @@ const methods = [
   'game.readiness', 'world.survey', 'world.changes', 'continuity.watch', 'continuity.analyse',
   'capture.observe', 'capture.colourChange', 'coverage.audit', 'blocking.check', 'blocking.take',
   'intent.expect', 'intent.correct', 'intent.undo', 'materials.palette', 'materials.undoPalette',
-  'stage.motionTake', 'practical.take', 'blocking.walkCheck', 'setLayout.plan', 'setLayout.export', 'setLayout.check',
+  'stage.motionTake', 'practical.take', 'blocking.walkCheck', 'setLayout.plan', 'setLayout.export', 'setLayout.check', 'setLayout.rehearse', 'setLayout.auditTake',
   'prefab.build', 'Assembly.delete', 'composition.audit',
 ];
 
@@ -377,6 +377,73 @@ function setMarks(r,ctx) {
     observedConflicts,page,firstMismatch,firstClearanceConflict};
 }
 
+const takeStates = ['sampled','contradicted','inconclusive'];
+function setRehearsal(r,ctx) {
+  const state = pick(get(r,'state'),['planned','blocked']);
+  const plannedProps = list(get(get(r,'draft'),'parts'),3)?.length ?? null;
+  const blockers = list(get(r,'blockers'),8)?.length ?? null;
+  const reasons = list(get(r,'reasons'),64)?.length ?? null;
+  const evidenceSource = pick(get(r,'source'),['supplied']);
+  const execution = pick(get(r,'execution'),['blocked']);
+  ctx.gap('set-take-execution-blocked');
+  if (state !== 'planned') ctx.gap('set-rehearsal-blocked');
+  if (!state || !evidenceSource || !execution || !blockers || reasons === null || (state === 'planned' && (!plannedProps || reasons > 0)))
+    ctx.gap('set-rehearsal-report-incomplete');
+  return {state,evidenceSource,execution,plannedProps,blockers,reasons};
+}
+
+const roleToken = v => typeof v === 'string' && v.length <= 32 && /^[A-Za-z][\w-]*$/.test(v);
+function setAuditedTake(r,ctx) {
+  const state = pick(get(r,'state'),takeStates), execution = pick(get(r,'execution'),['blocked']);
+  const evidenceSource = pick(get(r,'source'),['supplied']);
+  const scope = get(r,'scope'), scopeState = pick(get(scope,'state'),['sampled','unconfirmed']);
+  const objectCount = scopeState === 'sampled' ? count(get(scope,'objects'),2,4) : null;
+  const anchorState = pick(get(get(r,'anchor'),'state'),takeStates);
+  const markState = pick(get(get(r,'marks'),'state'),takeStates);
+  const settings = list(get(r,'settings'),3), roles = settings?.map(s => get(s,'role'));
+  const settingsStates = settings?.map(s => pick(get(s,'state'),takeStates));
+  const badSetting = settingsStates?.indexOf('contradicted') ?? -1;
+  const firstSetting = badSetting >= 0 ? badSetting : settingsStates?.findIndex(s => s !== 'sampled') ?? -1;
+  const cleanup = get(r,'cleanup'), rawRows = get(cleanup,'checked'), checked = list(rawRows,4);
+  const cleanupState = pick(get(cleanup,'state'),takeStates);
+  const allowed = ['absent','present','unknown'];
+  const absence = checked?.map(x => pick(get(x,'state'),allowed));
+  const rootRole = get(get(checked,0),'role');
+  // The audit orders its root first, then the exact authored settings roles. Recheck that
+  // correspondence in supplied output; never mistake an omitted root for a part or join takes.
+  const scopeDetail = objectCount !== null && roles?.length === objectCount-1 &&
+    roles.every(roleToken) && new Set(roles).size === roles.length && !settingsStates.includes(null);
+  const cleanupDetail = scopeDetail && checked?.length === objectCount && !absence.includes(null) &&
+    roleToken(rootRole) && !roles.includes(rootRole) && roles.every((n,i) => n === get(checked[i+1],'role'));
+  const anchor = objectCount === null ? null : cleanupDetail ? absence[0] : 'unknown';
+  const parts = cleanupDetail ? absence.slice(1) : null;
+  const counts = objectCount === null ? null : {absent:parts?.filter(x=>x === 'absent').length ?? 0,
+    present:parts?.filter(x=>x === 'present').length ?? 0,unknown:parts ? parts.filter(x=>x === 'unknown').length : objectCount-1};
+  const firstRetained = parts?.indexOf('present') ?? -1;
+  const firstUnknown = parts?.indexOf('unknown') ?? -1;
+  const allAbsent = cleanupDetail && absence.every(x => x === 'absent');
+  const anyPresent = cleanupDetail && absence.includes('present');
+  const impliedCleanup = anyPresent ? 'contradicted' : allAbsent ? 'sampled' : 'inconclusive';
+  // Withhold a positive cleanup status unless both the reported outcome and its scope agree.
+  const projectedCleanup = anyPresent || cleanupState === 'contradicted' ? 'contradicted'
+    : allAbsent && cleanupState === 'sampled' ? 'sampled' : 'inconclusive';
+  ctx.gap('set-take-execution-blocked');
+  if (objectCount === null || !scopeDetail) ctx.gap('set-take-scope-unconfirmed');
+  if (anchorState !== 'sampled' || markState !== 'sampled' || firstSetting >= 0 || !scopeDetail)
+    ctx.gap('set-take-staging-unconfirmed');
+  if (!allAbsent || cleanupState !== 'sampled') ctx.gap('cleanup-risk');
+  if (!state || !evidenceSource || !execution || !scopeState || (scopeState === 'sampled' && !scopeDetail) ||
+      (scopeDetail && (!anchorState || !markState)) || (rawRows !== undefined && !cleanupDetail) ||
+      cleanupState !== impliedCleanup ||
+      (state === 'sampled' && (anchorState !== 'sampled' || markState !== 'sampled' || firstSetting >= 0 || !allAbsent)))
+    ctx.gap('set-take-report-incomplete');
+  return {state,evidenceSource,execution,scope:{state:scopeState,objectCount},
+    staging:{anchorState,markState,firstSettingIssue:firstSetting >= 0 ? {part:firstSetting,state:settingsStates[firstSetting]} : null},
+    cleanup:{state:projectedCleanup,...(cleanupState !== projectedCleanup && {reportedState:cleanupState}),
+      detailAvailable:!!cleanupDetail,anchor,parts:counts,
+      firstRetainedPart:firstRetained < 0 ? null : firstRetained,firstUnknownPart:firstUnknown < 0 ? null : firstUnknown}};
+}
+
 function materialized(r,ctx) {
   // prefab.build returns an Assembly. Its report is the actual readback, not its toJSON() branding.
   const available = get(r,'report');
@@ -439,6 +506,8 @@ function project(method,r,ctx,row) {
     case 'blocking.walkCheck': return arrival(r,ctx);
     case 'setLayout.plan': case 'setLayout.export': return setPlanOrExport(r,method === 'setLayout.export',ctx);
     case 'setLayout.check': return setMarks(r,ctx);
+    case 'setLayout.rehearse': return setRehearsal(r,ctx);
+    case 'setLayout.auditTake': return setAuditedTake(r,ctx);
     case 'prefab.build': return materialized(r,ctx);
     case 'Assembly.delete': {
       const left = length(get(r,'left')), deleted = count(get(r,'deleted'));
@@ -599,6 +668,9 @@ function followups(used,gaps) {
     next.push({methods:['setLayout.plan','Entity.inspect'],check:'Recheck actual model bounds, attach readbacks and retained parts. A ready export is not a build; unrelated removal does not clear a build receipt.'});
   if (used.has('setLayout.check')) next.push({methods:['Entity.inspect','setLayout.check'],
     check:'Use the original authored marks and a new independent snapshot. A supplied match or timed hold cannot show the mark is current.'});
+  if (used.has('setLayout.auditTake') || used.has('setLayout.rehearse'))
+    next.push({methods:['setLayout.rehearse','setLayout.auditTake'],
+      check:'Keep execution blocked. Keep the original receipt with its operator; require exact independent anchor and part absence, never an empty lookup or vanished assembly name.'});
   if (has('composition.')) next.push({methods:['composition.plan','composition.audit'],
     check:'Collect independent reads inside the overlap, not just elsewhere in the take. Review any visual lane separately.'});
   if (has('coverage.')) next.push({methods:['coverage.audit'],check:'Use a new uninterrupted clock and that take’s own observations. Inspect any missed cut or cue.'});

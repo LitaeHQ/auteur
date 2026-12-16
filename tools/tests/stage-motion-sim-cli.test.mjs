@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { options, profile, fixtureModel, stageCode, verifyTake } from '../stage-motion-sim.mjs';
+import { options, profile, fixtureModel, stageCode, verifyTake, requirePoseEvidence } from '../stage-motion-sim.mjs';
+import { ser } from '../../mcp/lang/engine.mjs';
 import { requireProfile, simArguments } from '../sim/session.mjs';
 
 const cli = fileURLToPath(new URL('../stage-motion-sim.mjs',import.meta.url));
@@ -67,4 +68,40 @@ test('proof gate requires timing, slide, turn, lift, twin and scoped restoration
     fail(e);
     assert.throws(()=>verifyTake(e,origin,90),expected);
   }
+});
+
+test('proof summary keeps measured differences separate from stage-local targets', () => {
+  const e=evidence();
+  // Small real readback differences within the existing gate.
+  e.beats[0].poses.panel=pose([12.02,24.04,6],135.4);
+  e.beats[0].poses.twin=pose([9.03,22.04,6.01],90.5);
+  e.cleanup.restoration.panel=pose([12.01,22.02,6.03],88.5);
+  const proof=verifyTake(e,origin,90).poseEvidence;
+  assert.equal(proof.format,'stage-local-xyzyaw/1');
+  assert.deepEqual(proof.samples[1],{
+    phase:'hold-1',
+    panel:{target:[2,0,0,45],observed:[2.04,-.02,0,45.4]},
+    twin:{target:[0,3,0,0],observed:[.04,2.97,.01,.5]},
+  });
+  assert.deepEqual(proof.samples[3].panel,{target:[0,0,0,0],observed:[.02,-.01,.03,-1.5]});
+  assert.deepEqual(proof.twinVsStart,[{positionM:.051,yawDeg:.5},{positionM:0,yawDeg:0}]);
+  assert.deepEqual(proof.restoredVsStart.panel,{positionM:.037,yawDeg:1.5});
+  assert.throws(()=>verifyTake(e,origin,180),/unknown fixture heading/);
+});
+
+test('both normalized proof summaries survive the MCP serialization budget', () => {
+  const e=evidence(), zero=structuredClone(e);
+  const stages = [zero.baseline.poses,...zero.beats.map(b=>b.poses),zero.cleanup.restoration];
+  for (const row of stages) for (const role of ['panel','twin']) {
+    const {pos:[x,y,z],rotDeg:[,,yaw]}=row[role];
+    row[role]=pose([origin[0]+y-origin[1],origin[1]+origin[0]-x,z],yaw-90);
+  }
+  const receipt={receipts:[verifyTake(zero,origin,0),verifyTake(e,origin,90)],visualConfirmed:null};
+  const json=JSON.stringify(ser(receipt),null,1);
+  assert.ok(json.length<14000);
+  assert.doesNotMatch(json,/nested too deep/);
+  const received=requirePoseEvidence(JSON.parse(json));
+  assert.deepEqual(received.receipts[0].poseEvidence,received.receipts[1].poseEvidence);
+  received.receipts[1].poseEvidence.samples[2].panel.observed='[nested too deep]';
+  assert.throws(()=>requirePoseEvidence(received),/complete stage pose evidence/);
 });

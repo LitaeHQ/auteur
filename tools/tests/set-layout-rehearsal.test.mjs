@@ -111,6 +111,71 @@ test('cleanup must cover every scoped object; valid cleanup does not erase stagi
   assert.equal(run(e=>{e.staged.rows[1].attachedTo='0xF:0x1'}).settings[0].state,'contradicted');
 });
 
+
+const clone = value=>structuredClone(value);
+const close = (x,y)=>assert.ok(Math.abs(x-y)<1e-8, x+' does not match '+y);
+
+test('constructive support order leaves padded top windows, independent of input and attachment order',()=>{
+  const s=clone(spec);
+  s.props={centerpiece:s.props.centerpiece,pedestal:s.props.pedestal};
+  const r=set.rehearse(s,{name});
+  assert.equal(r.witnessPlan.state,'candidates');
+  assert.equal(r.execution,'blocked');
+  assert.equal(r.witnessPlan.executed,false);
+  assert.equal(r.witnessPlan.visualConfirmed,null);
+  assert.deepEqual(r.witnessPlan.supportOrder,[['pedestal'],['centerpiece']]);
+  assert.ok(r.draft.parts.every(p=>!p.parent && !p.children));
+  const {pedestal,centerpiece}=Object.fromEntries(r.witnessPlan.roles.map(p=>[p.role,p]));
+  assert.equal(centerpiece.dependsOn,'pedestal');
+  close(centerpiece.expectedInsetM,.26);
+  close(pedestal.usableAreaM2,.92**2-.56**2);
+  close(centerpiece.usableAreaM2,.4**2);
+  assert.equal(pedestal.occluders[0].name,'centerpiece');
+  assert.ok(Math.max(Math.abs(pedestal.point[0]-10),Math.abs(pedestal.point[1]-20))>.28);
+  assert.equal(pedestal.point[2],2.75);
+  assert.equal(r.witnessPlan.evidence.length,4);
+  assert.throws(()=>set.rehearse(s,{probePadM:1}),/probePadM/);
+});
+
+test('same-area supports and overhead-only keep-outs can leave a valid layout with no independent top window',()=>{
+  const capped=clone(spec);
+  capped.assets.vase.box.min=[-.5,-.5,-.05];
+  capped.assets.vase.box.max=[.5,.5,.6];
+  capped.props.centerpiece.scale=1;
+  const r=set.rehearse(capped,{name});
+  assert.equal(r.state,'planned');
+  assert.equal(r.witnessPlan.state,'needs-review');
+  assert.equal(r.witnessPlan.roles[0].state,'no-window');
+  assert.deepEqual(r.witnessPlan.roles[0].occluders,[{name:'centerpiece',kind:'prop'}]);
+  assert.equal(r.witnessPlan.roles[0].point,null);
+  assert.equal(r.witnessPlan.roles[1].state,'candidate');
+  assert.equal(r.witnessPlan.worldClearance,null);
+  const canopy=clone(spec);
+  canopy.keepOut={loft:{pos:[10,20,5],box:{min:[-1,-1,-.05],max:[1,1,.05]}}};
+  assert.equal(set.plan(canopy).state,'planned');
+  const op=set.rehearse(canopy).witnessPlan;
+  assert.equal(op.state,'needs-review');
+  assert.ok(op.roles.every(r=>r.occluders.some(o=>o.kind==='keep-out' && o.name==='loft')));
+});
+
+test('rotated, off-pivot props preserve exposed top area in a transferred stage',()=>{
+  const skew=clone(spec);
+  skew.assets.base.box.min=[-.4,-.7,-.12];
+  skew.assets.base.box.max=[.65,.5,.75];
+  skew.props.centerpiece.yawDeg=34;
+  skew.props.centerpiece.offset=[.06,.02,0];
+  const rotated=set.rebase(skew,{anchor:'floor',at:[600,185,10],yawDeg:71}).spec;
+  const a=set.rehearse(skew).witnessPlan, b=set.rehearse(rotated).witnessPlan;
+  assert.equal(a.state,'candidates');
+  assert.equal(b.state,'candidates');
+  for (const [i,row] of a.roles.entries()) {
+    close(row.usableAreaM2,b.roles[i].usableAreaM2);
+    close(row.expectedTopZ+8,b.roles[i].expectedTopZ);
+  }
+  assert.equal(b.roles[0].state,'candidate');
+  assert.equal(b.roles[0].point[2],10.75);
+});
+
 test('real disconnected MCP rehearses and audits consistent, lost-receipt and remaining-part controls without operations',
   {timeout:45_000},async()=>{
     const slot='auteur-set-take-'+randomUUID();
@@ -121,13 +186,17 @@ test('real disconnected MCP rehearses and audits consistent, lost-receipt and re
     try {
       assert.match((await call('help',{goal:'setLayout.rehearse'})).content[0].text,/Always blocks execution/);
       const r=await call('run',{code:'const spec='+JSON.stringify(spec)+';const evidence='+JSON.stringify(samplePack)+
-        '; const p=setLayout.rehearse(spec,{name:"studio"}); return {execution:p.execution,scales:p.draft.parts.map(x=>x.scale),'+
+        '; const p=setLayout.rehearse(spec,{name:"studio"}); const cap=JSON.parse(JSON.stringify(spec)); '+
+        'cap.props.centerpiece.scale=1; cap.assets.vase.box.min=[-.5,-.5,-.05]; cap.assets.vase.box.max=[.5,.5,.6]; '+
+        'const hidden=setLayout.rehearse(cap); const wrong=setLayout.auditTake(p,{...evidence,staged:{...evidence.staged,rows:evidence.staged.rows.map((r,i)=>i===1?{...r,scaleEvidence:{...r.scaleEvidence,hit:evidence.staged.rows[2].handle}}:r)}}); '+
+        'return {execution:p.execution,scales:p.draft.parts.map(x=>x.scale),covered:hidden.witnessPlan.roles[0].state,'+
         'good:setLayout.auditTake(p,evidence).state,lost:setLayout.auditTake(p,{...evidence,build:null}).scope.state,'+
+        'wrongLayer:[wrong.state,wrong.marks.roles.pedestal.mark,wrong.marks.roles.pedestal.scale],'+
         'left:setLayout.auditTake(p,{...evidence,after:{...evidence.after,rows:evidence.after.rows.slice(1)}}).cleanup.state};'});
       const msg=r.content[0].text;
       assert.ok(!r.isError,msg);
       assert.equal(r._meta.requests,0);
       assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),{
-        execution:'blocked',scales:[1,1.2],good:'sampled',lost:'unconfirmed',left:'inconclusive'});
+        execution:'blocked',scales:[1,1.2],covered:'no-window',good:'sampled',lost:'unconfirmed',wrongLayer:['inconclusive','match','unconfirmed'],left:'inconclusive'});
     } finally { close(); }
   });

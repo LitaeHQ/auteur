@@ -25,9 +25,9 @@ export const api = [{
   summary: 'Offline. Compare independently supplied, explicitly bound object poses against absolute authored prop marks. Bind {session,roles:{name:{handle,id}}}; supply {session,sample,rows:[{handle,id,kind,model,exists,pos,rotDeg,baseBox,scaleEvidence}]}. Missing/aliased bindings, inferred dimensions and requested scale cannot pass. With same-sample identity-matched collision-top reads, recompute support/inset and clearances over observed solids. Supplied geometry only, never evidence of pixels, runtime identity or motion. See docs/set-layout.md.',
   example: example+'return setLayout.check(spec,{bindings:{session:"fixture",roles:{}},observation:{session:"fixture",sample:"start",rows:[]}})',
 }, {
-  name: 'setLayout.rehearse', sig: 'setLayout.rehearse(spec,{anchor?,name?}={})', tags:[...tags,'rehearsal','owned props','cleanup'],
-  returns: '{state:"planned"|"blocked",draft,execution:"blocked",blockers,roles,executed:false,visualConfirmed:null}',
-  summary: 'Offline. Rehearse a bounded owned set (one to three modeled props), preserving the exact prefab candidate, required pivot/scale/contact reads and cleanup responsibilities. No actor, existing root or environment changes. Always blocks execution: current assembly.build cannot recover a lost multi-part creation receipt and assembly.delete can drop its record before every part is gone. This is a draft and evidence contract, not a way to build or delete.',
+  name: 'setLayout.rehearse', sig: 'setLayout.rehearse(spec,{anchor?,name?,probePadM=0.04}={})', tags:[...tags,'rehearsal','owned props','cleanup'],
+  returns: '{state:"planned"|"blocked",draft,execution:"blocked",blockers,roles,witnessPlan,executed:false,visualConfirmed:null}',
+  summary: 'Offline. Rehearse a bounded owned set (one to three modeled props), preserving the exact prefab candidate, required pivot/scale/contact reads and cleanup responsibilities. Computes support order and padded geometric first-hit windows for independent scale probes; fully covered tops need review. No actor, existing root or environment changes. Always blocks execution: current assembly.build cannot recover a lost multi-part creation receipt and assembly.delete can drop its record before every part is gone. This is a draft and evidence contract, not a way to build or delete.',
   example: example+'return setLayout.rehearse(spec)',
 }, {
   name: 'setLayout.auditTake', sig: 'setLayout.auditTake(rehearsal,{before,build,staged,after})', tags:[...tags,'independent readback','cleanup','evidence'],
@@ -94,6 +94,39 @@ function inset(child, base) {
     const [u,v]=rotate(sub([x,y,base.pos[2]],base.pos),-base.yawDeg);
     return Math.min(u-base.min[0],base.max[0]-u,v-base.min[1],base.max[1]-v);
   }));
+}
+
+
+function polyArea(p) {
+  return Math.abs(p.reduce((a,v,i)=>{
+    const w=p[(i+1)%p.length];
+    return a+v[0]*w[1]-v[1]*w[0];
+  },0))/2;
+}
+// Disjoint convex fragments outside a convex blocker, up to four per input.
+// Polygon boundaries may be shared; they have zero area.
+function excludePoly(poly,faces) {
+  const exposed=[];
+  for (const face of faces) {
+    if (!poly.length) break;
+    const kept=[], cut=[];
+    let a=poly.at(-1), da=face(a);
+    for (const b of poly) {
+      const db=face(b);
+      if ((da<0)!==(db<0)) {
+        const f=da/(da-db);
+        const v=a.map((n,k)=>n+f*(b[k]-n));
+        kept.push(v);
+        cut.push(v);
+      }
+      (db<0?cut:kept).push(b);
+      a=b;
+      da=db;
+    }
+    if (polyArea(cut)>eps) exposed.push(cut);
+    poly=kept;
+  }
+  return exposed;
 }
 
 export function install({GtaError}) {
@@ -479,10 +512,71 @@ export function install({GtaError}) {
     'assembly.delete removes its own record before checking every part disappeared; scoped retry is not guaranteed.',
   ];
   const offline={source:'supplied',runtimeTrusted:false,executed:false,visualConfirmed:null,worldClearance:null};
+
+  // Find a first-hit witness window in supplied box geometry. Work in the
+  // target's local XY plane so pivots and distant world coordinates do not
+  // amplify clipping error. These are geometry leads, not collision probes.
+  function witnessPlan(spec,layout,padM) {
+    const names=Object.keys(spec.props), depths={};
+    const depth=n=>depths[n] ??= spec.props[n].on===undefined ? 0 : 1+depth(spec.props[n].on);
+    const order=names.map(depth);
+    const supportOrder=Array.from({length:Math.max(...order)+1},(_,i)=>names.filter(n=>depth(n)===i));
+    const modeled=names.map(n=>{
+      const r=layout.marks[n], box=spec.assets[r.asset].box;
+      return [n,solid(r.pos,r.headingDeg,box,r.scale)];
+    });
+    const constraints=resolveKeepOut(spec,n=>layout.anchors[n]);
+    const entries=[];
+    for (const [role,q] of modeled) {
+      const dependsOn=spec.props[role].on??null, support=dependsOn && modeled.find(([n])=>n===dependsOn)?.[1];
+      const row={role,dependsOn,layer:depth(role),requiredInsetM:dependsOn?spec.props[role].insetM:null,
+        expectedInsetM:support?inset(q,support):null,expectedTopZ:q.z[1],mode:'first-hit-from-above',
+        state:'no-window',point:null,usableAreaM2:0,occluders:[],budgetHit:false};
+      entries.push(row);
+      const l=q.min[0]+padM, r=q.max[0]-padM, b=q.min[1]+padM, t=q.max[1]-padM;
+      if (r-l<=eps || t-b<=eps) continue;
+      let windows=[[[l,b],[r,b],[r,t],[l,t]]];
+      const occluders=[...modeled.filter(([n])=>n!==role).map(([n,s])=>[n,s,'prop']),
+        ...constraints.map(([n,s])=>[n,s,'keep-out'])];
+      for (const [name,box,kind] of occluders) {
+        if (box.z[1] < q.z[1]-eps || windows.length===0) continue;
+        const before=windows.reduce((sum,p)=>sum+polyArea(p),0);
+        const relative=rotate(sub(box.pos,q.pos),-q.yawDeg);
+        const c=rotate([1,0,0],box.yawDeg-q.yawDeg), d=rotate([0,1,0],box.yawDeg-q.yawDeg);
+        const u=p=>dot(sub(p,relative),c), v=p=>dot(sub(p,relative),d);
+        const faces=[p=>u(p)-box.min[0]+padM,p=>box.max[0]+padM-u(p),
+          p=>v(p)-box.min[1]+padM,p=>box.max[1]+padM-v(p)];
+        windows=windows.flatMap(p=>excludePoly(p,faces));
+        const retained=windows.reduce((sum,p)=>sum+polyArea(p),0);
+        if (retained < before-1e-8) row.occluders.push({name,kind});
+        if (windows.length>128) { row.budgetHit=true; row.state='sampling-budget'; break; }
+      }
+      if (!windows.length || row.budgetHit) continue;
+      windows.sort((a,b)=>polyArea(b)-polyArea(a));
+      const p=windows[0], local=p.reduce((sum,v)=>sum.map((x,k)=>x+v[k]/p.length),[0,0]);
+      row.point=add(q.pos,rotate([...local,q.max[2]],q.yawDeg));
+      row.usableAreaM2=windows.reduce((sum,p)=>sum+polyArea(p),0);
+      row.state='candidate';
+    }
+    return {
+      state:entries.every(e=>e.state==='candidate')?'candidates':'needs-review',padM,supportOrder,roles:entries,
+      evidence:[
+        {at:'before',need:'complete same-session ledger including gone identities'},
+        {at:'after-build',need:'full receipt for the new anchor, all parts and each requested scale'},
+        {at:'staged',need:'independent absolute marks, relations and identity-matched collision-top hits in the same settled sample'},
+        {at:'after-teardown',need:'later individual same-session absence for anchor and parts'},
+      ],
+      visualConfirmed:null,worldClearance:null,executed:false,
+      limits:'Computed only for a first vertical hit in supplied upright boxes with padding. Keep-outs are conservative masks, not measured occluders. Missing windows do not rule out other independent methods. No earlier pre-cover read proves final scale.',
+    };
+  }
+
   function rehearse(input,options={}) {
-    fields(options,['anchor','name'],'rehearse');
+    fields(options,['anchor','name','probePadM'],'rehearse');
+    const {anchor,name='set-rehearsal',probePadM=.04}=options;
+    number(probePadM,.005,.3,'probePadM');
     const spec=normalize(input), plan=compile(spec);
-    const exported=asPrefab(spec,{...options,name:options.name===undefined?'set-rehearsal':options.name});
+    const exported=asPrefab(spec,{anchor,name});
     const roles=Object.keys(plan.marks);
     const reasons=[...exported.reasons];
     if (roles.length>3) reasons.push('this rehearsal is bounded to one to three objects');
@@ -494,7 +588,7 @@ export function install({GtaError}) {
     // The existing addon only probes scale if a scale was explicitly asked for.
     for (const part of draft.parts) part.scale=plan.marks[part.name].scale;
     rehearsals.set(stage,{spec,request:structuredClone(draft)});
-    return Object.assign(stage,{state:'planned',draft});
+    return Object.assign(stage,{state:'planned',draft,witnessPlan:witnessPlan(spec,plan,probePadM)});
   }
 
   const clock=t=>within(t,0,1e12);

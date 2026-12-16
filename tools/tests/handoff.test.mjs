@@ -522,3 +522,102 @@ test('real MCP: a held 2 m wrong mark and failed cleanup survive the same card',
     assert.ok(c.next.some(n=>n.methods.includes('setLayout.check')));
   } finally { close(); }
 });
+
+test('owned set handoff does not guess the anchor or reuse a report whose cleanup rows are reordered', () => {
+  const part = 'private_role';
+  const base = {source:'supplied',execution:'blocked',state:'sampled',
+    scope:{state:'sampled',objects:2,assembly:hidden},anchor:{state:'sampled',frozen:null},
+    marks:{state:'sampled',roles:{[part]:{expected:{pos:[21281,2,3]},identity:'match'}}},
+    settings:[{state:'sampled',role:part}],cleanup:{state:'sampled',checked:[{role:'set-anchor',state:'absent'},{role:part,state:'absent'}]}};
+  const expectUnknown = bad => {
+    const c = handoff([row('setLayout.auditTake',bad)]);
+    conservative(c);
+    assert.deepEqual(c.records[0].cleanup,{state:'inconclusive',reportedState:'sampled',detailAvailable:false,
+      anchor:'unknown',parts:{absent:0,present:0,unknown:1},firstRetainedPart:null,firstUnknownPart:null});
+    assert.ok(c.gaps.includes('cleanup-risk') && c.gaps.includes('set-take-report-incomplete'));
+    assert.doesNotMatch(JSON.stringify(c),/private_role|set-anchor|21281/);
+  };
+  expectUnknown({...base,cleanup:{...base.cleanup,checked:[...base.cleanup.checked].reverse()}});
+  expectUnknown({...base,cleanup:{...base.cleanup,checked:base.cleanup.checked.slice(1)}});
+  expectUnknown({...base,cleanup:{...base.cleanup,checked:[base.cleanup.checked[0],base.cleanup.checked[0]]}});
+  expectUnknown({...base,settings:[{role:part,state:'invented'}]});
+  const found = handoff([row('setLayout.auditTake',{...base,cleanup:{...base.cleanup,checked:[
+    base.cleanup.checked[0],{role:part,state:'present'},
+  ]}})]);
+  assert.equal(found.records[0].cleanup.state,'contradicted');
+  assert.equal(found.records[0].cleanup.reportedState,'sampled');
+  assert.equal(found.records[0].cleanup.firstRetainedPart,0);
+  assert.ok(found.gaps.includes('cleanup-risk'));
+});
+
+test('real MCP: closed supplied set scope and missing anchor/part receipts remain distinct in handoff', {timeout:45_000}, async()=>{
+  const name = 'auteur-audit-take-handoff-' + randomUUID();
+  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
+  process.env.AUTEUR_DATA = join(tmpdir(),name + '-absent');
+  process.env.AUTEUR_BENCH = '1';
+  const {call,close} = await import('../mcp-call.mjs?audit-take-handoff');
+  const code = `
+    const pos=[13579,24680,3], box={min:[-.5,-.5,0],max:[.5,.5,.75]};
+    const name="private_set", part="private_part", session="private_session", sample="private_staged", assembly="asm587";
+    const spec={anchors:{floor:{pos}},assets:{column:{model:"private_column",source:"model",box}},
+      props:{[part]:{asset:"column",anchor:"floor",offset:[0,0,0]}}};
+    const draft=setLayout.rehearse(spec,{name});
+    const root=draft.draft.root.name;
+    const rid={id:"obj:876543",handle:"0xABCD:0xEF"}, pid={id:"obj:876544",handle:"0xABCD:0xFF"};
+    const rr={...rid,name:root,kind:"anchor",model:"private_anchor",parent:null,made:true,exists:true,
+      settings:{visible:{asked:false,read:false,confirmed:true},collision:{asked:false,read:false,confirmed:true}}};
+    const pp={...pid,name:part,kind:"object",model:"private_column",parent:root,made:true,exists:true,
+      settings:{scale:{asked:1,read:1,confirmed:true}},attach:{attached:true,toParent:true,posOk:true}};
+    const build={session,atMs:10,name,assembly,root:rid.handle,state:"partial",ofParts:2,made:2,attached:1,parts:[rr,pp]};
+    const staged={session,sample,atMs:20,rows:[rr,pp].map((r,i)=>({
+      id:r.id,handle:r.handle,exists:true,model:r.model,kind:"object",owner:"auteur",source:"assembly",pos,rotDeg:[0,0,0],
+      visible:i>0,attached:i>0,...(i?{attachedTo:rid.id,baseBox:{model:r.model,...box},
+        scaleEvidence:{method:"collision-top",sample,hit:r.handle,point:[pos[0],pos[1],3.75]}}:{}),
+      tags:["assembly:"+assembly,"assemblyName:"+name,"part:"+r.name,...(i?["root:"+rid.id,"parent:"+root]:["assemblyRoot"])]
+    }))};
+    const before={session,atMs:5,complete:true,basis:"whole-ledger-including-gone",rows:[]};
+    const after={session,atMs:30,sample:"private_after",rows:[rid,pid].map(r=>({...r,exists:false}))};
+    const data={before,build,staged,after};
+    const good=setLayout.auditTake(draft,data);
+    const missingRoot=setLayout.auditTake(draft,{...data,after:{...after,rows:after.rows.slice(1)}});
+    const missingPart=setLayout.auditTake(draft,{...data,after:{...after,rows:after.rows.slice(0,1)}});
+    const retained=setLayout.auditTake(draft,{...data,after:{...after,rows:[after.rows[0],{...after.rows[1],exists:true}]}});
+    const erased=setLayout.auditTake(draft,{...data,build:null});
+    return game.handoff([{method:"setLayout.rehearse",result:draft},
+      ...[good,missingRoot,missingPart,retained,erased].map(result=>({method:"setLayout.auditTake",result}))],
+      {source:"fixture",revision:"ef98205"});
+  `;
+  try {
+    const r=await call('run',{code});
+    const t=r.content.find(x=>x.type==='text').text;
+    assert.ok(!r.isError,t);
+    assert.equal(r._meta.requests,0,t);
+    assert.equal(r.content.length,1,t);
+    assert.doesNotMatch(t,/\(cut:|nested too deep|private|13579|24680|876543|876544|ABCD|asm587|set-anchor/);
+    const c=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
+    conservative(c);
+    const [draft,good,root,part,retained,erased]=c.records;
+    assert.equal(draft.state,'planned');
+    assert.equal(draft.execution,'blocked');
+    assert.equal(draft.plannedProps,1);
+    assert.deepEqual(good.scope,{state:'sampled',objectCount:2});
+    assert.equal(good.staging.markState,'sampled');
+    assert.deepEqual(good.cleanup,{state:'sampled',detailAvailable:true,anchor:'absent',parts:{absent:1,present:0,unknown:0},
+      firstRetainedPart:null,firstUnknownPart:null});
+    assert.equal(root.cleanup.state,'inconclusive');
+    assert.equal(root.cleanup.anchor,'unknown');
+    assert.equal(root.cleanup.parts.absent,1);
+    assert.equal(part.cleanup.anchor,'absent');
+    assert.equal(part.cleanup.parts.unknown,1);
+    assert.equal(part.cleanup.firstUnknownPart,0);
+    assert.equal(retained.cleanup.state,'contradicted');
+    assert.equal(retained.cleanup.firstRetainedPart,0);
+    assert.deepEqual(erased.scope,{state:'unconfirmed',objectCount:null});
+    assert.equal(erased.cleanup.detailAvailable,false);
+    assert.equal(erased.cleanup.parts,null);
+    assert.ok(!c.gaps.includes('set-take-report-incomplete'));
+    for (const k of ['cleanup-risk','set-take-scope-unconfirmed','set-take-execution-blocked']) assert.ok(c.gaps.includes(k));
+    assert.match(c.next[0].check,/Stop before retrying/);
+    assert.ok(c.next.some(n=>n.methods.includes('setLayout.auditTake') && /Keep execution blocked/.test(n.check)));
+  } finally { close(); }
+});

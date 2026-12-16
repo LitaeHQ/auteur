@@ -140,3 +140,22 @@ contact, real model dimensions, every frame, or rendered motion. Story
 Mode still needs a separately approved clear test set and footage.
 `node --test tools/tests/stage-motion-sim-cli.test.mjs` checks the CLI and
 receipt gate on other hosts; it does not start the simulator.
+
+Each take's `poseEvidence.samples` keeps separate target and observed rows
+for both props at the start, the two timed holds and after the timeline
+stops. Each vector is **[right, forward, up, yaw]** relative to the stage, in
+metres and degrees, rounded to three decimal places. Positive yaw turns
+left and displayed yaw is wrapped to −180°…180° (180° displays as −180°).
+Both stage headings therefore use comparable units without recording a
+world origin or player identity. The observed rows are native readbacks,
+not timeline keys.
+
+The pass still requires the position and rotation checks (under 0.15 m
+per coordinate and 3° per angle at the marks; 0.08 m and 2° after stop),
+bracketed hold windows, scoped stop, verified restoration and owned
+removals. The
+`twinVsStart` and `restoredVsStart` distances are comparison numbers derived
+from sampled readbacks. They are not independent acceptance criteria or
+the largest deviation between samples. `playerDeltaM` is the magnitude
+checked by the existing stationary-player gate, not a path trace. Nothing
+in the receipt confirms a frame was rendered.

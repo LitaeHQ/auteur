@@ -222,3 +222,32 @@ restoration outside the scope and actual visibility remain unverified.
 
 Offline regression: `node --test tools/tests/set-layout-rehearsal.test.mjs`
 uses the real disconnected MCP tools with synthetic staged and cleanup receipts.
+
+### Can the final stack be measured from above?
+
+`rehearse(...).witnessPlan` tells you what to check **before** electing a
+reviewed manual build. `supportOrder` lists the constructive layers, base
+first. An `on` relation lets the design set one solid on another, but is
+not an attachment instruction: the draft still attaches every prop to the
+new common anchor, never to an existing entity.
+
+For each required prop, the preflight looks for an exposed patch of its
+top face. It removes the padded top-down footprints of props or declared
+keep-out masks at or above that face. `probePadM` (0.005–0.3 m, default
+0.04 m) stays away from each edge of the target and masks this extra margin
+around possible occluders. `candidate` gives one interior world point on
+the largest remaining patch, with the predicted top Z and exposed area.
+These are **supplied box geometry**, not rendered transparency, physics,
+scene clearance or a collision result.
+
+A geometrically valid stack can still return `needs-review`: a plinth top
+covered by its ornament has no direct first-hit window in the final layout.
+Read `occluders`. A suspended keep-out is a conservative mask, not a measured
+object. A missing window may require a different layout or other independent
+measurement. A pre-cover scale reading is **not** final same-sample proof.
+Conversely a candidate can hit a different layer, a map surface, or
+nothing in the loaded game. Only a same-sample hit on the exact intended
+object can contribute scale evidence, even if a different object was hit
+at the predicted height. The before-build ledger, full build receipt,
+independent staged snapshot, and later per-object absence are still separate
+requirements. A geometry lead changes none of the execution blockers.
