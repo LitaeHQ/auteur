@@ -1,6 +1,6 @@
 // A postmortem, not a plan executor. Combine bounded evidence from different
 // instruments, preserve what was checked, and require a new read after rollback.
-import { isProxy } from 'node:util/types';
+import { isNativeError, isProxy } from 'node:util/types';
 import { isDeepStrictEqual as same } from 'node:util';
 import { install as intents } from './correct.mjs';
 
@@ -37,16 +37,26 @@ const empty = a => arr(a) && !a.length;
 const nonempty = a => arr(a) && a.length > 0;
 const clean = r => r.ok !== false && !r.reason && !r.error && !r.truncated;
 const keys = o => Object.keys(o).sort();
+const own = (o,k) => record(o) && !isProxy(o) ? Object.getOwnPropertyDescriptor(o,k)?.value : undefined;
+const exceptionalCallback = Symbol('exceptional take callback');
 
 // Reports may contain optional undefined fields from the actual methods. Never
 // inspect getters or execute toJSON; snapshot only own, finite, bounded data.
-function snapshot(input, need) {
+function snapshot(input, need, takeResultAt) {
   let left = 30000, chars = 500000;
-  function copy(v, depth) {
+  function copy(v, depth, path, onException) {
+    if (!onException && takeResultAt?.(path)) {
+      let exceptional = false;
+      const value = copy(v,depth,null,() => { exceptional = true; });
+      return exceptional ? exceptionalCallback : value;
+    }
     need(--left >= 0 && depth <= 20, 'evidence too large or cyclic');
     if (v == null || typeof v === 'boolean' || num(v)) return v;
     if (typeof v === 'string') { need((chars -= v.length) >= 0, 'too much text'); return v; }
     need(typeof v === 'object' && !isProxy(v), 'expected data, not code');
+    // A native Error can occur inside an actual blocking.take callback result.
+    // Drop that result as evidence; never read the exception's fields or stack.
+    if (onException && isNativeError(v)) { onException(); return undefined; }
     const names = Reflect.ownKeys(v), a = arr(v), proto = Object.getPrototypeOf(v);
     if (a) need(names.pop() === 'length' && names.length === v.length, 'expected a dense array');
     else need(!proto || (!isProxy(proto) && Object.getPrototypeOf(proto) === null), 'expected a plain record');
@@ -55,11 +65,11 @@ function snapshot(input, need) {
       const field = Object.getOwnPropertyDescriptor(v,k);
       need(typeof k === 'string' && k.length <= 128 && (!a || k === String(i)) &&
         field.enumerable && 'value' in field, 'expected enumerable data fields');
-      out[k] = copy(field.value, depth+1);
+      out[k] = copy(field.value,depth+1,takeResultAt && !onException ? [...path,k] : null,onException);
     }
     return out;
   }
-  return copy(input,0);
+  return copy(input,0,takeResultAt ? [] : null);
 }
 
 const observed = reason => ({state:'observed',reason});
@@ -165,6 +175,8 @@ function evaluate(use,r,callback) {
   if (r.cleanup?.ok !== true || r.cleanup.uncertain !== false || !empty(r.cleanup.failed) || r.undo !== null)
     return stop('reconcile take receipts and verify absence before another edit; no bulk cleanup');
   if (negative) return conflict('explicit negative visual report');
+  if (r.result === exceptionalCallback)
+    return stop('callback returned an exception; inspect the original take and assess a new one independently');
   const before = evaluate('blocking.check',r.check);
   if (before.state !== 'observed') return before;
   const inner = evaluate(callback,r.result);
@@ -243,8 +255,12 @@ export function install(ctx) {
     const results = Object.entries(stages).map(([id,{use,callback}]) => {
       const r = reports[id], sig = signature(use,r,callback);
       let result = evaluate(use,r,callback);
-      if (sig && d.criteria[id] && !same(sig,d.criteria[id])) result = stop('different question, subject or source');
-      else if (sig) d.criteria[id] = sig;
+      // A stale or retained cast receipt needs reconciliation, regardless of
+      // how the candidate's callback evidence differs from the earlier take.
+      if (sig && !(use === 'blocking.take' && result.stop)) {
+        if (d.criteria[id] && !same(sig,d.criteria[id])) result = stop('different question, subject or source');
+        else d.criteria[id] = sig;
+      }
       if (result.clock !== undefined && result.clock <= (d.clocks[id] ?? 0)) result = unsure('old capture clock');
       if (result.clock !== undefined) d.clocks[id] = result.clock;
       const source = use === 'blocking.take' ? r?.result?.source : r?.source;
@@ -280,7 +296,9 @@ export function install(ctx) {
   }
 
   function assess(stages,options={}) {
-    [stages,options] = snapshot([stages,options],need);
+    [stages,options] = snapshot([stages,options],need,p =>
+      p.length === 4 && p[0] === '0' && p[2] === 'report' && p[3] === 'result' &&
+      own(own(stages,p[1]),'use') === 'blocking.take');
     fields(options,['watch','journal','budget']);
     const {watch={},journal,budget=2} = options;
     names(stages,1,8); names(watch,0,12);
@@ -314,7 +332,8 @@ export function install(ctx) {
     const d = tickets.get(original);
     need(d && owner().every((v,i) => v === d.owner[i]) && !s?.lost, 'use an unused check, retry or revert from this script and session');
     const reverting = d.decision === 'revert';
-    const input = snapshot(options,need);
+    const input = snapshot(options,need,reverting ? undefined : p =>
+      p.length === 3 && p[0] === 'reports' && p[2] === 'result' && d.stages[p[1]]?.use === 'blocking.take');
     fields(input,reverting ? ['readings','undo'] : ['readings','reports']);
     const {readings={},reports={},undo} = input;
     fields(readings,keys(d.watch));

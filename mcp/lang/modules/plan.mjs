@@ -9,7 +9,7 @@ export const api = [{
   sig: 'await game.plan(goalOrCalls, { readOnly = false, requireUndo = false } = {})',
   returns: '{ state: "draft" | "blocked", executed: false, source, review?, contractLeads?, blockers, preflight, steps, recheck, finally, limits }',
   tags: ['planner', 'ordered', 'workflow', 'dependencies', 'preconditions', 'explain', 'recovery', 'read only'],
-  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Prose gives leads only: compare every review span with the original brief, not just the steps. review[].unmet flags recognizable prerequisites and evidence obligations, not a complete parse. Optional contractLeads point to partial checks even when blocked; inspect with game.contracts. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior results, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
+  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Prose gives leads only: compare every review span with the original brief, not just the steps. review[].unmet flags recognizable prerequisites, overlap, holds and evidence obligations, not a complete parse. Optional contractLeads point to partial checks even when blocked; inspect with game.contracts. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior results, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
   example: 'return await game.plan(["capture.start", "place.fit", "cam.orbit", "journey.watch"])',
 }];
 
@@ -70,6 +70,8 @@ const profiles = new Map(Object.entries({
   'prefab.parts': offline('Choose dimensions and material.', 'Inspect errors and no-match. Catalog estimates are not streamed geometry.'),
   'game.lightPlan': offline('Pick named looks or times.', 'Validate each preset. A time is not a prediction of light.'),
   'anim.rehearse': offline('Name roles and time the cues.', 'Inspect timing conflicts and warnings. No playback evidence.'),
+  'dolly.plan': offline('Supply stationary boxes and authored keys. Choose the permitted projected height band and camera/lens rates.',
+    'Inspect blocked time/segment and sampled bounds. Does not choose new paths, move the camera, prove a pixel lock or cover moving subjects.'),
   'coverage.edit': offline('Supply named boxes, static views and timed beats. Include any rehearsal cues. Keep the original planned edit in this script.',
     'Require planned, not blocked. Inspect cuts, roles and clearance. Projected boxes do not prove visibility or move the camera.'),
   'coverage.audit': {

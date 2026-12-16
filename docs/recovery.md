@@ -60,7 +60,11 @@ string characters. Use the original uncut report where possible.
   from unreadable roles. `blocking.take` also needs `callback` set to the
   method name whose report the callback **directly** returned (any other
   method here). A completed wrapper cannot rescue a failed callback. Absent
-  or uncertain cleanup stops the loop. Never infer ownership from a tag.
+  or uncertain cleanup stops the loop. If the callback result contains a
+  JavaScript Error, recovery treats the result as unreadable. It does not expose
+  the exception or reuse the callback's measurements. Reconcile any uncertain
+  cleanup before another edit, or assess a fresh take independently if teardown
+  was reported clean. Never infer ownership from a tag.
 - `sightlines.compare`: a sampled candidate for review, not rendered visibility.
   Supplied boxes alone or unstable bounds are inconclusive.
 - `capture.observe`: reported fresh helper frames, not a visual verdict. A
@@ -116,5 +120,6 @@ yields `baseline_missed`; otherwise missing evidence yields `unconfirmed`.
 This can't authenticate a supplied reading, prove rollback caused it, inspect
 unwatched effects or guarantee callbacks restored what they claimed.
 
-`node --test tools/tests/recovery.test.mjs` exercises fixtures and a disconnected
-MCP server. It doesn't establish live game behavior.
+`node --test tools/tests/{recovery,recovery-input}.test.mjs` exercises fixtures,
+a disconnected MCP server and the real take workflow with scripted addon I/O.
+It doesn't establish live game behavior.

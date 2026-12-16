@@ -100,6 +100,33 @@ hard requirements first. As with the offline reference leads, a method
 may be absent or unsuitable; only the user-supplied conditions and actual
 evidence can resolve the refusal.
 
+## Don't substitute a still frame for a timed hold
+
+“Film two performers while keeping a third performer fixed in the frame”
+stays blocked. The review span retains both the overlap and the requested
+screen-space hold. It never turns them into a recorder followed by one
+framing read. Choose a common clock, distinct roles, tolerances, intervals
+and what to do if either requirement fails before authoring a take.
+
+- For fixed **screen position or size**, use fresh images at identified times
+  and measure the actual subject in them. A stationary actor can move across
+  the picture if the camera moves. For an explicitly stationary box on a
+  **moving camera path**, `dolly.plan` can test a projected height band on
+  authored keys. It neither finds a fixed pixel position nor tracks a moving
+  subject. Check clearance and footage separately.
+- For a fixed **world pose or formation**, use `continuity.analyse` on
+  actual timed pose samples or explicitly labeled provided samples. Check
+  position and heading, or offset relative to the intended anchor, as
+  appropriate. Two matching endpoints cannot rule out drift between them.
+- To keep the **camera itself** fixed, verify its pose and lens throughout
+  the timed evidence, not the cast's pose. To align **cues**, use
+  `anim.rehearse` to check a proposed schedule. The schedule says nothing
+  about when the actions actually played or whether they overlapped.
+
+A lead is an independent, partial check. Neither the lead nor a successful
+rehearsal supplies the missing interval, permission or evidence. Phrase
+recognition is limited; compare the source spans even when a plan drafts.
+
 ## Keep the visual requirements when planning
 
 “Compare two dusk takes of a neon canopy to a reference still then pick whichever
