@@ -128,6 +128,13 @@ export function trialOutcome(task, check, timedOut, spawnError, { agentEnded, cl
   return check.value.pass ? 'pass' : 'fail';
 }
 
+// A fresh trial must not inherit saved recipe solutions or publish its own
+// extensions back into the workstation's normal MCP state.
+export function trialMcpConfig(work, mode = 'blind') {
+  const localState = mode === 'blind' ? { env: { AUTEUR_DATA: path.join(work, 'auteur-data') } } : {};
+  return { mcpServers: { auteur: { command: process.execPath, args: [path.join(root, 'mcp/server.mjs')], cwd: root, ...localState } } };
+}
+
 if (import.meta.main) {
   const { tasks, problems } = loadTasks(arg('--tasks'));
   if (process.argv.includes('--dry')) {
@@ -161,7 +168,8 @@ if (import.meta.main) {
     // A clean working directory: no repo, no CLAUDE.md, no prior solutions; only the Auteur MCP server.
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-blind-'));
     const mcpConfig = path.join(work, 'mcp.json');
-    fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { auteur: { command: process.execPath, args: [path.join(root, 'mcp/server.mjs')], cwd: root } } }));
+    if (!['blind', 'rehearsed'].includes(mode)) throw new Error('--mode must be blind or rehearsed');
+    fs.writeFileSync(mcpConfig, JSON.stringify(trialMcpConfig(work, mode)));
     const args = ['-p', task.sentence, '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', mcpConfig,
       '--setting-sources', 'project', '--no-session-persistence', '--allowedTools', 'mcp__auteur', '--disallowedTools', 'Bash,PowerShell,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Agent'];
     if (model) args.push('--model', model);
