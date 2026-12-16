@@ -91,7 +91,8 @@ test('drive stage rejects a straight run or shell drift even if a clip exists', 
       entity: handle => handle === 'car' ? car : { handle, attachments: async () => ({ value: { attached: true, parent: 'car' } }) },
       spawn: { bodyguard: async () => ({ handle: 'guard', drive: async () => {} }) },
       timeline: { start: async () => ({ stop: async () => {} }) },
-      capture: { clip: async () => ({ file: { videoFrames: 100 } }) },
+      capture: { start: async () => ({ clip: 'trial' }), stop: async () => ({ file: { videoFrames: 100 } }) },
+      sleep: async () => {},
       native: { batch: async () => calls++ === 0
         ? [[0, 0, 0], [0, 0, 0], ...handles.map(() => [1, 0, 0])]
         : [[12, 0, 0], [0, 0, turned * Math.PI / 180], ...handles.map((_, i) => [12 + Math.cos(turned * Math.PI / 180) + (i === 0 ? drift : 0), Math.sin(turned * Math.PI / 180), 0])] },
@@ -101,4 +102,28 @@ test('drive stage rejects a straight run or shell drift even if a clip exists', 
   assert.equal((await runStage(5, makeEnv())).pass, true);
   assert.equal((await runStage(5, makeEnv({ turned: 0 }))).pass, false);
   assert.equal((await runStage(5, makeEnv({ drift: 0.75 }))).pass, false);
+});
+
+test('the colour stage requests the per-instance path before editing', async () => {
+  const handles = ['a', 'b', 'c', 'd', 'e'];
+  const state = new Map([['test.parts', handles], ['test.car', 'car']]);
+  let requests = 0;
+  let sharedEdits = 0;
+  let mayEdit = true;
+  const env = {
+    state, shot: async () => {},
+    entity: handle => ({
+      handle,
+      setMaterial: async ({ scope }) => {
+        requests++;
+        if (scope !== 'instance') sharedEdits++;
+        return mayEdit ? { state: 'verified', scope: 'per_instance' } : { state: 'refused', scope: 'none' };
+      },
+    }),
+  };
+  assert.equal((await runStage(3, env)).pass, true);
+  mayEdit = false;
+  assert.equal((await runStage(3, env)).pass, false);
+  assert.equal(requests, 10);
+  assert.equal(sharedEdits, 0);
 });

@@ -66,7 +66,7 @@ return { pass: ok, evidence: { state: r.state, problems: r.problems, faces } };
 const parts = (await state.get(${JSON.stringify(K)} + 'parts')).map(h => entity(h));
 const rows = [];
 for (const part of parts) {
-  try { const s = await part.setMaterial({ shader: "glass", color: "pink" }); rows.push({ handle: part.handle, state: s.state, scope: s.scope, route: s.route, confirmed: s.confirmed }); }
+  try { const s = await part.setMaterial({ shader: "glass", color: "pink", scope: "instance" }); rows.push({ handle: part.handle, state: s.state, scope: s.scope, route: s.route, confirmed: s.confirmed }); }
   catch (e) { rows.push({ handle: part.handle, error: String(e.message || e) }); }
 }
 await state.set(${JSON.stringify(K)} + 'pinked', rows.filter(r => r.state === "verified").map(r => r.handle));
@@ -121,19 +121,26 @@ const measure = async () => {
   const frame = { pos, ...spatial.axesFromRotation(degrees) };
   return { pos, heading: degrees[2], offsets: positions.map(v => spatial.toLocal(frame, v)) };
 };
-const before = await measure();
-let film = null, filmError = null, follow = null;
+let before, after, take = null, film = null, filmError = null, follow = null;
 try {
-  follow = await timeline.start({ duration: 25, tracks: [
+  follow = await timeline.start({ duration: 30, tracks: [
     { name: "chase", kind: "camera", follow: car, aim: car,
-      keys: [{ at: 0, pos: [6, -9, 4], fov: 50 }, { at: 25, pos: [6, -9, 4], fov: 50 }] },
+      keys: [{ at: 0, pos: [6, -9, 4], fov: 50 }, { at: 30, pos: [6, -9, 4], fov: 50 }] },
   ] });
+  take = await capture.start({ maxSeconds: 30, out: ${JSON.stringify(path.join(outDir, 'drive.mp4'))} });
+  before = await measure();
   await car.freeze(false);
   await guard.drive(car, { style: "calm" });
-  film = await capture.clip({ seconds: 8, sheetFrames: 9, out: ${JSON.stringify(path.join(outDir, 'drive.mp4'))} });
+  await sleep(8000);
+  after = await measure();
 } catch (e) { filmError = String(e.message || e); }
-finally { if (follow) await follow.stop(); }
-const after = await measure();
+finally {
+  try {
+    if (take) film = await capture.stop(take, { sheetFrames: 9 });
+  } catch (e) { filmError ||= String(e.message || e); }
+  finally { if (follow) await follow.stop(); }
+}
+if (!before || !after || filmError) return { pass: false, evidence: { filmError, videoFrames: film?.file?.videoFrames ?? 0 } };
 const moved = Math.hypot(after.pos[0] - before.pos[0], after.pos[1] - before.pos[1]);
 const turned = Math.abs((((after.heading - before.heading) % 360) + 540) % 360 - 180);
 const partsAttached = [];
