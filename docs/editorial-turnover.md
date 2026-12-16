@@ -66,7 +66,8 @@ source has cuts or a cue moves a pin.
   cubic intervals, including beat-constrained parts. A clip with the same
   overall source and output duration can still contain a speed ramp.
 - For a ramp or hold, use the report's `planKey` and `outputFrames`.
-  Render that exact segment separately at **edit fps** and map its ID
+  Use the [local picture conformer](picture-conform.md) or render the
+  exact segment separately at **edit fps**, then map its ID
   under `conformed` to `{file, frames, planKey, mediaStart?, label?}`.
   A prepared clip must contain exactly the segment's output frame count.
   A stale key or mismatched count blocks the file. The key binds the
