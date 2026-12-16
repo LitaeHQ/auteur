@@ -71,6 +71,11 @@ The writer emits an IESNA:LM-63-2002-compatible Type C data file with
 a lab report**. It supports nonnegative rectangular opening dimensions
 `openingM: [width,length,height]` and optional explicit
 `inputWatts`; the default zero is “not provided,” not a power claim.
+A rotational input remains one authored row in the model. The file spells out
+identical full-azimuth planes with near-seam guards for legacy interpolation
+readers. This avoids brightness drifting between azimuths in Blender 4.3's
+single-row import. A reader can still treat an **exact** angular seam as an
+exclusive boundary; do not use that one endpoint as a measured lighting value.
 It refuses to overwrite an existing file or emit anything after held-out
 candela/flux failure. The JSON receipt includes the model summary, witness
 residuals and SHA-256. No current standards certification is implied.

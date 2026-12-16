@@ -72,12 +72,18 @@ function lines(xs) {
   return rows;
 }
 function ies(p) {
+  // Emitting one rotational row lets some legacy cubic readers synthesize
+  // only a 0/360 interval and weight it against zero-valued phantom samples.
+  // Emit the same data at full Type C planes, with close seam neighbors to
+  // confine implementations that treat the upper lookup boundary as exclusive.
+  const h=p.h.length===1?[0,.001,90,180,270,359.999,360]:p.h;
+  const values=p.h.length===1?h.map(()=>p.values[0]):p.values;
   return ['IESNA:LM-63-2002','[TEST] AUTEUR-SUPPLIED-PROFILE','[TESTLAB] NOT A LAB REPORT',
     '[ISSUEDATE] NOT APPLICABLE','[MANUFAC] NOT SPECIFIED','[LUMCAT] '+p.title,
     '[OTHER] MODELED CANDLEPOWER FROM SUPPLIED DATA','TILT=NONE',
-    ['1','-1','1',p.v.length,p.h.length,1,2,...p.opening].join(' '),
+    ['1','-1','1',p.v.length,h.length,1,2,...p.opening].join(' '),
     '1 1 '+p.inputWatts,
-    ...lines(p.v),...lines(p.h),...p.values.flatMap(lines),''].join('\r\n');
+    ...lines(p.v),...lines(h),...values.flatMap(lines),''].join('\r\n');
 }
 
 export function install({GtaError}) {

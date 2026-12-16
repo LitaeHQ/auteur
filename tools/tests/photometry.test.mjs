@@ -80,12 +80,12 @@ test('refuses seam and pole discontinuities, in-sample checks, withheld mismatch
 
 const py=`
 import bpy,json,math,sys
-ies,path=sys.argv[-2:]
+ies,path,angles=sys.argv[-3:]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc=bpy.context.scene
 # Cycles 4.3 treats its angular range as half-open and can put exact C0 at 360.
 # Test the interior one thousandth of a degree from the stored 0/360 seam.
-cases=[(30,.001),(30,90),(60,180),(60,270),(150,90)]
+cases=json.loads(angles)
 for i,(v,h) in enumerate(cases):
     bpy.ops.mesh.primitive_plane_add(size=.9,location=(i,0,0))
     plane=bpy.context.object
@@ -134,7 +134,7 @@ test('real CLI writes Type C IES exclusively; headless Blender renders distinct 
   assert.equal(tokens.length,60);
   assert.equal(run(out).status,1);assert.deepEqual(readFileSync(out),data);
   writeFileSync(script,py);
-  const x=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',out,proof],
+  const x=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',out,proof,JSON.stringify([[30,.001],[30,90],[60,180],[60,270],[150,90]])],
     {encoding:'utf8',timeout:33000,env:{...process.env,HOME:dir}});
   if(x.error?.code==='ENOENT') return t.diagnostic('Blender not installed; file layout and exact angular math checked independently');
   assert.equal(x.status,0,x.stdout+'\n'+x.stderr);
@@ -142,6 +142,36 @@ test('real CLI writes Type C IES exclusively; headless Blender renders distinct 
   assert.ok(m,x.stdout);const v=JSON.parse(m.slice('AUTEUR_RESULT '.length));
   assert.ok(v[0]>1,'unexpectedly no IES brightness: '+v);
   for(const [i,n] of [1200,500,400,100,0].entries())near(v[i]/v[0],n/1200,.002);
+});
+
+test('rotational IES preserves the same off-knot intensity around the lamp in Blender',{timeout:45000},t=>{
+  const dir=mkdtempSync(join(tmpdir(),'auteur-photometry-symmetry-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const out=join(dir,'rotational.ies'),script=join(dir,'probe.py'),proof=join(dir,'proof.exr');
+  const spec={...s(),horizontalDeg:[0],candelaCd:[[900,700,400,0,0,0,0]],
+    checks:[{id:'one',verticalDeg:15,horizontalDeg:0,candelaCd:800,toleranceCd:.1},
+      {id:'two',verticalDeg:75,horizontalDeg:0,candelaCd:200,toleranceCd:.1}]};
+  const r=exportPhotometryIes(spec);
+  assert.equal(r.report.symmetry,'rotational');assert.equal(r.report.horizontalSamples,1);
+  writeFileSync(out,r.data);writeFileSync(script,py);
+  // Check off-knot azimuths, not just 0/90/180/270. Older readers can incorrectly
+  // lift a symmetric two-row profile mid-cell even though the knots are right.
+  const cases=[.01,33,45,75,90,137,180,225,270,315,346,359.99].map(h=>[30,h]);
+  cases.push([60,137]);
+  const x=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',out,proof,JSON.stringify(cases)],
+    {encoding:'utf8',timeout:33000,env:{...process.env,HOME:dir}});
+  if(x.error?.code!=='ENOENT'){
+    assert.equal(x.status,0,x.stdout+'\n'+x.stderr);
+    const m=x.stdout.split('\n').find(s=>s.startsWith('AUTEUR_RESULT '));
+    assert.ok(m,x.stdout);const v=JSON.parse(m.slice('AUTEUR_RESULT '.length));
+    assert.ok(v[0]>1);
+    const cover=v.slice(0,-1);
+    assert.ok(Math.max(...cover)/Math.min(...cover)-1<.002,'rotation changes forward intensity: '+JSON.stringify(cover));
+    near(v.at(-1)/v[0],400/700,.002);
+  }
+  const tokens=r.data.toString('ascii').split('TILT=NONE\r\n')[1].trim().split(/\s+/).map(Number);
+  assert.equal(tokens[4],7);
+  assert.deepEqual(tokens.slice(20,27),[0,.001,90,180,270,359.999,360]);
+  for(let n=0;n<7;n++)assert.deepEqual(tokens.slice(27+7*n,34+7*n),spec.candelaCd[0]);
 });
 
 test('real disconnected MCP discovers profile and turns one rated angle into fixture-aware receiver lux',{timeout:30_000},async t=>{
