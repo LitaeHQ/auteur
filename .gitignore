@@ -29,7 +29,9 @@ mcp/knowledge/raw/
 mcp/knowledge/data/
 
 # Pictures of the game and reports of runs against it
+auteur-shot.jpg
 auteur-shot-*.jpg
+auteur-shot-*.png
 live-validation-*.json
 
 # Benchmark reports (node tools/bench.mjs --plans answers.json report.json)
