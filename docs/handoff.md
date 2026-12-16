@@ -48,6 +48,7 @@ It does not reopen a previous worker's state.
 | `practical.take` | Off/colour/off timings, gain and return readouts, fixture absence and whether scoped undo was left. Timing stamps do not identify images in other reports. |
 | `blocking.walkCheck` | Arrival, dwell or failed sample indices and measured distance, drift/speed, and timing bounds. An observed arrival cannot supply the missing walk provider. |
 | `setLayout.plan`, `setLayout.export` | Numerical clearance or support counterexample, estimated bounds and omitted props. A ready export is still just a build specification. |
+| `setLayout.check` | Supplied absolute-mark check, independent of timed hold: modeled vs. measured counts, absolute mismatch kind and scalar error when available, observed clearance contradictions and page scope. No coordinates or bindings. |
 | `prefab.build`, `Assembly.delete` | Pass the Assembly or its `.report` for the first; pass the deletion result for the second. Build and removal readbacks stay separate, including part counts and attachment error. |
 | `composition.audit` | Whole-lane and overlap outcomes stay separate, with relative timing and observed displacement. Any visual lanes still require separate review. |
 
@@ -72,6 +73,15 @@ take. Keep a materialized set separate by also passing
 An overlap's failed travel can coexist with a sampled whole travel lane;
 look at `overlapProblem.lane` and `wholeLaneState`. Arrival evidence is an
 independent measurement, not task dispatch or proof of gait.
+
+Include the actual `setLayout.check(originalSpec,{bindings,observation})`
+result as its own record. A sampled hold can coexist with a 2 m absolute
+mark error. A card preserves the overall mismatch and uncertainty counts
+even when the first counterexample is on another role page. Its ordinal
+is zero-based within the original modeled-role sequence. If that role's
+row isn't in the supplied page, the ordinal is null and no measurement is
+invented. Clearance here covers only the supplied solids and obstacles.
+Neither check confirms placement now, visual success, or cleanup.
 
 Use `stage.motionTake` or `practical.take` after a temporary action. Check
 `cleanup` separately from the result's readout. A stopped timeline does not

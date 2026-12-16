@@ -2,7 +2,11 @@
 // eight fixed names can appear, so one separate game.contracts read suffices.
 // Never pick a command from a brief, a recipe or a fuzzy help match.
 const scope = {
+  'practicalLayout.plan': 'Supply the fixed view and actual capture size, two independent matte patches, bulb pivot bounds and keep-outs. Candidate regions and lamp marks are supplied geometry, not an illumination or exposure prediction.',
+  'practical.plan': 'Validate a proposed mark, explicitly supplied camera ID, non-grey RGB and disjoint target/control crops for off, colour, off commands. Syntax only: no emitter readback, site check, camera lease, light measurement or take.',
   'setLayout.plan': 'Author named anchors, props and keep-outs with supplied model-local boxes. Tests static world geometry, not support, stock asset availability, screen placement or rendered appearance.',
+  'setLayout.rebase': 'Supply the existing layout spec, named anchor, new origin and yaw. Replace destination world-fixed keep-outs explicitly; the returned spec is proposed geometry, not an observed set or a move.',
+  'setLayout.check': 'Compare the intended absolute marks against independently bound object rows and same-sample scale evidence. Unknown or displaced props remain unconfirmed or contradicted; supplied geometry is not live or visible proof.',
   'setLayout.export': 'Recheck the original static spec and return plain prefab input. Check explicit estimate and omission choices; ready does not build, attach or verify geometry in the game.',
   'composition.plan': 'Supply the duration, numeric regions, role lanes, cadence budget and required overlap. Designs evidence windows, not a timeline, movement or guaranteed overlap.',
   'composition.audit': 'Use the original same-script plan and bounded, common-clock receipts. Full corner projections check supplied region geometry, not visible pixels or continuous synchronization.',
@@ -21,7 +25,18 @@ const scope = {
   'dolly.plan': 'Author a move with stationary boxes, key poses and a projected height band. Solves sampled lens and framing bounds only, not a fixed pixel position, moving cast, clearance or footage.',
 };
 const reasons = {
+  'practical-layout': 'A usable lamp mark and framing are unverified. Choose a conservative fixture envelope and fixed capture view; off-frame geometry cannot establish illumination or absence of bloom.',
+  'practical-site': 'For any later practical test, confirm a clear loaded site at in-game night (21:00–04:59), stable weather, an unchanged capture window and the same leased camera. Do not silently change clock or weather.',
+  'practical-regions': 'Bind two separate stationary matte target and control regions at the actual capture size. Keep the fixture, bloom, sky, moving objects and overlays out of both samples.',
+  'practical-control': 'An untouched control must be measured, not inferred from distance. Compare both patches and the final baseline from one fixed view; a new test requires fresh images.',
+  'practical-lamp-state': 'The off, colour and off phases describe commands, not measured emitter states. The fixture has no emitter getter; require fresh comparisons and a return to baseline before interpreting a change.',
+  'practical-appearance': 'The intended appearance needs independent visual review of original media. Pixel change does not establish a light source, exact colour, locked exposure or shadow shape.',
+  'practical-limits': 'The reviewed fixture cannot direct a beam, set power or falloff, prescribe shadows, read back emitter colour or satisfy a daylight lamp test. Keep that requirement separate.',
   'explicit-live-take': 'A disposable live take requires its own reviewed spec and clear-stage confirmation. A prose brief does not authorize or start it.',
+  'set-transfer': 'The destination arrangement is unbound. Specify the source spec, destination anchor pose and world keep-outs. A rotated layout is supplied geometry, not a move or a clearance read.',
+  'set-mark-evidence': 'The requested absolute destination marks are unverified. Compare independently bound props with the intended layout, not their opening poses or an export acknowledgement.',
+  'framing-window': 'The time-qualified framing is unverified. Bind the target region and the event or interval on the take clock. Endpoints or an unrelated projection do not cover the window.',
+  'appearance-window': 'The requested appearance in the time window needs manual review of the actual images or clip. Geometry, opacity guesses and timing alone cannot establish what appeared.',
   'static-set-authoring': 'The authored static arrangement or requested prefab export is unbound. Supply model-local geometry, anchors and clearance requirements; planning or exporting a spec does not build the set.',
   'walk-to-mark': 'Movement to an authored mark is unverified. No reviewed arbitrary-mark NPC task is offered. A coordinate write, authored scene or animation is not evidence that the actor walked there.',
   'arrival-dependency': 'The cue or action depends on arrival. Bind the subject and destination, define the arrival witness and stop on misses or unknown timing. A timed cue or a nearby endpoint is not an arrival gate.',
@@ -97,24 +112,104 @@ function arrival(q) {
   return { walker, gate, vehicle, markedGate: gate && mark && !vehicle && (foot || subject) };
 }
 
-function staticAuthoring(q) {
+const practicalObligations = ['practical-layout','practical-site','practical-regions','practical-control',
+  'practical-lamp-state','practical-appearance','practical-limits'];
+export const hasPracticalContext = row => row?.unmet?.some(code => practicalObligations.includes(code)) === true;
+
+function practicalIntent(q, precedingPractical = false) {
+  const known = /\b(?:practical (?:lamps?|light(?:s|ing)?|fixtures?|bulbs?|lanterns?)|hanging bulbs?|prop (?:lights?|lamps?|bulbs?))\b/.test(q);
+  const object = known || /\b(?:lamps?|bulbs?|lanterns?)\b/.test(q);
+  const draft = /\b(?:plan\w*|design\w*|rehears\w*|place\w*|position\w*|choose|pick|lay out|set up|stage|test\w*|experiment\w*)\b/.test(q);
+  const view = /\b(?:fixed|locked(?: off)?|static|held|same|unchanged|stationary) (?:camera|view|frame|shot|lens)|\b(?:keep|lock|hold) (?:the )?(?:camera|view|frame|lens)\b/.test(q);
+  const outside = /\b(?:off (?:camera|screen|frame)|offscreen|outside (?:the )?(?:frame|shot|picture|view)|out of (?:the )?(?:frame|shot|picture|view)|(?:bulb|fixture) envelope)\b/.test(q);
+  const regions = /\b(?:rois?|matte (?:patch|surface|wall|panel|tile)s?|(?:target|receiving|sampling|sample|screen|analysis) (?:patch|region|area|crop|surface|panel|rectangle)s?|(?:two|separate|disjoint) (?:matte )?(?:patches|regions|crops)|capture (?:size|dimensions)|pixel measurements?)\b/.test(q);
+  const control = /\b(?:control (?:patch|region|area|surface|panel|crop|roi|wall|side|tile)s?|untouched (?:control|surface|patch|panel|area|side|tile)|independent control|comparison patch|negative control|(?:the|a) control (?:stays|remains|changes|is)|unchanged (?:control|patch|area))\b/.test(q);
+  const measure = /\b(?:compare|measure\w*|sample\w*|pixel\w*|control|baseline|verify|check|confirm|evidence|before and after|record)\b/.test(q);
+  const cameraToggle = /\b(?:toggle\w*|switch\w*|turn\w*) (?:the |a |our |my )?(?:camera|lens|view) (?:on|off)\b/.test(q);
+  const commands = /\boff[\s/→–,]+(?:on|colou?r|[a-z]{3,15})(?:[\s/→–,]+(?:and|back|to))?[\s/→–,]+off\b/.test(q) ||
+    !cameraToggle && /\b(?:toggle\w*|switch\w*|turn\w*) (?:\w+ ){0,5}(?:on|off)\b/.test(q) ||
+    /\b(?:unlit baseline|return to (?:the )?baseline|restore (?:the )?baseline|reset (?:the )?(?:lamp|emitter|bulb))\b/.test(q) ||
+    precedingPractical &&
+      /^(?:(?:compare|measure|sample|capture|set|start|end) (?:it )?)?(?:on|off|colou?r)(?:[,.!?]|$)/.test(q);
+  const phase = commands || /\b(?:lamp state|fixture state|emitter (?:state|status|readback|colou?r))\b/.test(q);
+  const site = /\b(?:night(?: time)?|midnight|stable weather|loaded (?:site|set|scene)|story mode|(?:do not|don't|never|without) chang\w* (?:the )?(?:time|clock|weather))\b/.test(q) || view;
+  const appearance = /\b(?:illuminat\w*|light(?:ing|s)? (?:falls?|spill|cast|effect|reach)|lits?|lit (?:wall|surface|target|patch)|spill\w*|shadow\w*|glare|bloom|exposure|what (?:actually )?(?:lit|illuminat\w*)|what caused|(?:look|looks|appears|actually|visible) (?:brighter|colou?red|lit|bright|magenta|red|blue|violet)|(?:brightness|colou?r|hue) (?:change|gain|shift))\b/.test(q);
+  const unsupported = /\b(?:aimable|aim (?:the |a )?(?:beam|spotlight|light)|(?:focus|shape|direct) (?:the |a )?beam|beam (?:width|angle|control)|spotlight|falloff|set (?:the )?power|(?:exact|sharp(?:ly edged)?|shaped|hard edged|crisp) shadows?|(?:read|verify|confirm) (?:the )?(?:actual )?emitter (?:colou?r|state)|daylight|midday|noon|during the day)\b/.test(q);
+  const saved = /\b(?:review|compare|analyse|analyze|inspect|rank|verify)\b/.test(q) &&
+    /\b(?:saved|provided|recorded|archived|existing|previous) (?:stills?|pictures?|images?|footage|frames?|takes?|captures?|evidence)\b/.test(q);
+  const layout = !saved && (object && (outside && (draft || measure || view) || known && draft) ||
+    precedingPractical && (outside || regions && view) && draft);
+  const relevant = object && (layout || phase || regions || control || appearance && (known || measure) || unsupported && (known || draft || /\b(?:make|set|change|shape|direct|cast)\b/.test(q))) ||
+    precedingPractical && (layout || phase || regions || control || site || appearance || unsupported);
+  return {
+    active: relevant, layout, phase, regions, control, site,
+    appearance, unsupported, saved,
+    spec: relevant && !saved && (layout || commands || regions || control || known && draft),
+  };
+}
+
+const setObligations = ['static-set-authoring','set-transfer','set-mark-evidence'];
+export const hasSetContext = row => row?.unmet?.some(code => setObligations.includes(code)) === true;
+
+function staticAuthoring(q, precedingSet = false) {
   const propSet = /\b(?:scenery|props?|plinths?|pedestals?|backdrops?|partitions?|display cases?|set dressing|display stands?)\b/.test(q);
   const draft = /\b(?:plan\w*|design\w*|draft\w*|lay out|layout|mock up|sketch\w*|arrang\w*|map out|author\w*)\b/.test(q);
   const space = /\b(?:anchors?|floor plan|clearance|spacing|footprints?|model bounds|local boxes|placeholder\w*|keep outs?|keep (?:\w+ ){0,3}(?:path|aisle|lane) (?:clear|free|open))\b/.test(q);
   const named = /\b(?:set layout|static (?:set|scenery|props?)|anchored (?:set|layout|display))\b/.test(q);
+  const arrangement = named || /\b(?:layouts?|arrangements?|prefabs?|(?:the |this |whole |entire |same |existing )set|(?:static|same|existing|saved|whole|entire) display)\b/.test(q);
+  const relocate = /\b(?:rebas\w*|relocat\w*|transfer\w*|transplant\w*|reus\w*|recreat\w*|restag\w*|rotat\w*|reorient\w*|turn(?:s|ed|ing)?|carry (?:it|the set|the layout) over|move (?:it|the (?:set|layout|arrangement)))\b/.test(q);
+  const newSite = /\b(?:another|different|new|next|second|destination) (?:stage|set|site|hall|gallery|booth|pad|studio|spot|floor|venue|anchor)\b/.test(q);
+  const propTransfer = /\b(?:same|existing|entire|all|original|saved|whole) (?:\w+ ){0,3}(?:props?|set|arrangement|layout|display)\b/.test(q);
+  const spin = /\b(?:rotat\w*|yaw|reorient\w*|rebas\w*|(?:quarter|half) turn|around (?:the )?anchor)\b/.test(q);
+  const actor = /\b(?:actors?|peds?|performers?|dancers?|singers?|host|guest)\b/.test(q);
+  const cameraOnly = /\b(?:rotat\w*|turn\w*|mov\w*|reorient\w*) (?:the |a |our |my )?(?:camera|lens|view)\b/.test(q) &&
+    !/\b(?:rebas\w*|transferr?\w*|relocat\w*|reus\w*)\b/.test(q);
+  const transfer = !cameraOnly && (!actor || propSet || named) && relocate &&
+    (arrangement || (propSet || propTransfer || precedingSet) && (newSite || spin));
   const noExport = /\b(?:without|never|avoid|do not|don't|no) (?:export\w*|generat\w* (?:a )?prefab)\b/.test(q);
-  const exportSpec = !noExport && /\b(?:prefab (?:input|spec|specification)|(?:export|package) (?:\w+ ){0,4}(?:prefab|layout|arrangement))\b/.test(q);
-  return { arrange: exportSpec || draft && (named || propSet && space), exportSpec };
+  const exportSpec = !noExport && (
+    /\b(?:prefab (?:input|spec|specification)|(?:export|package) (?:\w+ ){0,4}(?:prefab|layout|arrangement))\b/.test(q) ||
+    precedingSet && /\b(?:export|package) (?:it|(?:(?:the|that|this|revised|transferred|rebased|resulting) ){1,3}(?:result|spec|data|set))\b/.test(q));
+  const inspect = /\b(?:check\w*|verif\w*|confirm\w*|compare\w*|measure\w*|audit\w*|recheck\w*|readback\w*|read back)\b/.test(q);
+  const absolute = /\b(?:marks?|pivots?|poses?|positions?|scales?|bounds|footprints?|support contact|top contact|clearance)\b/.test(q);
+  const evidence = /\b(?:actual|independent|observ\w*|measured|readbacks?|read back|placed|placed set|installed|land\w*|against|on (?:\w+ ){0,2}marks?|destination|rebased|intended|original|authored|recorded|settled)\b/.test(q);
+  const readback = inspect && absolute && evidence && (propSet || arrangement || precedingSet && !actor);
+  const design = draft && !readback && (named || propSet && space);
+  return { arrange: exportSpec || design && !transfer, exportSpec, transfer, readback };
+}
+
+function qualifiedFraming(q, directional) {
+  const event = /\b(?:while|during|when|as soon as|the moment|until)\b/.test(q) ||
+    /\b(?:as|after|before|once) (?:[a-z']+ ){0,5}(?:pass\w*|cross\w*|enter\w*|exits?|arriv\w*|reaches?|depart\w*|turns?|rolls?|moves?|stops?|begins?|fires?|cut|cue|move|beat|take)\b/.test(q) ||
+    /\b(?:between (?:the )?(?:cues|beats|cuts|shots)|(?:at|on) (?:the )?(?:cue|cut|beat|moment|opening|end of (?:the )?take)|(?:at|from|between) \d+(?:\.\d+)?\s*(?:s|sec|seconds?|ms)\b)/.test(q);
+  const frameCue = /\b(?:frame\w*|show\w*|compos\w*|refram\w*|crop\w*|check\w*|verif\w*|confirm\w*|appear\w*|place\w*|position\w*)\b/.test(q) ||
+    /\b(?:in (?:the )?shot|in (?:the )?frame|on ?screen|projected (?:height|size|width)|(?:edge|third|centre|center) of (?:the )?(?:frame|shot))\b/.test(q);
+  const picture = /\b(?:frame|shot|on ?screen|projected|crop|picture|composition|viewfinder)\b/.test(q);
+  const appearance = /\b(?:actually visible|visibly|visible|appears?|appearance|can (?:you |we )?see|readable|legible|unobscur\w*|uncropped|unobstruct\w*|hidden|occlu\w*|look(?:s|ed) clear)\b/.test(q);
+  return { frame: event && frameCue && (directional || picture), appearance: event && appearance };
 }
 
 // Small, conservative vocabulary for hard requirements. Does not recognize
 // every prerequisite or resolve scope, timing, entities, predicates or branches.
 const fullInterval = q => /\b(?:throughout|continuously|without interruption|all the way|at all times|(?:every|each) frame|entirely through|(?:whole|entire|full) (?:time|take|shot|move|route|clip|sequence|duration)|from (?:start|beginning) to (?:finish|end)|never (?:los[et]\w*|vanish\w*|disappear\w*|leav\w*))\b/.test(q);
-export function compoundObligations(text) {
+export function compoundObligations(text, previous = undefined) {
   const q = normalize(text);
   const codes = [];
-  if (/\bstage\.motiontake\b/.test(q)) codes.push('explicit-live-take');
-  if (staticAuthoring(q).arrange) codes.push('static-set-authoring');
+  if (/\b(?:stage\.motiontake|practical\.take)\b/.test(q)) codes.push('explicit-live-take');
+  const lamp = practicalIntent(q, hasPracticalContext(previous));
+  if (lamp.active) {
+    if (lamp.layout) codes.push('practical-layout');
+    if (!lamp.saved && (lamp.site || lamp.phase || lamp.spec)) codes.push('practical-site');
+    if (lamp.layout || lamp.regions || lamp.control || lamp.phase) codes.push('practical-regions');
+    if (lamp.control) codes.push('practical-control');
+    if (lamp.phase) codes.push('practical-lamp-state');
+    if (lamp.appearance || lamp.saved) codes.push('practical-appearance');
+    if (lamp.unsupported) codes.push('practical-limits');
+  }
+  const { arrange, transfer, readback } = staticAuthoring(q, hasSetContext(previous));
+  if (arrange) codes.push('static-set-authoring');
+  if (transfer) codes.push('set-transfer');
+  if (readback) codes.push('set-mark-evidence');
   const { walker, gate: arrives } = arrival(q);
   if (walker) codes.push('walk-to-mark');
   if (arrives) codes.push('arrival-dependency');
@@ -144,8 +239,12 @@ export function compoundObligations(text) {
   const visible = /\b(?:visib\w*|unocclu\w*|in view|in frame|on screen|in (?:the )?shot|occlu\w*|obscur\w*|unobstruct\w*|leav\w* (?:the )?frame|out of (?:frame|view)|hidden|los[et]\w* sight|disappear\w*)\b/.test(q);
   const holdOnCamera = /\b(?:keep|stay|remain|hold|maintain|los[et]\w*|leav\w*|vanish\w*|disappear\w*)\b/.test(q) &&
     /\b(?:while|during) (?:the |we |you )?(?:film\w*|record\w*|shoot\w*|roll\w*|shot|take|move)\b/.test(q);
-  if ((whole || holdOnCamera) && visible) codes.push('continuous-visibility');
-  const { overlappingWork, screenHold, poseHold, cameraLocked } = sustained(q, whole);
+  const continuous = (whole || holdOnCamera) && visible;
+  if (continuous) codes.push('continuous-visibility');
+  const { overlappingWork, screenHold, poseHold, cameraLocked, directional } = sustained(q, whole);
+  const timing = qualifiedFraming(q, directional);
+  if (timing.frame && !screenHold && !continuous && (!cameraLocked || directional)) codes.push('framing-window');
+  if (timing.appearance && !continuous) codes.push('appearance-window');
   if (overlappingWork) codes.push('simultaneous-action');
   if (screenHold) codes.push('screen-hold');
   if (poseHold) codes.push('pose-hold');
@@ -192,14 +291,22 @@ export function withConstraintLeads(plan, brief, listed, hasContracts) {
     const saved = /\b(?:saved|provided|recorded|existing|previous) (?:evidence|clips?|footage|takes?|images?|frames?)\b/i.test(clause);
     const q = normalize(clause);
     const previous = plan.review[row.clause - 2];
+    const lamp = practicalIntent(q, hasPracticalContext(previous));
+    if (unmet.includes('practical-layout')) primary.push('practicalLayout.plan');
+    if (hasPracticalContext(row) && lamp.spec) primary.push('practical.plan');
     const { directional, lensPlan } = sustained(q, fullInterval(q));
-    const { exportSpec } = staticAuthoring(q);
+    const { exportSpec } = staticAuthoring(q, hasSetContext(previous));
+    const transferred = unmet.includes('set-transfer');
+    if (transferred) primary.push('setLayout.rebase');
     if (unmet.includes('static-set-authoring')) {
-      primary.push('setLayout.plan');
+      // A rebase emits a revised spec; export checks that spec independently.
+      if (!transferred && !previous?.unmet?.includes('set-transfer')) primary.push('setLayout.plan');
       if (exportSpec) primary.push('setLayout.export');
     }
+    if (unmet.includes('set-mark-evidence')) primary.push('setLayout.check');
+    const timedView = unmet.some(code => ['framing-window','appearance-window'].includes(code));
     const holds = unmet.some(code => ['screen-hold','pose-hold','camera-hold'].includes(code));
-    if (holds && (unmet.includes('simultaneous-action') || directional && unmet.includes('screen-hold')))
+    if (timedView || holds && (unmet.includes('simultaneous-action') || directional && unmet.includes('screen-hold')))
       primary.push('composition.plan','composition.audit');
     // A prior short leg is a candidate source, not a binding or proof that
     // this gate refers to the same subject. Don't point vehicles at foot checks.
@@ -208,20 +315,20 @@ export function withConstraintLeads(plan, brief, listed, hasContracts) {
         unmet.includes('arrival-dependency') && !vehicle && previous?.unmet?.includes('walk-to-mark'))
       primary.push('blocking.walkPlan', 'blocking.walkCheck');
     if (!saved && unmet.includes('screen-hold') && lensPlan) primary.push('dolly.plan');
-    if (!saved && unmet.some(code => ['continuous-visibility','screen-hold','camera-hold'].includes(code)))
+    if (!saved && unmet.some(code => ['continuous-visibility','screen-hold','camera-hold','appearance-window'].includes(code)))
       primary.push('capture.observe');
     if (unmet.includes('pose-hold')) primary.push('continuity.analyse');
     if (!unmet.includes('arrival-dependency') && unmet.includes('simultaneous-action') && /\b(?:cues?|choreograph\w*|in unison)\b/.test(q))
       primary.push('anim.rehearse');
     const secondary = related(clause).filter(name => {
       // Screen-left as a hold target is not automatically a continuity cut.
-      if (directional && unmet.includes('screen-hold') && name.startsWith('coverage.') &&
+      if (directional && (unmet.includes('screen-hold') || timedView) && name.startsWith('coverage.') &&
           !/\b(?:cuts?|intercut|reverse angle|shot list|line of action|screen direction)\b/.test(q)) return false;
       // A scheduled cue cannot substitute for an event gate.
       if (name === 'anim.rehearse' && unmet.includes('arrival-dependency')) return false;
       // A keep-out circle on a stage is not a camera travel check.
       return name !== 'blocking.plan' && name !== 'blocking.fit' ||
-        !unmet.some(code => ['camera-path-clearance','static-set-authoring'].includes(code));
+        !hasSetContext(row) && !unmet.includes('camera-path-clearance');
     });
     return { primary, secondary };
   });

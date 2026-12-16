@@ -75,13 +75,21 @@ const profiles = new Map(Object.entries({
   'world.select': offline('Use a full current or saved survey. Choose anchor handle and filters; side uses its heading, not the camera.', 'Sample only. Check coverage and recheck identity live before acting. A match is not permission.'),
   'world.changes': offline('Use two full surveys in receipt order from one known session and build.', 'Check ambiguous identities and sample turnover. Endpoint shifts do not prove a path, spawn or removal.'),
   'prefab.parts': offline('Choose dimensions and material.', 'Inspect errors and no-match. Catalog estimates are not streamed geometry.'),
+  'practicalLayout.plan': offline('Supply the fixed look-at view at the actual capture size, separate stationary matte patch geometry, conservative fixture pivot bounds and keep-outs.',
+    'Require planned and an eligible recommendation. Padded frame and pivot distances are geometric filters only, not light, exposure, visible placement, live clearance or control isolation.'),
+  'practical.plan': offline('Supply the mark, nominated camera ID, non-grey RGB, disjoint target/control crops and settling time. A draft can use a synthetic ID; it does not bind or acquire a camera.',
+    'Inspect normalized emitter RGB and off, colour, off command labels. No emitter readback, rendered evidence, loaded-site verification or approval to run a take.'),
   'game.lightPlan': offline('Pick named looks or times.', 'Validate each preset. A time is not a prediction of light.'),
   'anim.rehearse': offline('Name roles and time the cues.', 'Inspect timing conflicts and warnings. No playback evidence.'),
   'dolly.plan': offline('Supply stationary boxes and authored keys. Choose the permitted projected height band and camera/lens rates.',
     'Inspect blocked time/segment and sampled bounds. Does not choose new paths, move the camera, prove a pixel lock or cover moving subjects.'),
   'setLayout.plan': offline('Supply named anchors, unscaled model-local bounds, static props and keep-outs. Pick explicit clearances.',
     'Inspect every conflict count and provider limits. Geometry cannot confirm a model, actual collision, visual placement or physical support.'),
-  'setLayout.export': offline('Use the original layout spec and select the root anchor. Decide intentionally whether estimates or placeholder omissions are allowed.',
+  'setLayout.rebase': offline('Retain the original layout spec. Choose the destination anchor, world origin and yaw. Explicitly replace any world-fixed keep-outs.',
+    'Require plan.ok. Use the returned spec only for that destination; no object moved, and no loaded-set collision was checked.'),
+  'setLayout.check': offline('Use the intended destination spec, independently bound object IDs/handles, same-session pose and model rows, and same-sample collision-top evidence for scale.',
+    'Inspect firstMismatch, all supplied conflicts and every retained page. A loose or held-but-displaced group can fail absolute marks; supplied samples do not certify live identity, support or visibility.'),
+  'setLayout.export': offline('Use the intended authored layout spec and select the root anchor. Decide intentionally whether estimates or placeholder omissions are allowed.',
     'Ready means a representable prefab input, not a build or a scene change. Review omitted parts and reasons.'),
   'composition.plan': offline('Supply role lanes, numeric regions, time spans and minimum overlaps for one proposed take.',
     'Inspect blocked reasons, active windows and sampling budget. This is an evidence design, not an action schedule or proof of rendering.'),
@@ -206,6 +214,7 @@ const observations = new Map([
   ['continuity.at', ['continuity.watch', 1]],
   ['scout.plan', ['scout.scan', 1]],
   ['coverage.edit', ['anim.rehearse', 1]],
+  ['practical.plan', ['practicalLayout.plan', 1]],
   ['composition.audit', ['composition.plan', 1]],
   ['blocking.walkCheck', ['blocking.walkPlan', 1]],
 ]);
@@ -232,6 +241,12 @@ function inputs(use, steps) {
     const shots = steps.filter(s => s.use === 'capture.observe');
     return shots.length >= 2 ? shots : [];
   }
+  if (['setLayout.rebase','setLayout.export','setLayout.check'].includes(use)) {
+    // An export is a prefab input, not a set-layout spec. A plain plan
+    // produces marks, not a spec, and may refer to a different arrangement.
+    const latest = steps.findLast(s => s.use === 'setLayout.rebase' || s.use === 'setLayout.plan');
+    return latest?.use === 'setLayout.rebase' ? [latest] : [];
+  }
   if (['blocking.plan', 'blocking.fit', 'blocking.check', 'blocking.take'].includes(use)) {
     // Only copy and successful fit expose a spec. A new plan supersedes older
     // layouts and a temporary cast cannot escape its callback.
@@ -252,6 +267,21 @@ function handoff(use, steps) {
   if (use === 'blocking.copy' || use === 'blocking.check') {
     const source = steps.findLast(s => s.use === 'world.survey' || s.use === 'world.select');
     if (source) return ' For candidates from step ' + source.id + ', resolve and inspect current entities by handle, not survey rows.';
+  }
+  if (['setLayout.rebase','setLayout.export','setLayout.check'].includes(use)) {
+    const source = inputs(use, steps)[0];
+    if (source) return ' If step ' + source.id + ' is the intended destination, require its plan.ok and use its .spec, not its marks or a prefab export.';
+  }
+  if (use === 'practical.plan') {
+    const source = inputs(use, steps)[0];
+    if (source) return ' If the same view and patches are intended and step ' + source.id +
+      ' is planned, use only its recommendation.takeArguments and supply the camera ID separately. There is no live binding or Story Mode confirmation in that result.';
+  }
+  if (use === 'coverage.edit') {
+    const layout = steps.findLast(s => s.use === 'setLayout.rebase' || s.use === 'setLayout.plan');
+    if (layout) return ' For the same intended set, use step ' + layout.id +
+      (layout.use === 'setLayout.rebase' ? '’s plan.marks[role].box' : '’s marks[role].box') +
+      ' as supplied geometry only. Do not scale it twice; author views and beats separately.';
   }
   return '';
 }
@@ -313,7 +343,7 @@ export function planScene(input, options, registry, ErrorType = Error) {
     if (clauses.length > limit) blockers.push('Split this brief into fewer clauses.');
     else clauses.forEach((span, i) => {
       const s = input.slice(...span);
-      const unmet = compoundObligations(s);
+      const unmet = compoundObligations(s, review.at(-1));
       review.push({ clause: i+1, span, ...(unmet.length && { unmet }) });
       for (const code of unmet) blockers.push(obligationBlocker(code, i+1));
       for (const gap of visualLimits(s)) blockers.push('Clause ' + (i+1) + ': ' + gap);

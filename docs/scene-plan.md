@@ -154,6 +154,67 @@ region. Neither authoring lead removes an unmet obligation or authorizes
 `stage.motionTake`; a disposable live take needs its own reviewed spec
 and clear-stage confirmation.
 
+## Reuse a set without treating it as observed
+
+“Reuse the rotated display at the next stage, export the result, check the
+destination marks, and frame the emblem as the cart passes” leaves the
+transfer, placement evidence and timed picture unresolved. For the
+recognized spans, compare the separate contract leads:
+
+- [Rebase the static spec](set-layout.md#transfer-the-same-set-to-a-different-stage)
+  with the intended destination anchor, origin and yaw. Replace destination
+  world-fixed keep-outs explicitly. Do not copy the old venue's clearance.
+  If the new `plan.ok` passes, retain `r.spec` for that destination.
+- `setLayout.export(r.spec)` only prepares prefab input. `setLayout.check`
+  compares the **intended** layout against independent pose, identity, model
+  and same-sample scale evidence. Neither a ready export nor a prop held
+  at its opening position establishes that it ever landed on its mark.
+  Check the original conflict and missing-row reports, not a single Boolean.
+- A framing requirement **when an event occurs** needs its own interval on
+  the take clock. Use authored regions, roles and overlap rules with
+  `composition.plan`, and actual supplied samples with `composition.audit`.
+  A cut can also use `coverage.edit` with the planned `marks[role].box`
+  (or a rebase's `plan.marks[role].box`), already scaled. Supply the views
+  separately. A projected frame in the correct window does not show whether
+  the emblem actually appeared. Review that interval of the original media.
+
+For an explicit rehearsal checklist,
+`await game.plan(["setLayout.rebase","setLayout.export","setLayout.check"])`
+may suggest the rebase as an input source for both later steps. The export
+result is a different schema and is **never** the check's input. Choose the
+right spec and evidence yourself; the suggestion isn't an argument binding.
+There is no build, set search or camera move in this checklist.
+
+## Plan a practical lamp test without assuming it lights anything
+
+“Choose an off-frame practical bulb for a locked camera at night, then
+compare off, colour, off on a matte target and an untouched control” is a
+blocked prose brief, not a light command. Separate the candidate geometry,
+conditions, sample regions, off/colour/off **command** labels and desired
+appearance. The plan must not change the clock or weather to make the brief
+fit.
+
+- [`practicalLayout.plan`](practical-layout.md) takes a fixed capture view,
+  modelled fixture envelope and two deliberately separate stationary matte
+  patches. It returns candidate marks and conservative interior sample
+  regions, not a prediction of light falloff, shadow, clearance or an
+  isolated control.
+- [`practical.plan`](practical.md) validates a mark, nominated camera ID,
+  non-grey RGB and disjoint target/control crops. A successful layout's
+  `recommendation.takeArguments` are only unbound geometry and colour
+  arguments. Supply the camera ID separately. For an offline rehearsal,
+  the ID can be synthetic; the plan never checks that any camera exists
+  or is leased. It doesn't acquire an image or read a lamp state.
+
+If you later review a live test, require the same held camera and capture
+window, an already loaded night-time site and stable weather. Inspect fresh
+target and control images at each phase, their return to baseline, and
+cleanup separately. Do not equate an off command with an observed dark
+emitter, or a pixel change with confirmed colour, shadow or causal light.
+For saved media, report missing phases or unreliable patches instead of
+substituting a new capture. Neither reviewed planning call approves
+`practical.take`, which has its own live prerequisites.
+
 ## Keep arrival separate from a timed cue
 
 “Rehearse the host walking to a chalk mark and waving on arrival” is

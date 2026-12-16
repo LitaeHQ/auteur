@@ -24,6 +24,16 @@ export const api = [{
   returns: '{ok,state:"sampled"|"contradicted"|"inconclusive",source:"supplied",roles,firstMismatch,posedSolids,observedConflicts,next,visualConfirmed:null,worldClearance:null}',
   summary: 'Offline. Compare independently supplied, explicitly bound object poses against absolute authored prop marks. Bind {session,roles:{name:{handle,id}}}; supply {session,sample,rows:[{handle,id,kind,model,exists,pos,rotDeg,baseBox,scaleEvidence}]}. Missing/aliased bindings, inferred dimensions and requested scale cannot pass. With same-sample identity-matched collision-top reads, recompute support/inset and clearances over observed solids. Supplied geometry only, never evidence of pixels, runtime identity or motion. See docs/set-layout.md.',
   example: example+'return setLayout.check(spec,{bindings:{session:"fixture",roles:{}},observation:{session:"fixture",sample:"start",rows:[]}})',
+}, {
+  name: 'setLayout.rehearse', sig: 'setLayout.rehearse(spec,{anchor?,name?}={})', tags:[...tags,'rehearsal','owned props','cleanup'],
+  returns: '{state:"planned"|"blocked",draft,execution:"blocked",blockers,roles,executed:false,visualConfirmed:null}',
+  summary: 'Offline. Rehearse a bounded owned set (one to three modeled props), preserving the exact prefab candidate, required pivot/scale/contact reads and cleanup responsibilities. No actor, existing root or environment changes. Always blocks execution: current assembly.build cannot recover a lost multi-part creation receipt and assembly.delete can drop its record before every part is gone. This is a draft and evidence contract, not a way to build or delete.',
+  example: example+'return setLayout.rehearse(spec)',
+}, {
+  name: 'setLayout.auditTake', sig: 'setLayout.auditTake(rehearsal,{before,build,staged,after})', tags:[...tags,'independent readback','cleanup','evidence'],
+  returns: '{state:"sampled"|"contradicted"|"inconclusive",source:"supplied",scope,marks,cleanup,executed:false,visualConfirmed:null}',
+  summary: 'Offline. Compare one supplied build receipt and staged/checkpoint/after readbacks to an original setLayout.rehearse candidate. Requires staged identities to agree with the receipt and pre-stage ledger; validates each absolute mark and role-specific scale plus support. After must report root and every part absent individually. Does not grant cleanup authority, run the assembly, verify runtime identity, or infer visuals.',
+  example: example+'const t=setLayout.rehearse({...spec,props:{base:spec.props.base}}); return setLayout.auditTake(t,{before:null,build:null,staged:null,after:null})',
 }];
 
 const eps = 1e-8, maxCoord = 100000;
@@ -462,5 +472,138 @@ export function install({GtaError}) {
       excludedPlaceholders:draft.placeholders,comparedGaps,minObservedGapM,observedConflictCount:conflicts.length,
       observedConflicts:conflicts.slice(0,12),visualConfirmed:null,worldClearance:null,executed:false};
   }
-  return {globals:{setLayout:{plan,rebase,export:asPrefab,check:markCheck}}};
+
+  const rehearsals=new WeakMap();
+  const gate = [
+    'Lost assembly.build replies do not preserve per-part creation receipts for safe reconciliation.',
+    'assembly.delete removes its own record before checking every part disappeared; scoped retry is not guaranteed.',
+  ];
+  const offline={source:'supplied',runtimeTrusted:false,executed:false,visualConfirmed:null,worldClearance:null};
+  function rehearse(input,options={}) {
+    fields(options,['anchor','name'],'rehearse');
+    const spec=normalize(input), plan=compile(spec);
+    const exported=asPrefab(spec,{...options,name:options.name===undefined?'set-rehearsal':options.name});
+    const roles=Object.keys(plan.marks);
+    const reasons=[...exported.reasons];
+    if (roles.length>3) reasons.push('this rehearsal is bounded to one to three objects');
+    for (const n of roles) if (spec.assets[spec.props[n].asset].box.max[2]<.2)
+      reasons.push(n+' has no usable collision-top height for scale readback');
+    const stage = { ...offline,state:'blocked',draft:null,execution:'blocked',blockers:[...gate],roles,reasons };
+    if (reasons.length) return stage;
+    const draft=exported.spec;
+    // The existing addon only probes scale if a scale was explicitly asked for.
+    for (const part of draft.parts) part.scale=plan.marks[part.name].scale;
+    rehearsals.set(stage,{spec,request:structuredClone(draft)});
+    return Object.assign(stage,{state:'planned',draft});
+  }
+
+  const clock=t=>within(t,0,1e12);
+  const ownTag=(row,wanted)=>Array.isArray(row.tags) && wanted.every(t=>row.tags.includes(t));
+  const liveRow=(rows, id, handle) => rows.filter(r=>r && (r.id===id || handleKey(r.handle)===handle));
+  const anyLedgerId = s => typeof s==='string' && /^(obj|veh|ped|ent):[1-9]\d{0,15}$/.test(s);
+  function auditTake(rehearsal,evidence) {
+    fields(evidence,['before','build','staged','after'],'auditTake');
+    const {before,build,staged,after}=evidence, original=rehearsals.get(rehearsal);
+    const out={...offline,state:'inconclusive',scope:{state:'unconfirmed'},marks:null,
+      cleanup:{state:'inconclusive',reason:'complete fresh scope and individual absence not yet established'},
+      execution:'blocked',blockers:[...gate]};
+    const unconfirmed=reason=>{ out.scope.reason=reason; return out; };
+    if (!original) return unconfirmed('need an original unblocked rehearsal from this script');
+    const {spec,request}=original, session=before?.session;
+    if (!validStamp(session) || !clock(before?.atMs) || before?.complete!==true ||
+        before?.basis!=='whole-ledger-including-gone' || !Array.isArray(before.rows) ||
+        before.rows.length>8192 || !Array.from(before.rows).every(r=>anyLedgerId(r?.id) && handleKey(r?.handle)))
+      return unconfirmed('complete supplied prior ledger including gone identities is required');
+    if (!Array.isArray(build?.parts) || build.session!==session || !clock(build.atMs) || build.atMs<=before.atMs ||
+        build.name!==request.name || !/^asm[1-9]\d{0,15}$/.test(build.assembly) ||
+        !['verified','partial'].includes(build.state) || build.ofParts!==request.parts.length+1 ||
+        build.parts.length!==build.ofParts || build.made!==build.ofParts || build.attached!==request.parts.length)
+      return unconfirmed('exact full build receipt is missing, from a different take, or incomplete');
+    const priorHandles=new Set(before.rows.map(r=>handleKey(r.handle))), priorIds=new Set(before.rows.map(r=>r.id));
+    const retained=new Map(), hset=new Set(), iset=new Set();
+    function retain(name, kind, expected) {
+      const match=build.parts.filter(r=>r?.name===name);
+      if (match.length!==1) return false;
+      const item=match[0], h=handleKey(item.handle);
+      if (!h || !ledgerId(item.id) || !observedModel(item.model) || item.kind!==kind ||
+          item.made!==true || item.exists!==true || item.error || priorHandles.has(h) ||
+          priorIds.has(item.id) || hset.has(h) || iset.has(item.id)) return false;
+      if (expected ? modelId(item.model)!==modelId(expected.model) || item.parent!==request.root.name :
+        item.parent!==null || h!==handleKey(build.root)) return false;
+      hset.add(h);
+      iset.add(item.id);
+      retained.set(name,{h,id:item.id,model:item.model,receipt:item});
+      return true;
+    }
+    const rootName=request.root.name;
+    if (!retain(rootName,'anchor') || !request.parts.every(p=>retain(p.name,'object',p)))
+      return unconfirmed('one or more receipt identities are stale, ambiguous, missing or different');
+    if (!validStamp(staged?.sample) || staged?.session!==session || !clock(staged?.atMs) ||
+        staged.atMs<=build.atMs || !Array.isArray(staged.rows) || staged.rows.length>64)
+      return unconfirmed('need later independent staged readbacks for all identities');
+    const root=retained.get(rootName), stagedRows=[];
+    for (const [name,n] of retained) {
+      const matches=liveRow(staged.rows,n.id,n.h);
+      const row=matches.length===1?matches[0]:null;
+      const isRoot=name===rootName, tags=['assembly:'+build.assembly,'assemblyName:'+request.name,'part:'+name,
+        ...(isRoot?['assemblyRoot']:['root:'+root.id,'parent:'+rootName])];
+      if (!row || row.id!==n.id || handleKey(row.handle)!==n.h || row.exists!==true || row.error || row.ok===false ||
+          row.owner!=='auteur' || row.source!=='assembly' || row.kind!=='object' ||
+          row.session!==undefined && row.session!==session || row.sample!==undefined && row.sample!==staged.sample ||
+          !observedModel(row.model) || modelId(row.model)!==modelId(n.model) || !ownTag(row,tags))
+        return unconfirmed(name+' did not independently match the full receipt identity');
+      stagedRows.push(row);
+    }
+    out.scope={state:'sampled',objects:retained.size,assembly:build.assembly};
+
+    const anchor=stagedRows[0], off=anchor.pos && uniform(anchor.pos,maxCoord)
+      ? Math.hypot(...sub(anchor.pos,request.at)) : null;
+    const upright=uniform(anchor.rotDeg,maxCoord)?Math.max(...anchor.rotDeg.slice(0,2).map(d=>Math.abs(signed(d)))):null;
+    const heading=uniform(anchor.rotDeg,maxCoord)?Math.abs(signed(anchor.rotDeg[2]-request.heading)):null;
+    const wantsFalse=x=>x?.asked===false && x?.read===false && x?.confirmed===true;
+    const rootUnknown=off===null || upright===null || heading===null || !wantsFalse(root.receipt.settings?.visible) ||
+      !wantsFalse(root.receipt.settings?.collision) || anchor.visible!==false || anchor.attached!==false;
+    const rootContradiction=off!==null && off>.05+eps || upright!==null && upright>2+eps ||
+      heading!==null && heading>2+eps || anchor.visible===true || anchor.attached===true;
+    out.anchor={state:rootContradiction?'contradicted':rootUnknown?'inconclusive':'sampled',posErrorM:off,
+      tiltErrorDeg:upright,yawErrorDeg:heading,frozen:null};
+    const settings=[];
+    const binding=Object.fromEntries(request.parts.map(p=>[p.name,{handle:retained.get(p.name).h,id:retained.get(p.name).id}]));
+    const check=markCheck(spec,{bindings:{session,roles:binding},
+      observation:{session,sample:staged.sample,rows:stagedRows.slice(1)}});
+    for (const [i,part] of request.parts.entries()) {
+      const item=retained.get(part.name).receipt, row=stagedRows[i+1];
+      const scale=item.settings?.scale;
+      const seenScale=check.roles[part.name].actual?.scale;
+      const scaleLook=Number.isFinite(seenScale) && Number.isFinite(scale?.read);
+      const parentOK=row.attached===true && (row.attachedTo===root.id || handleKey(row.attachedTo)===root.h) &&
+        item.attach?.attached===true && item.attach?.toParent===true;
+      const scaleMismatch=Number.isFinite(scale?.read) && Math.abs(scale.read-part.scale)>.05+eps ||
+        scaleLook && Math.abs(seenScale-scale.read)>.05+eps || scale?.confirmed===false;
+      const issue=scaleMismatch || row.attached===false || row.attachedTo!=null &&
+        row.attachedTo!==root.id && handleKey(row.attachedTo)!==root.h;
+      settings.push({role:part.name,state:issue?'contradicted':scaleLook && scale.confirmed===true &&
+        Math.abs(scale.asked-part.scale)<=eps && parentOK?'sampled':'inconclusive'});
+    }
+    out.settings=settings;
+    out.marks={state:check.state,firstMismatch:check.firstMismatch,roles:check.roles,contactKind:'supplied box geometry'};
+    if (after?.session===session && validStamp(after.sample) && after.sample!==staged.sample &&
+        clock(after.atMs) && after.atMs>staged.atMs &&
+        Array.isArray(after.rows) && after.rows.length<=64) {
+      const checked=[];
+      for (const [name,id] of retained) {
+        const rows=liveRow(after.rows,id.id,id.h), row=rows.length===1?rows[0]:null;
+        const valid=row?.id===id.id && handleKey(row?.handle)===id.h && !row.error && row.ok!==false &&
+          (row.session===undefined || row.session===session) && (row.sample===undefined || row.sample===after.sample);
+        checked.push({role:name,state:!valid?'unknown':row.exists===false?'absent':row.exists===true?'present':'unknown'});
+      }
+      out.cleanup={state:checked.some(x=>x.state==='present')?'contradicted':
+        checked.every(x=>x.state==='absent')?'sampled':'inconclusive',checked,ambientRestoration:null};
+    }
+    const phases=[out.anchor.state,out.marks.state,out.cleanup.state,...settings.map(s=>s.state)];
+    out.state=phases.includes('contradicted')?'contradicted':phases.every(x=>x==='sampled')?'sampled':'inconclusive';
+    return out;
+  }
+
+  return {globals:{setLayout:{plan,rebase,export:asPrefab,check:markCheck,rehearse,auditTake}}};
 }

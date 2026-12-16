@@ -171,3 +171,54 @@ return setLayout.check(example, {
 
 `node --test tools/tests/set-layout-readback.test.mjs` includes the
 held-but-2-metres-off case in real offline MCP.
+
+## Rehearse a scoped owned set without running a take
+
+`setLayout.rehearse(spec,{anchor,name})` limits the draft to one to three
+modeled objects plus its own anchor, with no inherited entity or environment
+edits. It refuses placeholders, estimated bounds, a blocked layout, and
+props whose model top is less than 20 cm above the pivot (no meaningful
+collision-top scale proxy). It pins the exact draft; it makes unit scale
+explicit too because the prefab receipt only probes a scale it was asked for.
+The `draft` is for inspection. **`execution` stays `blocked`**, even if the
+static layout has no problems.
+
+Why this isn't an unattended `take`: `prefab.build` can fail or time out after
+starting to make parts, and the public wrapper does not retain per-object
+receipts on that failure. Parts get final assembly tags only once the build
+settles. A name match or nearby ledger difference cannot reconstruct fresh
+ownership. `assembly.delete` removes its assembly record before its
+absence check finishes; a partial deletion can leave no retryable assembly
+record. A guarded take needs a recoverable, operation-scoped receipt as each
+object is created, including interrupted requests, and identity-checked
+teardown with a retry record until absence is established. This module
+does not bypass those requirements with wider deletion.
+
+### Audit a separate, independently recorded rehearsal
+
+```js
+// All four evidence packets must come from separate observations of one take.
+// This checks supplied data only; it does not call prefab.build or delete.
+const r = setLayout.rehearse(spec, {anchor:"floor",name:"studio"});
+return setLayout.auditTake(r, {before,build,staged,after});
+```
+
+| Packet | Required evidence |
+| --- | --- |
+| `before` | `{session,atMs,complete:true,basis:"whole-ledger-including-gone",rows:[{id,handle},…]}`. The ledger snapshot precedes the request and covers existing and already gone identities, not just nearby or live entities. |
+| `build` | `{session,atMs,assembly,name,root,state,ofParts,made,attached,parts}`. Keep the actual prefab reply including each part's name, parent, kind, model, handle, ID, made/existence, attachment, and scale readback. The anchor must be the new root from this same receipt, not a pre-existing root. The root's hidden and noncolliding settings must read back; freeze has no getter. |
+| `staged` | `{session,atMs,sample,rows}` of the root and every part, independently read **after** the build. Each row has the corresponding ID/handle and actual model, `owner:"auteur"`, `source:"assembly"`, and exact assembly/root/part tags. Give the independently read attachment parent (`attachedTo`, an ID or handle), object mark, unscaled model box and collision-top observation as above. The anchor's absolute pivot, yaw, visibility and unattached state are also checked. |
+| `after` | `{session,atMs,sample,rows:[{id,handle,exists:false},…]}`, with a new sample ID, explicitly checking absence of every original receipt identity after teardown. An empty lookup, incomplete receipt or vanished assembly name is not enough. |
+
+Keep `atMs` increasing on one supplied clock. Even a partial **build receipt**
+can support a reconciliation when it contains every scoped identity plus all
+needed readbacks; a partial or lost list cannot. Identity checks need both
+the receipt and the readback. They cannot authorize cleanup. A wrong prop
+mark, bad top contact, disagreeing scale read or remaining object can
+make the supplied take `contradicted`. Closed cleanup does not erase a staging error.
+`sampled` means the supplied evidence agrees, not that any object was built
+or gone in the game. Scope, marks and cleanup are reported separately;
+restoration outside the scope and actual visibility remain unverified.
+
+Offline regression: `node --test tools/tests/set-layout-rehearsal.test.mjs`
+uses the real disconnected MCP tools with synthetic staged and cleanup receipts.

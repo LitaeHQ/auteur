@@ -6,7 +6,7 @@ const methods = [
   'game.readiness', 'world.survey', 'world.changes', 'continuity.watch', 'continuity.analyse',
   'capture.observe', 'capture.colourChange', 'coverage.audit', 'blocking.check', 'blocking.take',
   'intent.expect', 'intent.correct', 'intent.undo', 'materials.palette', 'materials.undoPalette',
-  'stage.motionTake', 'practical.take', 'blocking.walkCheck', 'setLayout.plan', 'setLayout.export',
+  'stage.motionTake', 'practical.take', 'blocking.walkCheck', 'setLayout.plan', 'setLayout.export', 'setLayout.check',
   'prefab.build', 'Assembly.delete', 'composition.audit',
 ];
 
@@ -325,6 +325,58 @@ function setPlanOrExport(r,exporting,ctx) {
       shortM:num(get(conflict,'shortM'))} : null};
 }
 
+// setLayout.check counts checks across the full snapshot, but its roles are a page.
+function setMarks(r,ctx) {
+  const state = pick(get(r,'state'),['sampled','contradicted','inconclusive']);
+  const evidenceSource = pick(get(r,'source'),['supplied']);
+  const modeled = count(get(r,'modeled'),0,32);
+  const mismatches = count(get(r,'mismatches'),0,160), uncertain = count(get(r,'uncertain'),0,160);
+  const posedSolids = count(get(r,'posedSolids'),0,32);
+  // At most 32 props (all pairs) and 24 keep-outs per prop.
+  const comparedGaps = count(get(r,'comparedGaps'),0,1264);
+  const observedConflicts = count(get(r,'observedConflictCount'),0,1264);
+  const excludedPlaceholders = list(get(r,'excludedPlaceholders'),32)?.length ?? null;
+  const roles = get(r,'roles'), keys = keyList(roles,16), next = get(r,'next');
+  const end = next === null ? modeled : modeled === null ? null : count(next,1,modeled-1);
+  const page = keys && end !== null && end >= keys.length && (keys.length > 0 || next === null)
+    ? {start:end-keys.length,shown:keys.length,next} : null;
+  const ordinal = k => {
+    const i = page && typeof k === 'string' ? keys.indexOf(k) : -1;
+    return i >= 0 ? page.start+i : null;
+  };
+  const problem = get(r,'firstMismatch'), role = get(problem,'role');
+  const kind = pick(get(problem,'kind'),['identity','mark','scale','bounds','support']);
+  const local = ordinal(role) === null ? null : get(roles,role);
+  const errors = get(local,'errors'), contact = get(local,'contact');
+  const firstMismatch = kind ? {kind,roleOrdinal:null} : null;
+  if (firstMismatch && get(local,kind) === 'mismatch') {
+    firstMismatch.roleOrdinal = ordinal(role);
+    if (kind === 'mark') Object.assign(firstMismatch,{posErrorM:num(get(errors,'posErrorM')),
+      yawErrorDeg:num(get(errors,'yawErrorDeg'),0,180),tiltErrorDeg:num(get(errors,'tiltErrorDeg'),0,180)});
+    if (kind === 'bounds') firstMismatch.maxBoundsErrorM = num(get(errors,'maxBoundsErrorM'));
+    if (kind === 'scale') firstMismatch.scaleError = num(get(errors,'scaleError'));
+    if (kind === 'support') Object.assign(firstMismatch,{gapM:num(get(contact,'gapM'),-1e6,1e6),
+      insetM:num(get(contact,'insetM'),-1e6,1e6)});
+  }
+  const conflict = get(list(get(r,'observedConflicts'),12),0);
+  const firstClearanceConflict = record(conflict) ? {
+    kind:typeof get(conflict,'keepOut') === 'string' ? 'keep-out' : 'prop-clearance',
+    roleOrdinal:ordinal(get(conflict,'prop')),gapM:num(get(conflict,'gapM'),-1e6,1e6),shortM:num(get(conflict,'shortM')),
+  } : null;
+  if (state === 'contradicted' || mismatches > 0 || observedConflicts > 0) ctx.gap('set-check-contradicted');
+  if (state === 'inconclusive' || uncertain > 0) ctx.gap('set-check-inconclusive');
+  if (page && (page.start > 0 || page.next !== null)) ctx.gap('set-check-partial-detail');
+  if (!state || !evidenceSource || !page || modeled === null || mismatches === null || uncertain === null ||
+      posedSolids === null || posedSolids > modeled || comparedGaps === null || observedConflicts === null ||
+      observedConflicts > comparedGaps || excludedPlaceholders === null || excludedPlaceholders+modeled > 32 ||
+      (mismatches > 0 && !firstMismatch) || (observedConflicts > 0 && !firstClearanceConflict) ||
+      (state === 'sampled' && (!modeled || posedSolids !== modeled || mismatches !== 0 || uncertain !== 0 ||
+        observedConflicts !== 0 || get(r,'ok') !== true)))
+    ctx.gap('set-check-report-incomplete');
+  return {state,evidenceSource,modeled,posedSolids,mismatches,uncertain,excludedPlaceholders,comparedGaps,
+    observedConflicts,page,firstMismatch,firstClearanceConflict};
+}
+
 function materialized(r,ctx) {
   // prefab.build returns an Assembly. Its report is the actual readback, not its toJSON() branding.
   const available = get(r,'report');
@@ -386,6 +438,7 @@ function project(method,r,ctx,row) {
     case 'practical.take': return practicalTake(r,ctx);
     case 'blocking.walkCheck': return arrival(r,ctx);
     case 'setLayout.plan': case 'setLayout.export': return setPlanOrExport(r,method === 'setLayout.export',ctx);
+    case 'setLayout.check': return setMarks(r,ctx);
     case 'prefab.build': return materialized(r,ctx);
     case 'Assembly.delete': {
       const left = length(get(r,'left')), deleted = count(get(r,'deleted'));
@@ -544,6 +597,8 @@ function followups(used,gaps) {
     check:'Check fixed-view off-colour-off evidence and the control patch. Binding or hue evidence does not establish visible illumination.'});
   if (has('setLayout.') || used.has('prefab.build') || used.has('Assembly.delete'))
     next.push({methods:['setLayout.plan','Entity.inspect'],check:'Recheck actual model bounds, attach readbacks and retained parts. A ready export is not a build; unrelated removal does not clear a build receipt.'});
+  if (used.has('setLayout.check')) next.push({methods:['Entity.inspect','setLayout.check'],
+    check:'Use the original authored marks and a new independent snapshot. A supplied match or timed hold cannot show the mark is current.'});
   if (has('composition.')) next.push({methods:['composition.plan','composition.audit'],
     check:'Collect independent reads inside the overlap, not just elsewhere in the take. Review any visual lane separately.'});
   if (has('coverage.')) next.push({methods:['coverage.audit'],check:'Use a new uninterrupted clock and that take’s own observations. Inspect any missed cut or cue.'});

@@ -437,3 +437,88 @@ test('composition prioritizes a measured contradiction over earlier missing lane
   assert.equal(c.records[0].overlapProblem.overlap,1);
   assert.equal(c.records[0].overlapProblem.lane.lane,1);
 });
+
+test('set mark counters survive paging; assign ordinals only for a matching role in the supplied page', () => {
+  const name = 'private_role';
+  const base = {source:'supplied',state:'contradicted',ok:false,modeled:3,posedSolids:2,mismatches:1,uncertain:2,
+    excludedPlaceholders:[hidden],comparedGaps:1,observedConflictCount:1,
+    firstMismatch:{kind:'mark',role:name,reason:hidden},
+    observedConflicts:[{prop:name,keepOut:hidden,gapM:-.2,shortM:.3}],
+    sample:'private_sample',runtimeTrusted:true};
+  const partial = {expected:{pos:[21281,2,3]},actual:{pos:[21283,2,3]},mark:'mismatch',
+    errors:{posErrorM:2,yawErrorDeg:0,tiltErrorDeg:0}};
+  const sample1 = { ...base,roles:{private_other:{identity:'match'}},next:1 };
+  const sample2 = { ...base,roles:{[name]:partial},next:2 };
+  const c = handoff([row('setLayout.check',sample1), row('setLayout.check',sample2)]);
+  conservative(c);
+  assert.doesNotMatch(JSON.stringify(c),/21281|21283|runtimeTrusted|private/);
+  assert.ok(c.gaps.includes('set-check-contradicted'));
+  assert.ok(c.gaps.includes('set-check-inconclusive'));
+  assert.ok(c.gaps.includes('set-check-partial-detail'));
+  assert.deepEqual(c.records[0].page,{start:0,shown:1,next:1});
+  assert.deepEqual(c.records[0].firstMismatch,{kind:'mark',roleOrdinal:null});
+  assert.deepEqual(c.records[1].page,{start:1,shown:1,next:2});
+  assert.deepEqual(c.records[1].firstMismatch,{kind:'mark',roleOrdinal:1,posErrorM:2,yawErrorDeg:0,tiltErrorDeg:0});
+  assert.deepEqual(c.records[1].firstClearanceConflict,{kind:'keep-out',roleOrdinal:1,gapM:-.2,shortM:.3});
+  for (const patch of [{next:-1},{next:3},{roles:{...sample2.roles,other:partial},next:1},
+    {source:'game'},{posedSolids:4},{comparedGaps:0}]) {
+    const bad = handoff([row('setLayout.check',{...sample2,...patch})]);
+    assert.ok(bad.gaps.includes('set-check-report-incomplete'));
+    assert.equal(bad.currentState,null);
+  }
+  const clean = handoff([row('setLayout.check',{...base,ok:true,state:'sampled',mismatches:0,uncertain:0,modeled:1,posedSolids:1,
+    observedConflictCount:0,observedConflicts:[],firstMismatch:null,roles:{[name]:{mark:'match'}},next:null})]);
+  assert.ok(!clean.gaps.some(k=>k.startsWith('set-check-')));
+  assert.equal(clean.currentState,null);
+});
+
+test('real MCP: a held 2 m wrong mark and failed cleanup survive the same card', {timeout:45_000}, async()=>{
+  const name = 'auteur-set-handoff-' + randomUUID();
+  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
+  process.env.AUTEUR_DATA = join(tmpdir(),name + '-absent');
+  process.env.AUTEUR_BENCH = '1';
+  const {call,close} = await import('../mcp-call.mjs?set-handoff');
+  const code = `
+    const box={min:[-.5,-.5,0],max:[.5,.5,1.5]};
+    const spec={anchors:{private_anchor:{pos:[12345,23456,34567]}},assets:{plinth:{model:"private_plinth",source:"model",box}},
+      props:{private_prop:{asset:"plinth",anchor:"private_anchor",offset:[0,0,0]}}};
+    const identity={id:"obj:876543",handle:"0xABCD:0xEF"};
+    const bindings={session:"private_session",roles:{private_prop:identity}};
+    const pos=[12347,23456,34567];
+    const sample="private_read";
+    const absolute=setLayout.check(spec,{bindings,observation:{session:bindings.session,sample,rows:[{
+      ...identity,kind:"object",model:"private_plinth",exists:true,pos,rotDeg:[0,0,0],
+      baseBox:{...box,model:"private_plinth"},scaleEvidence:{method:"collision-top",sample,hit:identity.handle,
+        point:[pos[0],pos[1],pos[2]+1.5]}
+    }]}});
+    const p=composition.plan({durationMs:2000,lanes:[{id:"private_lane",kind:"hold",role:"private_prop",spanMs:[0,2000],metres:.1}]});
+    const held=composition.audit(p,{clock:{startMs:1000,endMs:3000},poses:p.windows.map(({spanMs:[a,b]})=>{
+      const t=1000+(a+b)/2;return {startMs:t-1,endMs:t+1,poses:{private_prop:{pos}}};
+    })});
+    return game.handoff([{method:"composition.audit",result:held},{method:"setLayout.check",result:absolute},
+      {method:"Assembly.delete",result:{ok:true,state:"partial",deleted:0,left:["private_part"],assembly:"private_assembly"}}],
+      {source:"fixture",revision:"da7596a"});
+  `;
+  try {
+    const r = await call('run',{code});
+    const text = r.content.find(x=>x.type==='text').text;
+    assert.ok(!r.isError,text);
+    assert.equal(r._meta.requests,0);
+    assert.equal(r.content.length,1);
+    assert.doesNotMatch(text,/\(cut:|nested too deep|private|12345|12347|23456|34567|ABCD|876543/);
+    const c = JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
+    conservative(c);
+    assert.equal(c.records[0].state,'sampled');
+    assert.equal(c.records[0].wholeLaneProblem,null);
+    assert.equal(c.records[1].evidenceSource,'supplied');
+    assert.equal(c.records[1].state,'contradicted');
+    assert.equal(c.records[1].modeled,1);
+    assert.equal(c.records[1].posedSolids,1);
+    assert.deepEqual(c.records[1].firstMismatch,{kind:'mark',roleOrdinal:0,posErrorM:2,yawErrorDeg:0,tiltErrorDeg:0});
+    assert.equal(c.records[2].left,1);
+    assert.ok(c.gaps.includes('set-check-contradicted') && c.gaps.includes('cleanup-risk'));
+    assert.ok(!c.gaps.includes('set-check-report-incomplete'));
+    assert.match(c.next[0].check,/Stop before retrying/);
+    assert.ok(c.next.some(n=>n.methods.includes('setLayout.check')));
+  } finally { close(); }
+});

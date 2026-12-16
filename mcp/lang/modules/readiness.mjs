@@ -9,7 +9,7 @@ export const api = [{
   returns: '{ state, source, phase, liveWorldObserved, executed: false, plan, missing, probes, evidence, issues, next, limits }',
   required: ['state', 'source', 'liveWorldObserved', 'executed', 'issues', 'next'],
   tags: ['readiness', 'status', 'connected', 'unreachable', 'support', 'missing', 'requirements', 'prerequisites', 'preflight', 'troubleshoot'],
-  summary: 'Read-only diagnostic, not permission to start a take. Check the session, or add a game.plan brief or 1–8 call names to check dependencies, camera and capture needs. No action, camera acquisition or image capture. Read phase with source: a player-readable fixture or simulator never sets liveWorldObserved. observed means matching live status and player pose, NOT Story Mode, permission or success. Offline plans skip live probes. fixture:{status,survey,camera,capture,capabilities} uses supplied data, not game reads. Inspect issues, next and plan.steps.',
+  summary: 'Read-only diagnostic, not permission to start a take. An exact standalone stage.motionTake or practical.take can explain documented prerequisites even when game.plan has no reviewed composition; it does not then probe the game. Check the session, or add a game.plan brief or 1–8 call names to check dependencies, camera and capture needs. No action, camera acquisition or image capture. Read phase with source: a player-readable fixture or simulator never sets liveWorldObserved. observed means matching live status and player pose, NOT Story Mode, permission or success. Offline plans skip live probes. fixture:{status,survey,camera,capture,capabilities} uses supplied data, not game reads. Inspect issues, next and plan.steps.',
   example: 'return await game.readiness(["materials.palette", "cam.orbit"])',
 }];
 
@@ -17,6 +17,7 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 const record = x => x && typeof x === 'object' && !Array.isArray(x);
 const runtime = b => b === true ? 'simulator' : b === false ? 'game' : 'unknown';
+const clockOK = t => typeof t === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
 // Same identity as world.survey. Do not copy raw process metadata or local paths to the report.
 function identity(h) {
   if (!positive(h?.pid) || !positive(h.game_build) || typeof h.instance !== 'string' || !h.instance ||
@@ -85,6 +86,45 @@ function cameraState(r) {
   return flags.every(f => f === false) && ownedCamCount === 0 ? 'idle' : 'unknown';
 }
 
+// Advisory evidence for an exact, installed standalone tool not yet composable by game.plan.
+// This is not a second plan registry. No action specs, binding, provider checks or live reads.
+function standaloneAdvice(use, fixture) {
+  const camera = fixture?.camera;
+  const state = cameraState(camera);
+  const checks = [];
+  const add = (name, sample, need) => checks.push({name, sample, need});
+  if (use === 'stage.motionTake') {
+    add('camera', state === 'idle' ? 'fits' : state === 'busy' ? 'conflicts' : 'unknown',
+      'Confirm an idle camera. A held view is not allowed.');
+    // hello counts running jobs, but this take needs job.list empty, including retained jobs.
+    add('jobs', count(fixture?.status?.gameSideJobs) > 0 ? 'conflicts' : 'unknown',
+      'Check an empty game.jobs() list. A zero running-job count does not prove an empty list.');
+    add('capture', 'not-required', 'This take checks sampled poses and cleanup, not images.');
+    add('stage', 'unknown', 'Check the clear loaded area, on-foot player and actual model bounds. The ordinary simulator model bounds exceed the take limit; the optional stage-motion-v1 profile uses a synthetic model only.');
+  } else {
+    const c = camera?.ok === true && camera.state === 'verified' ? camera.value : null;
+    const pose = v => Array.isArray(v) && v.length === 3 && Array.from(v).every(n => Number.isFinite(n) && Math.abs(n) <= 1e6);
+    const held = c?.exists === true && c.rendering === true && c.leaseHeld === true &&
+      Number.isSafeInteger(c.camId) && c.camId >= 0 && typeof c.leaseOwner === 'string' && c.leaseOwner.length > 0 &&
+      pose(c.pos) && pose(c.rot) && Number.isFinite(c.fov) && c.fov >= 1 && c.fov <= 179;
+    const notHeld = [c?.exists, c?.rendering, c?.leaseHeld].includes(false);
+    add('camera', held ? 'fits' : notHeld ? 'conflicts' : 'unknown',
+      'Use your own rendering, leased camera. Confirm the nominated camera, owner and fixed pose independently; one sample cannot verify them.');
+    const clock = fixture?.status?.clock;
+    const hour = clockOK(clock) ? Number(clock.slice(0,2)) : null;
+    const night = hour === null ? null : hour >= 21 || hour < 5;
+    add('clock', night === true ? 'fits' : night === false ? 'conflicts' : 'unknown',
+      'Use in-game 21:00–04:59 at a loaded site with stable weather. Do not change the clock as a preflight side effect.');
+    const built = fixture?.capture?.built;
+    add('capture-helper', built === true ? 'fits' : built === false ? 'conflicts' : 'unknown',
+      'A built capture helper is required; that alone does not establish a usable window or fresh pixels.');
+    add('window', fixture?.status?.simulator === true ? 'conflicts' : 'unknown',
+      'Needs a visible, uncloaked, unminimized game window. The simulator cannot provide live images. This diagnostic does not read a window.');
+  }
+  return { use, sampleSource: fixture === undefined ? 'none' : 'fixture', checks,
+    note:'Each sample verdict applies only to its own supplied field. No same-session, current state, Story Mode or permission is established.' };
+}
+
 export function install(ctx) {
   const { E, s, globals, GtaError } = ctx;
   async function readiness(input, options = {}) {
@@ -130,7 +170,12 @@ export function install(ctx) {
         const names = p.source === 'explicit' ? (Array.isArray(input) ? input : [input.trim()]) : [];
         const absent = names.flatMap((n,i) => commandEntry(API,n) ? [] : [i+1]);
         if (absent.length) block('not-listed', 'Action(s) ' + absent.join(', ') + ' not in static help. Check spelling and game.routes; no conclusion about engine support.');
-        block('plan-blocked', 'Review plan.blockers. Supply reviewed exact calls that satisfy the requested policies.');
+        const use = names.length === 1 ? names[0] : null;
+        if ((use === 'stage.motionTake' || use === 'practical.take') && !absent.length && installed(ctx,use))
+          evidence.standalone = standaloneAdvice(use, fixture);
+        block('plan-blocked', evidence.standalone
+          ? 'Review plan.blockers and evidence.standalone for the documented single-tool prerequisites. No game probes or proposed actions ran.'
+          : 'Review plan.blockers. Supply reviewed exact calls that satisfy the requested policies.');
         return finish();
       }
       const deps = dependencies(p);
@@ -199,7 +244,7 @@ export function install(ctx) {
     if (changed()) return finish();
     out.phase = 'status-unconfirmed';
     if (!positive(st?.build) || !positive(st.protocol) || typeof st.simulator !== 'boolean' ||
-        typeof st.clock !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(st.clock) ||
+        !clockOK(st.clock) ||
         typeof st.instance !== 'string' || !st.instance) {
       gap('status-unconfirmed', replay ? 'Supply a complete status result for this fixture.'
         : 'No complete game.status result. Check status and the matching build before a new run.');

@@ -31,6 +31,28 @@ Check `state` **and** `source`. `phase` names a stage within that source. In a f
 
 Only mapped provider operations appear in `evidence.providers`. An advertisement is not a successful call; an unlisted operation is unknown, not necessarily unsupported. Helper `built` does not test capture, and `clips` counts running clips known to this worker, not other clients. A stopped on-demand helper is not the same as a missing helper. The camera check is a snapshot, not a reservation. Confirm offline Story Mode and single-controller access independently, read the full `game.plan`, recheck subjects, and collect fresh outcome and restoration evidence.
 
+## Standalone prop motion and practical lighting
+
+`game.plan` does not yet compose `stage.motionTake` or `practical.take`. Ask
+`game.readiness("stage.motionTake")` or `game.readiness("practical.take")` for
+an exact single-tool explanation. The plan stays blocked and no game probes run.
+`evidence.standalone` lists documented requirements, with optional per-field
+comparisons to supplied fixtures (`fits`, `conflicts`, `unknown` or
+`not-required`). `fits` only describes that field; it is not a readiness
+verdict, a same-session claim or permission to act. A mixed brief does not
+inherit these checks.
+
+- [Stage motion](stage-motion.md) needs an idle camera and an empty job list,
+  not the capture helper. A zero count of *running* jobs does not show that the
+  list is empty; it can retain stopped jobs. The ordinary simulator's model
+  bounds still cause refusal; the isolated `stage-motion-v1` profile tests
+  motion and rollback using a synthetic model, not GTA assets or footage.
+- [Practical lighting](practical.md) needs your rendering, leased camera (not
+  idle), a night-time site and a capture helper that can see the game window.
+  A supplied pose cannot show you still hold the lease, and a built helper
+  cannot show a usable window or a fresh image. The simulator cannot provide
+  these images. Neither tool verifies the other tool's prerequisites.
+
 ## Replay a diagnostic without probing the game
 
 ```js

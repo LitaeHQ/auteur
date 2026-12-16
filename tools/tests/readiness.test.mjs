@@ -72,6 +72,9 @@ function harness({simulator=false,offline=false}={}) {
   return {engine,data,ops,check,run};
 }
 const codes = r => r.issues.map(i => i.code);
+const samples = r => Object.fromEntries(r.evidence.standalone.checks.map(x => [x.name,x.sample]));
+const held = () => ({ok:true,state:'verified',value:{active:true,exists:true,rendering:true,ownedCamCount:1,
+  leaseHeld:true,leaseOwner:'PRIVATE',camId:7,pos:[0,1,2],rot:[0,0,90],fov:43}});
 const combo = ['materials.palette','cam.orbit'];
 
 test('a current answer and valid pose establish only a readable player in the same game', async () => {
@@ -252,6 +255,72 @@ test('an idle take checks real language installation and provider coverage, neve
   assert.deepEqual(r.probes,['capture.status','game.status','world.survey','game.capabilities','cam.status']);
 });
 
+test('an installed standalone stage needs idle camera but not capture; zero running jobs is inconclusive', async () => {
+  const {check,ops} = harness();
+  const details = saved();
+  details.capture.built = false;
+  details.status.gameSideJobs = 0;
+  const r = await check(['stage.motionTake'],{fixture:details});
+  assert.deepEqual(samples(r),{camera:'fits',jobs:'unknown',capture:'not-required',stage:'unknown'});
+  assert.equal(r.source,'fixture');
+  assert.equal(r.evidence.standalone.sampleSource,'fixture');
+  assert.ok(codes(r).includes('plan-blocked'));
+  assert.deepEqual(r.plan.steps,[]);
+  assert.equal(r.phase,'not-probed');
+  assert.equal(r.liveWorldObserved,false);
+  assert.deepEqual(r.probes,[]);
+  details.camera = held();
+  details.status.gameSideJobs = 1;
+  assert.deepEqual(samples(await check('stage.motionTake',{fixture:details})),
+    {camera:'conflicts',jobs:'conflicts',capture:'not-required',stage:'unknown'});
+  assert.deepEqual(ops,[]);
+});
+
+test('standalone lamp needs a held view and night; no fixture makes camera, window or helper live evidence', async () => {
+  const {check,ops,data} = harness();
+  data.camera = held(); // the ignored runtime could look suitable; no live probes are allowed
+  const noFixture = await check('practical.take');
+  assert.equal(noFixture.state,'blocked');
+  assert.equal(noFixture.evidence.standalone.sampleSource,'none');
+  assert.deepEqual(samples(noFixture),{camera:'unknown',clock:'unknown','capture-helper':'unknown',window:'unknown'});
+  const fixture = saved();
+  fixture.capture.built = false;
+  const daylight = await check('practical.take',{fixture});
+  assert.deepEqual(samples(daylight),{camera:'conflicts',clock:'conflicts','capture-helper':'conflicts',window:'unknown'});
+  fixture.camera = held();
+  fixture.capture.built = true;
+  for (const [clock,want] of [['04:59','fits'],['05:00','conflicts'],['20:59','conflicts'],['21:00','fits'],['27:00','unknown']]) {
+    fixture.status.clock = clock;
+    const r = await check('practical.take',{fixture});
+    assert.deepEqual(samples(r),{camera:'fits',clock:want,'capture-helper':'fits',window:'unknown'});
+    assert.equal(r.state,'blocked');
+    assert.equal(r.liveWorldObserved,false);
+    assert.deepEqual(r.probes,[]);
+  }
+  fixture.status.simulator = true;
+  delete fixture.camera.value.pos;
+  const simulator = await check('practical.take',{fixture});
+  assert.equal(samples(simulator).camera,'unknown');
+  assert.equal(samples(simulator).window,'conflicts');
+  assert.deepEqual(ops,[]);
+});
+
+test('standalone help does not become a mixed plan, bypass read-only policy or diagnose unknown tools', async () => {
+  const {check,ops,run} = harness();
+  for (const names of [['stage.motionTake','practical.take'], ['practical.take','unknown.action'], 'practical.notInstalled']) {
+    const r = await check(names,{fixture:saved()});
+    assert.equal(r.state,'blocked');
+    assert.equal(r.evidence.standalone,undefined);
+    assert.deepEqual(r.probes,[]);
+  }
+  const p = await check('practical.take',{readOnly:true,requireUndo:true,fixture:saved()});
+  assert.equal(p.plan.state,'blocked');
+  assert.deepEqual(p.plan.steps,[]);
+  const missing = await run('delete practical.take; return await game.readiness("practical.take")');
+  assert.equal(missing.evidence.standalone,undefined);
+  assert.deepEqual(ops,[]);
+});
+
 test('invalid inputs never trigger runtime or capture probes', async () => {
   const {ops,engine} = harness();
   for (const args of ['"cam.orbit",{fixture:null}', '"cam.orbit",{fixture:{player:true}}', '"cam.orbit",{execute:true}',
@@ -275,7 +344,10 @@ test('real MCP stdio: discover readiness and get bounded, parseable disconnected
       ['game.readiness("world.survey",{fixture:'+JSON.stringify({status:saved().status})+'})',
         'fixture','partial','status-only',/^Supplied fixture only;.*Supply a matching player survey for this fixture/],
       ['game.readiness('+JSON.stringify(Array(8).fill('materials.palette'))+',{fixture:'+JSON.stringify(saved())+'})',
-        'fixture','rehearsal','player-readable',/^Supplied fixture only;.*offline Story Mode without fixture/] ];
+        'fixture','rehearsal','player-readable',/^Supplied fixture only;.*offline Story Mode without fixture/],
+      ['game.readiness("practical.take",{fixture:'+JSON.stringify({...saved(),camera:held()})+'})',
+        'fixture','blocked','not-probed',/^Supplied fixture only;.*evidence.standalone/],
+      ['game.readiness("stage.motionTake")','unavailable','blocked','not-probed',/evidence.standalone/] ];
     for (const [expression,source,state,phase,next] of data) {
       const r = await call('run',{code:'return await '+expression});
       const text = r.content.find(x => x.type === 'text').text;
@@ -291,6 +363,7 @@ test('real MCP stdio: discover readiness and get bounded, parseable disconnected
       assert.equal(Object.hasOwn(report,'operationReady'),false);
       assert.deepEqual(report.probes,[]);
       assert.match(report.next,next);
+      if (phase === 'not-probed') assert.equal(report.evidence.standalone?.sampleSource,source === 'fixture' ? 'fixture' : 'none');
     }
   } finally { close(); }
 });

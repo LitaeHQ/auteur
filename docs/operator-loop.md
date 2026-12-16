@@ -154,3 +154,80 @@ leads back as a shorter plan and lose the blocked requirements.
   successful staging. To claim the patch is readable, inspect fresh footage
   across the cut, check the aisle separately, and verify restoration. A camera
   pose match isn't a visual pass.
+
+## Worked scene: transfer a gallery set and score a moving prop
+
+“Keep the four corner blocks on their transferred marks while the centre
+piece slides right and turns.” The placement, hold and motion are different
+questions. This **run** script uses invented models and readings. It doesn't
+build the set or start a timeline.
+
+```js
+const marks = {nearWest:[-3,-2,0], nearEast:[3,-2,0],
+               farWest:[-3,2,0], farEast:[3,2,0]};
+const spec = {
+  anchors:{deck:{pos:[10,20,1],yawDeg:0}},
+  assets:{block:{model:"mock_block",source:"model",
+    box:{min:[-.25,-.25,0],max:[.25,.25,.5]}}},
+  props:Object.fromEntries(Object.entries(marks).map(([role,offset]) =>
+    [role,{asset:"block",anchor:"deck",offset}]))
+};
+const moved = setLayout.rebase(spec,{anchor:"deck",at:[30,40,2],yawDeg:90});
+if (!moved.plan.ok) return moved.plan.conflicts;
+
+// Invented readbacks, not the planner's marks. nearWest is 2 m off.
+const read = {nearWest:[30,37,2], nearEast:[32,43,2],
+              farWest:[28,37,2], farEast:[28,43,2]};
+const session = "fixture", sample = "start";
+const roles = {}, rows = Object.entries(read).map(([role,pos],i) => {
+  const id = "obj:"+(i+1), handle = "0x"+(i+1)+":0xA";
+  roles[role] = {id,handle};
+  return {id,handle,kind:"object",model:"mock_block",exists:true,pos,rotDeg:[0,0,90],
+    baseBox:{model:"mock_block",min:[-.25,-.25,0],max:[.25,.25,.5]},
+    scaleEvidence:{method:"collision-top",sample,hit:handle,point:[pos[0],pos[1],2.5]}};
+});
+const absolute = setLayout.check(moved.spec,{
+  bindings:{session,roles}, observation:{session,sample,rows}
+});
+const slate = composition.plan({durationMs:2000,lanes:[
+  {id:"corner",kind:"hold",role:"nearWest",spanMs:[0,2000],metres:.1}
+]});
+const clock = {startMs:10000,endMs:12000};
+const poses = slate.windows.map(({spanMs:[a,b]}) => {
+  const t = clock.startMs + Math.floor((a+b)/2);
+  return {startMs:t-1,endMs:t+1,poses:{nearWest:{pos:read.nearWest}}};
+});
+const hold = composition.audit(slate,{clock,poses});
+
+const deck = moved.plan.anchors.deck;
+const motion = stage.motionPlan({origin:deck.pos,headingDeg:deck.yawDeg,
+  props:{piece:{model:"mock_slider",offset:[0,0,0],radiusM:.5}},
+  beats:[{poses:{piece:{offset:[2,0,0],yawDeg:45}}}]
+});
+return {absolute:absolute.state, errorM:absolute.roles.nearWest.errors.posErrorM,
+  hold:hold.lanes[0].state, endpoint:motion.moves[0].poses.piece,
+  motion:motion.state, executed:motion.executed};
+```
+
+Expect **contradicted** at 2 m for the [absolute mark](set-layout.md#is-the-real-set-on-its-marks),
+but **sampled** for the [hold](composition.md#reconcile-a-supplied-take). The
+sampled corner stayed at its starting point, not on its mark. Set
+`read.nearWest` to `[32,37,2]` and both supplied checks pass. The motion plan puts the
+piece at `[30,42,2]`, yaw `135°`: the same stage-right beat now travels
+along world +Y. None of these results should issue a game request.
+
+Use [`game.contracts`](contracts.md) to review these five exact methods.
+Keep the rebased spec unchanged and the original slate in the same **run**. The [prop score](stage-motion.md)
+is separate from a static prefab; its runtime take only owns new props,
+not existing set objects. The circle sweep doesn't test walls or a real
+aisle, and the fixture audits only one of the four holds.
+
+A [synthetic simulator rehearsal](creative-sim.md#optional-synthetic-model-profile-for-staged-motion)
+can exercise scheduling, pose readback and cleanup with test shapes. It doesn't
+test the combined scene. Live validation needs a loaded, independently
+cleared set with real model bounds and exact bindings. Check the static
+marks using fresh poses and same-sample collision-top reads. To claim the
+combined effect, measure all four holds and the advancing motion on one
+uninterrupted take clock; separate passing rehearsals don't show overlap.
+Review fresh footage for the visible slide, turn and framing, then confirm
+owned cleanup and the untouched baseline.
