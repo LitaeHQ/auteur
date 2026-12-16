@@ -19,10 +19,10 @@ const FIT_FIELDS = ['face', 'align', 'inset', 'gap', 'scale', 'offset', 'attach'
 
 export const api = [
   { name: 'place.fit', sig: 'place.fit(child, parent, { face = "front", align = "center" | { u, v }, inset = 0, gap = 0, scale = "fit" | "cover" | "none" | number, offset = [0, 0, 0], rot, attach = true, tolM = 0.05 })',
-    returns: '{ ok, state: "verified" | "partial", face, scale, scaleApplied?, scaleClamped?, offset, rotDeg, attached, measured: { gapM, overlapM, rotErrDeg, posErrorM, childLocal }, boxes: { parent: { min, max }, child: { min, max } (parent frame, after) }, reason?, undo }',
+    returns: '{ ok, state: "verified" | "partial", face, scale, scaleApplied?, scaleClamped?, offset, rotDeg, attached, measured: { gapM, overlapM, separationM, targetSeparationM, rotErrDeg, posErrorM, childLocal }, boxes: { parent: { min, max }, child: { min, max } (parent frame, after) }, reason?, undo }',
     tags: ['place', 'fit', 'flush', 'face', 'wall', 'window', 'snap', 'align', 'box', 'bounds', 'scale to fit', 'attach', 'shell', 'cover'],
     changes: 'moves, turns, scales and attaches the child',
-    summary: 'Puts the child\'s model box flush on one face of the parent\'s model box. face: "front" (+Y) | "back" | "left" | "right" | "top" | "bottom". The child is turned like prefab walls (its +Y faces out of a side face; upright on top/bottom), or by rot (degrees, parent frame). scale: "fit" (largest scale that fits inside the face), "cover" (smallest that covers it), "none" (1) or a number; objects only, kept under 2 (scaleClamped says when). align: where on the face ("center"; "start" / "end" = the low / high end of the face\'s first in-plane axis; or { u, v } each -1..1 across the face). inset pushes the child into the parent (metres; negative = gap). offset is added in the parent frame. attach: true hangs it with ATTACH_ENTITY_TO_ENTITY at that offset; false attaches, then detaches, leaving it in place. Then it reads back the child\'s origin in the parent\'s frame and its rotation, and reports measured.gapM (space between the faces), overlapM (how far it sinks in), rotErrDeg and posErrorM; gap/overlap are measured on the box the game has: turned by the read-back rotation and at the scale actually applied (scaleApplied when it differs), so a turn or scale that did not take shows. state is "verified" only when they are within tolM (and 2 degrees) of what was asked, otherwise "partial" with a reason. Every call returns undo, a token for place.undo; a call that throws after it began moving carries it on the error (err.undo, also named in the message). bone other than 0 is refused (the fit is in the parent entity\'s frame; use place.snap for bones), and so is a parent place.* scaled (the game multiplies the attach offset by it).',
+    summary: 'Puts the child\'s model box flush on one face of the parent\'s model box. face: "front" (+Y) | "back" | "left" | "right" | "top" | "bottom". The child is turned like prefab walls (its +Y faces out of a side face; upright on top/bottom), or by rot (degrees, parent frame). scale: "fit" (largest scale that fits inside the face), "cover" (smallest that covers it), "none" (1) or a number; objects only, kept under 2 (scaleClamped says when). align: where on the face ("center"; "start" / "end" = the low / high end of the face\'s first in-plane axis; or { u, v } each -1..1 across the face). inset pushes the child into the parent (metres; negative = gap). offset is added in the parent frame; measured.targetSeparationM is gap minus inset plus the outward component of offset. attach: true hangs it with ATTACH_ENTITY_TO_ENTITY at that offset; false attaches, then detaches, leaving it in place. Then it reads back the child\'s origin in the parent\'s frame and its rotation, and checks the final attachment parent (or no parent). It reports measured.gapM (space between the faces), overlapM (how far it sinks in), rotErrDeg and posErrorM; gap/overlap are measured on the box the game has: turned by the read-back rotation and at the measured scale (scaleApplied when it differs), or at the requested scale if its measurement is unavailable (partial). These checks concern model boxes, not the visible surfaces. state is "verified" only when they are within tolM (and 2 degrees) of what was asked, otherwise "partial" with a reason. Every call returns undo, a token for place.undo in the same script; a call that throws after it began moving carries it on the error (err.undo, also named in the message). bone other than 0 is refused (the fit is in the parent entity\'s frame; use place.snap for bones), and so is a parent place.* scaled (the game multiplies the attach offset by it).',
     example: 'const car = await spawn.vehicle("emerus", { inside: false }); const p = await car.pos(); const w = await spawn.model("td_resi_wall_windows_a_3", { at: [p[0], p[1], p[2] + 5] }); const r = await place.fit(w, car, { face: "back", scale: "fit" }); log(r.measured); await place.undo(r.undo); await w.delete(); await car.delete(); return r.state' },
   { name: 'place.align', sig: 'place.align(child, parent, { face, align, inset, gap, scale = "none", offset, rot, attach = true })', returns: 'as place.fit', tags: ['place', 'align', 'flush', 'face', 'touch'],
     changes: 'moves and turns the child',
@@ -32,13 +32,13 @@ export const api = [
     changes: 'moves the child',
     summary: 'Puts the child\'s origin on a point: target is [x, y, z] (world), or a bone name of parent ("wheel_lf", "chassis", "skel_head": entity.bones() lists them), which attaches it to that bone (attach false: placed there, not attached). Reads back the distance from the target (posErrorM).',
     example: 'const car = await spawn.vehicle("emerus", { inside: false }); const p = await car.pos(); const cone = await spawn.model("prop_am_flag_cone_castle_01a", { at: [p[0] + 3, p[1], p[2]] }); const r = await place.snap(cone, "wheel_lf", { parent: car }); await cone.delete(); await car.delete(); return r' },
-  { name: 'place.around', sig: 'place.around(parts, vehicle, layout = { front, back, left, right, top } | "shell", { scale = "fit", inset = 0, attach = true })', returns: '{ ok, state, placed: { face: fit result | { ok: false, error, moved } }, problems, undo }', tags: ['place', 'around', 'shell', 'cover', 'vehicle', 'buildings', 'car made of buildings', 'faces'],
+  { name: 'place.around', sig: 'place.around(parts, vehicle, layout = "shell" | [face, ...], { scale = "fit", inset = 0, attach = true })', returns: '{ ok, state, placed: { face: fit result | { ok: false, error, moved } }, problems, undo }', tags: ['place', 'around', 'shell', 'cover', 'vehicle', 'buildings', 'car made of buildings', 'faces'],
     changes: 'moves, scales and attaches every part',
-    summary: 'Shells a vehicle (or anything with a box) with several objects, one per face: parts is a list of entities (with layout "shell" they go to front, back, left, right, top in that order) or an object { face: entity | { entity, ...fit options } }. Each is place.fit on its face; the answer lists each fit\'s measured gap/overlap and state, and one undo token puts them all back, including a part whose fit failed part-way (moved: true).',
+    summary: 'Shells a vehicle (or anything with a box) with several objects, one per face: parts is a list of entities (with layout "shell" they go to front, back, left, right, top, bottom in that order) or an object { face: entity | { entity, ...fit options } }. Each face and part must be unique. Each is place.fit on its face; after all moves it checks each final pose and attachment. The answer lists each fit\'s measured gap/overlap and state, and one same-script undo token covers every moved part, including a part whose fit failed part-way (moved: true).',
     example: 'const car = await spawn.vehicle("emerus", { inside: false }); const p = await car.pos(); const walls = []; for (let i = 0; i < 5; i++) walls.push(await spawn.model("td_resi_wall_windows_a_3", { at: [p[0], p[1], p[2] + 10 + i * 5] })); const r = await place.around(walls, car, "shell"); log(Object.fromEntries(Object.entries(r.placed).map(([f, x]) => [f, x.measured]))); await place.undo(r.undo); for (const w of walls) await w.delete(); await car.delete(); return r.state' },
   { name: 'place.undo', sig: 'place.undo(token)', returns: '{ ok, restored: n, of, state, entities: [{ handle, restored, posErrorM, rotErrDeg, attachedTo, wasAttachedTo, scale, priorScale?, reason? }], reason? }', tags: ['place', 'undo', 'restore', 'revert'],
     changes: 'puts entities back',
-    summary: 'Puts back what a place.* call changed: each entity\'s attachment (detached; re-attached when it hung on something else before), scale (the one place.* last set, else 1: priorScale says when the real prior scale was unknown), world position and rotation, read before the call. Then reads each back: an entity counts as restored only when its origin is within 0.05 m, its rotation within 2 degrees and its attachment parent (or none) matches; state "partial" with a reason per entity otherwise.',
+    summary: 'Puts back what a place.* call changed: each entity\'s attachment (detached; re-attached when it hung on something else before), scale (the one place.* last set, else 1: priorScale says when the real prior scale was unknown), world position and rotation, read before the call. Then reads each back: an entity counts as restored only when its origin is within 0.05 m, its rotation within 2 degrees and its attachment parent (or none) matches. If the scale was reset, the scale probe must confirm it too. Returns "partial" with a reason per entity otherwise.',
     example: 'const r = await place.fit(a, b, { face: "top" }); return await place.undo(r.undo)' },
 ];
 
@@ -83,11 +83,32 @@ export function install(ctx) {
   const rotOf = async e => vec(await call1('GET_ENTITY_ROTATION', e, 2)).map(x => x / RAD);
   const isEntity = e => e && typeof e === 'object' && typeof e.pos === 'function';
 
+  // An unavailable attachment read is not evidence that the object is free.
+  const attachmentOf = async e => {
+    const a = await e.attachments();
+    const v = a?.value;
+    if (a?.ok === false || typeof v?.attached !== 'boolean' || (v.attached && !v.parent))
+      throw new GtaError(`could not read attachment: ${a?.reason || 'missing attachment state or parent'}`);
+    return v.attached ? v : null;
+  };
+  // The appearance API can acknowledge a write without confirming its effect.
+  const setScale = async (s, value, notes, restoring = false) => {
+    const setting = (await s.e.scale(value))?.settings?.scale;
+    const read = Number.isFinite(setting?.read) && setting.read > 0 ? setting.read : null;
+    if (setting?.confirmed !== true || read === null) {
+      const why = setting?.note || (read === null ? 'no measurement' : `read ${read}`);
+      notes.push(`scale ${round(value, 4)} not confirmed (${why})`);
+      scales.set(s.handle, read ?? value);
+    } else if (restoring && !s.scaleKnown) scales.delete(s.handle);
+    else scales.set(s.handle, value);
+    return read ?? value;
+  };
+  // Matrix and coordinate round-off can leave a tiny nonzero error even at the exact requested pose.
+  const outside = (error, tolerance) => error > tolerance + 1e-9;
   const snapshot = async e => {
     const handle = await handleOf(e);
     const [pos, rot] = [await e.pos(), await rotOf(e)];
-    let attachedTo = null;
-    try { const a = await e.attachments(); const v = a && a.value; if (v && v.attached && v.parent) attachedTo = v; } catch {}
+    const attachedTo = await attachmentOf(e);
     return { e, handle, pos: vec(pos), rot, scale: scales.get(handle) ?? 1, scaleKnown: scales.has(handle), attachedTo };
   };
   const remember = snaps => { const id = `place:${nextToken++}`; tokens.set(id, snaps); return id; };
@@ -99,34 +120,35 @@ export function install(ctx) {
   };
   const mul3 = (A, B) => A.map(row => [0, 1, 2].map(j => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
   const transpose = A => [0, 1, 2].map(i => [0, 1, 2].map(j => A[j][i]));
-  // The angle (degrees) between two rotations given as [x, y, z] degrees (order 2).
-  const rotAngle = (a, b) => {
-    const A = matrix(a), B = matrix(b);
+  // The angle in degrees between two rotation matrices.
+  const rotAngle = (A, B) => {
     const tr = [0, 1, 2].reduce((s, i) => s + A[0][i] * B[0][i] + A[1][i] * B[1][i] + A[2][i] * B[2][i], 0);
     return Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) / RAD;
   };
 
-  const angleDiff = (a, b) => { let d = ((a - b) % 360 + 540) % 360 - 180; return Math.abs(d); };
-
-  const fit = async (child, parent, opts = {}, where = 'place.fit', defaults = {}) => {
+  // Snapshot before the first write. Return a read-only check so around can finish all moves before measuring.
+  const beginFit = async (snaps, child, parent, opts, where, defaults = {}) => {
     if (!isEntity(child) || !isEntity(parent)) throw new GtaError(`${where}: child and parent are entities (spawn.model(...), spawn.vehicle(...), entity(...)).`);
     for (const k of Object.keys(opts)) if (!FIT_FIELDS.includes(k)) throw new GtaError(`${where}: no field "${k}". Fields: ${FIT_FIELDS.join(', ')}.`);
     const o = { face: 'front', align: 'center', inset: 0, gap: 0, scale: 'fit', offset: [0, 0, 0], attach: true, bone: 0, tolM: 0.05, ...defaults, ...opts };
+    if (typeof o.face !== 'string' || !Object.hasOwn(FACES, o.face)) throw new GtaError(`${where}: face is one of ${Object.keys(FACES).join(', ')}, got ${JSON.stringify(o.face)}.`);
     const F = FACES[o.face];
-    if (!F) throw new GtaError(`${where}: face is one of ${Object.keys(FACES).join(', ')}, got ${JSON.stringify(o.face)}.`);
     if (!(typeof o.align === 'object' && o.align && Number.isFinite(o.align.u ?? 0) && Number.isFinite(o.align.v ?? 0)) && !ALIGNS.includes(o.align))
       throw new GtaError(`${where}: align is one of ${ALIGNS.join(', ')} or { u, v } each -1..1, got ${JSON.stringify(o.align)}.`);
     if (!(['fit', 'cover', 'none'].includes(o.scale) || (Number.isFinite(o.scale) && o.scale > 0)))
       throw new GtaError(`${where}: scale is "fit", "cover", "none" or a number above 0, got ${JSON.stringify(o.scale)}.`);
     for (const k of ['offset', ...(o.rot ? ['rot'] : [])]) if (!Array.isArray(o[k]) || o[k].length !== 3 || !o[k].every(Number.isFinite)) throw new GtaError(`${where}: ${k} is three numbers, got ${JSON.stringify(o[k])}.`);
     if (!Number.isFinite(o.inset) || !Number.isFinite(o.gap)) throw new GtaError(`${where}: inset and gap are metres.`);
+    if (!Number.isFinite(o.tolM) || o.tolM < 0) throw new GtaError(`${where}: tolM must be a non-negative number of metres.`);
     // The face maths and the readback are in the parent entity's frame; a bone's frame is offset and turned from it.
     if (o.bone !== 0 && o.bone != null) throw new GtaError(`${where}: bone ${JSON.stringify(o.bone)} is refused: the fit is computed and read back in the parent entity's frame, not a bone's. Use place.snap(child, "boneName", { parent }) to put a child on a bone.`);
-    const parentScale = scales.get(await handleOf(parent));
+    const parentHandle = await handleOf(parent);
+    if (await handleOf(child) === parentHandle) throw new GtaError(`${where}: child and parent must be different entities.`);
+    const parentScale = scales.get(parentHandle);
     if (parentScale != null && parentScale !== 1) throw new GtaError(`${where}: the parent has object scale ${round(parentScale, 4)} (set by place.*); the game multiplies the attach offset by it while its model box stays unscaled, so the fit would land wrong. Fit to an unscaled parent.`);
 
     const [pb, cb] = [await boxOf(parent, where), await boxOf(child, where)];
-    const rot = o.rot ? o.rot.map(Number) : F.rot;
+    const rot = o.rot ? o.rot.map(Number) : [...F.rot];
     const M = matrix(rot);
     const tb = turnedBox(M, cb);  // the child's box turned into the parent's frame, at scale 1, origin at 0
     const n = F.axis, plane = [0, 1, 2].filter(i => i !== n);
@@ -152,63 +174,75 @@ export function install(ctx) {
     });
     for (let i = 0; i < 3; i++) off[i] += o.offset[i];
 
+    const wantSep = push + F.sign * o.offset[n];
     const before = await snapshot(child);
-    const undo = remember([before]);
-    try {
+    snaps.push(before);
     const problems = [];
     let appliedScale = before.scale;
     if (scale !== before.scale || o.scale !== 'none') {
-      try { await child.scale(scale); scales.set(before.handle, scale); appliedScale = scale; } catch (err) { problems.push(`scale ${round(scale, 4)} not applied (${err.message}); measured at ${round(appliedScale, 4)}${before.scaleKnown ? '' : ' (prior scale unknown, taken as 1)'}`); }
+      before.scaleAttempted = true; // the write can take effect even if its reply is lost
+      try {
+        appliedScale = await setScale(before, scale, problems);
+      } catch (err) {
+        problems.push(`scale ${round(scale, 4)} not confirmed (${err.message}); assuming prior scale ${round(appliedScale, 4)}`);
+      }
     }
     if (before.attachedTo) await child.detach().catch(() => {});
     const att = await child.attachTo(parent, { offset: off, rot, bone: 0 });
-    if (!o.attach) await child.detach();
-
-    // Read back: the child's origin in the parent's frame and its rotation against the parent's.
-    const cpos = await child.pos();
-    const local = vec(await call1('GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS', parent, cpos));
-    const prot = await rotOf(parent);
-    let crot = await rotOf(child);
-    const want = matrix(prot), wantChild = mul3(want, M);
-    // Unattached (attached, then detached), set the asked world rotation outright and read it again. Live (build
-    // 1794606036): SET_ENTITY_ROTATION takes a vector3 in radians, like GET_ENTITY_ROTATION answers.
+    if (!att || att.attached === false || att.toParent === false) problems.push(`not attached to the requested parent${att?.reason ? ': ' + att.reason : ''}`);
+    // Detached fits need two more writes. Do not measure the temporary pose before those writes.
     if (!o.attach) {
-      const yawWant = Math.atan2(-wantChild[0][1], wantChild[1][1]) / RAD;  // heading of the asked +Y axis
-      const sx = Math.asin(Math.max(-1, Math.min(1, wantChild[2][1]))) / RAD;
-      const sy = Math.atan2(-wantChild[2][0], wantChild[2][2]) / RAD;
-      await call1('SET_ENTITY_ROTATION', child, [sx * RAD, sy * RAD, yawWant * RAD], 2, true);
+      await child.detach();
+      const cpos = await child.pos();
+      const wantChild = mul3(matrix(await rotOf(parent)), M);
+      // SET_ENTITY_ROTATION takes a vector3 in radians (build 1794606036).
+      const yaw = Math.atan2(-wantChild[0][1], wantChild[1][1]);
+      const pitch = Math.asin(Math.max(-1, Math.min(1, wantChild[2][1])));
+      const roll = Math.atan2(-wantChild[2][0], wantChild[2][2]);
+      await call1('SET_ENTITY_ROTATION', child, [pitch, roll, yaw], 2, true);
       await call1('SET_ENTITY_COORDS_NO_OFFSET', child, cpos, false, false, false, -1);
-      crot = await rotOf(child);
     }
-    const got = matrix(crot);
-    // the angle between the asked and the read world rotations
-    const tr = [0, 1, 2].reduce((s, i) => s + wantChild[0][i] * got[0][i] + wantChild[1][i] * got[1][i] + wantChild[2][i] * got[2][i], 0);
-    const rotErrDeg = round(Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) / RAD, 2);
-    // The child's box as the game has it: turned by the read-back rotation relative to the read-back parent rotation,
-    // at the scale actually applied, at the read-back origin. Not the asked rotation/scale, so a turn or scale that
-    // did not take shows up in gap/overlap instead of reading flush.
-    const gb = turnedBox(mul3(transpose(want), got), cb);
-    const childBox = { min: gb.min.map((v, i) => v * appliedScale + local[i]), max: gb.max.map((v, i) => v * appliedScale + local[i]) };
-    const sep = F.sign > 0 ? childBox.min[n] - pb.max[n] : pb.min[n] - childBox.max[n];
-    const gapM = round(Math.max(0, sep), 3), overlapM = round(Math.max(0, -sep), 3);
-    const posErrorM = round(Math.hypot(...local.map((v, i) => v - off[i])), 3);
-    const wantSep = push;
-    const sepErr = Math.abs(sep - wantSep);
-    const reasons = [];
-    if (!att || att.attached === false) reasons.push(`not attached${att && att.reason ? ': ' + att.reason : ''}`);
-    if (posErrorM > o.tolM) reasons.push(`origin ${posErrorM} m from where it was put`);
-    if (sepErr > o.tolM) reasons.push(`faces ${round(sep, 3)} m apart, asked ${round(wantSep, 3)}`);
-    if (rotErrDeg > 2) reasons.push(`rotation ${rotErrDeg} degrees off`);
-    reasons.push(...problems);
-    const ok = reasons.length === 0;
-    return {
-      ok, state: ok ? 'verified' : 'partial', ...(ok ? {} : { reason: reasons.join('; ') }),
-      face: o.face, scale: round(scale, 4), ...(appliedScale !== scale ? { scaleApplied: round(appliedScale, 4) } : {}), ...(scaleClamped ? { scaleClamped } : {}), offset: r3(off), rotDeg: rot, attached: !!o.attach && !!(att && att.attached !== false),
-      measured: { gapM, overlapM, separationM: round(sep, 3), rotErrDeg, posErrorM, childLocal: r3(local), childRotDeg: r3(crot) },
-      boxes: { parent: { min: r3(pb.min), max: r3(pb.max) }, child: { min: r3(childBox.min), max: r3(childBox.max) }, frame: 'parent' },
-      undo,
+
+    return async () => {
+      const reasons = [...problems];
+      const local = vec(await call1('GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS', parent, await child.pos()));
+      const prot = await rotOf(parent), crot = await rotOf(child);
+      const relative = mul3(transpose(matrix(prot)), matrix(crot));
+      const actual = await attachmentOf(child);
+      if (o.attach && !actual) reasons.push('no longer attached');
+      else if (!o.attach && actual) reasons.push(`still attached to ${actual.parent}`);
+      else if (actual && actual.parent !== parentHandle) reasons.push(`attached to ${actual.parent}, expected ${parentHandle}`);
+
+      // Project the box at the final pose, not at the requested rotation or a pre-detach position.
+      const gb = turnedBox(relative, cb);
+      const childBox = { min: gb.min.map((v, i) => v * appliedScale + local[i]), max: gb.max.map((v, i) => v * appliedScale + local[i]) };
+      const sep = F.sign > 0 ? childBox.min[n] - pb.max[n] : pb.min[n] - childBox.max[n];
+      const posError = Math.hypot(...local.map((v, i) => v - off[i]));
+      const rotError = rotAngle(M, relative);
+      if (![sep, posError, rotError].every(Number.isFinite)) throw new GtaError(`${where}: invalid placement readback.`);
+      // Only round the report. A deviation just outside tolerance must not pass.
+      if (outside(posError, o.tolM)) reasons.push(`origin ${round(posError, 6)} m from where it was put`);
+      if (outside(Math.abs(sep - wantSep), o.tolM)) reasons.push(`faces ${round(sep, 6)} m apart, asked ${round(wantSep, 6)}`);
+      if (outside(rotError, 2)) reasons.push(`rotation ${round(rotError, 5)} degrees off`);
+      const ok = reasons.length === 0;
+      return {
+        ok, state: ok ? 'verified' : 'partial', ...(ok ? {} : { reason: reasons.join('; ') }),
+        face: o.face, scale: round(scale, 4), ...(appliedScale !== scale ? { scaleApplied: round(appliedScale, 4) } : {}), ...(scaleClamped ? { scaleClamped } : {}), offset: r3(off), rotDeg: rot, attached: !!actual,
+        measured: {
+          gapM: round(Math.max(0, sep), 3), overlapM: round(Math.max(0, -sep), 3), separationM: round(sep, 3), targetSeparationM: round(wantSep, 3),
+          rotErrDeg: round(rotError, 2), posErrorM: round(posError, 3), childLocal: r3(local), childRotDeg: r3(crot),
+        },
+        boxes: { parent: { min: r3(pb.min), max: r3(pb.max) }, child: { min: r3(childBox.min), max: r3(childBox.max) }, frame: 'parent' },
+      };
     };
-    } catch (err) { throw withUndo(err, undo); }
+  };
+
+  const fit = async (...args) => {
+    const snaps = [];
+    try {
+      const measure = await beginFit(snaps, ...args);
+      return { ...await measure(), undo: remember(snaps) };
+    } catch (err) { throw snaps.length ? withUndo(err, remember(snaps)) : err; }
   };
 
   // Put one entity back as the snapshot found it, then read it back: restored only when its position is within
@@ -219,9 +253,10 @@ export function install(ctx) {
     try {
       if (!(await e.exists())) return { ...out, reason: 'entity no longer exists' };
       await e.detach().catch(() => {});
-      if ((scales.get(s.handle) ?? 1) !== s.scale || (scales.has(s.handle) && !s.scaleKnown)) {
-        try { await e.scale(s.scale); if (s.scaleKnown) scales.set(s.handle, s.scale); else scales.delete(s.handle); } catch (err) { notes.push(`scale ${s.scale} not set back (${err.message})`); }
-        if (!s.scaleKnown) out.priorScale = 'unknown (not set by place.* in this script): set back to 1';
+      if (s.scaleAttempted || (scales.get(s.handle) ?? 1) !== s.scale || (scales.has(s.handle) && !s.scaleKnown)) {
+        try { await setScale(s, s.scale, notes, true); }
+        catch (err) { notes.push(`scale ${s.scale} not set back (${err.message})`); }
+        if (!s.scaleKnown) out.priorScale = 'unknown (not set by place.* in this script): assumed 1';
       }
       await call1('SET_ENTITY_COORDS_NO_OFFSET', e, s.pos, false, false, false, -1);
       await call1('SET_ENTITY_ROTATION', e, s.rot.map(x => x * RAD), 2, true);
@@ -234,12 +269,12 @@ export function install(ctx) {
       }
       // Read back.
       const pos = vec(await e.pos()), rot = await rotOf(e);
-      let att = null;
-      try { const a = await e.attachments(); const v = a && a.value; att = v && v.attached && v.parent ? v : null; } catch {}
-      const posErrorM = round(Math.hypot(...pos.map((v, i) => v - s.pos[i])), 3), rotErrDeg = round(rotAngle(rot, s.rot), 2);
-      Object.assign(out, { posErrorM, rotErrDeg, attachedTo: att ? att.parent : null, wasAttachedTo: s.attachedTo ? s.attachedTo.parent : null, scale: s.scale });
-      if (posErrorM > tolM) notes.push(`origin ${posErrorM} m from where it was`);
-      if (rotErrDeg > 2) notes.push(`rotation ${rotErrDeg} degrees off`);
+      const att = await attachmentOf(e);
+      const posError = Math.hypot(...pos.map((v, i) => v - s.pos[i])), rotError = rotAngle(matrix(rot), matrix(s.rot));
+      if (![posError, rotError].every(Number.isFinite)) throw new GtaError('invalid pose readback');
+      Object.assign(out, { posErrorM: round(posError, 3), rotErrDeg: round(rotError, 2), attachedTo: att?.parent ?? null, wasAttachedTo: s.attachedTo?.parent ?? null, scale: s.scale });
+      if (outside(posError, tolM)) notes.push(`origin ${round(posError, 6)} m from where it was`);
+      if (outside(rotError, 2)) notes.push(`rotation ${round(rotError, 5)} degrees off`);
       if (String(out.attachedTo) !== String(out.wasAttachedTo)) notes.push(`attached to ${out.attachedTo ?? 'nothing'}, was ${out.wasAttachedTo ?? 'nothing'}`);
     } catch (err) { notes.push(err.message); }
     out.restored = notes.length === 0;
@@ -290,24 +325,34 @@ export function install(ctx) {
       } else if (parts && typeof parts === 'object') {
         plan = Object.entries(parts).map(([f, v]) => [f, isEntity(v) ? { entity: v } : v]);
       } else throw new GtaError('place.around: parts is a list of entities or { face: entity | { entity, ...fit options } }.');
+      const parentHandle = await handleOf(vehicle);
+      const faces = new Set(), handles = new Set();
       for (const [f, v] of plan) {
-        if (!FACES[f]) throw new GtaError(`place.around: no face "${f}". Faces: ${Object.keys(FACES).join(', ')}.`);
+        if (typeof f !== 'string' || !Object.hasOwn(FACES, f)) throw new GtaError(`place.around: no face "${f}". Faces: ${Object.keys(FACES).join(', ')}.`);
         if (!v || !isEntity(v.entity)) throw new GtaError(`place.around: the part for "${f}" is not an entity.`);
+        const h = await handleOf(v.entity);
+        if (h === parentHandle) throw new GtaError('place.around: the parent cannot be one of its own parts.');
+        if (faces.has(f)) throw new GtaError(`place.around: duplicate face "${f}".`);
+        if (handles.has(h)) throw new GtaError(`place.around: part ${h} cannot occupy two faces.`);
+        faces.add(f); handles.add(h);
       }
-      const placed = {}, snaps = [], problems = [];
+      const placed = {}, snaps = [], pending = new Map(), problems = [];
       for (const [f, v] of plan) {
         const { entity: e, ...own } = v;
+        const prior = snaps.length;
         try {
-          const r = await fit(e, vehicle, { ...opts, ...own, face: f }, `place.around ${f}`);
-          snaps.push(...tokens.get(r.undo)); tokens.delete(r.undo); delete r.undo;
-          placed[f] = r;
-          if (!r.ok) problems.push(`${f}: ${r.reason}`);
+          pending.set(f, await beginFit(snaps, e, vehicle, { ...opts, ...own, face: f }, `place.around ${f}`));
         } catch (err) {
-          // A fit that threw after it began still moved its part: its snapshot joins the combined undo.
-          if (err && err.undo && tokens.has(err.undo)) { snaps.push(...tokens.get(err.undo)); tokens.delete(err.undo); }
-          const msg = err && err.undo ? String(err.message).replace(/ \(place\.undo\([^)]*\) puts back what this call moved\)$/, '') : err.message;
-          problems.push(`${f}: ${msg}`); placed[f] = { ok: false, error: msg, moved: !!(err && err.undo) };
+          // A failure after the snapshot must stay in the combined undo, even if the move did not answer.
+          const failure = { ok: false, error: String(err?.message ?? err), moved: snaps.length > prior };
+          pending.set(f, () => failure);
         }
+      }
+      // A later move may have displaced, detached or reparented an earlier panel.
+      for (const [f, measure] of pending) {
+        try { placed[f] = await measure(); }
+        catch (err) { placed[f] = { ok: false, error: `readback failed: ${err?.message ?? err}`, moved: true }; }
+        if (!placed[f].ok) problems.push(`${f}: ${placed[f].reason ?? placed[f].error}`);
       }
       const ok = problems.length === 0;
       return { ok, state: ok ? 'verified' : 'partial', placed, problems, undo: remember(snaps) };
