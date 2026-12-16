@@ -109,6 +109,20 @@ export const api = [
     example: 'const p = await me.pos(); const h = await cam.establish({ center: p, radius: 60 }, { seconds: 5, sky: 25 }); try { await sleep(2500); return { shot: h.shot, problems: (await h.status()).problems }; } finally { await h.stop(); }',
   },
   {
+    name: 'cam.inspect',
+    sig: 'await cam.inspect(subject, { angles = [0,90,180,270], elevationDeg = 15, fov = 45, aspect = 16/9, margin = 0.1, planOnly = false, pictures = false } = {})',
+    returns: '{ state: "planned" | "verified" | "partial", subjects: [{ name, handle, seenFrom?, bestAngleDeg?, bestCoverage? }], views: [{ angleDeg, pos, target, fov, distanceM, clearance, camera?, members?, picture? }], omitted, problems, released }',
+    tags: ['camera', 'assembly', 'group', 'inspect', 'coverage', 'multi-angle', 'framing', 'occlusion', 'shot list', 'storyboard', 'clearance', 'turntable'],
+    changes: 'temporarily cuts between camera poses and releases its lease (planOnly: reads only)',
+    required: ['state', 'subjects', 'views', 'problems', 'released'],
+    summary:
+      'Inspect a stationary entity, array of entities, Group or prefab Assembly (up to 64 subjects). Fits all model-box corners at each of 1-8 angles (degrees from world north, + counter-clockwise; elevation above horizontal, vertical fov in degrees; margin is a fraction of each edge). Positions are world metres. ' +
+      'planOnly returns poses and probes without touching the camera. Hard cuts, not a continuous path: checks 3 short lines through each pose and the central sightline up to the nearest box depth. Skips blocked or unknown clearance. Samples, not proof of empty space. ' +
+      'Otherwise refuses a busy camera, reads each pose back, checks each member via spatial.inShot and releases in finally. pictures attaches one fresh still per confirmed pose. seenFrom lists angles with the entire model box inside the margin, on screen and a clear centre probe; bestAngleDeg picks the largest of those screen rectangles. ' +
+      'Verified requires every angle to show at least one member and every included member to be seen at least once. This measures projections, not visible pixels. Anchors and known hidden parts are omitted; non-unit assembly scales are estimates (partial): inShot projects unscaled model boxes.',
+    example: 'const r = await cam.inspect(me, { angles: [45, 135, 225, 315], pictures: true }); return { subjects: r.subjects, problems: r.problems }',
+  },
+  {
     name: 'controller',
     sig: 'await controller.start({ duration, inputs?, params?, tracks, cues?, loop? })',
     returns: 'timeline handle with async status(), pause(), resume(), seek(seconds), loop(bool), setParams(obj), stop()',
@@ -128,11 +142,11 @@ export const api = [
   },
   {
     name: 'cam',
-    sig: 'cam.acquire({ owner }?) | cam.lookAt(target, opts?) | cam.closeup(ped, "face"|"body", opts?) | cam.set(opts) | cam.frame(target) | cam.status() | cam.release() | cam.orbit | cam.push | cam.flyover | cam.establish',
+    sig: 'cam.acquire({ owner }?) | cam.lookAt(target, opts?) | cam.closeup(ped, "face"|"body", opts?) | cam.set(opts) | cam.frame(target) | cam.status() | cam.release() | cam.orbit | cam.push | cam.flyover | cam.establish | cam.inspect',
     returns: 'envelope with .value (fresh native readback)',
     tags: ['camera', 'focus', 'shot', 'framing', 'view', 'angle', 'look at', 'fov', 'zoom', 'on screen', 'occluded'],
     summary:
-      'Persistent leased script camera modified in place (same camId across moves; never moves the player; destroys every created camera on release, disconnect, or shutdown). Moving shots: cam.orbit, cam.push, cam.flyover, cam.establish (timeline presets). ' +
+      'Persistent leased script camera modified in place (same camId across moves; never moves the player; destroys every created camera on release, disconnect, or shutdown). For multiple angles and per-part coverage use cam.inspect. Moving shots: cam.orbit, cam.push, cam.flyover, cam.establish (timeline presets). ' +
       'Creating a camera waits across frames until IS_CAM_RENDERING is true before answering and reports rendering, waitedFrames, reused, ownedCamCount, pos, rot, fov, roll read fresh from natives. ' +
       'target accepts an entity, [x, y, z] (world metres), or { entity, bone?: "head"|"neck"|"chest"|"pelvis"|id, offset?: [x,y,z] }. ' +
       'cam.lookAt(target, opts): pos:[x,y,z] places the camera in absolute world metres and overrides distance (default 3.5 m, clamped 0.3-200 m), height (default 0.6 m above target), and angleDeg (default 0 = in front of target heading or +Y north for a point, positive counter-clockwise / to the left). Entity lookZOffset defaults to 0.4 m; fov defaults to 50 deg (clamped 10-130 deg); roll in degrees. ' +
@@ -150,7 +164,7 @@ const num = (v, name, lo, hi) => {
   return v;
 };
 
-export function install({ Entity, handleOf, req, point, op, E, me, sleep, globals }) {
+export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep, globals }) {
   const ref = async x => (x instanceof Entity ? handleOf(x) : x);
   const target = async x => (x instanceof Entity ? ref(x) : x?.entity ? { ...x, entity: await ref(x.entity) } : point(x));
   const wire = async x => {
@@ -500,11 +514,161 @@ export function install({ Entity, handleOf, req, point, op, E, me, sleep, global
     return play({ kind: 'establish', seconds, center: center.map(r3), radius: r3(radius), distanceM: r3(d), angleDeg: r3(angleDeg), elevationDeg, aimAt: look }, seconds, { keys }, o);
   };
 
+  // ---- inspect a stationary build, one cut at a time ----
+  // For a corner (x, y, z) in camera axes about the target, depth at distance d is d+y.
+  // Solve the side and top frustum inequalities for d. The nearest corner need not be the widest.
+  const fitView = (corners, target, angleDeg, elevationDeg, fov, aspect, margin) => {
+    const { axesFromRotation, toLocal, toWorld } = globals.spatial;
+    const frame = { pos: target, ...axesFromRotation([-elevationDeg, 0, angleDeg + 180]) };
+    const slope = Math.tan(fov * RAD / 2) * (1 - 2 * margin);
+    let distanceM = 0, nearest = Infinity;
+    for (const p of corners) {
+      const [x, y, z] = toLocal(frame, p);
+      nearest = Math.min(nearest, y);
+      distanceM = Math.max(distanceM, Math.max(0.5, Math.abs(x) / (slope * aspect), Math.abs(z) / slope) - y);
+    }
+    distanceM = Math.ceil(distanceM * 1000) / 1000 + 0.01;
+    num(distanceM, 'cam.inspect distanceM (reduce the group size or increase fov)', 0.5, 2999);
+    const pos = toWorld(frame, [0, -distanceM, 0]);
+    const approach = toWorld(frame, [0, nearest - 0.1, 0]);
+    return { angleDeg, pos, target, fov, distanceM: r3(distanceM), approach };
+  };
+  const clearanceAt = async ({ pos, approach }) => {
+    // Stop before the subject. A ray all the way to an assembly's centre would hit its own parts.
+    const probes = ['x', 'y', 'z'].map((axis, i) => {
+      const offset = d => pos.map((v, k) => k === i ? v + d : v);
+      return [axis, offset(-0.2), offset(0.2)];
+    });
+    probes.push(['approach', pos, approach]);
+    for (const [line, from, to] of probes) {
+      const r = await globals.world.raycast(from, to);
+      if (r.hit === true) return { clear: false, line, pos: r.pos, by: r.entity?.handle ?? 'world' };
+      if (r.hit !== false || r.collisionLoaded !== true) return { clear: null, line, reason: 'collision or probe result unavailable' };
+    }
+    return { clear: true };
+  };
+  let inspection = 0;
+  const inspect = async (subject, opts = {}) => {
+    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) throw Error('cam.inspect expects an options object');
+    const { angles = [0, 90, 180, 270], elevationDeg = 15, fov = 45, aspect = 16 / 9, margin = 0.1, planOnly = false, pictures = false } = opts;
+    const unknown = Object.keys(opts).filter(k => !['angles', 'elevationDeg', 'fov', 'aspect', 'margin', 'planOnly', 'pictures'].includes(k));
+    if (unknown.length) throw Error('cam.inspect: unknown option ' + unknown.join(', '));
+    if (typeof planOnly !== 'boolean' || typeof pictures !== 'boolean' || (planOnly && pictures)) throw Error('cam.inspect: planOnly and pictures are booleans; pick at most one');
+    num(elevationDeg, 'elevationDeg', -89, 89); num(fov, 'fov', 10, 130);
+    num(aspect, 'aspect', 0.25, 4); num(margin, 'margin', 0, 0.45);
+    if (!Array.isArray(angles) || !angles.length || angles.length > 8) throw Error('cam.inspect: give 1 to 8 angles');
+    const degrees = Array.from(angles, a => ((num(a, 'angle', -3600, 3600) % 360) + 360) % 360);
+    if (new Set(degrees).size !== angles.length) throw Error('cam.inspect: give distinct angles (0 and 360 are the same view)');
+    const subjects = [], entities = [], omitted = [], problems = [];
+    const add = (e, part) => {
+      if (!(e instanceof Entity) || !e.handle) throw Error('cam.inspect needs an entity, entity array, Group or Assembly');
+      const name = part?.name ?? e.label ?? e.handle;
+      const scale = part?.settings?.scale;
+      const factor = scale?.read ?? scale?.asked ?? 1;
+      if (factor !== 1) problems.push(name + ': scaled part; screen readback is for the unscaled model box');
+      subjects.push({ name, handle: e.handle, scale: factor });
+      entities.push(e);
+    };
+    if (subject?.parts && typeof subject.inspect === 'function') {
+      const { partsRead } = await subject.inspect();
+      for (const p of partsRead) {
+        if (!p.exists || subject.parts[p.name]?.handle !== p.handle) {
+          omitted.push({ name: p.name, reason: 'missing or replaced' });
+          problems.push(p.name + ': missing or replaced assembly member');
+        } else if (p.kind === 'anchor' || p.settings?.visible?.read === false || p.settings?.alpha?.read === 0) {
+          omitted.push({ name: p.name, reason: 'anchor or hidden' });
+        } else add(subject.parts[p.name], p);
+      }
+    } else {
+      const list = subject instanceof Entity ? [subject] : Group && subject instanceof Group ? subject.members : subject;
+      if (!Array.isArray(list) || list.length > 64) throw Error('cam.inspect expects an entity, entity array, Group or Assembly (up to 64 members)');
+      for (const e of list) add(e);
+    }
+    if (!entities.length || entities.length > 64) throw Error('cam.inspect needs 1 to 64 non-hidden subjects');
+    const corners = [];
+    for (const [i, e] of entities.entries()) {
+      const b = await globals.spatial.box(e);
+      const scale = subjects[i].scale;
+      corners.push(...b.corners);
+      // Enclose BOTH boxes when a prop is scaled, including one whose pivot is outside the box.
+      if (scale !== 1) for (const p of b.corners) corners.push(p.map((v, k) => b.pivot[k] + (v - b.pivot[k]) * scale));
+    }
+    const target = [0, 1, 2].map(k => {
+      const c = corners.map(p => p[k]);
+      return (Math.min(...c) + Math.max(...c)) / 2;
+    });
+    const views = degrees.map(a => fitView(corners, target, a, elevationDeg, fov, aspect, margin));
+    for (const v of views) {
+      v.clearance = await clearanceAt(v);
+      if (!v.clearance.clear) problems.push(v.angleDeg + ' deg: ' + (v.clearance.clear === false ? 'blocked' : 'unknown clearance') + ' on ' + v.clearance.line);
+    }
+    const result = { subjects, views, omitted, problems, released: false };
+    if (planOnly) return { state: 'planned', ...result };
+    for (const s of subjects) Object.assign(s, { seenFrom: [], bestAngleDeg: null, bestCoverage: null });
+    const usable = views.filter(v => v.clearance.clear === true);
+    if (!usable.length) return { state: 'partial', ...result };
+
+    // A lookAt alone can reuse a pre-existing lease on this connection. Reserve a distinct owner first.
+    const owner = 'cam.inspect:' + ++inspection;
+    const before = await op('camera.status', {});
+    if (before.leaseHeld || before.ownedCamCount || before.rendering) throw Error('cam.inspect: camera in use; stop or release it first');
+    try {
+      // Even if the acquire reply is lost, the lease may have been granted. Check ownership in finally.
+      const lease = await op('camera.acquire', { owner });
+      if (!lease.acquired || lease.leaseOwner !== owner) throw Error('cam.inspect: camera lease not confirmed');
+      for (const v of usable) {
+        const { angleDeg, pos, target } = v;
+        const c = await op('camera.lookAt', { owner, pos, target, fov, roll: 0, frame: false });
+        v.camera = { camId: c.camId, rendering: c.rendering, state: c.state, pos: c.pos, fov: c.fov };
+        if (c.state !== 'verified' || !c.rendering || c.leaseOwner !== owner || !Number.isInteger(c.camId) || c.camId < 0) {
+          problems.push(angleDeg + ' deg: camera pose not confirmed');
+          continue;
+        }
+        const rows = await globals.spatial.inShot(entities, { camera: c.camId });
+        const view = rows.camera;
+        if (!view?.rendering || view.camera !== c.camId || rows.length !== subjects.length ||
+            !Array.isArray(view.pos) || !(Math.hypot(...pos.map((x, i) => x - view.pos[i])) < 0.05)) {
+          problems.push(angleDeg + ' deg: camera lost, moved, or incomplete readback');
+          continue;
+        }
+        v.members = rows.map((r, i) => {
+          const s = subjects[i], box = r.screenBox;
+          // Older inShot has no coverageConfidence. In either version require eight actual projections.
+          const framed = !!(r.onScreen && r.centreOnScreen && !r.cameraWarning && !r.cameraInside && !r.partial &&
+            r.cornersVisible === 1 && (!r.coverageConfidence || r.coverageConfidence === 'projected') &&
+            box && Math.min(box[0], box[1], 1 - box[2], 1 - box[3]) >= margin - 0.001 && r.coverage > 0);
+          const seen = framed && r.occluded === false;
+          if (seen) {
+            s.seenFrom.push(angleDeg);
+            if (s.bestCoverage == null || r.coverage > s.bestCoverage) { s.bestCoverage = r.coverage; s.bestAngleDeg = angleDeg; }
+          }
+          return { name: s.name, handle: s.handle, seen, framed, occluded: r.occluded ?? null, by: r.occludedBy,
+            coverage: r.coverage, screenBox: box, coverageConfidence: r.coverageConfidence, silhouetteCoverage: r.silhouetteCoverage };
+        });
+        if (!v.members.some(m => m.seen)) problems.push(angleDeg + ' deg: no member fully framed with a clear centre probe');
+        if (pictures) {
+          v.picture = await globals.shot({ fresh: true, maxWidth: 960 });
+          if (v.picture.via !== 'helper' || v.picture.freshNote || v.picture.window?.minimized) problems.push(angleDeg + ' deg: fresh picture not confirmed');
+        }
+      }
+    } finally {
+      // release() is connection-wide: do not tear down a replacement if the lease was taken away mid-shot.
+      const current = await op('camera.status', {});
+      if (current.leaseHeld && current.leaseOwner === owner) {
+        const end = await op('camera.release', {});
+        result.released = end.released === true && end.rendering === false && end.ownedCamCount === 0;
+      }
+      if (!result.released) problems.push('camera release not confirmed; check cam.status()');
+    }
+    for (const s of subjects) if (!s.seenFrom.length) problems.push(s.name + ': no clear, fully framed view');
+    return { state: problems.length ? 'partial' : 'verified', ...result };
+  };
+
   const cam = {
     lookAt: async (x, opts = {}) => req('camera.lookAt', { ...opts, target: await target(x) }),
     set: async opts => req('camera.set', opts.target == null ? opts : { ...opts, target: await target(opts.target) }),
     frame: async x => req('camera.frame', { target: await target(x) }),
-    orbit, push, flyover, establish,
+    orbit, push, flyover, establish, inspect,
   };
   const probe = async (body, { perSecond, path } = {}) => op('timeline.probe', { ...(await bodyOf(body)), ...(perSecond ? { perSecond } : {}), ...(path ? { path } : {}) });
   const status = async h => op('timeline.control', { timelineId: h && typeof h === 'object' ? h.id : h, action: 'status' });
@@ -512,6 +676,17 @@ export function install({ Entity, handleOf, req, point, op, E, me, sleep, global
 }
 
 export const checks = [
+  {
+    name: 'cam.inspect reads a north-facing view and releases the camera',
+    in: ['sim'],
+    changes: true,
+    // The simulator projects due north at 50 degrees, regardless of scripted rotation or fov.
+    code: `
+      const r = await cam.inspect(me, { angles: [180], elevationDeg: 0, fov: 50 });
+      const after = (await cam.status()).value;
+      log(r.subjects, r.problems);
+      return r.state === 'verified' && r.subjects[0].bestAngleDeg === 180 && r.released && !after.leaseHeld && after.ownedCamCount === 0;`,
+  },
   {
     name: 'timeline spline, cuts, cues and clock',
     in: ['sim'],
