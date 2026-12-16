@@ -1,5 +1,6 @@
 // Roadmap acceptance test: "Make a drivable car out of scaled-down buildings with pink windows."
-//   node tools/acceptance/car-from-buildings.mjs [--stage N] [--keep]
+//   node tools/acceptance/car-from-buildings.mjs [--stage N] [--keep | --dry]
+// A successful mechanical run still needs visual review; it does not exit zero.
 // Runs stages 1..N (default 6) against the running game through the same LanguageHost as tools/gta-run.mjs,
 // then stage 7 (remove the assembly, restore camera and player) unless --keep. Every stage reports pass/fail with
 // evidence; a failing stage stops the later build stages but never skips cleanup. Pictures and measurements go to
@@ -7,37 +8,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AsyncFunction, acceptanceOutcome, hasEvidence } from './evidence.mjs';
 import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const argv = process.argv.slice(2);
-const stageArg = argv.indexOf('--stage');
-const upTo = stageArg >= 0 ? Number(argv[stageArg + 1]) : 6;
-const keep = argv.includes('--keep');
-if (!Number.isInteger(upTo) || !(upTo >= 1 && upTo <= 7)) { console.error('--stage must be 1..7'); process.exit(2); }
-const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const outDir = path.join(root, '.local', 'acceptance', stamp);
-fs.mkdirSync(outDir, { recursive: true });
-
 // Building pieces with glass, tried in order; the first whose live materials show a glass shader is used.
 const CANDIDATES = ['td_resi_wall_windows_a_3', 'ds_13_bglass02'];
-const K = 'acc.cfb.'; // state keys shared between the stage scripts
-
 // Each stage is one script body run in the game. It returns { pass, evidence }.
-const STAGES = {
+export function buildingCarStages(outDir, K) {
+  return {
   1: { name: 'spawn a car near the player and find building props with windows', timeoutS: 60, code: `
 const p = await me.pos(); const h = await me.heading();
-await state.set(${JSON.stringify(K)} + 'start', { pos: p, heading: h });
 const rad = h * Math.PI / 180, at = [p[0] - Math.sin(rad) * 7, p[1] + Math.cos(rad) * 7, p[2]];
 const car = await spawn.vehicle("emerus", { inside: false, keepPrevious: true, at, heading: h });
-await car.freeze(true);
 await state.set(${JSON.stringify(K)} + 'car', car.handle);
+await car.freeze(true);
 const tried = [];
 let chosen = null;
 for (const model of ${JSON.stringify(CANDIDATES)}) {
   let probe = null;
   try {
     probe = await spawn.model(model, { at: [at[0], at[1], at[2] + 25] });
+    await state.set(${JSON.stringify(K)} + 'probes', [...(await state.get(${JSON.stringify(K)} + 'probes') || []), probe.handle]);
     await probe.freeze(true);
     const m = await probe.materials();
     const glass = (m.shaders || []).filter(s => s.role === "glass");
@@ -64,7 +56,6 @@ for (let i = 0; i < 5; i++) {
   await state.set(${JSON.stringify(K)} + 'parts', parts.map(x => x.handle));
 }
 const r = await place.around(parts, car, "shell");
-await state.set(${JSON.stringify(K)} + 'undo', r.undo);
 const faces = Object.fromEntries(Object.entries(r.placed || {}).map(([f, x]) => [f, { state: x.state, scale: x.scale, measured: x.measured }]));
 await shot({ focus: car, distance: 9, height: 3, angleDeg: 150 });
 const ok = r.ok && Object.keys(faces).length === 5 && Object.values(faces).every(x => x.measured && x.measured.gapM < 0.1 && x.measured.overlapM < 0.1);
@@ -88,48 +79,80 @@ return { pass: rows.length > 0 && rows.every(r => r.state === "verified" && r.sc
 const car = entity(await state.get(${JSON.stringify(K)} + 'car'));
 const parts = (await state.get(${JSON.stringify(K)} + 'parts')).map(h => entity(h));
 const relations = [];
-for (const part of parts) { const r = await spatial.relation(part, car); relations.push({ handle: part.handle, side: r.side, touching: r.touching, gap: r.gap, overlap: r.overlap, inside: r.inside }); }
+for (const part of parts) { const r = await spatial.relation(part, car); relations.push({ handle: part.handle, axes: r.axes, touching: r.touching, separationM: r.separationM, inside: r.inside }); }
 const angles = [];
-for (const angleDeg of [30, 150, 270]) {
-  await cam.lookAt(car, { distance: 9, height: 3, angleDeg });
-  const fixed = await intent.correct([
-    { name: "car in shot", read: intent.reads.inShot(car), want: true,
-      fix: async (got, n) => { await cam.lookAt(car, { distance: 9 + n * 3, height: 3 + n, angleDeg }); } },
-    ...parts.map((part, i) => ({ name: "part " + i + " attached to car", read: async () => (await part.attachments()).value?.parent, want: car.handle })),
-  ], { budgetMs: 4000, settleMs: 300 });
-  const shotRows = await spatial.inShot([car, ...parts]);
-  await shot();
-  const visible = shotRows.slice(1).filter(r => r.onScreen && r.coverage > 0 && r.occluded !== true).length;
-  angles.push({ angleDeg, ok: fixed.ok && visible > 0, visible, wrong: fixed.wrong || fixed.failed, inShot: (shotRows.rows || shotRows).map(r => ({ onScreen: r.onScreen, coverage: r.coverage, occluded: r.occluded })) });
-}
-await cam.release();
-return { pass: angles.every(a => a.ok), evidence: { relations, angles } };
+try {
+  for (const angleDeg of [30, 150, 270]) {
+    await cam.lookAt(car, { distance: 9, height: 3, angleDeg });
+    const fixed = await intent.correct([
+      { name: "car in shot", read: intent.reads.inShot(car), want: true,
+        fix: async (got, n) => { await cam.lookAt(car, { distance: 9 + n * 3, height: 3 + n, angleDeg }); } },
+      ...parts.map((part, i) => ({ name: "part " + i + " attached to car", read: async () => (await part.attachments()).value?.parent, want: car.handle })),
+    ], { budgetMs: 4000, settleMs: 300 });
+    const shotRows = await spatial.inShot([car, ...parts]);
+    const picture = await shot({ fresh: true });
+    const shell = shotRows.slice(1).map((r, i) => ({ handle: parts[i].handle,
+      onScreen: r.onScreen, coverage: r.coverage, occluded: r.occluded }));
+    const visible = shell.filter(r => r.onScreen && r.coverage > 0 && r.occluded === false).map(r => r.handle);
+    angles.push({ angleDeg, ok: fixed.ok && visible.length > 0 && picture.window?.minimized !== true,
+      visible, wrong: fixed.wrong || fixed.failed, shell });
+  }
+} finally { await cam.release(); }
+const seen = new Set(angles.flatMap(a => a.visible));
+return { pass: angles.length === 3 && angles.every(a => a.ok) && parts.every(p => seen.has(p.handle)),
+  evidence: { relations, angles, missing: parts.filter(p => !seen.has(p.handle)).map(p => p.handle) } };
 ` },
 
   5: { name: 'drive and turn the car, filmed', timeoutS: 120, code: `
 const car = entity(await state.get(${JSON.stringify(K)} + 'car'));
-await car.freeze(false);
 const guard = await spawn.bodyguard({});
 await state.set(${JSON.stringify(K)} + 'driver', guard.handle);
-const p0 = await car.pos(), h0 = await car.heading();
-await guard.drive(car, { style: "calm" });
-await cam.lookAt(car, { distance: 10, height: 3.5, angleDeg: 160 });
-let film = null;
-try { film = await capture.clip({ seconds: 8, sheetFrames: 9 }); }
-catch (e) { log("clip unavailable, sheet instead: " + (e.message || e)); film = await capture.sheet({ frames: 12, everyMs: 600 }); }
-const p1 = await car.pos(), h1 = await car.heading(), v = await car.speed();
-const moved = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
-const turned = Math.abs((((h1 - h0) % 360) + 540) % 360 - 180);
+const parts = (await state.get(${JSON.stringify(K)} + 'parts')).map(h => entity(h));
+const measure = async () => {
+  const [pos, rot, ...positions] = await native.batch([
+    ["GET_ENTITY_COORDS", car, false], ["GET_ENTITY_ROTATION", car, 2],
+    ...parts.map(part => ["GET_ENTITY_COORDS", part, false]),
+  ]);
+  if (![pos, rot, ...positions].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) {
+    throw new Error("could not read the assembly in one frame");
+  }
+  // The supported build returns radians from this native; spatial axes expect degrees.
+  const degrees = rot.map(r => r * 180 / Math.PI);
+  const frame = { pos, ...spatial.axesFromRotation(degrees) };
+  return { pos, heading: degrees[2], offsets: positions.map(v => spatial.toLocal(frame, v)) };
+};
+const before = await measure();
+let film = null, filmError = null, follow = null;
+try {
+  follow = await timeline.start({ duration: 25, tracks: [
+    { name: "chase", kind: "camera", follow: car, aim: car,
+      keys: [{ at: 0, pos: [6, -9, 4], fov: 50 }, { at: 25, pos: [6, -9, 4], fov: 50 }] },
+  ] });
+  await car.freeze(false);
+  await guard.drive(car, { style: "calm" });
+  film = await capture.clip({ seconds: 8, sheetFrames: 9, out: ${JSON.stringify(path.join(outDir, 'drive.mp4'))} });
+} catch (e) { filmError = String(e.message || e); }
+finally { if (follow) await follow.stop(); }
+const after = await measure();
+const moved = Math.hypot(after.pos[0] - before.pos[0], after.pos[1] - before.pos[1]);
+const turned = Math.abs((((after.heading - before.heading) % 360) + 540) % 360 - 180);
 const partsAttached = [];
-for (const h of await state.get(${JSON.stringify(K)} + 'parts')) partsAttached.push((await entity(h).attachments()).value?.parent === car.handle);
-await cam.release();
-return { pass: moved > 10 && turned >= 10 && partsAttached.length === 5 && partsAttached.every(Boolean), evidence: { movedM: moved, turnedDeg: turned, speed: v, partsAttached, film: film && (film.out || film.path || film.file || true) } };
+for (const part of parts) {
+  const attachment = (await part.attachments()).value;
+  partsAttached.push(attachment?.attached === true && attachment.parent === car.handle);
+}
+const localDriftM = before.offsets.map((b, i) => Math.hypot(...b.map((v, k) => v - after.offsets[i][k])));
+return { pass: moved > 10 && turned >= 10 && partsAttached.length === 5 && partsAttached.every(Boolean)
+    && localDriftM.every(n => n <= 0.35) && Number(film?.file?.videoFrames) > 1,
+  evidence: { movedM: moved, turnedDeg: turned, partsAttached, localDriftM, filmError,
+    videoFrames: film?.file?.videoFrames ?? 0 } };
 ` },
 
   6: { name: 'a second instance of the building piece keeps its original materials', timeoutS: 60, code: `
 const chosen = await state.get(${JSON.stringify(K)} + 'model');
 const p = await me.pos();
 const other = await spawn.model(chosen.model, { at: [p[0] + 4, p[1] + 4, p[2] + 15] });
+await state.set(${JSON.stringify(K)} + 'probes', [...(await state.get(${JSON.stringify(K)} + 'probes') || []), other.handle]);
 await other.freeze(true);
 let glassTex = null;
 try { const m = await other.materials(); const g = (m.shaders || []).find(s => s.role === "glass"); glassTex = g && g.textures && g.textures[0] ? g.textures[0].texObj : null; }
@@ -139,49 +162,98 @@ for (const h of (await state.get(${JSON.stringify(K)} + 'pinked')) || []) { cons
 return { pass: glassTex !== null && glassTex === chosen.glassTex && pinkedTex.length === 5 && pinkedTex.every(t => t != null && t !== chosen.glassTex), evidence: { original: chosen.glassTex, secondInstance: glassTex, pinked: pinkedTex } };
 ` },
 
-  7: { name: 'remove the assembly and restore camera and player', timeoutS: 90, code: `
+  7: { name: 'remove trial entities and release the camera', timeoutS: 90, code: `
 const K = ${JSON.stringify(K)}; const done = [], errors = [];
-const step = async (what, fn) => { try { const r = await fn(); if (r?.ok === false) throw new Error(r.reason || r.state || "failed"); done.push(what); } catch (e) { errors.push(what + ": " + (e.message || e)); } };
-await step("camera", () => cam.release());
-const undo = await state.get(K + 'undo'); if (undo) await step("place.undo", () => place.undo(undo));
-for (const h of (await state.get(K + 'pinked')) || []) await step("restoreMaterials " + h, () => entity(h).restoreMaterials());
-const driver = await state.get(K + 'driver'); if (driver) await step("driver", () => entity(driver).delete());
-const start = await state.get(K + 'start');
-if (start && await me.vehicle()) await step("leave car", () => me.leave());
-for (const h of (await state.get(K + 'parts')) || []) await step("part " + h, () => entity(h).delete());
-const car = await state.get(K + 'car'); if (car) await step("car", () => entity(car).delete());
-if (start) await step("player back", async () => { await me.teleport(start.pos, { exact: true }); await me.setHeading(start.heading); });
-for (const k of ['start', 'car', 'model', 'parts', 'undo', 'pinked', 'driver']) await state.delete(K + k);
-return { pass: errors.length === 0, evidence: { done, errors } };
-` },
+const step = async (what, fn) => {
+  try {
+    const r = await fn();
+    if (r?.ok === false || (r?.state && r.state !== "verified")) {
+      throw new Error(r.reason || r.state || "failed");
+    }
+    done.push(what);
+  } catch (e) { errors.push(what + ": " + (e.message || e)); }
 };
-
-const host = new LanguageHost();
-const results = [];
-async function runStage(n) {
-  const st = STAGES[n];
-  const t0 = Date.now();
-  const r = await host.run(st.code, { timeoutMs: st.timeoutS * 1000 }).catch(e => ({ ok: false, error: e.message, logs: [], images: [] }));
-  const v = r.ok ? r.value || {} : {};
-  const row = { stage: n, name: st.name, pass: !!(r.ok && v.pass), error: r.ok ? undefined : r.error, evidence: v.evidence, logs: r.logs, ms: Date.now() - t0, calls: r.calls, pictures: [] };
-  (r.images || []).forEach((im, i) => {
-    const file = `stage${n}-${i}.${/png/.test(im.mimeType || '') ? 'png' : 'jpg'}`;
-    fs.writeFileSync(path.join(outDir, file), Buffer.from(im.data, 'base64'));
-    row.pictures.push(file);
-  });
-  fs.writeFileSync(path.join(outDir, `stage${n}.json`), JSON.stringify(row, null, 1));
-  results.push(row);
-  console.log(`${row.pass ? 'PASS' : 'FAIL'}  ${n}. ${st.name}  (${row.ms} ms, ${row.pictures.length} picture(s))${row.error ? '  ' + row.error : ''}`);
-  return row.pass;
+const remove = async h => {
+  const e = entity(h);
+  if (!(await e.exists())) return;
+  await e.delete();
+  if (await e.exists()) throw new Error("entity still exists: " + h);
+};
+const car = await state.get(K + 'car');
+const driver = await state.get(K + 'driver');
+const parts = (await state.get(K + 'parts')) || [];
+const probes = (await state.get(K + 'probes')) || [];
+if (car) await step("camera", () => cam.release());
+if (driver) await step("driver", () => remove(driver));
+for (const h of parts) await step("part " + h, () => remove(h));
+for (const h of probes) await step("probe " + h, () => remove(h));
+if (car) await step("car", () => remove(car));
+// These are disposable spawned objects, so delete them rather than replaying
+// a placement undo token from a different script or moving the player.
+if (!errors.length) for (const k of ['car', 'model', 'parts', 'pinked', 'driver', 'probes']) await state.delete(K + k);
+return { pass: errors.length === 0, evidence: { done, errors, remainingState: errors.length ? K : null } };
+` },
+  };
 }
 
-try {
-  const last = Math.min(upTo, 6);
-  for (let n = 1; n <= last; n++) if (!(await runStage(n))) { console.log(`stage ${n} failed; later build stages skipped`); break; }
-} finally {
-  if (upTo === 7 || !keep) await runStage(7);
-  else console.log('--keep: assembly left in the world. Remove it before starting a new run.');
+function main() {
+  const argv = process.argv.slice(2);
+  const stageArg = argv.indexOf('--stage');
+  const upTo = stageArg >= 0 ? Number(argv[stageArg + 1]) : 6;
+  const keep = argv.includes('--keep');
+  if (!Number.isInteger(upTo) || !(upTo >= 1 && upTo <= 7)) { console.error('--stage must be 1..7'); process.exit(2); }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const outDir = path.join(root, '.local', 'acceptance', stamp);
+  const STAGES = buildingCarStages(outDir, `acc.cfb.${stamp}.`);
+  return runAcceptance({ STAGES, argv, upTo, keep, outDir });
 }
-fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ upTo, keep, results: results.map(({ logs, ...r }) => r) }, null, 1));
-console.log(`report: ${outDir}`);
-process.exit(results.every(r => r.pass) ? 0 : 1);
+
+async function runAcceptance({ STAGES, argv, upTo, keep, outDir }) {
+  if (argv.includes('--dry')) {
+    for (const { code } of Object.values(STAGES)) new AsyncFunction(code);
+    console.log('Parsed all seven acceptance stages without contacting the game.');
+    process.exit(0);
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  const host = new LanguageHost();
+  const results = [];
+  async function runStage(n) {
+    const st = STAGES[n];
+    const t0 = Date.now();
+    const r = await host.run(st.code, { timeoutMs: st.timeoutS * 1000 }).catch(e => ({ ok: false, error: e.message, logs: [], images: [] }));
+    const v = r.ok ? r.value || {} : {};
+    const row = { stage: n, name: st.name, pass: !!(r.ok && v.pass), error: r.ok ? undefined : r.error, evidence: v.evidence, logs: r.logs, ms: Date.now() - t0, calls: r.calls, pictures: [] };
+    (r.images || []).forEach((im, i) => {
+      const file = `stage${n}-${i}.${/png/.test(im.mimeType || '') ? 'png' : 'jpg'}`;
+      fs.writeFileSync(path.join(outDir, file), Buffer.from(im.data, 'base64'));
+      row.pictures.push(file);
+    });
+    const needed = n === 4 ? row.pictures.length >= 3 && row.pictures.every(f => hasEvidence(outDir, f))
+      : n === 5 ? hasEvidence(outDir, 'drive.mp4') : true;
+    if (row.pass && !needed) {
+      row.pass = false;
+      row.error = 'Required visual evidence was not saved.';
+    }
+    fs.writeFileSync(path.join(outDir, `stage${n}.json`), JSON.stringify(row, null, 1));
+    results.push(row);
+    console.log(`${row.pass ? 'PASS' : 'FAIL'}  ${n}. ${st.name}  (${row.ms} ms, ${row.pictures.length} picture(s))${row.error ? '  ' + row.error : ''}`);
+    return row.pass;
+  }
+
+  try {
+    const last = Math.min(upTo, 6);
+    for (let n = 1; n <= last; n++) if (!(await runStage(n))) { console.log(`stage ${n} failed; later build stages skipped`); break; }
+  } finally {
+    if (upTo === 7 || !keep) await runStage(7);
+    else console.log('--keep: assembly left in the world. Remove it before starting a new run.');
+  }
+  const outcome = acceptanceOutcome(results);
+  fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ upTo, keep, outcome,
+    visualReview: { required: ['shell visible from multiple angles', 'windows visibly pink', 'shell stays with the car during the turn'],
+      stills: results.find(r => r.stage === 4)?.pictures ?? [], video: hasEvidence(outDir, 'drive.mp4') ? 'drive.mp4' : null },
+    results: results.map(({ logs, ...r }) => r) }, null, 1));
+  console.log(`${outcome}: ${outDir}`);
+  process.exit(outcome === 'failed' ? 1 : 3);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

@@ -36,8 +36,12 @@ The current replay confirmed seating, material changes and cleanup. The captured
 player without a visible building shell. The visual test remains open.
 
 The [acceptance script](../tools/acceptance/car-from-buildings.mjs) exercises a fixed set of assets.
-Its checks cover placement, visibility estimates, attachment, movement, turning and material isolation.
-The full run and visual review are pending. The shorter blind trial asks for a building car and has
+Its mechanical checks cover placement, shell framing from three angles, attachment, movement and turning,
+part drift relative to the car, material isolation and cleanup. A mechanically successful run remains
+`pending_visual_review`: open the report’s stills and driving clip to verify the shell and visible pink windows.
+Run `node tools/acceptance/car-from-buildings.mjs --dry` to validate all stages without the game.
+A live run exits 1 on failure and 3 when incomplete or waiting for visual review.
+The full live run and visual review are pending. The shorter blind trial asks for a building car and has
 a different scope.
 
 Start with that sentence and a clean session. The agent should find suitable pieces, fit them around
