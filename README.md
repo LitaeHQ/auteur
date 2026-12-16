@@ -57,6 +57,7 @@ claude mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
 | | |
 |---|---|
 | [docs/install.md](docs/install.md) | Requirements, installing, configuration, registering with an agent, updating, uninstalling. |
+| [docs/operator-loop.md](docs/operator-loop.md) | Direct an unfamiliar scene: survey the set, rehearse a shot list, check the take and restore the scene. |
 | [docs/directing.md](docs/directing.md) | Compose rehearsal, camera inspection, frame evidence and correction without overstating what was verified. |
 | [docs/preview.md](docs/preview.md) | Try the directing preview without the game, then check the candidate on Windows before merging. |
 | [docs/language.md](docs/language.md) | The MCP tools, the GTA language by area, what keeps it general, and what happens when the game goes away. |
