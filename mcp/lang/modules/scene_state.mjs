@@ -10,14 +10,20 @@ import { joaat } from '../../natives.mjs';
 
 // The base weathers, for when the knowledge base is not there; the full list (168, with the game's "am_*" variants)
 // comes from facts ("weather" kind).
-const BASE = ['HIGHPRESSURE', 'SUNNY', 'MISTY', 'FOG', 'CLOUDS', 'OVERCAST', 'OVERCASTDARK', 'DRIZZLE', 'RAIN', 'THUNDER', 'THUNDERSTORM', 'HURRICANE', 'SHOWER', 'HAIL', 'SANDSTORM'];
+export const BASE_WEATHER = Object.freeze(['HIGHPRESSURE', 'SUNNY', 'MISTY', 'FOG', 'CLOUDS', 'OVERCAST', 'OVERCASTDARK', 'DRIZZLE', 'RAIN', 'THUNDER', 'THUNDERSTORM', 'HURRICANE', 'SHOWER', 'HAIL', 'SANDSTORM']);
+const BASE = BASE_WEATHER;
 const NEARBY_M = 120;
 // A hash as the getters return it: a number, or a sign-extended 64-bit hex string ("0xFFFFFFFFFA4D667F").
 const u32 = v => (typeof v === 'string' && /^-?0x/i.test(v) ? Number(BigInt.asUintN(32, BigInt(v))) : Number(v) >>> 0);
 // The game shows its own variant of a base weather (asked THUNDER, it shows AM_THUNDER_STORM; SUNNY gives AM_SUNNY,
-// or AM_SUNNY_W in another season): the same family when the shown name, without "AM" and underscores, holds the asked one.
-const plain = n => String(n).toUpperCase().replace(/^AM_/, '').replace(/_/g, '');
-const sameFamily = (asked, shown) => asked === shown || plain(shown).includes(plain(asked));
+// or AM_SUNNY_W in another season). Exact variant requests stay exact. A substring is not evidence:
+// e.g. OVERCASTDARK is a separate base weather, not a readback of OVERCAST.
+export function sameWeather(asked, shown) {
+  if (asked === shown) return true;
+  if (!BASE.includes(asked) || !shown?.startsWith('AM_')) return false;
+  const variant = shown.slice(3).replace(/_W$/, '').replace(/_/g, '');
+  return variant === asked || (asked === 'THUNDER' && variant === 'THUNDERSTORM');
+}
 
 export const api = [
   {
@@ -95,7 +101,7 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
     await sleep(150);
     const now = await readWeather();
     const shownName = transitionS > 0 ? now.next : now.name;
-    const ok = sameFamily(w.name, shownName) || (transitionS > 0 && sameFamily(w.name, now.name));
+    const ok = sameWeather(w.name, shownName) || (transitionS > 0 && sameWeather(w.name, now.name));
     return {
       name: w.name, hash: w.hash, asked: name, transitionS, shown: now.name, shownHash: now.hash, next: now.next, frozen: !!freeze,
       state: ok ? 'verified' : 'partial',
