@@ -7,10 +7,13 @@
 // is built and works, and the old PowerShell picture (mcp/screenshot.ps1) when it is not; the answer says which. The
 // MCP screenshot tool runs shot(), so it takes the same path.
 import path from 'node:path';
-import * as cap from '../../capture.mjs';
+import { createHash } from 'node:crypto';
+import { crc32, inflateSync } from 'node:zlib';
+import * as captureHelper from '../../capture.mjs';
 
 const MAX_PICTURES = 12;          // pictures one script attaches (a contact sheet is one picture)
 const MAX_BYTES = 8 * 1024 * 1024; // their base64, together: a tool result has to stay reasonable to read
+const OBSERVE_HEIGHT = 720;
 
 export const api = [
   { name: 'shot', sig: 'shot({ maxWidth = 1280, overlay = true, fresh = false, format = "jpeg", quality = 85, save, focus, distance, height, angleDeg, fov } = {})',
@@ -18,6 +21,12 @@ export const api = [
     tags: ['flow', 'see', 'picture', 'screenshot', 'capture', 'overlay', 'hud'],
     summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. fresh: true waits (up to 250 ms) for a frame drawn after the call. focus points the camera director at an entity, group or [x, y, z] first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits a few frames for the new view, takes the picture and gives the camera back; focusVerified says whether the game reported the camera rendering. save: a file path to keep a copy. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one.',
     example: 'await game.hud(["Act 1"], { for: 3000 }); const s = await shot(); return [s.via, s.overlay.included, s.window.occluded]' },
+  { name: 'capture.observe', sig: 'await capture.observe({ frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false, region = [0,0,1,1], threshold = 12, previous } = {})',
+    returns: '{ state: "captured" | "partial", semanticVerdict: null, requested, attached, frames: [{ image, clockMs, index, fresh, repeated, window, crop, camera, issues, delta? }], stopped? }',
+    tags: ['capture', 'observe', 'see', 'evidence', 'before and after', 'change', 'pixels', 'camera', 'verification'],
+    changes: 'images', required: ['state', 'frames', 'attached', 'semanticVerdict'],
+    summary: 'Request 1-4 fresh PNGs from the helper without moving the camera. Or pass the original previous report from this script to compare its last frame with the next. Image numbers are 1-based across the script. Wait everyMs (0-2000) between samples. maxWidth 160-960 px, height at most 720. maxAgeMs (1-2000) bounds the time from the camera status reply to the game frame, and from frame to receipt. Partial means evidence is missing or suspect: see stopped, issues and delta.skipped. Camera status and optional overlay are not synchronized to the pixels. A covered window is still captured; a minimized, approximate, stale or repeated frame is not used for a delta. delta.changed counts pixels in normalized [left,top,right,bottom] whose largest RGB channel difference from the preceding image is at least threshold (1-255). Compare poseChanged too: images are not aligned or interpreted. Neither a pixel change nor captured proves what happened in the scene. Check game readbacks separately.',
+    example: 'const before = await capture.observe({ frames: 1 }); await sleep(500); const after = await capture.observe({ frames: 1, previous: before, region: [0.25, 0.25, 0.75, 0.75] }); return { before, after }' },
   { name: 'capture.sheet', sig: 'capture.sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = "jpeg", save } = {})',
     returns: '{ path, width, height, columns, rows, frames: [{ i, clockMs, offsetMs, repeated }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attached }',
     tags: ['see', 'picture', 'motion', 'contact sheet', 'storyboard', 'capture', 'animation', 'timing'],
@@ -45,7 +54,126 @@ export const api = [
     example: 'return [await capture.status(), await capture.windows()]' },
 ];
 
-export function install(ctx) {
+// Decode only the helper's non-interlaced RGB(A) PNGs, as in capture/test.mjs. Bound inflation by
+// the requested image size. A truncated picture or unknown filter is not a black, unchanged frame.
+function decodeStill(r, maxWidth) {
+  const { width: w, height: h } = r;
+  if (!Number.isInteger(w) || w < 1 || w > maxWidth || !Number.isInteger(h) || h < 1 || h > OBSERVE_HEIGHT)
+    throw Error('unexpected picture dimensions');
+  const png = Buffer.from(r.data, 'base64');
+  if (r.mimeType !== 'image/png' || png.length !== r.bytes || png.toString('hex', 0, 8) !== '89504e470d0a1a0a')
+    throw Error('missing or truncated PNG');
+  let channels, end = false;
+  const parts = [];
+  for (let i = 8; i + 12 <= png.length;) {
+    const n = png.readUInt32BE(i), type = png.toString('latin1', i + 4, i + 8), stop = i + 8 + n;
+    if (stop + 4 > png.length || crc32(png.subarray(i + 4, stop)) !== png.readUInt32BE(stop)) throw Error('damaged PNG chunk');
+    const b = png.subarray(i + 8, stop);
+    if (type === 'IHDR') {
+      if (i !== 8 || n !== 13 || b.readUInt32BE(0) !== w || b.readUInt32BE(4) !== h ||
+          b[8] !== 8 || ![2, 6].includes(b[9]) || b[10] || b[11] || b[12]) throw Error('unsupported PNG header');
+      channels = b[9] === 2 ? 3 : 4;
+    } else if (type === 'IDAT') parts.push(b);
+    else if (type === 'IEND') { end = n === 0 && stop + 4 === png.length; break; }
+    i = stop + 4;
+  }
+  if (!channels || !parts.length || !end) throw Error('incomplete PNG');
+  const stride = w * channels, size = h * (1 + stride);
+  const raw = inflateSync(Buffer.concat(parts), { maxOutputLength: size });
+  if (raw.length !== size) throw Error('incomplete PNG rows');
+  const px = Buffer.alloc(stride * h);
+  for (let y = 0, i = 0, j = 0; y < h; y++) {
+    const filter = raw[i++];
+    if (filter > 4) throw Error('unknown PNG filter');
+    for (let x = 0; x < stride; x++, j++) {
+      const a = x >= channels ? px[j - channels] : 0, b = y ? px[j - stride] : 0;
+      let n = raw[i++];
+      if (filter === 1) n += a;
+      if (filter === 2) n += b;
+      if (filter === 3) n += (a + b) >> 1;
+      if (filter === 4) {
+        const c = y && x >= channels ? px[j - stride - channels] : 0;
+        const p = a + b - c, da = Math.abs(p - a), db = Math.abs(p - b), dc = Math.abs(p - c);
+        n += da <= db && da <= dc ? a : db <= dc ? b : c;
+      }
+      px[j] = n;
+      if (channels === 4 && x % 4 === 3 && px[j] !== 255) throw Error('unexpected transparency in the game picture');
+    }
+  }
+  return { px, channels, sha256: createHash('sha256').update(png).digest('hex') };
+}
+
+function pixelDelta(before, after, region, threshold) {
+  const { width: w, height: h } = after.frame;
+  const left = Math.floor(region[0] * w), top = Math.floor(region[1] * h);
+  const right = Math.ceil(region[2] * w), bottom = Math.ceil(region[3] * h);
+  let changed = 0, peak = 0;
+  for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+    const i = (y * w + x) * before.channels, j = (y * w + x) * after.channels;
+    let d = 0;
+    for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(before.px[i + c] - after.px[j + c]));
+    peak = Math.max(peak, d);
+    if (d >= threshold) changed++;
+  }
+  return { regionPx: [left, top, right, bottom], pixels: (right - left) * (bottom - top), changed, peak };
+}
+
+const vec3 = v => Array.isArray(v) && v.length === 3 && Array.from(v).every(Number.isFinite);
+const cameraKnown = c => c.status === 'verified' && typeof c.exists === 'boolean' && typeof c.rendering === 'boolean' &&
+  Number.isSafeInteger(c.camId) && (c.exists ? c.camId >= 0 : c.camId === -1) &&
+  c.exists === c.rendering && vec3(c.pos) && vec3(c.rot) && Number.isFinite(c.fov) && c.fov > 0 && c.fov < 180;
+
+function describeStill(r, opts, camera, requestedMs, receivedMs, before) {
+  const { width, height, sourceWidth, sourceHeight, overlay, hdr, frame, window: w } = r;
+  const { clockMs, index, ageMs } = frame || {};
+  const issues = [];
+  const timed = Number.isFinite(clockMs) && Number.isFinite(ageMs) && ageMs >= 0;
+  const ageAtReceiptMs = timed ? receivedMs - clockMs : null;
+  // Helper times are rounded to 0.1 ms. Check the receive clock too: an old frame can sit in transit.
+  const fresh = timed && !r.freshNote && w?.minimized === false && clockMs > requestedMs && ageAtReceiptMs >= -0.1 &&
+    ageAtReceiptMs <= opts.maxAgeMs && ageMs <= opts.maxAgeMs && ageMs <= ageAtReceiptMs + 0.2;
+  if (!fresh) issues.push('freshness-unconfirmed');
+  if (!Number.isSafeInteger(index) || index < 1) issues.push('missing-frame-index');
+  if (w?.minimized) issues.push('minimized');
+  if (!w?.hwnd || w.exists !== true || w.visible !== true || w.cloaked !== false || typeof w.minimized !== 'boolean')
+    issues.push('window-unavailable');
+  // The helper deliberately uses the whole last surface when minimized. Its normal client crop
+  // may also be approximate during a resize, even when width and height happen to match again.
+  const scale = Math.min(1, opts.maxWidth / sourceWidth, OBSERVE_HEIGHT / sourceHeight);
+  const client = w?.minimized === false && Number.isInteger(sourceWidth) && sourceWidth > 0 && Number.isInteger(sourceHeight) && sourceHeight > 0 &&
+    w.width === sourceWidth && w.height === sourceHeight && !r.notes?.length &&
+    width === Math.max(1, Math.round(sourceWidth * scale)) && height === Math.max(1, Math.round(sourceHeight * scale));
+  if (!client) issues.push('uncertain-client-crop');
+  if (overlay?.requested !== opts.overlay || overlay.included !== opts.overlay) issues.push('overlay-mismatch');
+  if (typeof hdr?.display !== 'boolean' || typeof hdr.toneMapped !== 'boolean' ||
+      ((hdr.display || hdr.toneMapped) && (!Number.isFinite(hdr.sdrWhiteNits) || !Number.isFinite(hdr.peakNits)))) issues.push('unknown-hdr');
+  if (!cameraKnown(camera)) issues.push('camera-unconfirmed');
+  if (timed && clockMs - requestedMs > opts.maxAgeMs) issues.push('camera-status-too-old');
+  const prev = before?.frame;
+  const repeated = w?.hwnd && prev?.window?.hwnd === w.hwnd && Number.isFinite(prev.clockMs) && timed ? clockMs === prev.clockMs : null;
+  if (repeated) issues.push('repeated-clock');
+  if (prev && clockMs < prev.clockMs) issues.push('clock-regressed');
+  if (prev && prev.window?.hwnd === w?.hwnd && index <= prev.index) issues.push('frame-index-not-advanced');
+  return { clockMs, index, ageMs, requestedMs, receivedMs, ageAtReceiptMs, fresh, repeated, issues,
+    width, height, sourceWidth, sourceHeight, window: w, crop: client ? 'client' : 'uncertain', overlay, hdr, camera,
+    ...(r.freshNote ? { freshNote: r.freshNote } : {}), ...(r.notes ? { notes: r.notes } : {}) };
+}
+
+function compareStills(before, after, opts) {
+  const a = before.frame, b = after.frame;
+  const result = { fromImage: a.image, sameEncodedBytes: before.sha256 === after.sha256 };
+  if (a.issues.length || b.issues.length) return { ...result, skipped: 'unreliable-frame' };
+  if (a.window.hwnd !== b.window.hwnd || a.width !== b.width || a.height !== b.height ||
+      a.sourceWidth !== b.sourceWidth || a.sourceHeight !== b.sourceHeight) return { ...result, skipped: 'window-or-size-changed' };
+  if (a.overlay.included !== b.overlay.included || a.hdr.display !== b.hdr.display || a.hdr.toneMapped !== b.hdr.toneMapped ||
+      a.hdr.sdrWhiteNits !== b.hdr.sdrWhiteNits || a.hdr.peakNits !== b.hdr.peakNits) return { ...result, skipped: 'composition-changed' };
+  const pose = c => [c.camId, c.rendering, ...c.pos, ...c.rot, c.fov];
+  const old = pose(a.camera);
+  return { ...result, poseChanged: pose(b.camera).some((n, i) => n !== old[i]), gapMs: b.clockMs - a.clockMs,
+    ...pixelDelta(before, after, opts.region, opts.threshold) };
+}
+
+export function install(ctx, cap = captureHelper) {
   const { s, req, files, GtaError, Group, Entity, handleOf, sleep, me } = ctx;
 
   const budget = () => {
@@ -179,7 +307,87 @@ export function install(ctx) {
     return n;
   };
 
+  // The engine shares its globals between scripts. Pair only with an original result in this
+  // script, never with an agent-supplied timestamp, a stale attachment index or an editable pose.
+  const baselines = new WeakMap();
+  async function observe(options = {}) {
+    const invalid = why => { throw new GtaError('capture.observe: ' + why); };
+    if (!options || typeof options !== 'object' || Array.isArray(options)) invalid('expected an options object');
+    const { frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false,
+      region = [0, 0, 1, 1], threshold = 12, previous, ...unknown } = options;
+    if (Object.keys(unknown).length) invalid('unknown option ' + Object.keys(unknown)[0]);
+    for (const [name, value, low, high] of [['frames', frames, 1, 4], ['everyMs', everyMs, 0, 2000],
+      ['maxWidth', maxWidth, 160, 960], ['maxAgeMs', maxAgeMs, 1, 2000], ['threshold', threshold, 1, 255]]) {
+      if (!Number.isInteger(value) || value < low || value > high) invalid(name + ' must be an integer from ' + low + ' to ' + high);
+    }
+    if (typeof overlay !== 'boolean') invalid('overlay must be true or false');
+    if (!Array.isArray(region) || region.length !== 4 || !Array.from(region).every(x => Number.isFinite(x) && x >= 0 && x <= 1) ||
+        region[0] >= region[2] || region[1] >= region[3]) invalid('region must be [left, top, right, bottom] within 0..1, with positive area');
+    const base = baselines.get(previous);
+    if (previous !== undefined && (!base || base.images !== s.images)) invalid('previous must be the original capture.observe result from this script');
+    const settings = { everyMs, maxWidth, maxAgeMs, overlay, region: [...region], threshold };
+    const report = { state: 'partial', semanticVerdict: null, via: 'helper', requested: frames, attached: 0, settings, frames: [],
+      note: 'Image evidence only. Camera status precedes each request, not synchronized to the pixels. Changes may be camera motion, lighting or unrelated activity.' };
+    let before = base?.last;
+    const pid = needHelper('capture.observe');
+    report.process = { pid, build: s.h.game_build };
+    for (let i = 0; i < frames; i++) {
+      const { left, bytesLeft } = budget();
+      if (left <= 0 || bytesLeft <= 0) { report.stopped = 'picture budget exhausted'; break; }
+      if (i && everyMs) await sleep(everyMs);
+      s.controller?.signal.throwIfAborted();
+      // Start graphics capture before sampling camera status. On a cold helper startup
+      // can take longer than the entire freshness window. Both clocks must agree.
+      if (!i) {
+        const start = cap.clockMs();
+        try {
+          const ping = await cap.call('ping', {}, { timeoutMs: 5000 });
+          if (!ping.graphicsCapture) throw Error(ping.why || 'graphics capture unavailable');
+          if (!Number.isFinite(ping.clockMs) || ping.clockMs < start - 2 || ping.clockMs > cap.clockMs() + 2)
+            throw Error('helper clock does not match the script clock');
+          report.helperVersion = ping.version;
+        } catch (e) { report.stopped = 'capture helper: ' + e.message; break; }
+        s.controller?.signal.throwIfAborted();
+      }
+      const status = await req('camera.status', {}, { timeout: 2000 }).catch(e => ({ state: 'failed', reason: e.message }));
+      s.controller?.signal.throwIfAborted();
+      if (s.lost) { report.stopped = String(s.lost); break; }
+      const { exists, rendering, camId, pos, rot, fov, mode, targetEntity } = status?.value || {};
+      const requestedMs = cap.clockMs();
+      const camera = { status: status?.ok === false ? 'failed' : status?.state, exists, rendering, camId, pos, rot, fov, mode, targetEntity,
+        ...(status?.reason ? { reason: status.reason } : {}) };
+      let r;
+      try {
+        r = await cap.call('still', { pid, maxWidth, maxHeight: OBSERVE_HEIGHT, overlay, area: 'client', format: 'png', fresh: true }, { timeoutMs: 5000 });
+      } catch (e) { report.stopped = 'capture helper: ' + e.message; break; }
+      const receivedMs = cap.clockMs();
+      s.controller?.signal.throwIfAborted();
+      // Another capture in this script could have filled the budget while this one waited.
+      if (!r || typeof r.data !== 'string' || !r.data) { report.stopped = 'no picture from capture helper'; break; }
+      const room = budget();
+      if (room.left <= 0 || room.bytesLeft < r.data.length) { report.stopped = 'picture exceeds remaining attachment budget'; break; }
+      let decoded;
+      try { decoded = decodeStill(r, maxWidth); }
+      catch (e) { report.stopped = 'invalid helper picture: ' + e.message; break; }
+      const frame = describeStill(r, settings, camera, requestedMs, receivedMs, before);
+      frame.image = s.images.length + 1;
+      frame.sha256 = decoded.sha256;
+      const current = { ...decoded, frame };
+      if (before) frame.delta = compareStills(before, current, settings);
+      else if (!i && base) frame.delta = { skipped: 'previous-capture-incomplete' };
+      s.images.push({ data: r.data, mimeType: r.mimeType, via: 'helper', note: 'Observation ' + frame.image + ': ' + (frame.issues.join(', ') || 'captured') });
+      report.frames.push(frame);
+      report.attached++;
+      before = current;
+    }
+    if (report.attached === frames && report.frames.every(f => !f.issues.length && !f.delta?.skipped)) report.state = 'captured';
+    const last = report.attached === frames ? { ...before, frame: structuredClone(before.frame) } : null;
+    baselines.set(report, { images: s.images, last });
+    return report;
+  }
+
   const capture = {
+    observe,
     async sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = 'jpeg', quality = 82, save, attach = true } = {}) {
       const pid = needHelper('capture.sheet');
       if (attach) ensureRoom('the contact sheet');
@@ -273,6 +481,8 @@ export function install(ctx) {
 }
 
 export const checks = [
+  { name: 'fresh observations compare pixels, not intent', in: ['game'], image: true,
+    code: 'const r = await capture.observe(); log(r.state, r.stopped, r.frames.map(f => [f.issues, f.delta])); return r.state === "captured" && r.semanticVerdict === null && r.attached === 2 && r.frames.every(f => f.fresh) && r.frames[1].delta.pixels > 0' },
   // The simulator has no window: shot() takes the fallback path and attaches its one-pixel test picture.
   { name: 'shot falls back without a window', in: ['sim'], image: true,
     code: 'const r = await shot(); const st = await capture.status(); log(r); let why = "", whyB = ""; try { await capture.sheet() } catch (e) { why = e.message } try { await capture.burst(2) } catch (e) { whyB = e.message } return r.via === "simulator" && r.overlay.included === false && typeof st.built === "boolean" && /simulator has none/.test(why) && /simulator has none/.test(whyB)' },
