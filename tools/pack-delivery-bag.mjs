@@ -18,6 +18,7 @@ const formatOk=(role,b)=>{
     case 'lens-stmap':return b.length>32&&b.readUInt32LE(0)===20000630;
     case 'binaural-wave':return wave(b);
     case 'photometric-ies':return encoded(b,16,'IESNA:LM-63-2002');
+    case 'subtitle-track':return encoded(b,8,'WEBVTT\n\n');
     case 'review-video':return b.length>=16&&(b.subarray(0,4).toString('hex')==='1a45dfa3'||b.toString('ascii',4,8)==='ftyp');
     default:return true;
   }
@@ -29,6 +30,38 @@ function parseJson(b){
   if(b.length>maxJson)return null;
   try {const x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b));return x&&typeof x==='object'&&!Array.isArray(x)?x:null;}
   catch{return null;}
+}
+
+// Accept the independently decoded Review Press receipt for the same video
+// role as a cadence check. Bag assembly verifies its internal clock/map shape
+// and actual named hashes; only Review Press reruns media decoding.
+function reviewPressEvidence(q){
+  if(q?.format!=='auteur.review-press-verification/1'||q.state!=='verified-media'||q.mediaVerified!==true||
+    q.gameVerified!==null||q.sourceSyncVerified!==null||q.renderAppearanceVerified!==null||
+    q.editorPlaybackVerified!==null||!digest(q.sha256)||!digest(q.packageKey)||
+    !Array.isArray(q.inputSha256)||q.inputSha256.length<3||q.inputSha256.length>16||
+    !q.inputSha256.every(digest)||new Set(q.inputSha256).size!==q.inputSha256.length)return null;
+  const c=q.clock,p=q.picture,s=q.sound;
+  if(!c||typeof c.rate!=='string'||!/^[1-9]\d{0,6}\/[1-9]\d{0,5}$/.test(c.rate)||
+    !Number.isSafeInteger(c.frames)||c.frames<2||c.frames>192||c.sampleRate!==48000||
+    !p||p.frames!==c.frames||p.rate!==c.rate||!digest(p.frameListSha256)||
+    !s||s.sampleRate!==48000||s.channels!==2||s.samples!==c.containerSamples||!digest(s.sha256PCM)||
+    !Array.isArray(q.exactFrames)||q.exactFrames.length!==c.frames)return null;
+  const [num,den]=c.rate.split('/').map(Number);
+  const expected=f=>f*den*48000/num;
+  if(c.frames*den>6*num||c.contentSamples!==Math.round(expected(c.frames))||
+    c.containerSamples!==Math.ceil(expected(c.frames))||
+    q.explicitTerminalSilenceSamples!==c.containerSamples-c.contentSamples)return null;
+  const hashes=[];
+  for(const [i,r] of q.exactFrames.entries()){
+    if(!r||r.outFrame!==i||typeof r.source!=='string'||typeof r.segment!=='string'||
+      !Number.isSafeInteger(r.sourceFrame)||r.sourceFrame<0||!Number.isSafeInteger(r.fileFrame)||r.fileFrame<0||
+      !Array.isArray(r.pcm)||r.pcm.length!==2||r.pcm[0]!==Math.round(expected(i))||
+      r.pcm[1]!==Math.round(expected(i+1))||!digest(r.sha256RGB))return null;
+    hashes.push(r.sha256RGB);
+  }
+  if(sha(text(hashes.join('\n')+'\n'))!==p.frameListSha256)return null;
+  return {subject:q.sha256,inputs:q.inputSha256,technicalClaim:'decoded-review-frame-and-PCM-closure'};
 }
 
 function receipt(q,data){
@@ -58,7 +91,24 @@ function receipt(q,data){
         Number.isFinite(q.totalLumens)&&q.totalLumens>0)
         return {subject:q.sha256,inputs:[],technicalClaim:'modeled-candela-distribution'};
       break;
+    case 'review-press-captions': {
+      if(q.format!=='auteur.review-press-captions/1'||q.state!=='verified-vtt-sidecar'||q.transcriptVerified!==null||
+        q.rendered!==null||q.sourceSyncVerified!==null||q.gameVerified!==null||!digest(q.packageKey)||
+        !digest(q.sha256)||!digest(q.reviewSha256)||!digest(q.authoringSha256)||!digest(q.layoutKey)||
+        !Number.isSafeInteger(q.reviewEndMs)||q.reviewEndMs<1||q.reviewEndMs>6000||
+        !Array.isArray(q.cues)||q.cues.length<1||q.cues.length>24)return null;
+      let end=0;
+      const ids=new Set();
+      for(const row of q.cues){
+        if(!row||typeof row.id!=='string'||ids.has(row.id)||!Number.isSafeInteger(row.startMs)||row.startMs<end||
+          !Number.isSafeInteger(row.endMs)||row.endMs<=row.startMs||row.endMs>q.reviewEndMs||
+          typeof row.settings!=='string'||row.settings.length>140||!digest(row.sha256EscapedText))return null;
+        end=row.endMs;ids.add(row.id);
+      }
+      return {subject:q.sha256,inputs:[q.reviewSha256,q.authoringSha256],technicalClaim:'timed-authored-webvtt-mux-readable-sidecar'};
+    }
     case 'clip-cadence':
+      if(q.format==='auteur.review-press-verification/1')return reviewPressEvidence(q);
       if(q.state==='within-bounds'&&q.source==='ffmpeg-decoded-luma-and-matched-timestamps'&&q.presentation&&
         Array.isArray(q.windows)&&q.windows.length>0&&Array.isArray(q.failures)&&q.failures.length===0&&
         q.engineFpsVerified===null&&q.speedVerified===null&&q.frameGenerationVerified===null)
@@ -66,6 +116,34 @@ function receipt(q,data){
       break;
   }
   return null;
+}
+
+// Validate the exact emitted subtitle bytes and their stated media interval
+// when repackaging. This is separate from the exporter’s independent FFprobe
+// packet check; an edited cue receipt can't bless unchanged subtitle text.
+function reviewCaptionClosure(q,vtt,entry,byId,actual) {
+  function dependency(role,digest){
+    return entry.dependsOn.map(x=>byId.get(x)).find(e=>e?.role===role&&e.sha256===digest);
+  }
+  const link=dependency('review-video',q.reviewSha256),author=dependency('production-notes',q.authoringSha256);
+  const review=link?.evidence?parseJson(actual.get(link.evidence)):null;
+  const authoring=author?parseJson(actual.get(author.id)):null;
+  if(!authoring||authoring.format!=='auteur.review-press-authoring/1'||authoring.packageKey!==q.packageKey||
+    !reviewPressEvidence(review)||review.sha256!==q.reviewSha256||review.packageKey!==q.packageKey)return false;
+  const [num,den]=review.clock.rate.split('/').map(Number);
+  if(q.reviewEndMs!==Math.floor(review.clock.frames*den*1000/num)||q.bytes!==vtt.length||vtt.length>131072)return false;
+  let v;
+  try {v=new TextDecoder('utf-8',{fatal:true}).decode(vtt);}
+  catch{return false;}
+  const sections=v.trimEnd().split('\n\n');
+  if(sections.shift()!=='WEBVTT'||sections.length!==q.cues.length)return false;
+  const ms=s=>/^00:00:0[0-6]\.\d{3}$/.test(s)?Number(s.slice(6,8))*1000+Number(s.slice(9)):NaN;
+  for(const [i,s] of sections.entries()){
+    const [id,timing,...text]=s.split('\n'),k=q.cues[i],row=/^(\S+) --> (\S+) (.+)$/.exec(timing??'');
+    if(!row||id!==k.id||ms(row[1])!==k.startMs||ms(row[2])!==k.endMs||row[3]!==k.settings||
+      sha(Buffer.from(text.join('\n'),'utf8'))!==k.sha256EscapedText)return false;
+  }
+  return true;
 }
 
 function timelineRefs(e,bytes,byPath,intent,issues) {
@@ -137,9 +215,13 @@ export function packDeliveryBag(spec,load) {
   for(const n of m.nodes){
     if(n.role==='editorial-timeline')timelines.push({id:n.id,media:timelineRefs(n,actual.get(n.id),byPath,m.intent,issues)});
     if(!n.evidence)continue;
-    const att=receipt(parseJson(actual.get(n.evidence)),n);
+    const provided=parseJson(actual.get(n.evidence));
+    const att=receipt(provided,n);
     if(!att||!digest(att.subject)){issues.push({reason:'invalid-or-failed-technical-receipt',entry:n.id,receipt:n.evidence});continue;}
     if(att.subject!==n.sha256){issues.push({reason:'stale-receipt-subject',entry:n.id,receipt:n.evidence});continue;}
+    if(provided.format==='auteur.review-press-captions/1'&&!reviewCaptionClosure(provided,actual.get(n.id),n,byId,actual)){
+      issues.push({reason:'caption-cue-or-review-clock-mismatch',entry:n.id,receipt:n.evidence});continue;
+    }
     const sourceHashes=n.dependsOn.map(x=>byId.get(x).sha256);
     if(!att.inputs.every(input=>sourceHashes.includes(input))){
       issues.push({reason:'receipt-input-not-bound-to-declared-source',entry:n.id,receipt:n.evidence});continue;

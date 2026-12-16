@@ -108,15 +108,16 @@ export function install({globals,s,GtaError}) {
   const need=(ok,why)=>{if(!ok) throw new GtaError('animatic: '+why);};
   const fields=(x,ks,label)=>need(plain(x)&&Object.keys(x).every(k=>ks.includes(k)),'unexpected '+label+' fields');
   function render(edit,sources,options={}) {
-    fields(options,['fromFrame','toFrame','fps','width','height','strip'],'render option');
+    fields(options,['fromFrame','toFrame','fps','width','height','strip','cueFrames'],'render option');
     need(typeof globals.editTime?.boundaries==='function','edit boundary helper unavailable');
     const E=globals.editTime.boundaries(edit); // Original receipt, not exposed properties.
-    const {fromFrame=0,toFrame=E.outputFrames,fps=12,width=160,height=90,strip=true}=options;
+    const {fromFrame=0,toFrame=E.outputFrames,fps=12,width=160,height=90,strip=true,cueFrames=[]}=options;
     need(int(fromFrame,0,E.outputFrames-1)&&int(toFrame,fromFrame+1,E.outputFrames),'choose an integer, half-open edit frame range');
+    need(Array.isArray(cueFrames)&&cueFrames.length<=16&&[...cueFrames].every(n=>int(n,0,E.outputFrames-1)),'choose up to sixteen integer editorial cue frames');
     const duration=(toFrame-fromFrame)/E.fps;
     need(duration<=6+1e-8,'select at most six seconds of the edit for one animatic');
-    need(int(fps,4,16)&&int(width,96,240)&&int(height,64,135)&&typeof strip==='boolean',
-      'proxy bounds are 4..16 fps, 96..240 × 64..135 pixels and boolean strip');
+    need(int(fps,4,16)&&int(width,96,240)&&int(height,64,180)&&width*height<=32400&&typeof strip==='boolean',
+      'proxy bounds are 4..16 fps, 96..240 × 64..180 pixels, at most 32400 pixels, and boolean strip');
     need(plain(sources)&&Object.keys(sources).length<=8&&Object.keys(sources).every(named),'sources must be a named bank of at most eight proxy scenes');
 
     const sourcesUsed=[...new Set(E.segments.filter(seg=>seg.atFrame<toFrame&&seg.endFrame>fromFrame).map(seg=>seg.source))];
@@ -128,10 +129,12 @@ export function install({globals,s,GtaError}) {
       need((d.view!==undefined)!==(d.camera!==undefined),id+' needs either a static view or original camera plan');
       if(d.camera!==undefined) {
         fields(d.camera,['kind','plan'],id+' camera');
-        need(['tracking','rigShot','procession'].includes(d.camera.kind),id+' camera can be tracking, rigShot or procession');
+        need(['tracking','rigShot','procession','cameraEditorial'].includes(d.camera.kind),id+' camera can be tracking, rigShot, procession or cameraEditorial');
         need(typeof globals[d.camera.kind]?.frame==='function',id+' camera planner unavailable');
       }
       need(d.motion===undefined||d.rig===undefined,id+' uses a rig or a motion score, not both');
+      if(d.camera?.kind==='cameraEditorial')
+        need(d.motion===undefined&&d.rig===undefined,id+' cameraEditorial source owns its authored static-box motion');
       need(d.motionOffsetS===undefined||d.motion!==undefined&&inRange(d.motionOffsetS,-60,60),id+' motionOffsetS needs a motion score and bounded seconds');
       need(d.rigColours===undefined||d.rig!==undefined,id+' rigColours requires a rig spec');
       const boxes=structuredClone(d.boxes===undefined?{}:d.boxes);
@@ -160,7 +163,9 @@ export function install({globals,s,GtaError}) {
       if(tick<0||tick>=deadline) return;
       if(!scheduled.has(tick)||kind!=='grid') scheduled.set(tick,{tick,atFrame,kind});
     }
-    for(let i=0;i/fps<duration;i++) schedule(fromFrame+i/fps*E.fps,'grid');
+    const gridStep=E.fps/fps;
+    for(let i=0;i/fps<duration;i++) schedule(fromFrame+i*gridStep,'grid');
+    for(const frame of cueFrames) if(frame>=fromFrame&&frame<toFrame) schedule(frame,'cue');
     for(const seg of E.segments) if(seg.atFrame>=fromFrame&&seg.atFrame<toFrame)
       schedule(seg.atFrame,seg.join==='cut'?'cut':seg.kind==='freeze'?'freeze':'join');
     // Keep an explicit crop-start marker, even when opening mid-segment.
@@ -182,7 +187,11 @@ export function install({globals,s,GtaError}) {
       const atS=sourceFrame/fpsBySource.get(row.source), d=bank.get(row.source);
       need(inRange(atS,0,600),'proxy source sample must be within its first 600 seconds: '+row.source);
       let view=d.staticView, poses={};
-      if(d.camera!==undefined) view=globals[d.camera.kind].frame(d.camera.plan,atS).view;
+      if(d.camera!==undefined) {
+        const f=globals[d.camera.kind].frame(d.camera.plan,atS);
+        view=f.view;
+        if(d.camera.kind==='cameraEditorial')poses=f.poses;
+      }
       if(d.motion!==undefined) poses=globals.motionScore.at(d.motion,1000*(atS+(d.motionOffsetS??0))).poses;
       if(d.rig) poses=Object.fromEntries(Object.entries(globals.rig.at(d.rig,atS).parts).map(([id,q])=>[id,{pos:q.pos,rotDeg:q.rotDeg}]));
       need(view,'no camera pose in selected source '+row.source);
@@ -208,6 +217,7 @@ export function install({globals,s,GtaError}) {
       indices.add(i);
       if(i>0&&indices.size<6) indices.add(i-1);
     }
+    for(const [i,x] of windows.entries())if(x.kind==='cue'&&indices.size<6)indices.add(i);
     for(let j=1;j<=6&&indices.size<Math.min(6,rendered.length);j++)
       indices.add(Math.round(j*(rendered.length-1)/5));
     const selected=[...indices].filter(i=>i<rendered.length).sort((a,b)=>a-b);

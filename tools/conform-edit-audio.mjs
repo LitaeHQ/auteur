@@ -43,9 +43,9 @@ function stereo({pcm,lo,hi},position,speed) {
 // Quantize absolute boundaries once, just as the APNG and MOV do. A
 // rounded duration per clip would drift. Keep each pin/beat at its own
 // quantized instant and map between these instants using editTime itself.
-function schedule(editTime,p,spec,rate,from,to) {
+function schedule(editTime,p,spec,rate,from,to,exact) {
   const tick=f=>Math.round((f-from)/p.fps*clock);
-  const output=f=>Math.round(tick(f)*rate/clock);
+  const output=exact ? f=>Math.round((f-from)*exact.den*rate/exact.num) : f=>Math.round(tick(f)*rate/clock);
   const spans=[],runs=[];
   for(const [index,s] of p.segments.entries()) {
     const a=Math.max(s.atFrame,from),b=Math.min(s.endFrame,to);
@@ -81,7 +81,7 @@ function schedule(editTime,p,spec,rate,from,to) {
 }
 
 export function conformEditAudio(input,loadAsset) {
-  fields(input,['format','edit','sampleRate','audio','fadeMs','fromFrame','toFrame'],'spec');
+  fields(input,['format','edit','sampleRate','audio','fadeMs','fromFrame','toFrame','exactFrameRate'],'spec');
   const {edit,sampleRate:rate,audio,fadeMs=4,fromFrame:from=0}=input;
   check(input.format===format&&[24000,32000,44100,48000].includes(rate),'choose the audio conform format and a supported sample rate');
   check(finite(fadeMs,0,100),'fadeMs must be between 0 and 100');
@@ -101,7 +101,15 @@ export function conformEditAudio(input,loadAsset) {
     check((asset.firstSample===undefined||int(asset.firstSample,-2_100_000,104_000_000_000))&&
       (asset.gainDb===undefined||finite(asset.gainDb,-60,0)),'invalid firstSample or gainDb for '+name);
   }
-  const {spans,runs,ticks,frames}=schedule(editTime,p,edit,rate,from,to);
+  let exact=null;
+  if(Object.hasOwn(input,'exactFrameRate')) {
+    check(typeof input.exactFrameRate==='string'&&/^[1-9]\d{0,6}\/[1-9]\d{0,5}$/.test(input.exactFrameRate),
+      'exactFrameRate requires positive N/D');
+    const [num,den]=input.exactFrameRate.split('/').map(Number);
+    check(Math.abs(num/den-p.fps)<1e-10,'exactFrameRate does not match the edit');
+    exact={num,den};
+  }
+  const {spans,runs,ticks,frames}=schedule(editTime,p,edit,rate,from,to,exact);
   const sources=[],loaded=new Map(),audioRuns=[];
   for(const r of runs) {
     check(Object.hasOwn(audio,r.source),'missing moving audio source '+r.source);
@@ -125,7 +133,7 @@ export function conformEditAudio(input,loadAsset) {
 
   const pcm=Buffer.alloc(4*frames),peaks=[0,0];
   const report={...base,state:'conformed',sampleRate:rate,frames,fromFrame:from,toFrame:to,
-    clockHz:clock,ticks,fadeMs,holdPolicy:'silence',spans,audioRuns,sources,peakAbsPCM:peaks};
+    ...(exact?{exactFrameRate:input.exactFrameRate}:{clockHz:clock,ticks}),fadeMs,holdPolicy:'silence',spans,audioRuns,sources,peakAbsPCM:peaks};
   const edgeWeight=(n,r)=>!r.fade||n>=r.fade?1:.5-.5*Math.cos(Math.PI*n/r.fade);
   for(const r of runs) for(const {start,stop,segment} of r.parts) {
     const step=(stop.frame-start.frame)/(stop.out-start.out);

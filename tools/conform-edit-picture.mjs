@@ -72,7 +72,7 @@ function parseTimestamp(x,label) {
   check(typeof x==='string'||Number.isSafeInteger(x),'missing '+label);
   const t=String(x);check(/^-?\d{1,15}$/.test(t),'invalid '+label);return BigInt(t);
 }
-function probeVideo(path,rate,exactFrames=null) {
+export function probeVideo(path,rate,exactFrames=null,details=false) {
   const args=['-v','error',...sourceCmd,'-select_streams','v','-of','json'];
   const header=readJson('ffprobe',[...args,'-show_streams',path],'video header probe');
   check(header.streams?.length===1,'require exactly one video track');
@@ -85,7 +85,7 @@ function probeVideo(path,rate,exactFrames=null) {
   check(v.field_order===undefined||v.field_order==='unknown'||v.field_order==='progressive','interlaced media is not supported');
   const avg=ratio(v.avg_frame_rate,'source frame rate'),tb=ratio(v.time_base,'video time base');
   check(atRate(avg.value,rate),'source file frame rate does not match the declared clock');
-  const entries='frame=best_effort_timestamp,width,height,pix_fmt,sample_aspect_ratio,interlaced_frame,color_transfer,color_primaries,color_space';
+  const entries='frame=best_effort_timestamp,width,height,pix_fmt,sample_aspect_ratio,interlaced_frame,color_transfer,color_primaries,color_space,color_range';
   const {frames}=readJson('ffprobe',[...args,'-show_frames','-show_entries',entries,path],'decoded frame clock probe');
   check(Array.isArray(frames)&&frames.length===n,'video frame count differs from header');
   const start=parseTimestamp(frames[0].best_effort_timestamp,'first frame time');
@@ -96,7 +96,12 @@ function probeVideo(path,rate,exactFrames=null) {
     check(off*BigInt(tb.a)*BigInt(avg.a)===BigInt(i)*BigInt(tb.b)*BigInt(avg.b),
       'variable, missing or irregular frame time at file frame '+i);
   }
-  return {width:v.width,height:v.height,frames:n,fps:avg.value,codec:v.codec_name,pixelFormat:v.pix_fmt};
+  const common={width:v.width,height:v.height,frames:n,fps:avg.value,codec:v.codec_name,pixelFormat:v.pix_fmt};
+  if(!details)return common;
+  return {...common,frameRate:[avg.a,avg.b],timeBase:[tb.a,tb.b],firstTimestamp:String(start),
+    transfer:v.color_transfer??null,primaries:v.color_primaries??null,matrix:v.color_space??null,range:v.color_range??null,
+    streamDuration:v.duration_ts??null,streamStart:v.start_pts??null,
+    frameColors:frames.map(f=>[f.color_transfer??null,f.color_primaries??null,f.color_space??null,f.color_range??null])};
 }
 
 function child(cmd,args,stdio) {

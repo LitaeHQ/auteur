@@ -58,6 +58,18 @@ const specs = [
     proof: 'Check shared address span and real gaps. MCP plans supplied metadata only; the local ingest CLI checks MOV packets. Neither proves synchronized acquisition.',
   },
   {
+    topic: 'Camera editorial repair from an authored brief', use: 'cameraEditorial.repair',
+    verify: ['cameraEditorial.compareRepair', 'cameraEditorial.preview', 'cameraEditorial.handoff'],
+    all: [/\b(?:authored|supplied|offline|proxy|previs)\b/,
+      /\b(?:camera edit|camera editorial|camera coverage|camera plan|shot list|camera slate)\b/,
+      /\b(?:repair\w*|reshoot\w*|recut\w*|fix\w*|occlu\w*|blocked)\b/,
+      /\b(?:allowed|approved|authori[sz]ed|permitted|candidate|alternat(?:e|ive))\b/,
+      /\b(?:cut frames?|cut windows?|camera offsets?|lens changes?|camera variants?|alternate angles?)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original Camera Editorial brief and explicit camera variants and/or alternate native cut frames. Keep the existing protected roles, marks, aspect checks and cue clock.',
+    proof: 'Render same-frame original hypothesis versus corrected proxy and audit the new full edit; pass only the new verified model handoff downstream. No runtime or approval claim.',
+  },
+  {
     topic: 'Authored framing along a rail', use: 'framingFollow.plan', verify: ['framingFollow.audit', 'framingFollow.at'],
     all: [/\b(?:camera rail|camera track|authored rail|camera path)\b/, /\b(?:aim\w*|pan\w*|fram\w*|keep .{1,62} (?:inside|within))\b/,
       /\b(?:proxy boxes?|safe (?:frame|region|area|box)|aim presets?|pan speed|beat windows?)\b/],

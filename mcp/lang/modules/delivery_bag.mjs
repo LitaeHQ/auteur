@@ -19,6 +19,7 @@ export const roles=Object.freeze({
   'binaural-wave':Object.freeze({ext:['wav'],spec:'binaural-preview'}),
   'photometric-ies':Object.freeze({ext:['ies'],spec:'photometry'}),
   'review-video':Object.freeze({ext:['mov','mkv','mp4','webm'],spec:'clip-cadence'}),
+  'subtitle-track':Object.freeze({ext:['vtt'],spec:'review-press-captions'}),
   'technical-receipt':Object.freeze({ext:['json'],spec:null}),
 });
 export const portablePath=x=>typeof x==='string'&&x.length<=88&&x.split('/').every(p=>

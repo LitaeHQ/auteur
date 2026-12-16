@@ -48,6 +48,15 @@ const degreeChord = 2 * Math.sin(Math.PI/360);
 const close = (a,b) => distance(a.pos,b.pos) <= 0.05 && Math.abs(a.fov-b.fov) <= 0.5 &&
   distance(a.forward,b.forward) <= degreeChord && distance(a.right,b.right) <= degreeChord;
 
+// Shared by the camera-source repair graph and the independent final
+// coverage compiler, so a nearly identical camera cannot fake a cut.
+export function coverageTransitionIssue(previous,camera,{sameView,previousSide,side,join,resetAxis=false}){
+  if(!resetAxis&&previousSide!==side)return 'axis reversal';
+  if(join==='hold'&&!sameView)return 'hold required';
+  if(join==='cut'&&(sameView||close(previous,camera)))return 'distinct cut required';
+  return null;
+}
+
 function projection(camera, corners) {
   // A cut must contain the entire box, so use UNCLIPPED extremes.
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -169,13 +178,16 @@ export function install({ GtaError }) {
 
     let total = 0;
     const schedule = list(beats,1,12,'beats').map((b,i) => {
-      options(b,['at','roles','poses','view','join','resetAxis','minHeight','height','maxOverlap']);
-      const { at, roles = [], view, join = 'free', resetAxis = false, minHeight = 0, height = 0.6, maxOverlap = 1 } = b;
+      options(b,['at','roles','poses','view','join','resetAxis','minHeight','height','maxOverlap','eligibleViews']);
+      const { at, roles = [], view, eligibleViews, join = 'free', resetAxis = false, minHeight = 0, height = 0.6, maxOverlap = 1 } = b;
       const end = i+1 === beats.length ? duration : beats[i+1]?.at;
       need(between(at,0,duration) && (i || at === 0) && between(end,at,duration) && end > at,'start at zero, strictly increasing beat times before duration');
       need((view === undefined || Number.isInteger(view) && between(view,0,cameras.length-1)) &&
         ['free','cut','hold'].includes(join) && (i || join === 'free') &&
         typeof resetAxis === 'boolean' && (!resetAxis || axis && i),'invalid view, join or axis reset');
+      const eligibility=eligibleViews===undefined?null:list(eligibleViews,1,cameras.length,'eligibleViews');
+      need(!eligibility||new Set(eligibility).size===eligibility.length&&eligibility.every(k=>Number.isInteger(k)&&between(k,0,cameras.length-1)),
+        'eligibleViews must be distinct camera indexes');
       need([minHeight,height,maxOverlap].every(n => between(n,0,1)),'heights and maxOverlap must be fractions');
       const cues = batches.filter(t => t.at >= at && t.at < end);
       const names = [...new Set([...list(roles,0,6,'roles').map(role), ...cues.flatMap(t => t.actors)])];
@@ -195,7 +207,7 @@ export function install({ GtaError }) {
         return { line:axis?.map(name => frames.get(name).pos),
           cast:names.map(role => ({ role,corners:obbCorners(frames.get(role),boxes[role].min,boxes[role].max) })) };
       });
-      return { at,end,roles:names,cues:cues.map(t => t.at),samples,view,join,resetAxis,minHeight,height,maxOverlap };
+      return { at,end,roles:names,cues:cues.map(t => t.at),samples,view,eligibility,join,resetAxis,minHeight,height,maxOverlap };
     });
 
     // Every future cost/constraint depends only on the last camera, whose
@@ -208,15 +220,16 @@ export function install({ GtaError }) {
       for (const camera of cameras) {
         const view = camera.index;
         if (b.view !== undefined && view !== b.view) continue;
+        if (b.eligibility&&!b.eligibility.includes(view)){failures.push({view,reject:'candidate excluded by authored coverage gate'});continue;}
         const { cost, ...fit } = evaluate(camera,b,margin,requireClear);
         if (fit.reject) { failures.push({ view,...fit }); continue; }
         let best;
         const reasons = new Set();
         for (const p of paths) {
           const prev = p.shots.at(-1), cut = !!prev && prev.view !== view;
-          if (prev && !b.resetAxis && prev.side !== fit.side) { reasons.add('axis reversal'); continue; }
-          if (b.join === 'hold' && cut) { reasons.add('hold required'); continue; }
-          if (b.join === 'cut' && (!cut || close(cameras[prev.view],camera))) { reasons.add('distinct cut required'); continue; }
+          const rejection=prev?coverageTransitionIssue(cameras[prev.view],camera,{
+            sameView:!cut,previousSide:prev.side,side:fit.side,join:b.join,resetAxis:b.resetAxis}):null;
+          if(rejection){reasons.add(rejection);continue;}
           const score = p.score + cost + (camera.clear === null ? 0.25 : 0) + (cut ? cutCost : 0);
           if (!best || score < best.score) best = { score, shots:[...p.shots, {
             at:b.at, end:b.end, view, cut, roles:b.roles, cues:b.cues, samples:b.samples.length, clearance:camera.clear, ...fit }] };
