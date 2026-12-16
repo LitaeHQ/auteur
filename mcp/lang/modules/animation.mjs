@@ -1,4 +1,6 @@
 // Clip requests use the game's own task and read back the exact dictionary/clip pair.
+import { callbackProblem } from '../callback-report.mjs';
+
 export const api = [{
   name: 'anim.perform',
   sig: 'await anim.perform(ped, words, { attempts = 3, durationMs = 5500, checkMs = 350 } = {})',
@@ -26,7 +28,7 @@ export const api = [{
   sig: 'await anim.sequence({ actors, cues: [{ at, actor, dict, clip, checkAt? } | { at, actor, scenario, checkAt? } | { at, checkCamera: true } | { at, run }], duration, timeline? })',
   returns: '{ state, reason?, cues, skipped, cleanup }',
   tags: ['scene', 'animscene', 'direct', 'sequence', 'choreography', 'animation', 'actors', 'cutscene'],
-  summary: 'Direct a cast by role. Preview with anim.rehearse. Preload clips, start an optional timeline (no sheet), then run simultaneous cues together. checkAt: one absolute second or an array of seconds checks the exact clip or scenario activity (not scenario identity). checkCamera reads timeline playback and rendering, not framing. JS timing is approximate; inspect kind, index, lateMs and result. A failed check or run(actors) returning false skips later batches. Finally stop the timeline and tasks. Use idle NPCs because stopping scenarios clears ped tasks. Callbacks own their side effects.',
+  summary: 'Direct a cast by role. Preview with anim.rehearse. Preload clips, start an optional timeline (no sheet), then run simultaneous cues together. checkAt: one absolute second or an array of seconds checks the exact clip or scenario activity (not scenario identity). checkCamera reads timeline playback and rendering, not framing. JS timing is approximate; inspect kind, index, lateMs and result. A failed check or run(actors) returning false, {ok:false} or a direct negative or inconclusive verdict skips later batches. Report combined checks with a top-level ok. Finally stop the timeline and tasks. Use idle NPCs because stopping scenarios clears ped tasks. Callbacks own their side effects.',
   example: 'return await anim.sequence({ actors: { lead: me }, duration: 3, cues: [{ at: 0, actor: "lead", dict: "gameplay@sports@pool@proto@outro", clip: "outro_fwd_0" }, { at: 1, run: ({lead}) => lead.pos() }] })',
 }];
 
@@ -222,7 +224,9 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
                 row.error = 'Timeline camera is not confirmed rendering during playback';
             } else if (run) {
               row.result = await run(actors);
-              if (row.result === false) row.error = 'Callback returned false';
+              const problem = callbackProblem(row.result);
+              if (problem) row.error = row.result?.reason || row.result?.problems?.[0] ||
+                (row.result === false ? 'Callback returned false' : 'Callback: ' + problem);
             } else {
               row.result = kind === 'scenario' ? await ped.scenario(scenario, options) :
                 await action('play', ped, dict, clip, options);
@@ -231,7 +235,7 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
               if (kind === 'clip' && row.result.state === 'verified' && row.result.value?.playing !== true)
                 row.error = actor + ' did not start playing ' + clip;
             }
-            if (row.result?.ok === false || ['failed', 'unsupported', 'refused', 'timed_out'].includes(row.result?.state))
+            if (!run && (row.result?.ok === false || ['failed', 'unsupported', 'refused', 'timed_out'].includes(row.result?.state)))
               row.error = row.result.reason || row.result.problems?.[0] || row.error || row.result.state || 'Cue failed';
           } catch (e) { row.error = e?.message || String(e); }
           return row;

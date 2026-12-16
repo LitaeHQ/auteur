@@ -146,3 +146,38 @@ test('a stale scene id is not reused after a game switch', async () => {
   assert.ok(!('result' in r.beats[0]));
   assert.equal(calls.at(-1), 'animscene.state');
 });
+
+test('a direct contradictory motion report stops a beat before advancing; release depends on confirmed stop', async () => {
+  for (const stop of [false,null]) {
+    const { play, calls } = stage([active(.2)], { stop });
+    const r = await play(`beats:[{phase:.2,run:() => continuity.analyse(
+      [0,2,0].map((x,i) => ({startMs:100*i,endMs:100*i,poses:{host:{pos:[x,0,0],rotDeg:[0,0,0]}}})),
+      {always:[{role:'host',metric:'travelM',max:.1}]})}, {phase:.6}]`);
+    assert.equal(r.state, 'failed');
+    assert.match(r.reason, /contradicted/);
+    assert.deepEqual(r.beats.map(b => b.state), ['failed','skipped']);
+    assert.equal(r.beats[0].result.source, 'provided');
+    assert.equal(r.beats[0].result.always[0].value, 2);
+    assert.equal(!!r.released, stop === false);
+    if (stop === false) assert.deepEqual(calls.slice(-2), ['animscene.stop','object.release']);
+    else {
+      assert.equal(calls.at(-1), 'animscene.stop');
+      assert.equal(r.sceneObject.objectId, 'scene:17');
+    }
+  }
+});
+
+test('phase callbacks treat only direct checks as verdicts', async () => {
+  for (const state of ['not_observed','inconclusive','blocked']) {
+    const r = await stage([active(.2)]).play('beats:[{phase:.2,run:()=>({state:"'+state+'"})}]');
+    assert.equal(r.state, 'failed');
+    assert.equal(r.beats[0].result.state, state);
+    assert.ok(r.reason.includes(state));
+    assert.equal(r.released, true);
+  }
+  const t = await stage([active(.2),active(.6),ended]).play(
+    'beats:[{phase:.2,run:()=>({prior:{state:"contradicted"}})},{phase:.6,run:()=>0}]');
+  assert.equal(t.state, 'completed', t.reason);
+  assert.equal(t.beats[1].result, 0);
+  assert.equal(t.released, true);
+});

@@ -9,7 +9,7 @@ export const api = [{
   returns: '{ state, source, phase, liveWorldObserved, executed: false, plan, missing, probes, evidence, issues, next, limits }',
   required: ['state', 'source', 'liveWorldObserved', 'executed', 'issues', 'next'],
   tags: ['readiness', 'status', 'connected', 'unreachable', 'support', 'missing', 'requirements', 'prerequisites', 'preflight', 'troubleshoot'],
-  summary: 'Can I attempt this take? Read-only. Check the current session, or use a game.plan brief or 1–8 call names to also check dependencies, camera and capture needs. No proposed action, camera acquisition or image capture. observed means matching status + player pose, NOT Story Mode, permission, helper performance or success. Offline plans skip live probes. Simulator and optional fixture:{status,survey,camera,capture,capabilities} (saved responses, not live) never prove game readiness. Inspect issues, next and plan.steps before acting.',
+  summary: 'Read-only diagnostic, not permission to start a take. Check the session, or add a game.plan brief or 1–8 call names to check dependencies, camera and capture needs. No action, camera acquisition or image capture. Read phase with source: a player-readable fixture or simulator never sets liveWorldObserved. observed means matching live status and player pose, NOT Story Mode, permission or success. Offline plans skip live probes. fixture:{status,survey,camera,capture,capabilities} uses supplied data, not game reads. Inspect issues, next and plan.steps.',
   example: 'return await game.readiness(["materials.palette", "cam.orbit"])',
 }];
 
@@ -108,9 +108,11 @@ export function install(ctx) {
     const gap = (code, advice) => issue('unknown', code, advice);
     const finish = (state, next) => {
       const first = issues.find(x => ['session-lost','unreachable','silent'].includes(x.code)) ||
-        issues.find(x => x.level === 'block') || issues[0];
+        issues.find(x => x.code === 'no-window') || issues.find(x => x.level === 'block') || issues[0];
       out.state = first ? (first.level === 'block' ? 'blocked' : 'partial') : state;
-      out.next = first?.advice || next;
+      const scope = source === 'fixture' ? 'Supplied fixture only; no live game was checked. '
+        : source === 'simulator' ? 'Simulator only; no live game was checked. ' : '';
+      out.next = scope + (first?.advice || next);
       return out;
     };
 
@@ -199,7 +201,8 @@ export function install(ctx) {
     if (!positive(st?.build) || !positive(st.protocol) || typeof st.simulator !== 'boolean' ||
         typeof st.clock !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(st.clock) ||
         typeof st.instance !== 'string' || !st.instance) {
-      gap('status-unconfirmed', 'No complete game.status result. Check status and the matching build before a new run.');
+      gap('status-unconfirmed', replay ? 'Supply a complete status result for this fixture.'
+        : 'No complete game.status result. Check status and the matching build before a new run.');
       return finish();
     }
     if (!replay && (!key || st.instance !== h.instance || st.build !== h.game_build ||
@@ -225,7 +228,8 @@ export function install(ctx) {
           w.source.receivedAtMs < start || w.source.receivedAtMs > Date.now())) ||
         w.me.isPlayer === false || !Array.isArray(w.me.pos) || w.me.pos.length !== 3 ||
         ![0,1,2].every(i => Number.isFinite(w.me.pos[i]) && Math.abs(w.me.pos[i]) <= 1e7)) {
-      gap('player-unconfirmed', 'Status alone does not show a loaded player. Check world.survey after loading; never guess subjects from stale handles.');
+      gap('player-unconfirmed', replay ? 'Supply a matching player survey for this fixture. Saved status alone cannot establish a live player.'
+        : 'Status alone does not show a loaded player. Check world.survey after loading; never guess subjects from stale handles.');
       return finish();
     }
     out.phase = 'player-readable';
@@ -252,7 +256,7 @@ export function install(ctx) {
     }
     return out.liveWorldObserved
       ? finish('observed', 'Confirm offline Story Mode and sole control independently. Review game.plan, verify subjects and collect fresh outcome evidence.')
-      : finish('rehearsal', 'Simulation or supplied data only. Recheck in a real session without fixture.');
+      : finish('rehearsal', 'Recheck in ordinary offline Story Mode without fixture before any live take.');
   }
   return { into:{ game:{ readiness } } };
 }

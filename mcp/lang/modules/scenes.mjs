@@ -3,13 +3,14 @@
 // Start...), which the addon calls directly. And any engine method on any script object: scripts.call.
 import { joaat } from '../../natives.mjs';
 import { methodName, joaatExact } from '../method_names.mjs';
+import { callbackProblem } from '../callback-report.mjs';
 
 export const api = [{
   name: 'anim.scene.play',
   sig: 'await anim.scene.play(scene, { roles: { role: ped }, vars: { key: value }, origin?: [x,y,z] | { pos, rot } | ped | false, at?: ped, flags = 0, wait = "end" | "start", release = true, read?: [key], checkCast = false, beats?: [{ phase, run? }], timeoutMs = 60000 })',
   returns: '{ state: "completed" | "running" | "stopped" | "failed", scene, roles: { role: boundPed }, origin, duration, phase, outputs?, moved?, cast?: { plan, state, roles, reason? }, beats?: [{ phase, observed?, cast?, state, result?, reason? }], warnings, released?, reason? }',
   tags: ['animscene', 'scene', 'cutscene', 'sync scene', 'multi actor', 'interaction', 'sit', 'play', 'direct', 'game scene', 'cast', 'phase', 'beats', 'choreography'],
-  summary: 'Play one of the game\'s own anim scenes with your cast, the way its scripts do: create it, bind each role to a ped (role names such as "jason" or hashes such as "0x2913C629"; "player"/me for the player), set its variables, place it, load, start and (wait: "end") wait until it finishes, then give it back. vars picks the setter by value: true/false SetBool, an integer SetInt, a fraction SetFloat, a name or "0x..." hash SetString ({ float: 1 } / { int: 1 } / { hash: "x" } force one). Without origin the scene plays where its actors are: at `at`, else the first role that is not the player, at that ped\'s feet and heading. A scene\'s authored origin can be a place across the map, which carries the cast there: origin: false keeps it anyway. read lists GetHashString keys to read when the scene ends (a scene that picks a variant for the next one reports it there). checkCast: true compares your roles with the indexed recipes before creation, then uses GetPed during playback. Check cast.state separately from playback state; even a completed scene can have the wrong actor. See anim.scene.planCast. Optional beats (wait: "end") use 1–16 rising phases in [0,1), not seconds. Each polls GetPhase and optionally calls run({actors, phase}) at the observed phase. With checkCast, check every role at each beat before run; cast reports the last sample. A missed window (over 0.1 late or already at the next beat), failed check or false callback stops the sequence. Check released; callbacks own their effects.',
+  summary: 'Play one of the game\'s own anim scenes with your cast, the way its scripts do: create it, bind each role to a ped (role names such as "jason" or hashes such as "0x2913C629"; "player"/me for the player), set its variables, place it, load, start and (wait: "end") wait until it finishes, then give it back. vars picks the setter by value: true/false SetBool, an integer SetInt, a fraction SetFloat, a name or "0x..." hash SetString ({ float: 1 } / { int: 1 } / { hash: "x" } force one). Without origin the scene plays where its actors are: at `at`, else the first role that is not the player, at that ped\'s feet and heading. A scene\'s authored origin can be a place across the map, which carries the cast there: origin: false keeps it anyway. read lists GetHashString keys to read when the scene ends (a scene that picks a variant for the next one reports it there). checkCast: true compares your roles with the indexed recipes before creation, then uses GetPed during playback. Check cast.state separately from playback state; even a completed scene can have the wrong actor. See anim.scene.planCast. Optional beats (wait: "end") use 1–16 rising phases in [0,1), not seconds. Each polls GetPhase and optionally calls run({actors, phase}) at the observed phase. With checkCast, check every role at each beat before run; cast reports the last sample. A missed window (over 0.1 late or already at the next beat), failed check or callback returning false, {ok:false} or a direct negative or inconclusive verdict stops the sequence. Report combined checks with a top-level ok. Check released; callbacks own their effects.',
   example: 'const player = await me.ref(); const ped = (await world.peds(6)).find(p => p.handle !== player); if (!ped) return "No actor nearby"; return await anim.scene.play("0x8BD45BC8", { roles: { brian: ped }, checkCast: true, wait: "end" })',
 }, {
   name: 'anim.scene.planCast',
@@ -455,9 +456,8 @@ export function install({ E, req, handleOf, Entity, Ped, me, entity, globals, sl
         if (run) {
           const result = await run({ actors: { ...actors }, phase: last });
           row.result = result;
-          if (result === false || result?.ok === false ||
-              ['failed', 'unsupported', 'unavailable', 'refused', 'timed_out', 'partial'].includes(result?.state))
-            throw new GtaError(result?.reason || 'Beat callback failed');
+          const problem = callbackProblem(result);
+          if (problem) throw new GtaError(result?.reason || 'Beat callback failed: ' + problem);
         }
         sameGame();
         row.state = 'reached';

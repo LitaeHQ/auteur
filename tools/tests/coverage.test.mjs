@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { api, install } from '../../mcp/lang/modules/coverage.mjs';
 
 const fresh = () => install({ GtaError:Error }).globals.coverage;
-const { edit,audit } = fresh();
+const { edit,samplePlan,audit } = fresh();
 const box = x => ({ min:[-0.3,-0.3,0], max:[0.3,0.3,2], frame:{ pos:[x,0,0],rot:[0,0,0] } });
 const pose = x => ({ pos:[x,0,0], rotDeg:[0,0,0] });
 const camera = (x,y) => ({ pos:[x,y,1], target:[x,0,1], fov:45, clearance:{ clear:true } });
@@ -144,7 +144,94 @@ test('a later cue cannot cover an earlier one, even inside its timing tolerance'
   assert.equal(sample(frame(1,1050),frame(2,1120),frame(3,2200)).state,'sampled');
 });
 
-test('real MCP: discover both calls, use actual rehearsal actors, audit without requests', {timeout:45000}, async () => {
+
+const dense = (count=13) => ({
+  ...base, duration:5, beats:[{ at:0, view:0 },{ at:4, roles:['a'],view:0 }],
+  rehearsal:{ state:'planned',duration:5,
+    batches:Array.from({length:count},(_,i) => ({ at:i/10, cues:[{ at:i/10,kind:'clip',actor:'a' }] })) }
+});
+const denseClock = { playingMs:1000,endedMs:6000 };
+const byFour = frames => Array.from({length:Math.ceil(frames.length/4)},(_,i) => report(...frames.slice(i*4,i*4+4)));
+const framesFor = (pass, c=denseClock) => pass.windows.map((w,i) => frame(i+1,c.playingMs+w.fromMs+35));
+
+test('partition exact evidence windows, including cue-free beats; expose a dense full audit as unsatisfiable', () => {
+  const e = edit(dense());
+  assert.equal(e.state,'planned');
+  assert.deepEqual(e.evidence,{ minImages:14,maxImages:12,needsPasses:true });
+  const s = samplePlan(e);
+  assert.deepEqual(s.passes.map(p => p.windows.length),[12,2]);
+  assert.deepEqual(s.passes[0].windows.map(w => w.cueAt),Array.from({length:12},(_,i) => i/10));
+  assert.deepEqual(s.passes[0].windows[0],{ beat:0,view:0,cueAt:0,fromMs:0,beforeMs:100 });
+  assert.deepEqual(s.passes[1].windows[1],{ beat:1,view:0,cueAt:null,fromMs:4000,beforeMs:5000 });
+  for (const maxImages of [1,3,7,12]) {
+    const other = samplePlan(e,{maxImages});
+    assert.deepEqual(other.passes.flatMap(p => p.windows),s.passes.flatMap(p => p.windows));
+    assert.equal(other.passes.length,Math.ceil(14/maxImages));
+    assert.ok(other.passes.every(p => p.windows.length <= maxImages));
+  }
+  const whole = audit(e,{ clock:denseClock,observation:byFour(framesFor(s.passes[0])) });
+  assert.equal(whole.state,'inconclusive');
+  assert.equal(whole.scope,'whole');
+  assert.match(whole.reason,/attachment budget/);
+  assert.deepEqual(whole.evidence,{minImages:14,matchedWindows:12,maxImages:12});
+  for (const [index,p] of s.passes.entries()) {
+    // Separate retake, separate timestamps and per-script image ordinals.
+    const clock = {playingMs:denseClock.playingMs+index*10000,endedMs:denseClock.endedMs+index*10000};
+    const args = { clock,observation:byFour(framesFor(p,clock)),pass:p };
+    const r = audit(e,args);
+    assert.equal(r.state,'pass_sampled');
+    assert.equal(r.scope,'pass');
+    assert.equal(r.passIndex,index);
+    assert.equal(r.passCount,2);
+    assert.equal(r.evidence.matchedWindows,p.windows.length);
+    assert.equal(r.continuity,'not_assessed');
+    assert.equal(r.semanticVerdict,null);
+    assert.equal(r.source,'provided');
+    assert.equal(r.beats.reduce((n,b) => n+b.cues.length,0),index ? 1 : 12);
+  }
+  const p = s.passes[1], good = framesFor(p);
+  assert.equal(audit(e,{ clock:denseClock,observation:report(frame(1,1400),good[1]),pass:p }).state,'inconclusive');
+  assert.equal(audit(e,{ clock:{...denseClock,endedMs:5001},observation:report(...good),pass:p }).state,'inconclusive');
+});
+
+test('reject foreign or copied pass tokens, budget overruns and impossible cue windows', () => {
+  const e = edit(dense()), f = edit(dense());
+  const s = samplePlan(e,{ maxImages:2,cueWindowMs:40 });
+  const pass = s.passes[3];
+  const frames = framesFor(pass);
+  const a = { clock:denseClock,observation:report(...frames),pass };
+  assert.equal(audit(e,a).state,'pass_sampled');
+  assert.throws(() => audit(f,a),/original samplePlan pass/);
+  assert.throws(() => audit(e,{ ...a,pass:structuredClone(pass) }),/original samplePlan pass/);
+  assert.throws(() => audit(e,{ ...a,cueWindowMs:50 }),/set by this pass/);
+  assert.throws(() => audit(e,{ ...a,observation:report(...frames,frame(3,1800)) }),/at most 2 images/);
+  assert.throws(() => samplePlan(structuredClone(e)),/original planned edit/);
+  for (const bad of [{ maxImages:0 },{ maxImages:13 },{ maxImages:1.5 },{ cueWindowMs:-1 },{ sample:true }])
+    assert.throws(() => samplePlan(e,bad),/coverage:/);
+  const zero = samplePlan(e,{cueWindowMs:0});
+  assert.equal(zero.state,'blocked');
+  assert.deepEqual(zero.passes,[]);
+  assert.equal(samplePlan(take(),{cueWindowMs:0}).state,'planned');
+  assert.equal(audit(e,{...a,pass:undefined,cueWindowMs:0}).state,'inconclusive');
+  const late = framesFor(pass);
+  late[1] = frame(2,denseClock.playingMs+pass.windows[1].fromMs+41);
+  assert.equal(audit(e,{ ...a,observation:report(...late) }).evidence.matchedWindows,1);
+  // Printed windows are indexes and guidance, never authoritative receipts.
+  pass.windows.splice(0);
+  assert.equal(audit(e,a).evidence.matchedWindows,2);
+});
+
+test('a budget-one preview of the densest edit fits the transport without dropping windows', () => {
+  const opts = dense(24);
+  opts.duration = opts.rehearsal.duration = 20;
+  opts.beats = [{ at:0,view:0 },...Array.from({length:11},(_,i) => ({ at:5+i,roles:['a'],view:0 }))];
+  const p = samplePlan(edit(opts),{maxImages:1});
+  assert.equal(p.minImages,35);
+  assert.equal(p.passes.length,35);
+  assert.ok(JSON.stringify(p,null,2).length < 14000);
+});
+
+test('real MCP: discover the coverage calls and audit both full and scoped takes without requests', {timeout:60000}, async () => {
   const name = 'auteur-coverage-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
@@ -172,5 +259,12 @@ test('real MCP: discover both calls, use actual rehearsal actors, audit without 
       'const e = coverage.edit({...'+JSON.stringify(base)+',beats:[{at:0},{at:1}],rehearsal});' +
       'return [e.beats.map(b=>[b.view,b.roles]),coverage.audit(e,'+JSON.stringify({clock,observation})+').state]';
     assert.deepEqual(await run(code),[[[0,['a']],[1,['a','b']]],'sampled']);
+    const e = edit(dense());
+    const p = samplePlan(e).passes[1];
+    const args = {clock:denseClock,observation:report(...framesFor(p))};
+    const denseRun = 'const e = coverage.edit('+JSON.stringify(dense())+');' +
+      'const s = coverage.samplePlan(e); const a = coverage.audit(e,{...'+JSON.stringify(args)+',pass:s.passes[1]});' +
+      'return [e.evidence.minImages,s.passes.map(p=>p.windows.length),a.state,a.source,a.semanticVerdict]';
+    assert.deepEqual(await run(denseRun),[14,[12,2],'pass_sampled','provided',null]);
   } finally { close(); }
 });

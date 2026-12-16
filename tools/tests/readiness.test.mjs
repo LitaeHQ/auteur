@@ -104,12 +104,15 @@ test('the simulator never proves live support and cannot supply actual footage',
   const {ops,check} = harness({simulator:true});
   const r = await check('world.survey');
   assert.equal(r.source,'simulator');
+  assert.equal(r.phase,'player-readable');
   assert.equal(r.state,'rehearsal');
+  assert.match(r.next,/^Simulator only; no live game was checked/);
   assert.equal(r.liveWorldObserved,false);
   assert.deepEqual(ops,['batch','world.discover']);
   const c = await check('capture.observe');
   assert.equal(c.state,'blocked');
   assert.ok(codes(c).includes('no-window'));
+  assert.match(c.next,/^Simulator only;.*cannot supply a game window/);
   assert.ok(ops.every(o => o === 'batch' || o === 'world.discover'));
 });
 
@@ -268,9 +271,12 @@ test('real MCP stdio: discover readiness and get bounded, parseable disconnected
   const {call,close} = await import('../mcp-call.mjs');
   try {
     assert.match((await call('help',{goal:'game.readiness'})).content[0].text,/liveWorldObserved/);
-    const data = [ ['game.readiness("world.survey")','unavailable','blocked'],
-      ['game.readiness('+JSON.stringify(Array(8).fill('materials.palette'))+',{fixture:'+JSON.stringify(saved())+'})','fixture','rehearsal'] ];
-    for (const [expression,source,state] of data) {
+    const data = [ ['game.readiness("world.survey")','unavailable','blocked','unreachable',/Process state is unknown/],
+      ['game.readiness("world.survey",{fixture:'+JSON.stringify({status:saved().status})+'})',
+        'fixture','partial','status-only',/^Supplied fixture only;.*Supply a matching player survey for this fixture/],
+      ['game.readiness('+JSON.stringify(Array(8).fill('materials.palette'))+',{fixture:'+JSON.stringify(saved())+'})',
+        'fixture','rehearsal','player-readable',/^Supplied fixture only;.*offline Story Mode without fixture/] ];
+    for (const [expression,source,state,phase,next] of data) {
       const r = await call('run',{code:'return await '+expression});
       const text = r.content.find(x => x.type === 'text').text;
       assert.equal(!!r.isError,false,text);
@@ -279,7 +285,12 @@ test('real MCP stdio: discover readiness and get bounded, parseable disconnected
       const report = JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
       assert.equal(report.source,source);
       assert.equal(report.state,state);
+      assert.equal(report.phase,phase);
       assert.equal(report.liveWorldObserved,false);
+      assert.equal(report.executed,false);
+      assert.equal(Object.hasOwn(report,'operationReady'),false);
+      assert.deepEqual(report.probes,[]);
+      assert.match(report.next,next);
     }
   } finally { close(); }
 });

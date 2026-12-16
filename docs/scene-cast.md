@@ -73,7 +73,9 @@ return { state: r.state, reason: r.reason, beats: r.beats, warnings: r.warnings,
   ends. The window is checked again after reading the cast. The callback itself can take
   several frames; these are sampled cues, not frame-accurate synchronization.
 - A missed window, missing or reversed phase, unconfirmed cast, thrown error, `false` or
-  failed/partial callback result fails the take. Inspect `reached`, `missed`, `failed` and
+  failed/partial callback result fails the take. A direct [negative or inconclusive check](blocking.md)
+  such as `continuity.analyse` returning `contradicted` also stops later beats. For multiple
+  checks, return `{ok, ...}`: nested telemetry isn't judged. Inspect `reached`, `missed`, `failed` and
   `skipped` on the individual beats. A reached beat does not verify a callback's effects.
   Keep callbacks short and handle their own cleanup. Auteur attempts to stop the scene
   after a failure and won't unpin it while the stop is uncertain. Check `released` and

@@ -32,6 +32,37 @@ Here the observer watches an independently driven trip. It doesn't start a drive
 
 For a quick offline-only preview of other operations, request `await game.plan(["prefab.parts", "anim.rehearse", "game.lightPlan"], { readOnly: true })`. The output describes those three operations; it does not perform them.
 
+## Find a partial check when the brief is blocked
+
+```js
+const brief = "Arrange seven bell ringers in a crescent with an open aisle; cut from a master shot to a close-up and keep the eyeline axis; then prove the soloist really smiles"
+const p = await game.plan(brief)
+return p
+```
+
+This stays **blocked**. There are no steps. Read each `review` span against
+the original brief. Optional `leads` name offline checks you could investigate:
+
+- For the crescent, `blocking.plan` checks offsets **you supply**. `blocking.fit`
+  can try shifts against fixed keep-out circles, not certify a walkable aisle.
+- For the cut, `coverage.edit` can test an axis on supplied boxes and views.
+  `coverage.audit` compares the original edit with timed camera samples, not
+  the actors' expressions.
+- The last clause has no lead. A smile needs independent visual evidence.
+
+`p.contractLeads` gives each check's scope once. For signatures, repeat the
+first two lines and return `await game.contracts(Object.keys(p.contractLeads))`
+**only if that index exists**. These names are a lookup set, not a call order.
+Never feed the set back as a substitute for the brief: a draft for the named
+checks would say nothing about the unresolved requirements.
+
+The planner matches a small vocabulary of constraints, not every meaning of
+a phrase. It may also offer leads alongside a draft, excluding methods already
+in its steps. A lead needs a static reference, not a live game. Absent or
+dynamic entries, exact call lists and briefs above the clause limit get no
+such hints for those methods. Optional hints drop out rather than clip the
+plan. Neither a lead nor its absence establishes support.
+
 ## Keep the visual requirements when planning
 
 “Compare two dusk takes of a neon canopy to a reference still then pick whichever

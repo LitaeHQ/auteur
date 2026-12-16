@@ -1,14 +1,15 @@
 // Static planning, not an executor. Never infer effects from an absent "changes" field:
 // the reference has grouped entries, overloaded getters/setters and user callbacks.
 import { planFor } from '../../knowledge/intents.mjs';
+import { withConstraintLeads } from '../constraint-leads.mjs';
 import { commandEntry, sceneRoutes } from '../scene-routes.mjs';
 
 export const api = [{
   name: 'game.plan',
   sig: 'await game.plan(goalOrCalls, { readOnly = false, requireUndo = false } = {})',
-  returns: '{ state: "draft" | "blocked", executed: false, source, review?, blockers, preflight, steps, recheck, finally, limits }',
+  returns: '{ state: "draft" | "blocked", executed: false, source, review?, contractLeads?, blockers, preflight, steps, recheck, finally, limits }',
   tags: ['planner', 'ordered', 'workflow', 'dependencies', 'preconditions', 'explain', 'recovery', 'read only'],
-  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Prose gives leads only: compare every review span with the original brief, not just the steps. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior results, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
+  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Prose gives leads only: compare every review span with the original brief, not just the steps. Optional contractLeads point to partial offline checks, even when blocked; inspect with game.contracts. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior results, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
   example: 'return await game.plan(["capture.start", "place.fit", "cam.orbit", "journey.watch"])',
 }];
 
@@ -348,7 +349,7 @@ export function planScene(input, options, registry, ErrorType = Error) {
   if (clip > 0) cleanup.unshift(...cleanup.splice(clip, 1));
   // Never return an actionable-looking prefix when dependencies are incomplete.
   const blocked = !!blockers.length;
-  return {
+  const result = {
     state: blocked ? 'blocked' : 'draft', executed: false, source: explicit ? 'explicit' : 'heuristic', blockers,
     ...(!explicit && { review }),
     preflight: blocked ? [] : [...preflight], steps: blocked ? [] : steps,
@@ -361,6 +362,13 @@ export function planScene(input, options, registry, ErrorType = Error) {
       'Serial steps. Stop on missing evidence. Close local handles before advancing. In finally unwind only acquired resources by step ID, even on failure. Report every partial restoration.',
     ],
   };
+  if (!review.length) return result;
+  const listed = n => commandEntry(registry, n)?.name === n;
+  const reviewedOffline = name => {
+    const p = profiles.get(name);
+    return p?.effect === 'offline' && listed(name) && (p.before ?? []).every(listed);
+  };
+  return withConstraintLeads(result, input, reviewedOffline, listed('game.contracts'));
 }
 
 export function install({ GtaError }) {

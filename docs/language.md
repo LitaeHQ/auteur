@@ -194,7 +194,11 @@ try {
 
 Times are seconds from scene start. Dictionaries load before the clock starts. Cues at one time run
 concurrently. Later batches wait for earlier ones and record `lateMs`. Use timeline tracks for per-frame
-motion. A failed checkpoint, exception or `run` returning false skips later batches. Cleanup attempts
+motion. A failed checkpoint, exception or `run` returning false, `{ok:false}` or a direct negative or
+inconclusive [check result](blocking.md) skips later batches, not peers already running. A
+callback can return plain telemetry. Use an explicit top-level `ok` for combined checks:
+nested results aren't interpreted. A state other than `verified` can still leave the sequence
+`partial` even if it didn't stop the next batch. Cleanup attempts
 to stop the timeline, clips and scenarios and drop dictionary requests. Inspect `cleanup` for partial
 results. Stopping a scenario clears ped tasks. Use idle actors and undo callback side effects yourself.
 Cancellation or disconnection can prevent cleanup.

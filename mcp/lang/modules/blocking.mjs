@@ -2,6 +2,7 @@
 // The planner deals in user-declared floor footprints. It never certifies a site as walkable.
 import { randomUUID } from 'node:crypto';
 import { hex, modelKey } from '../../natives.mjs';
+import { callbackProblem } from '../callback-report.mjs';
 
 const example = 'const spec = {origin:[10,20,2],headingDeg:90,marks:{host:{offset:[-1,0,0],face:"guest"},guest:{offset:[2,0,0],from:"host",face:"host"}}}; ';
 export const api = [
@@ -51,24 +52,6 @@ const dict = x => x && typeof x === 'object' && !Array.isArray(x);
 const vector = x => Array.isArray(x) && x.length === 3 && [x[0],x[1],x[2]].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6);
 const err = e => String(e?.message ?? e);
 const unique = xs => new Set(xs).size === xs.length;
-
-// A callback may just log or return telemetry. Only interpret its direct
-// verdict: nested rows can include earlier, deliberately rejected attempts.
-const negativeStates = new Set([
-  'failed','partial','refused','unsupported','unavailable','timed_out','blocked',
-  'contradicted','not_observed','inconclusive','gap','outside','unconfirmed','mismatch','missed',
-]);
-function callbackProblem(result) {
-  if (result === false) return 'returned false';
-  const state = result?.state;
-  if (negativeStates.has(state)) return state;
-  if (result?.ok === false) return 'ok:false';
-  if (result?.semanticVerdict === false || result?.visualConfirmed === false) return 'negative visual verdict';
-  if (state === 'compared' && result.pick === null) return 'no matching take';
-  if (state === 'measured' && (result.isolatedGain === false || result.backToBaseline === false))
-    return 'colour change or restoration not confirmed';
-  return null;
-}
 
 // The same circle test is applied to intended marks and to the fresh measurements.
 function gaps(marks, keepOut, clearanceM) {

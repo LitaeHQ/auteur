@@ -96,11 +96,55 @@ A `sampled` result means the **provided** reports are complete and agree with
 the static shot plan at the sampled times. Each beat needs a matching image.
 Each cue batch needs a request starting at or after the cue, with the picture
 within the window (0–2000 ms) and before the next cue or beat. Separate cue
-times cannot share a picture. At most 12 images per audit; split longer scenes
-at planning time. The scripted camera must match within 5 cm, 0.5° FOV and
+times cannot share a picture. At most 12 images fit in an audit, and the capture
+helper may hit its byte budget earlier. The scripted camera must match within 5 cm, 0.5° FOV and
 1° each for forward and right. Check `frames` for mismatches and `beats` for
 missing cue images. An early end, partial observation, stale frame, changed
-window or request straddling a cut leaves the result `inconclusive`.
+window or request straddling a cut leaves the result `inconclusive`. Read
+`evidence.matchedWindows` to see how much is covered. `complete` only says the
+provided reports were complete and the clock reached the planned end; it is
+not a coverage result.
+
+### Dense cuts: budget the evidence before filming
+
+The edit still plans the entire scene. Its `evidence.minImages` counts one
+window per cue batch and an additional one for each beat without cues. If
+`evidence.needsPasses` is true, the full audit cannot fit this scene's evidence
+in 12 images. Instead of dropping cues or breaking the shot list, plan passes:
+
+```js
+const sampling = coverage.samplePlan(e, {maxImages:6, cueWindowMs:150});
+return sampling;
+```
+
+The passes partition all required windows in chronological order. Within a
+pass, find the expected camera by `view` (the index in your input views).
+Start the capture request at or after `fromMs` and obtain a fresh picture
+strictly before `beforeMs`, both relative to that playback's `playingMs`. At
+a cue, the picture must also be no more than `cueWindowMs` after `fromMs`.
+Windows for close cues can be tighter than this setting. They are requested
+times, not guarantees that your capture setup can meet them. Warm up before
+the take, allow extra attachment room by reducing `maxImages` (1–12), and
+space out cues if timing is too tight. A zero-length cue window is blocked
+because a fresh frame has to arrive after its request.
+
+Run the full edit from time zero at normal speed for each pass you shoot,
+sampling **only** that pass's windows. In a separate MCP run for each pass,
+recreate the same edit and sample plan, then audit that retake's clock and
+observations with the original pass object from that run:
+
+```js
+const sampling = coverage.samplePlan(e, {maxImages:6, cueWindowMs:150});
+return coverage.audit(e, {
+  clock: final.clock, observation: reports, pass: sampling.passes[passIndex]
+});
+```
+
+`pass_sampled` means the supplied camera evidence covered that subset.
+`passIndex` and `passCount` identify it. Multiple successful passes are
+samples from different retakes, **not** a single covered take. No audit
+stitches clips, combines clocks, verifies pauses/holds or fills gaps. Inspect
+each take and its pictures separately.
 
 This is bookkeeping, not live verification. Reports can be edited. Camera
 status precedes the picture, and actual cue dispatch can be late. Compare the

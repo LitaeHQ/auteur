@@ -4,17 +4,24 @@ import { axesFromRotation, obbCorners, toLocal } from './spatial.mjs';
 
 const tags = ['coverage', 'director', 'storyboard', 'shot list', 'cut', 'screen direction', 'continuity', 'cue', 'camera'];
 const example = 'const e = coverage.edit({duration:2, boxes:{lead:{min:[-0.3,-0.3,0],max:[0.3,0.3,2]}}, views:[{pos:[0,-5,1], target:[0,0,1], fov:45}], beats:[{at:0, roles:["lead"], poses:[{lead:{pos:[0,0,0],rotDeg:[0,0,0]}}]}]}); ';
+const imageLimit = 12; // capture.observe shares the script's image budget
 export const api = [{
   name: 'coverage.edit', sig: 'coverage.edit({boxes, views, beats, duration?, rehearsal?, axis?, aspect?, margin?, cutCost?, requireClear?})',
-  returns: '{state:"planned"|"blocked", executed:false, beats, cuts, blocked?, semanticVerdict:null}',
+  returns: '{state:"planned"|"blocked", executed:false, beats, cuts, evidence?, blocked?, semanticVerdict:null}',
   required: ['state','executed','beats','cuts'], tags,
   summary: 'Offline shot list over static views. Use named spatial.box results, cam.inspect(...,{planOnly:true}).views, and 1..12 beats {at, roles?, poses?, view?, join?, resetAxis?, minHeight?, height?, maxOverlap?}. Seconds from 0; optional anim.rehearse adds cue actors and duration. poses: array of continuity.frames(...).map(f=>f.poses) snapshots in that beat, otherwise use box frames. Preserve side of axis:[roleA,roleB] unless explicitly reset. Choose views globally, penalizing cuts and unknown clearance. Geometry, not visibility. See docs/coverage.md.',
   example: example + 'return e',
 }, {
-  name: 'coverage.audit', sig: 'coverage.audit(edit, {clock, observation, cueWindowMs = 200})', tags,
-  returns: '{state:"sampled"|"inconclusive", source:"provided", beats, frames, semanticVerdict:null}',
+  name: 'coverage.samplePlan', sig: 'coverage.samplePlan(edit, {maxImages = 12, cueWindowMs = 200} = {})', tags,
+  returns: '{state:"planned"|"blocked", minImages, maxImages, cueWindowMs, passes:[{index,windows:[{beat,view,cueAt,fromMs,beforeMs}]}], reason?, semanticVerdict:null}',
+  required: ['state','minImages','maxImages','passes'],
+  summary: 'Offline. Turn the original edit into disjoint capture windows and partition them into separately auditioned takes. Each cue window also covers its beat; a beat without cues needs one picture. maxImages is 1..12 per pass. Window offsets are milliseconds after playingMs; cue pictures must also arrive by fromMs + cueWindowMs. One new uninterrupted take per pass, not one take stitched together. See docs/coverage.md.',
+  example: example + 'return coverage.samplePlan(e,{maxImages:6})',
+}, {
+  name: 'coverage.audit', sig: 'coverage.audit(edit, {clock, observation, cueWindowMs = 200, pass?})', tags,
+  returns: '{state:"sampled"|"pass_sampled"|"inconclusive", source:"provided", scope:"whole"|"pass", evidence, beats, frames, semanticVerdict:null}',
   required: ['state','source','beats','frames'],
-  summary: 'Offline. Compare an original same-script coverage.edit against a supplied capture.observe report and {playingMs,endedMs} on its host clock. One uninterrupted 1x take only. Index camera-pose samples by beat and distinct cue-batch windows; flag stale, mistimed or mismatched readings. Not proof of a rendered view, action, or continuous hold.',
+  summary: 'Offline. Compare the original edit against supplied capture.observe reports and {playingMs,endedMs} on one host clock. One uninterrupted 1x take. For more than 12 required images, audit each original coverage.samplePlan pass independently. That yields pass_sampled for that subset, never whole-take sampled. Flag stale, mistimed or mismatched readings. No visual or clock continuity verdict.',
   example: example + 'return coverage.audit(e,{clock:{playingMs:1000,endedMs:3000},observation:{state:"partial",frames:[]}})',
 }];
 
@@ -76,8 +83,23 @@ function evaluate(camera, beat, margin, requireClear) {
     cost:error/(beat.roles.length*beat.samples.length) + overlap/4 };
 }
 
+// A cue already requires a picture inside its own beat. Only add an extra
+// requirement for beats without cues. Windows never overlap, even at cuts.
+function evidenceWindows(beats) {
+  return beats.flatMap((b,beat) => (b.cues.length ? b.cues : [null]).map((cueAt,k) => ({
+    beat, view:b.view, cueAt, fromMs:1000*(cueAt ?? b.at), beforeMs:1000*(b.cues[k+1] ?? b.end)
+  })));
+}
+
+function inWindow(f, w, start, cueWindowMs) {
+  const first = start+w.fromMs;
+  return f.requestedMs >= first && f.clockMs < start+w.beforeMs &&
+    (w.cueAt === null || f.clockMs <= first+cueWindowMs);
+}
+
 export function install({ GtaError }) {
   const plans = new WeakMap();
+  const scopes = new WeakMap();
   function need(ok,why) { if (!ok) throw new GtaError('coverage: ' + why); }
   function options(o,keys) {
     need(object(o),'expected an object');
@@ -195,36 +217,66 @@ export function install({ GtaError }) {
     }
     result.beats = paths.sort((a,b) => a.score-b.score)[0].shots;
     result.cuts = result.beats.filter(b => b.cut).map(b => b.at);
-    plans.set(result, { aspect,duration,cameras,beats:structuredClone(result.beats) });
+    const windows = evidenceWindows(result.beats);
+    result.evidence = { minImages:windows.length, maxImages:imageLimit, needsPasses:windows.length > imageLimit };
+    plans.set(result, { aspect,duration,cameras,beats:structuredClone(result.beats),windows });
+    return result;
+  }
+
+  function samplePlan(edit, input = {}) {
+    options(input,['maxImages','cueWindowMs']);
+    const plan = plans.get(edit);
+    need(plan,'use the original planned edit in this script');
+    const { maxImages = imageLimit, cueWindowMs = 200 } = input;
+    need(Number.isInteger(maxImages) && between(maxImages,1,imageLimit),'maxImages needs an integer from 1 to 12');
+    need(between(cueWindowMs,0,2000),'cueWindowMs needs 0..2000');
+    const { windows } = plan;
+    const result = { state:'planned',minImages:windows.length,maxImages,cueWindowMs,passes:[],semanticVerdict:null,
+      limits:'Planning only. A window is not a capture guarantee. Each pass samples one separate take; do not combine clocks or claim one continuous result.' };
+    if (cueWindowMs === 0 && windows.some(w => w.cueAt !== null))
+      return { ...result,state:'blocked',reason:'a fresh picture cannot start and arrive within a zero-length cue window' };
+    const total = Math.ceil(windows.length/maxImages);
+    for (let index=0; index<total; index++) {
+      const selected = windows.slice(index*maxImages,(index+1)*maxImages);
+      const pass = { index,windows:structuredClone(selected) };
+      scopes.set(pass,{ edit,index,total,maxImages,cueWindowMs,windows:selected });
+      result.passes.push(pass);
+    }
     return result;
   }
 
   // Reports can be copied, edited or invented. Compare them to the *original*
   // plan and keep their origin explicit, regardless of how well they match.
   function audit(edit, input) {
-    options(input,['clock','observation','cueWindowMs']);
+    options(input,['clock','observation','cueWindowMs','pass']);
     const plan = plans.get(edit);
     need(plan,'use the original planned edit in this script');
-    const { clock,observation,cueWindowMs = 200 } = input;
+    const { clock,observation,pass } = input;
+    const scoped = scopes.get(pass);
+    need(pass === undefined || scoped?.edit === edit,'use an original samplePlan pass for this edit');
+    need(!scoped || input.cueWindowMs === undefined || input.cueWindowMs === scoped.cueWindowMs,'use the cueWindowMs set by this pass');
+    const cueWindowMs = scoped?.cueWindowMs ?? input.cueWindowMs ?? 200;
+    need(input.cueWindowMs === undefined || between(input.cueWindowMs,0,2000),'give cueWindowMs of 0..2000');
+    const wanted = scoped?.windows ?? plan.windows, maxImages = scoped?.maxImages ?? imageLimit;
     const { playingMs:start, endedMs:end } = clock ?? {};
     need(between(start,0,1e12) && between(end,start,1e12) && end > start &&
       between(cueWindowMs,0,2000),'give playingMs, endedMs on one host clock and a cueWindowMs of 0..2000');
-    const reports = Array.isArray(observation) ? list(observation,1,12,'observations') : [observation];
-    const frames = [], raw = new Map();
+    const reports = Array.isArray(observation) ? list(observation,1,imageLimit,'observations') : [observation];
+    const frames = [], matched = new Map();
     let last, reference, complete = end-start >= plan.duration*1000;
     for (const r of reports) {
       const rows = list(r?.frames,0,4,'capture.observe frames');
-      need(frames.length + rows.length <= 12,'at most 12 images per audit');
+      need(frames.length + rows.length <= maxImages,'at most ' + maxImages + ' images for this audit');
       if (r.state !== 'captured' || !rows.length || r.attached !== rows.length || r.requested !== rows.length || r.stopped)
         complete = false;
       for (const f of rows) {
         const { image,index,clockMs,requestedMs,receivedMs,sourceWidth:w,sourceHeight:h,window,camera:c } = f ?? {};
         const time = Number.isFinite(clockMs) ? clockMs-start : null;
         const i = Number.isFinite(clockMs) && clockMs < end
-          ? plan.beats.findIndex(b => time >= 1000*b.at && time < 1000*b.end) : -1;
+          ? plan.beats.findIndex(b => clockMs >= start+1000*b.at && clockMs < start+1000*b.end) : -1;
         const row = { image:Number.isSafeInteger(image) ? image : null, beat:i < 0 ? null : i, atMs:time === null ? null : round(time) };
         frames.push(row);
-        raw.set(row,f);
+
         const valid = r.via === 'helper' && Number.isSafeInteger(r.process?.pid) && r.process.pid > 0 &&
           [image,index,w,h].every(n => Number.isSafeInteger(n) && n > 0) &&
           f.fresh === true && !f.repeated && Array.isArray(f.issues) && !f.issues.length && !f.delta?.skipped &&
@@ -245,7 +297,7 @@ export function install({ GtaError }) {
         }
         last = f;
         if (i < 0) { row.issue = 'outside take'; continue; }
-        if (requestedMs-start < plan.beats[i].at*1000) { row.issue = 'request spans beat boundary'; continue; }
+        if (requestedMs < start+plan.beats[i].at*1000) { row.issue = 'request spans beat boundary'; continue; }
         if (c?.status !== 'verified' || c.rendering !== true || c.exists !== true ||
             !Number.isSafeInteger(c.camId) || c.camId < 0 || !xyz(c.pos) || !xyz(c.rot) || !between(c.fov,1,179)) {
           row.issue = 'scripted camera unknown'; continue;
@@ -256,29 +308,32 @@ export function install({ GtaError }) {
           const angle = axis => round(2*deg*Math.asin(Math.min(1,distance(expected[axis],actual[axis])/2)));
           row.error = { positionM:round(distance(expected.pos,c.pos)), forwardDeg:angle('forward'), rightDeg:angle('right'),
             fovDeg:round(Math.abs(expected.fov-c.fov)) };
+          continue;
         }
+        const requirement = wanted.find(win => win.beat === i && inWindow(f,win,start,cueWindowMs));
+        if (requirement && !matched.has(requirement)) matched.set(requirement,image);
+        else if (!requirement && scoped) row.issue = 'outside this pass\'s evidence windows';
       }
     }
-    const beats = plan.beats.map((b,i) => {
-      const matches = frames.filter(r => r.beat === i && !r.issue);
-      // Do not credit one picture to two different cue times. Require that
-      // the request itself started at/after the cue, not just its return.
-      const cues = b.cues.map((at,k) => {
-        const first = 1000*at, next = 1000*(b.cues[k+1] ?? b.end);
-        const sample = matches.find(row => {
-          const f = raw.get(row);
-          return f.requestedMs-start >= first && f.clockMs-start < next && f.clockMs-start-first <= cueWindowMs;
-        });
-        return { at, image:sample?.image ?? null };
-      });
-      return { view:b.view, images:matches.map(r => r.image), cues };
+    const beats = plan.beats.flatMap((b,i) => {
+      const target = wanted.filter(w => w.beat === i);
+      if (!target.length) return [];
+      const images = frames.filter(r => r.beat === i && !r.issue).map(r => r.image);
+      const cues = target.filter(w => w.cueAt !== null).map(w => ({ at:w.cueAt,image:matched.get(w) ?? null }));
+      return [{ ...(scoped && { beat:i }),view:b.view,images,cues }];
     });
-    const sampled = complete && frames.every(r => !r.issue) && beats.every(b => b.images.length && b.cues.every(c => c.image));
-    return { state:sampled ? 'sampled' : 'inconclusive', source:'provided', semanticVerdict:null, complete, beats, frames,
-      limits:'Assumes a shared host clock, uninterrupted 1x take and accurate reports. Camera reads precede pixels. No proof of cue execution, cast positions, continuous holds or visible action.' };
+    const sampled = complete && matched.size === wanted.length && frames.every(r => !r.issue);
+    const reason = wanted.length > maxImages ? 'attachment budget: use coverage.samplePlan and audit passes separately'
+      : cueWindowMs === 0 && wanted.some(w => w.cueAt !== null) ? 'empty cue window' : null;
+    return { state:sampled ? scoped ? 'pass_sampled' : 'sampled' : 'inconclusive',
+      scope:scoped ? 'pass' : 'whole', ...(scoped && { passIndex:scoped.index,passCount:scoped.total }),
+      source:'provided', semanticVerdict:null, complete, beats, frames,
+      evidence:{ minImages:wanted.length,matchedWindows:matched.size,maxImages }, continuity:'not_assessed',
+      ...(reason && { reason }),
+      limits:'Assumes a shared host clock, uninterrupted 1x take and accurate reports. Camera reads precede pixels. Passes do not prove one continuous take. No proof of cue execution, cast positions or visible action.' };
   }
 
-  return { globals:{ coverage:{ edit,audit } } };
+  return { globals:{ coverage:{ edit,samplePlan,audit } } };
 }
 
 export const checks = [{

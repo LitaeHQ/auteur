@@ -232,3 +232,36 @@ test('a paused camera is not a playing shot; incomplete timeline release stays p
   assert.equal(paused.state, 'failed');
   assert.match(paused.reason, /camera/);
 });
+
+test('a direct negative cue drains its peers, skips the next batch and preserves cleanup failures', async t => {
+  const { anim, actors, track, playing, calls } = stage(t);
+  track.stop = async () => { calls.push(['end']); throw Error('unconfirmed release'); };
+  for (const state of ['contradicted','not_observed','inconclusive','partial','blocked']) {
+    calls.length = 0;
+    const r = await anim.sequence({ actors, timeline, duration: 2, cues: [
+      wave, { at: .25, run: () => ({state}) },
+      { at: .25, run: async () => { await Promise.resolve(); calls.push(['peer']); } },
+      { at: .5, run: () => calls.push(['later']) },
+    ] });
+    assert.equal(r.state, 'failed');
+    assert.equal(r.cues[1].result.state, state);
+    assert.ok(r.reason.includes(state));
+    assert.deepEqual(r.skipped.map(c => c.index), [3]);
+    assert.match(r.cleanup[0].error, /unconfirmed release/);
+    assert.deepEqual(calls.map(c => c[0]), ['load','start','play','peer','end','stop','remove']);
+    assert.equal(playing.size, 0);
+  }
+});
+
+test('opaque callback telemetry does not abort later cues or promote unverified responses', async t => {
+  const { anim } = stage(t);
+  for (const [result, expected] of [[{history:[{state:'contradicted'}]},'completed'], [undefined,'completed'],
+    [{state:'sampled',semanticVerdict:null},'partial']]) {
+    const r = await anim.sequence({ duration: 1, cues: [
+      {at:0,run:() => result}, {at:.5,run:() => 'reached'},
+    ] });
+    assert.equal(r.state, expected);
+    assert.equal(r.cues[1].result, 'reached');
+    assert.deepEqual(r.skipped, []);
+  }
+});
