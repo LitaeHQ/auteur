@@ -5,11 +5,17 @@ import { LanguageHost } from '../mcp/lang/host.mjs';
 import { Observed } from '../mcp/lang/observed.mjs';
 await K.ready();
 const host = new LanguageHost();
-import { cases, near, meaning } from '../mcp/knowledge/goals.mjs';
+import { cases, near, meaning, apiGoals } from '../mcp/knowledge/goals.mjs';
+let missed = 0;  // reference lookups first: they need no game
+for (const [goal, want] of apiGoals) {
+  const top = K.search(goal, { kinds: 'api', limit: 3 }).map(x => x.id);
+  if (!top.includes(want)) { missed++; console.error('NOT FOUND', goal, want, top); }
+}
+console.log(apiGoals.length + ' reference goals, ' + missed + ' not found');
 const status = await host.run('return await game.status()');
 if (!status.ok) throw Error(status.error);
 new Observed(status.value.build).applyTo(K);
-let bad = 0;
+let bad = missed;
 for (const item of cases) {
   const [goal] = item;
   const q = K.readGoal(goal, { near })[0];
@@ -29,5 +35,5 @@ for (const item of cases) {
     (q.group ? equal(q.groups,v.groups) : equal(q.rows.map(x=>x.id),v.rows.map(x=>x.id)) && q.rows.every(x=>shown.includes('['+x.id+']'))));
   if (!same) { bad++; console.error('DIFFERENT',goal,q.text,r.error || [q.total,v?.matched,q.ranked,v?.ranked]); }
 }
-console.log(cases.length+' goals, '+bad+' differences');
+console.log((cases.length+apiGoals.length)+' goals, '+bad+' differences or misses');
 process.exit(bad ? 1 : 0);

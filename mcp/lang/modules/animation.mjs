@@ -8,7 +8,7 @@ export const api = [{
   example: 'return await anim.perform(me, "hiphop headbobbing")',
 }, {
   name: 'anim.play',
-  sig: 'await anim.play(ped, dict, clip, { durationMs = 5500, blendIn = 0.125, blendOut = 0.125 } = {}) | anim.playing(ped, dict, clip) | anim.stop(ped, dict, clip)',
+  sig: 'await anim.play(ped, dict, clip, { durationMs = 5500, blendIn = 0.125, blendOut = 0.125, rate = 1, phase = -1, flags = [1, 1, 32768] } = {}) | anim.playing(ped, dict, clip) | anim.stop(ped, dict, clip)',
   returns: 'envelope with value.playing, dict, clip and method evidence',
   tags: ['actor', 'animation', 'clip', 'scripted', 'dance', 'emote', 'playback'],
   summary: 'Stream a dictionary, play a named clip and check that exact pair on the actor. Names and 32-bit hashes work. Blends in seconds. A verified start does not prove a clip ran to completion. Use anim.sequence for several actors. If a clip cannot play, anim.resolve searches scenarios and scripts.callers("PLAY_ENTITY_SCRIPTED_ANIM") shows game examples.',
@@ -25,17 +25,23 @@ export const api = [{
 export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
   const valid = x => typeof x === 'string' ? !!x.trim() && (!/^0x/i.test(x) || /^0x[\da-f]{1,8}$/i.test(x) && Number(x) > 0) :
     Number.isInteger(x) && x > 0 && x <= 0xffffffff;
-  function validate(ped, dict, clip, { durationMs = 5500, blendIn = .125, blendOut = .125 }) {
+  function validate(ped, dict, clip, { durationMs = 5500, blendIn = .125, blendOut = .125, rate, phase, flags }) {
     if (!(ped instanceof Ped) || !valid(dict) || !valid(clip)) throw new GtaError('Expected a ped, dictionary and clip name or nonzero hash');
     if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 600000 ||
         ![blendIn, blendOut].every(x => Number.isFinite(x) && x >= 0 && x <= 10))
       throw new GtaError('Use durationMs 1..600000 and blends 0..10 seconds');
+    if (rate !== undefined && !(Number.isFinite(rate) && rate >= 0 && rate <= 10)) throw new GtaError('rate must be 0..10');
+    if (phase !== undefined && !(Number.isFinite(phase) && (phase === -1 || phase >= 0 && phase <= 1)))
+      throw new GtaError('phase must be 0..1 (or -1 for the default)');
+    if (flags !== undefined && !(Array.isArray(flags) && flags.length === 3 && flags.every(f => Number.isSafeInteger(f) && f >= 0)))
+      throw new GtaError('flags must be three non-negative integers (default [1, 1, 32768])');
   }
   async function action(kind, ped, dict, clip, opts = {}) {
     validate(ped, dict, clip, opts);
-    const { durationMs, blendIn, blendOut } = opts;
+    const { durationMs, blendIn, blendOut, rate, phase, flags } = opts;
     const pair = { ped: await handleOf(ped), dict, clip };
-    return req('anim.play', { ...pair, action: kind, durationMs, blendIn, blendOut });
+    return req('anim.play', { ...pair, action: kind, durationMs, blendIn, blendOut,
+      ...(rate !== undefined && { rate }), ...(phase !== undefined && { phase }), ...(flags !== undefined && { flags }) });
   }
   const playing = (...args) => action('status', ...args);
   const stop = (...args) => action('stop', ...args);
@@ -176,15 +182,15 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
 }
 
 export const checks = [
-  { name: 'unsupported managed scene offers authored sequence and scenario cleanup', in: ['sim'], changes: true, code: `
-    const managed = await anim.scene.start("auteur_test");
+  { name: 'a scene the simulator cannot play fails cleanly; an authored sequence cleans up its scenario', in: ['sim'], changes: true, code: `
+    const managed = await anim.scene.play("auteur_test", { wait: "start" });
     const ped = await spawn.ped("cs_mandy");
     try {
       const r = await anim.sequence({ actors: { lead: ped }, duration: .4, cues: [
         { at: 0, actor: "lead", scenario: "0xDFDDCBB6", options: { atPosition: true } },
         { at: .2, run: async () => (await ped.scenarioState()).value.active }] });
       log(r.state, r.reason, r.cleanup);
-      return managed.state === "unsupported" && managed.alternatives.some(x => x.includes("anim.sequence")) &&
+      return managed.state === "failed" && typeof managed.reason === "string" &&
         r.cues[1]?.result === true && !(await ped.scenarioState()).value.active;
     } finally { await ped.delete(); }` },
   { name: 'word search selects a playing clip', in: ['game'], changes: true, code: `

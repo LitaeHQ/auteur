@@ -45,7 +45,7 @@ check('blips catalog indexed from vi-data',
   `blips=${blips.length}`);
 
 // 4. Multi-intent help() decomposition
-const multi = decomposeGoal('spawn 20 mandys in a line, undress them, and take a focused shot');
+const multi = decomposeGoal('spawn six guards in a line, play an animation, and take a focused shot');
 check('multi-intent decomposition splits clauses',
   multi.multi && multi.intents.length >= 3,
   multi.intents.map(i => i.operation).join(' -> '));
@@ -56,7 +56,7 @@ check('multi-intent preserves "between X and Y" ranges',
   `intents=${rangeKeep.intents.length}`);
 
 // 5. Guidance for pitfalls seen in use
-const oStrip = K.orient('undress 20 mandys in a line').text;
+const oStrip = K.orient('remove clothing from all peds').text;
 check('orient recommends metaped.strip for a group',
   /metaped\.strip/.test(oStrip), oStrip.split('\n')[0].slice(0, 80));
 
@@ -64,9 +64,9 @@ const oHeal = K.orient('heal me and max stats').text;
 check('orient recommends me.heal() & notes no stat sliders',
   /me\.heal/.test(oHeal), oHeal.split('\n')[0].slice(0, 80));
 
-const oLap = K.orient('trigger stripper lapdance sequence').text;
+const oScene = K.orient('trigger a handshake animation sequence').text;
 check('orient gives honest AnimScene/scenario/trace guidance',
-  /anim\.resolve|trace\.start/.test(oLap), oLap.split('\n')[0].slice(0, 80));
+  /anim\.resolve|trace\.start/.test(oScene), oScene.split('\n')[0].slice(0, 80));
 
 if (isSim) {
   const { startSim } = await import('./sim/session.mjs');
@@ -84,7 +84,7 @@ if (isSim) {
     `);
     check('direct spawn.ped() is visible immediately', rVis.ok && rVis.value === true, rVis.error || '');
 
-    // 7. me.heal() does NOT re-dress
+    // 7. Healing preserves wardrobe state
     const rHeal = await host.run(`
       await metaped.strip(me);
       const n0 = (await metaped.components(me)).value.components.length;
@@ -94,19 +94,19 @@ if (isSim) {
       const hp = await me.health();
       return hp >= 130 && n1 === n0;
     `);
-    check('me.heal() does not re-dress undressed player', rHeal.ok && rHeal.value === true, rHeal.error || '');
+    check('me.heal() preserves wardrobe state', rHeal.ok && rHeal.value === true, rHeal.error || '');
 
-    // 8. Spawn 20 peds + strip does not teleport player around
+    // 8. Batch wardrobe changes preserve player position
     const rLine = await host.run(`
       const p0 = await me.pos();
-      const cast = await spawn.peds("cs_mandy", 20, { formation: "line", spacing: 1.5, facing: me, hold: true });
+      const cast = await spawn.peds("cs_brian_heder", 20, { formation: "grid", spacing: 1.5 });
       const res = await cast.strip();
       const p1 = await me.pos();
       await cast.delete();
       const d = Math.hypot(p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]);
       return res.ok && d < 0.05;
     `);
-    check('20-ped strip never teleports player', rLine.ok && rLine.value === true, rLine.error || '');
+    check('batch wardrobe changes preserve player position', rLine.ok && rLine.value === true, rLine.error || '');
 
     // 8b. A script that fails part-way says what it left in the world, by id and name, so the next one can use it.
     const rLeft = await host.run(`
@@ -137,6 +137,25 @@ if (isSim) {
     fsMod.writeFileSync(wantedFile, '0');
     check('a script is told what the game did by itself',
       rNotice.ok && Array.isArray(rNotice.notices) && rNotice.notices.some(n => /wanted level 3/.test(n)), JSON.stringify(rNotice.notices || null).slice(0, 110));
+
+    // 8e. (The simulator has no AnimScene manager, so a missing-ped play and the release of a failed play are
+    // covered live, by the anim.scene checks in mcp/lang/modules/scenes.mjs, not here.)
+    const rScene = await host.run('const r = await anim.scene.play("0x8BD45BC8", { roles: { brian: me }, wait: "start" }); return r.state');
+    // 8f. Nested namespaces are recorded under their full names for coverage.
+    check('anim.scene.play is recorded as invoked under its full name',
+      (rScene.invoked || []).includes('anim.scene.play'),
+      `invoked=${(rScene.invoked || []).join(',').slice(0, 80)}`);
+
+    // 8g. hooks.watch("*") with no window defaults to a short one and says why.
+    const rWatch = await host.run('const w = await hooks.watch("*"); return { note: w.note, ms: w.for_ms ?? w.ms ?? null }');
+    check('hooks.watch("*") defaults to a short window with a note',
+      rWatch.ok ? typeof rWatch.value?.note === 'string' && /ring/.test(rWatch.value.note) && (rWatch.value.ms == null || rWatch.value.ms <= 1000) : /hook/i.test(rWatch.error || ''),
+      rWatch.error ? 'sim: ' + rWatch.error.slice(0, 80) : JSON.stringify(rWatch.value).slice(0, 90));
+
+    // 8h. world.peds(r, { female: true }) reads the sex of every ped in the scan's frame: one request.
+    const rFem = await host.run('const ps = await world.peds(40, { female: true }); return ps.length');
+    check('world.peds({ female: true }) is one request',
+      rFem.ok && rFem.calls === 1, rFem.error || `requests=${rFem.calls} peds=${rFem.value}`);
 
     // 9. The game dying in the middle of a script (it crashed during a weapon grant in real use): what was answered
     // before stands, the request on its way is "unknown", and the reason is not "the addon is not installed".

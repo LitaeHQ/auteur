@@ -216,7 +216,7 @@ Json opProbeRun(const Json& req, std::string& err) {
         return r;
     }
     if (name == "anim_dict_load") {
-        const std::string dict = req.str("dict", "ambient@scenarios@prop@stripperpole@front@dance@twerk@dancer@female_a@average@base");
+        const std::string dict = req.str("dict", "gameplay@sports@pool@proto@outro");
         Json r = opAnimDictionary(Json::object().set("dict", dict).set("action", "status"), err);
         evidenceRecord("probe:anim_dict_load", r.boolean("ok", false) ? "returned" : "failed", r.str("state"));
         return r;

@@ -1,0 +1,13 @@
+{
+  "name": "Travel to an airport",
+  "aliases": [
+    "airport travel",
+    "visit an airport"
+  ],
+  "query": "visit an airport",
+  "summary": "Look up a named destination and travel to its map position. Check the arrival point before moving inside.",
+  "api": [
+    "me.goto"
+  ],
+  "use": "return await me.goto(\"H J Edwards Airport\")"
+}

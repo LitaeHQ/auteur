@@ -91,7 +91,7 @@ try {
   // ---- 1. Cold first calls (fresh worker each) ----
   rows.push(await measureCold('cold: run noop', h => h.run('return 1')));
   rows.push(await measureCold('cold: run me.pos()', h => h.run('return await me.pos()')));
-  rows.push(await measureCold('cold: help(goal)', h => h.ask('orient', { goal: 'spawn 20 dancers in a line facing me, never flee' })));
+  rows.push(await measureCold('cold: help(goal)', h => h.ask('orient', { goal: 'spawn 20 actors in a line facing me, never flee' })));
   rows.push(await measureCold('cold: find("cheetah")', h => h.ask('find', { args: { query: 'cheetah' } })));
 
   // ---- 2. Warm worker ----

@@ -199,7 +199,7 @@ Engine functions (all verified in live `vodka.exe` memory on build `1794606036`)
 ### 5.3 Live Daylight Proof (`ds_13_bglass02`, build 1794606036)
 - Two identical `ds_13_bglass02` glass facades spawned side by side in daylight (`build/scratch/mat/daylight-before.jpg`).
 - One call `await g1.setMaterial({ shader: "glass", color: "pink" })` (`scope: "per_instance"`, `route: "texture_swatch"`,
-  `swatchModel: "prop_am_cs_stripper_one_piece_01a"`):
+  using the built-in pink swatch)
   - `g1` cloned (`0x134640380` vs shared `0x2546BD55A0`), both `standard_glass_breakable` shaders confirmed swapped to
     256×256 solid pink `DiffuseTex` (`0x13878DBA0`, still resident 600 ms after temporary swatch deletion), visibly bright
     solid pink in daylight (`build/scratch/mat/daylight-pink-instance.jpg`).

@@ -13,7 +13,7 @@ for(const [q,kind,name] of [
   ['rpg','weapon','Hauners H-AT'],['give me an rpg','weapon','Hauners H-AT'],
   ['rocket launcher','weapon','Hauners H-AT'],['bazooka','weapon','Hauners H-AT'],
   ['grenade launcher','weapon','Deever Tech GLR40'],['tank','vehicle','Rhino Tank'],
-  ['jet','vehicle','020'],['strip club','place','Delights Cabaret'],['best strip club','place','Delights Cabaret'],
+  ['jet','vehicle','020'],['Vice Beach','area',/Vice Beach/],['H J Edwards Airport','place',/Edwards/],
   ['private jet','vehicle','Nimbus'],['020','vehicle','020'],['Arras Bullhead','weapon','Arras Bullhead'],
   ['god mode','example',/invincible/],['airliner','vehicle','020'],['walkable cabin','vehicle','020'],
   ['dirt bike','vehicle',/.+/],['superbike','vehicle',/.+/],
@@ -30,8 +30,8 @@ test('motorcycle speed coverage',bikes.length>0&&rated.length===bikes.filter(b=>
 const jets=K.all('vehicle',{tag:'private jet'})
 test('no Online-only seats',jets.length===2&&jets.every(v=>!v.seats||v.observed?.includes('seats')),jets.map(v=>v.wiki.capacity))
 test('minimum seats',K.all('vehicle',{minSeats:2}).every(v=>v.seats>=2))
-const club=K.all('place',{tag:'strip club',interior:true})[0]
-test('place radius',club&&K.all('place',{near:club.coords,within:1,region:club.region})[0]?.distanceM===0,club?.name)
+const site=K.all('place',{interior:true}).find(p=>p.coords)
+test('place radius',site&&K.all('place',{near:site.coords,within:1,region:site.region})[0]?.distanceM===0,site?.name)
 test('ped lookup',K.all('ped',{query:'mandy'}).some(p=>p.model==='cs_mandy'))
 test('explosive filter',K.all('weapon',{type:'explosive'}).some(w=>w.name==='Hauners H-AT'),K.all('weapon',{type:'explosive'}).map(w=>w.name))
 test('model lookup',K.get('vehicle','jet')?.wikiTitle==='Jet')
@@ -44,11 +44,16 @@ for(const [q,match] of [
   ['put me in the passenger seat and let the plane fly itself',/\.drive\(/],
   ['give me an rpg',/Hauners/],['best motorcycle',/rating|km\/h/],['biggest private jet',/Shamal/],
   ['cut-off tool',/Meet the Heders/],['plane with a walkable interior',/Vice City International/],
-  ['sex scene animation',/Dictionary/],['what is Arras Bullhead',/speargun/],
+  ['handshake animation',/Dictionary/],['what is Arras Bullhead',/speargun/],
   ['spawn a vehicle and teleport with it',/me.teleport/],
   ['undress',/metaped\.strip/],['dress',/wardrobe\.wear/],['body sliders',/setBody/],
   ['give all explosives',/me.give/],
   ['put a bodyguard in the driver seat',/car.put/],['find an airliner with a walkable cabin',/020/],
+  ['how big is this building',/spatial\.box/],['fit a window to the wall',/place\.fit/],
+  ['check it worked and fix it',/intent\.expect/],['undo that',/intent\.journal|place\.undo/],
+  ['play an upper-body wave while walking',/anim\.layer/],['make two peds play a game scene together',/anim\.scene\.play/],
+  ['how does the game set up this anim scene',/anim\.scene\.recipe/],['what is the game calling right now',/hooks\.methods/],
+  ['call an engine method',/scripts\.call/],
   ['somethingxyz123',/No direct catalog/]
 ]){
   const {text}=K.orient(q)

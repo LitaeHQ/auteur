@@ -755,7 +755,48 @@ bool toCell(const Json& v, ScratchRef& sc, const Batch* batch, uint64_t& out, st
     }
 }
 
+Json opCall(const Json& req, Batch* batch, StepCells* cellsOut, std::string& err);
+
+// A method of a managed engine object ("this" first): {"op":"call","method":"SetEntity","this":{"objectId":"scene:1"},
+// "args":[...]}. "this" is any cell: an objectId (resolved on this frame), "$step.cell" of an earlier call, or "0x...".
+Json opCallMethod(const Json& req, Batch* batch, std::string& err) {
+    ScratchRef sc{batch, nullptr};
+    const Json* tv = req.get("this");
+    if (!tv) { err = "call: a method call needs \"this\": the object (an {\"objectId\"}, \"$step.cell\" or \"0x...\")"; return {}; }
+    uint64_t self = 0;
+    if (!toCell(*tv, sc, batch, self, err)) return {};
+    if (!self) { err = "call: \"this\" is null"; return {}; }
+    uint64_t cells[32];
+    size_t ncells = 0;
+    if (const Json* args = req.get("args")) {
+        if (!args->isArr() || args->a.size() > 31) { err = "call: \"args\" must be an array of at most 31 cells"; return {}; }
+        for (const Json& a : args->a) {
+            if (!toCell(a, sc, batch, cells[ncells], err)) return {};
+            ++ncells;
+        }
+    }
+    uint64_t r[16] = {};
+    Json info;
+    if (!ks::engineMethodCall(self, *req.get("method"), cells, ncells, r, info, err)) return {};
+    const int ret = int(std::max(0.0, std::min(16.0, req.num("ret", info.num("resultCells", 1)))));
+    Json rc = Json::array();
+    for (int i = 0; i < ret; ++i) rc.push(hex(r[i]));
+    Json out = Json::object();
+    out.set("cells", std::move(rc)).set("method", std::move(info));
+    return out;
+}
+
 Json opCall(const Json& req, Batch* batch, StepCells* cellsOut, std::string& err) {
+    if (req.has("method")) {
+        Json out = opCallMethod(req, batch, err);
+        if (cellsOut && err.empty()) {
+            if (const Json* c = out.get("cells"); c && c->isArr()) {
+                cellsOut->valid = true;
+                for (size_t i = 0; i < c->a.size() && i < 16; ++i) parseCell(c->a[i].s, cellsOut->v[i]);
+            }
+        }
+        return out;
+    }
     uint64_t id = 0;
     const Json* idv = req.get("id");
     if (!idv || !idv->isStr() || !parseCell(idv->s, id)) { err = "call: \"id\" must be a native id such as \"0x95BE623A0D24F67E\""; return {}; }

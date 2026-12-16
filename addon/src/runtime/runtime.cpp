@@ -393,6 +393,11 @@ bool parseReqEnt(const Json& req, const char* field, Ent& out, std::string& err)
     if (v->isStr()) {
         if (ledgerLookup(v->s, out)) return true;
         if (parseEntStr(v->s, out)) return true;
+        if (v->s == "player" || v->s == "me") {
+            if (callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &out) && out.valid()) return true;
+            err = "no player ped right now";
+            return false;
+        }
         err = "invalid entity handle \"" + v->s + "\"";
         return false;
     }
@@ -486,7 +491,7 @@ Json opCapabilities() {
 
     why.clear();
     const bool soOk = scriptObjectsAvailable(&why);
-    add("engine.scriptobjects", soOk, "experimental", why, {"script.types", "script.type", "object.describe", "object.release"});
+    add("engine.scriptobjects", soOk, "experimental", why, {"script.types", "script.type", "object.describe", "object.release", "object.methods", "call.method"});
 
     add("engine.animation", true, "experimental", "", {"anim.dictionary", "anim.play", "anim.state", "animscene.describe", "animscene.create", "animscene.find", "animscene.bind", "animscene.start", "animscene.state", "animscene.stop", "scenario.find", "scenario.inspect", "scenario.use"});
     add("engine.discovery", true, "implemented", "", {"probe.plan", "probe.run", "trace.start", "trace.status", "trace.stop"});
@@ -626,7 +631,7 @@ bool isRuntimeOp(const std::string& op) {
         "camera.acquire", "camera.lookAt", "camera.status", "camera.release",
         "rule.start", "rule.list", "rule.stop",
         "script.threads", "script.describe", "script.start", "script.status", "script.stop",
-        "script.types", "script.type", "object.describe", "object.release",
+        "script.types", "script.type", "object.describe", "object.release", "object.methods",
         "anim.dictionary", "anim.play", "anim.state",
         "animscene.describe", "animscene.create", "animscene.find", "animscene.bind", "animscene.start", "animscene.state", "animscene.stop",
         "scenario.find", "scenario.inspect", "scenario.use",
@@ -768,6 +773,7 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (op == "script.type") { res = opScriptType(req, err); return true; }
     if (op == "object.describe") { res = opObjectDescribe(req, err); return true; }
     if (op == "object.release") { res = opObjectRelease(req, err); return true; }
+    if (op == "object.methods") { res = opObjectMethods(req, err); return true; }
     if (op == "anim.dictionary") { res = opAnimDictionary(req, err); return true; }
     if (op == "anim.play") { res = opAnimPlay(req, err); return true; }
     if (op == "anim.state") { res = opAnimState(req, err); return true; }

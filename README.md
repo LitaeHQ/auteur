@@ -12,6 +12,15 @@ clip index and checks playback in the game. Use [`anim.sequence`](docs/language.
 to coordinate actors and a camera. When a command is missing, `await game.routes("vehicle door")` finds
 related commands, native signatures and examples from locally indexed game scripts, even with the game closed.
 
+[`anim.scene.play`](docs/language.md#the-games-own-anim-scenes-scenes) runs the game's own multi-actor anim scenes
+with your cast. `scripts.call` invokes methods listed for a supported object.
+[`spatial`](docs/language.md#where-things-are-and-whether-they-are-in-shot-spatial) reads where things are and whether
+they are in shot. [`place.fit`](docs/language.md#fitting-one-thing-to-another-placement) fits one object flush to
+another and measures the result. [`intent.correct`](docs/language.md#checking-the-result-and-fixing-what-is-wrong-correct)
+runs checks and fixes you supply and can undo recorded changes. Full-body clips have live evidence on NPCs.
+Partial-body animation and method tracing are experimental. See [verification status](docs/status.md)
+and [blind trials](docs/bench.md) for what has been tested.
+
 ![An AI agent communicates with Auteur over MCP. A local pipe connects Auteur to the ViceHook add-on inside GTA VI.](branding/auteur-flow.svg)
 
 One `run` call executes a script that acts in the game, lets the game play it out and checks the result. This one
@@ -51,6 +60,7 @@ claude mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
 | [docs/language.md](docs/language.md) | The MCP tools, the GTA language by area, what keeps it general, and what happens when the game goes away. |
 | [docs/knowledge.md](docs/knowledge.md) | Where the data comes from and what stays on your machine. |
 | [docs/testing.md](docs/testing.md) | The simulator, the checks, the capture helper's test and the benchmarks. |
+| [docs/bench.md](docs/bench.md) | Blind trials: fresh agents on unfamiliar requests, what each run records and how runs are compared. |
 | [docs/status.md](docs/status.md) | What is checked in the game, what only in the simulator, and the known limits. |
 | [docs/roadmap.md](docs/roadmap.md) | The vision for agent control, next steps and how we measure progress. |
 | [docs/protocol.md](docs/protocol.md) | The pipe protocol between the MCP server and the addon, and the addon's files beside ViceHook. |

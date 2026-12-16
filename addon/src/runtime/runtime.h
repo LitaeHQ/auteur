@@ -308,6 +308,11 @@ Json opScriptTypes(const Json& req, std::string& err);
 Json opScriptType(const Json& req, std::string& err);
 Json opObjectDescribe(const Json& req, std::string& err);
 Json opObjectRelease(const Json& req, std::string& err);
+// The engine methods of a managed object's type: slot, name hash, argument and result cells.
+Json opObjectMethods(const Json& req, std::string& err);
+// Calls an engine method of the managed object at obj (this is added in front of args). method: a name ("SetEntity"),
+// its hash ("0x..."), or a slot number. out16 receives the result cells; info describes the method that ran.
+bool engineMethodCall(uint64_t obj, const Json& method, const uint64_t* args, size_t nargs, uint64_t* out16, Json& info, std::string& err);
 Json opAnimDictionary(const Json& req, std::string& err);
 Json opAnimPlay(const Json& req, std::string& err);
 Json opAnimState(const Json& req, std::string& err);

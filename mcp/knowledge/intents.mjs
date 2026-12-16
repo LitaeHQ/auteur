@@ -1,8 +1,8 @@
 // What a goal asks for, read as labels and constraints rather than as one category.
 //
-// "spawn 91 bare-chested dancers in a line facing me, never flee" is not "a spawn request": it is spawn + formation
-// + looks + facing + calm, with a count (91), a formation (line), a facing target (me) and a look filter
-// ("bare-chested"). Every label that applies is kept, each with the engine call that does it directly, so help
+// "spawn six guards in uniform in a line facing me, never flee" is not "a spawn request": it is spawn + formation
+// + looks + facing + calm, with a count (6), a formation (line), a facing target (me) and a look filter
+// ("in uniform"). Every label that applies is kept, each with the engine call that does it directly, so help
 // answers with the whole plan instead of the first keyword it met.
 //
 //   readIntents(goal)  -> { tags, constraints, parts: [{ text, tags }], multi }
@@ -93,6 +93,27 @@ const TAGS = [
   { tag: 'everyone', re: /\b(?:every(?:one|body)|every (?:ped|person|car|vehicle|npc)|all (?:the )?(?:peds|people|cars|vehicles|npcs|objects|entities)|whole (?:map|city|world)|entire (?:map|city|world)|pools?|around me|nearby)\b/,
     apis: ['world.scan', 'world.pools'],
     hint: () => 'world.scan({ radius }) reads everything the AI knows nearby in one frame; world.pools() walks the engine\'s own entity pools when the addon has them (it says so when it does not). Act on many with native.batch([...]).' },
+  { tag: 'spatial', re: /\b(?:in (?:the )?(?:shot|frame|view)|on screen|(?:is|are) (?:it|they|the \w+) (?:visible|in (?:shot|frame|view))|how (?:big|large|tall|wide|long|high|deep)|size of|dimensions?|bounding box|bounds|extents?|which (?:side|way) is (?:the )?(?:front|back|top)|front of|back of|rear of|left of|right of|next to|in front of|behind|above|below|beside|distance between|how far (?:apart|from)|relative to)\b/,
+    apis: ['spatial.box', 'spatial.inShot', 'spatial.relation', 'spatial.axes', 'spatial.regions'],
+    hint: () => 'spatial.box(entity) gives its real size and centre in metres, spatial.axes(entity) which way is front, top and side, spatial.regions(entity) named faces ("front", "roof", "wall"), spatial.inShot(entity) whether and how much of it the camera sees, spatial.relation(a, b) where one is relative to the other.' },
+  { tag: 'placement', re: /\b(?:fit (?:a |an |the |it |them )?\w+ (?:to|into|in|on|onto|against)|(?:put|place|attach|stick|mount|snap|align)(?: \w+){0,4} (?:to|on|onto|against|at) the (?:front|back|rear|top|side|left|right|wall|roof|floor|ground)|align(?:ed|ing)?|snap(?:ped|ping)? (?:to|it|them|onto)|flush (?:with|against)|around (?:the|it|him|her|me)|arrange (?:\w+ )?around)\b/,
+    apis: ['place.fit', 'place.align', 'place.snap', 'place.around', 'place.undo'],
+    hint: () => 'place.fit(what, onto, { region }) sizes and seats a thing on a named face of another ("a window to the wall"), place.snap(what, onto, { region: "front" }) attaches it flush to that side, place.align(a, b) lines one up with another, place.around(center, things) rings them round it; each reads back where it landed and place.undo() takes it back.' },
+  { tag: 'verify', re: /\b(?:check (?:it|that|if|whether)|verify|make sure|did (?:it|that) work|(?:it|that) worked|fix (?:it|that)|correct (?:it|that)|if (?:it|that) (?:failed|didn'?t)|expect(?:ed|ation)?|try again|retry)\b/,
+    apis: ['intent.expect', 'intent.correct', 'intent.journal'],
+    hint: () => 'intent.expect(what, check) states what should be true after an action and reads it back from the game; intent.correct(...) retries or adjusts until it holds and says what it changed; intent.journal() lists what was done, so a later script can see it.' },
+  { tag: 'undo', re: /\b(?:undo(?: (?:that|it|the last|last))?|revert|roll ?back|take (?:that|it) back|put (?:it|that|them) back|go back to how it was)\b/,
+    apis: ['intent.journal', 'place.undo'],
+    hint: () => 'intent.journal() lists the steps done with what each changed and takes the last back (intent.undo where available); place.undo() reverts the last placement.' },
+  { tag: 'layer', re: /\b(?:upper[- ]?body|while (?:walking|running|driving|moving|sitting|standing)|(?:on|as) (?:a |an )?(?:layer|overlay)|layer(?:ed|s)?|at the same time as|on top of (?:the|his|her|their) (?:walk|movement|anim\w*)|wave while|blend(?:ed)? (?:with|over))\b/,
+    apis: ['anim.layer', 'anim.layers', 'anim.stopLayer'],
+    hint: () => 'anim.layer(ped, clipOrWords, { part: "upper" }) plays a clip over what the ped already does (an upper-body wave while it walks); anim.layers(ped) lists the layers playing and anim.stopLayer(ped, layer) ends one.' },
+  { tag: 'scene', re: /\b(?:anim(?:ation)? ?scenes?|game(?:'s)? (?:own )?scenes?|(?:play|do|perform|act out) (?:a |the )?(?:\w+ )?scene together|together in a scene|scene (?:with|between|for) (?:two|both|\d+)|(?:two|both|\d+) peds? (?:play|do|act)|set(?:s)? up (?:this|that|the|an?) (?:anim(?:ation)? )?scene|scene recipe|how (?:does|do) the game (?:set up|build|play|stage))\b/,
+    apis: ['anim.scene.play', 'anim.scene.recipe', 'anim.scene.create'],
+    hint: () => 'anim.scene.play(name, { cast: [pedA, pedB] }) plays one of the game\'s own animation scenes with your peds in its roles; anim.scene.recipe(name) shows how the game sets that scene up (roles, dictionary, entities, options) from its scripts; anim.scene.create(...) builds one of your own.' },
+  { tag: 'engine', re: /\b(?:engine (?:method|function|call)s?|call (?:an? |the )?(?:engine|game) (?:method|function)|(?:game|engine|script) methods?|scripts\.call|what is the game (?:calling|doing|running)|what(?:'s| is) (?:being )?called(?: right)? now|(?:most|top) called|hot (?:methods|functions))\b/,
+    apis: ['scripts.call', 'hooks.methods'],
+    hint: () => 'scripts.call(method, ...args) calls one of the engine\'s script methods directly (scripts.methods lists them where available); hooks.methods({ for }) records which engine methods the game calls right now and how often (hooks.top where available ranks them).' },
   { tag: 'discovery', re: /\b(?:native hooks?|hook(?:ing)? (?:the |a |into |up )?(?:game|natives?|functions?|scripts?)|hooks\.watch|wiretap|intercept|trace (?:the|what|which|natives?|calls?)|tracing|watch what|(?:what|which) (?:natives? )?(?:does|did|do) the game (?:call|do|run|use)|(?:which|what) natives?|reverse[- ]engineer\w*|sniff|log (?:the )?(?:calls|natives))\b/,
     apis: ['game.routes', 'hooks', 'trace', 'scripts.source'],
     hint: () => 'hooks.watch(namespacesOrNatives, { for }) records the natives the game itself calls, with arguments, while the thing happens (hooks.read() returns them); then scripts.callers(native) and scripts.source(name, { search }) show the game\'s own code for it.' },
@@ -127,6 +148,13 @@ const BRIEF = {
   activity: "anim.perform(ped, words) finds and checks a clip. anim.sequence directs a cast. anim.resolve also finds scenarios.",
   discovery: "game.routes(words) combines commands, native signatures and game code. hooks.watch(natives, { for }) then hooks.read(): what the game itself calls; scripts.callers(native) shows its source.",
   scripts: "scripts.search(words) / scripts.source(name, { search }) / scripts.callers(NATIVE) read the game's decompiled scripts.",
+  spatial: "spatial.box(e) size in metres, spatial.axes(e) front/top/side, spatial.regions(e) named faces, spatial.inShot(e) on camera?, spatial.relation(a, b).",
+  placement: "place.fit / place.snap(what, onto, { region }) seat a thing on a face of another; place.align, place.around; place.undo() reverts.",
+  verify: "intent.expect(what, check) reads the outcome back; intent.correct(...) fixes it until it holds; intent.journal() lists what was done.",
+  undo: "intent.journal() lists steps and takes the last back; place.undo() reverts a placement.",
+  layer: "anim.layer(ped, clip, { part: \"upper\" }) plays over the current movement; anim.layers / anim.stopLayer.",
+  scene: "anim.scene.play(name, { cast }) plays a game animation scene with your peds; anim.scene.recipe(name) shows how the game sets it up.",
+  engine: "scripts.call(method, ...args) calls an engine script method; hooks.methods({ for }) records what the game calls right now.",
   everyone: "world.scan({ radius }) nearby in one frame; world.pools() the engine's own pools where the addon has them."
 };
 // The earlier single-label names, for callers that still switch on them.
@@ -149,7 +177,7 @@ function tagsOf(text) {
 export function constraintsOf(goal) {
   const low = String(goal || '').toLowerCase();
   const c = {};
-  // How many: a number in front of what is made ("91 dancers", "20 mandys", "nine strippers"), not a time or a speed.
+  // How many: a number in front of what is made ("six guards", "20 actors", "nine peds"), not a time or a speed.
   const digits = /(?:^|[^\w.:$])(\d{1,4})(?![\w.:%]|\s*(?:km|kph|mph|m\b|meters?|metres?|am\b|pm\b|o'?clock|seconds?|minutes?|hours?|degrees?|deg\b|%))/.exec(low);
   const word = new RegExp('\\b(' + Object.keys(NUMBER_WORDS).join('|') + ')\\b(?!\\s*(?:of the|by one|at a time))').exec(low);
   if (digits) c.count = Number(digits[1]);
@@ -188,7 +216,7 @@ export function readIntents(goal) {
   const parts = [];
   for (const text of clauses) {
     const tags = tagsOf(text);
-    // A clause with no label of its own belongs to the one before it ("91 dancers in a line, bare-chested").
+    // A clause with no label of its own belongs to the one before it ("six guards in a line, in uniform").
     if (!tags.length && parts.length) { parts[parts.length - 1].text += ', ' + text; continue; }
     parts.push({ text, tags });
   }

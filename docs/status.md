@@ -45,7 +45,15 @@ on the machine and build in front of you.
 | Protagonist switch, suspicion inspector and stealth level | Earlier live runs |
 | Scripted ped clips by name, hash or search, playback checks and targeted stop | In the game on 1794606036. Missing dictionary and missing clip tested separately. |
 | Authored sequences | Two actors playing at the 0.55 s checkpoint, camera timeline stopped and both actors stopped. A deliberate interruption failed its checkpoint and ran cleanup. Dictionary release can remain unconfirmed. |
-| Engine AnimScene creation and pinning | Earlier live runs. Managed `bind`, `start`, `stop` remain unsupported. |
+| Game anim scenes and engine methods | Earlier live tests exercised binding, origin, playback, state and release on build 1794606036. The current example is recipe-tested only. The stricter method checks need a live rerun. |
+| `hooks.methods` | Experimental. The invoker hook compiles. The simulator checks an empty window. Live recording and removal remain unverified. |
+| `anim.layer` and `anim.layers` | Earlier full-body playback on male and female NPCs. Layer flags, rate and phase controls still need live confirmation. |
+| `spatial.box`, `axes`, `points`, `relation` | In the game on 1794606036 |
+| `spatial.inShot` | Earlier live tests returned on-screen status but no screen box in some views. The projection fallback has simulator coverage only. |
+| `spatial.regions` | Whole-model fallback. The separate `materials.regions` operation uses unverified layout assumptions. |
+| `place.fit`, `align`, `snap`, `around`, `undo` | In the game on 1794606036: five wall panels shelled a car front, back, left, right and top, all verified (gap 0, overlap at most 0.001 m, rotation error at most 0.05 degrees), and undo restored all five |
+| `intent.expect`, `correct`, `journal`, `undo`, `place` | Earlier live test corrected a 2 m move, reported a remaining discrepancy and restored the original position. The simulator exercises a caller-supplied screenshot callback. Visual correctness remains untested. |
+| Blind-trial harness (`tools/bench/blind.mjs`, `compare.mjs`, [bench](bench.md)) | Dry run only (task validation and fixture parsing). Task checks not yet confirmed with `--check-only`; no real trials run. |
 
 ## Limits
 
@@ -76,7 +84,7 @@ on the machine and build in front of you.
 - **Animation.** A verified start means the requested clip was playing at a later frame. The same pool clip
   continued on the player but ended early on a spawned NPC. Use `checkAt` and inspect the picture. The tested
   task uses one flag combination. Other rigs, props, facial layers and mission setup can require more.
-  `anim.sequence` directs an original scene. It cannot bind or start an engine-owned AnimScene.
+  Use `anim.sequence` for your own timeline and `anim.scene.play` for an engine-owned scene.
 - Goal reading uses field names, units, catalog vocabulary and a small English grammar. Ambiguous origins show
   candidate IDs; a partial query names its gaps. Repeated bounds, alternatives, secondary rankings and arbitrary
   descriptions can require a hand-written query. `node tools/check-help.mjs` compares what help prints with what

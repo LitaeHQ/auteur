@@ -1,0 +1,19 @@
+// Compares blind-trial results across builds, Auteur commits and modes.
+//   node tools/bench/compare.mjs [--task <id>] [--file .local/bench/trials.jsonl]
+// One row per (task, mode, build, commit, model): runs, pass rate, median time to first useful action, total time, calls, failed calls, retries, interventions.
+// Blind and rehearsed runs are always separate rows: a rehearsed replay never counts toward a blind number.
+import fs from 'node:fs';
+import { resultsFile } from './blind.mjs';
+const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const file = arg('--file', resultsFile), task = arg('--task');
+if (!fs.existsSync(file)) { console.log(`no results yet (${file})`); process.exit(0); }
+const rows = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(r => !task || r.task === task);
+const med = xs => { xs = xs.filter(x => x != null).sort((a, b) => a - b); return xs.length ? xs[(xs.length - 1) >> 1] : null; };
+const s = ms => ms == null ? '-' : (ms / 1000).toFixed(1) + 's';
+const groups = new Map();
+for (const r of rows) { const k = [r.task, r.mode, r.build ?? '?', (r.auteurCommit ?? '?') + (r.dirty ? '+' : ''), r.model ?? '?'].join('\t'); (groups.get(k) ?? groups.set(k, []).get(k)).push(r); }
+const table = [['task', 'mode', 'build', 'commit', 'model', 'runs', 'pass', 'review', 'first', 'total', 'calls', 'failed', 'retries', 'interv']];
+for (const [k, rs] of [...groups].sort()) table.push([...k.split('\t'), rs.length, `${rs.filter(r => r.outcome === 'pass').length}/${rs.length}`, rs.filter(r => r.outcome === 'review').length,
+  s(med(rs.map(r => r.timeToFirstUsefulMs))), s(med(rs.map(r => r.totalMs))), med(rs.map(r => r.toolCalls)), med(rs.map(r => r.failedCalls)), med(rs.map(r => r.retries)), med(rs.map(r => r.interventions))].map(String));
+const w = table[0].map((_, i) => Math.max(...table.map(r => r[i].length)));
+for (const r of table) console.log(r.map((c, i) => c.padEnd(w[i])).join('  '));

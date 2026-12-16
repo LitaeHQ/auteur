@@ -1,0 +1,9 @@
+{"type":"system","subtype":"init","session_id":"fixture","model":"claude-fixture","tools":["mcp__auteur__run","mcp__auteur__help"],"mcp_servers":[{"name":"auteur","status":"connected"}]}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Looking up how to paint."},{"type":"tool_use","id":"t1","name":"mcp__auteur__help","input":{"goal":"paint cars"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"Vehicle.paint: ..."}]}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"mcp__auteur__run","input":{"code":"return await world.vehicles({radius:60}).map(v=>v.paint('pink'))"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"TypeError: map is not a function"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t3","name":"mcp__auteur__run","input":{"code":"const cs=await world.vehicles({radius:60}); for (const c of cs) await new Vehicle(c.handle).paint('hot pink'); return cs.length"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":[{"type":"text","text":"{\"ok\":true,\"value\":7}"}]}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Painted 7 cars hot pink."}]}}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":41000,"num_turns":4,"total_cost_usd":0.12,"result":"Painted 7 cars hot pink."}

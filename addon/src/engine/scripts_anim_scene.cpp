@@ -14,6 +14,7 @@
 #include "runtime/runtime.h"
 #pragma warning(pop)
 #include "engine/pools.h"
+#include "engine/hooks_mem.h"
 #include "engine/builds/b1794606036.h"
 
 #include <intrin.h>
@@ -609,9 +610,9 @@ std::string objectIdOf(const Json& req) {
     return id;
 }
 
-const char* const kScenePendingReason =
-    "binding entities to an AnimScene and starting or stopping it go through managed methods and a params object "
-    "whose type and field values are not captured yet: they need one live VM-hook capture of the game doing it";
+const char* const kSceneMethodsReason =
+    "bind, start, stop and the scene's variables go through the AnimScene type's engine methods (SetEntity, Load, "
+    "Start, Abort, SetBool...), which need build 1794606036's engine method table";
 
 }  // namespace
 
@@ -956,6 +957,324 @@ Json opObjectRelease(const Json& req, std::string& err) {
                     Json::object().set("method", wasPinned ? "gc_unpin" : "untracked"));
 }
 
+// ---- Engine type methods ----------------------------------------------------------------------
+// A managed object's type record (+0x00) holds its virtual slot table at +0x58 and the slot count at +0x7E. A slot
+// entry whose bits 32..39 are 0xFF and whose bit 19 is set names an engine method: index (entry & 0x7FFFF) into the
+// engine's method descriptor table, whose address is kept at RVA 0x098C4848 (the VM's resolver at 0x055C6B00 reads
+// it). A descriptor (0x30 bytes): +0x00 the method name's case-sensitive one-at-a-time hash, +0x04 its token,
+// +0x08 argument kinds, +0x14 result cells, +0x15 argument cells (this included), +0x1C the owning type's token,
+// +0x20 the handler, void(NativeContext*), which the VM calls exactly like a native (build 1794606036).
+namespace {
+constexpr uint64_t kMethodResolverRva = 0x055C6B00ull;
+constexpr uint8_t kMethodResolverSig[18] = {0x48, 0x8B, 0x05, 0x41, 0xDD, 0x2F, 0x04, 0x81, 0xE1,
+                                            0xFF, 0xFF, 0xFF, 0x3F, 0x48, 0x8B, 0x04, 0xC8, 0xC3};
+constexpr uint64_t kMethodTablePtrRva = 0x098C4848ull;
+constexpr uint32_t kRecSlotsOff = 0x58, kRecSlotCountOff = 0x7E, kRecTokenOff = 0x1C;
+constexpr uint32_t kMaxMethodSlots = 2048;
+
+struct EngineMethod {
+    uint32_t hash = 0, token = 0, ownerType = 0, slot = 0;
+    uint8_t argc = 0, retc = 0;
+    uint64_t kinds = 0, handler = 0;
+};
+
+uint32_t joaatExact(const std::string& s) {
+    uint32_t h = 0;
+    for (unsigned char c : s) {
+        h += c;
+        h += (h << 10);
+        h ^= (h >> 6);
+    }
+    h += (h << 3);
+    h ^= (h >> 11);
+    h += (h << 15);
+    return h;
+}
+
+bool methodsLive(std::string* why) {
+    if (simAdapter()) {
+        if (why) *why = "the simulator has no engine method table";
+        return false;
+    }
+    if (!checkBuild1794606036(why)) return false;
+    if (!checkSig(kMethodResolverRva, kMethodResolverSig, sizeof kMethodResolverSig)) {
+        if (why) *why = "the engine method resolver at RVA 0x055C6B00 does not match build 1794606036";
+        return false;
+    }
+    return true;
+}
+
+// The running program's import table (entry 0 is the program itself), each entry's own record array and the
+// program's token range for it: what script.types walks. False with why when there is no program on this fiber.
+struct RecordRange {
+    uint64_t records = 0;
+    uint32_t firstToken = 0, count = 0;
+};
+bool typeRecordRanges(std::vector<RecordRange>& out, std::string& why) {
+    out.clear();
+    const uint64_t prog = discoverScriptProgram();
+    if (!prog) { why = "no script program on this fiber to check type records against"; return false; }
+    uint32_t imports = 0;
+    uint64_t tab = 0;
+    if (!readMem(prog + kProgImportCountOff, &imports, 4) || !readMem(prog + kProgImportsOff, &tab, 8) || !tab) {
+        why = "the script program's import table is not readable";
+        return false;
+    }
+    imports = std::min<uint32_t>(imports, 4096);
+    std::vector<ImportEntry> entries(imports);
+    if (imports && !readMem(tab, entries.data(), size_t(imports) * sizeof(ImportEntry))) {
+        why = "the script program's import table is not readable";
+        return false;
+    }
+    for (const ImportEntry& e : entries) {
+        uint32_t ownCount = 0;
+        RecordRange r;
+        if (!e.module || !readMem(e.module + kProgTypeCountOff, &ownCount, 4) ||
+            !readMem(e.module + kProgTypeRecordsOff, &r.records, 8) || !r.records)
+            continue;
+        r.firstToken = e.firstToken;
+        r.count = e.endToken > e.firstToken ? e.endToken - e.firstToken : 0;
+        if (ownCount && r.count > ownCount) r.count = ownCount;
+        r.count = std::min<uint32_t>(r.count, 1u << 20);
+        if (r.count) out.push_back(r);
+    }
+    return true;
+}
+
+// True when rec is one of the type records script.types lists: on a record boundary inside a module's own record
+// array. token gets the running program's token for it.
+bool knownTypeRecord(uint64_t rec, uint32_t& token, std::string& why) {
+    std::vector<RecordRange> ranges;
+    if (!typeRecordRanges(ranges, why)) return false;
+    for (const auto& r : ranges) {
+        if (rec < r.records || rec >= r.records + uint64_t(r.count) * kTypeRecordSize) continue;
+        if ((rec - r.records) % kTypeRecordSize) break;
+        token = r.firstToken + uint32_t((rec - r.records) / kTypeRecordSize);
+        return true;
+    }
+    why = hex(rec) + " is not a type record of the running program (script.types lists them)";
+    return false;
+}
+
+// The record of the running program's type token (as script.types gives it).
+bool recordOfToken(uint32_t token, uint64_t& rec, std::string& why) {
+    std::vector<RecordRange> ranges;
+    if (!typeRecordRanges(ranges, why)) return false;
+    for (const auto& r : ranges) {
+        if (token < r.firstToken || token - r.firstToken >= r.count) continue;
+        rec = r.records + uint64_t(token - r.firstToken) * kTypeRecordSize;
+        return true;
+    }
+    why = "type token " + hex32(token) + " is not one of the running program's (script.types lists them)";
+    return false;
+}
+
+bool engineMethodsOfRecord(uint64_t rec, std::vector<EngineMethod>& out, uint32_t& typeToken, uint64_t& typeHash, std::string& why);
+
+// The engine methods of obj's type, one per slot (script-defined methods and builtin slots are left out). obj must
+// be readable and its +0x00 must be a known type record: a raw address is checked before anything is read through it.
+bool engineMethodsOf(uint64_t obj, std::vector<EngineMethod>& out, uint32_t& typeToken, uint64_t& typeHash, std::string& why) {
+    out.clear();
+    if (!methodsLive(&why)) return false;
+    uint64_t rec = 0;
+    if (!obj || !readMem(obj, &rec, 8) || !rec) { why = "the object at " + hex(obj) + " is not readable"; return false; }
+    uint32_t progToken = 0;
+    if (!knownTypeRecord(rec, progToken, why)) {
+        why = "refused: " + hex(obj) + " does not read as a managed object (its first qword " + hex(rec) + " is not a known type record; " + why + ")";
+        return false;
+    }
+    return engineMethodsOfRecord(rec, out, typeToken, typeHash, why);
+}
+
+// The engine methods in one type record's slot table (+0x58, count at +0x7E, the type's token at +0x1C).
+bool engineMethodsOfRecord(uint64_t rec, std::vector<EngineMethod>& out, uint32_t& typeToken, uint64_t& typeHash, std::string& why) {
+    out.clear();
+    if (!methodsLive(&why)) return false;
+    uint64_t slots = 0, table = 0;
+    uint16_t count = 0;
+    if (!readMem(rec + kRecSlotsOff, &slots, 8) || !readMem(rec + kRecSlotCountOff, &count, 2) ||
+        !readMem(rec + kRecIdentityOff, &typeHash, 8) || !readMem(rec + kRecTokenOff, &typeToken, 4)) {
+        why = "the object's type record is not readable";
+        return false;
+    }
+    if (!slots || !count || count > kMaxMethodSlots) { why = "the object's type has no method slots"; return false; }
+    std::vector<uint64_t> entries(count);
+    if (!readMem(slots, entries.data(), size_t(count) * 8)) { why = "the type's slot table is not readable"; return false; }
+    const uint64_t base = gameBaseAddr();
+    if (!readMem(base + kMethodTablePtrRva, &table, 8) || !table) { why = "the engine method table is not readable"; return false; }
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint64_t e = entries[i];
+        if (((e >> 32) & 0xFF) != 0xFF || !(e & 0x80000)) continue;
+        const uint32_t idx = uint32_t(e & 0x7FFFF);
+        uint64_t dp = 0;
+        uint8_t d[0x30] = {};
+        if (!readMem(table + uint64_t(idx) * 8, &dp, 8) || !dp || !readMem(dp, d, sizeof d)) continue;
+        EngineMethod m;
+        std::memcpy(&m.hash, d, 4);
+        std::memcpy(&m.token, d + 4, 4);
+        std::memcpy(&m.kinds, d + 8, 8);
+        m.retc = d[0x14];
+        m.argc = d[0x15];
+        std::memcpy(&m.ownerType, d + 0x1C, 4);
+        std::memcpy(&m.handler, d + 0x20, 8);
+        m.slot = i;
+        if ((m.token & 0x3FFFFFFFu) != idx || m.argc == 0 || m.retc > 16) continue;
+        if (m.handler < base + 0x1000 || m.handler >= base + b1794606036::kImageSize) continue;
+        out.push_back(m);
+    }
+    return true;
+}
+
+// A method by name ("SetEntity", hashed case-sensitively), name hash ("0x..."), or slot (a number or "slot:N"). Among
+// methods of one name, the one that takes cells arguments (this included).
+bool pickMethod(const std::vector<EngineMethod>& all, const Json& sel, size_t cells, EngineMethod& out, std::string& why) {
+    bool bySlot = false;
+    uint32_t slot = 0, hash = 0;
+    std::string label;
+    if (sel.isNum()) {
+        bySlot = true;
+        slot = uint32_t(sel.n);
+        label = "slot " + std::to_string(slot);
+    } else if (sel.isStr() && sel.s.rfind("slot:", 0) == 0) {
+        bySlot = true;
+        slot = uint32_t(std::strtoul(sel.s.c_str() + 5, nullptr, 10));
+        label = sel.s;
+    } else if (sel.isStr() && sel.s.size() > 2 && sel.s[0] == '0' && (sel.s[1] == 'x' || sel.s[1] == 'X')) {
+        uint64_t v = 0;
+        if (!parseCell(sel.s, v)) { why = "bad method hash " + sel.s; return false; }
+        hash = uint32_t(v);
+        label = sel.s;
+    } else if (sel.isStr() && !sel.s.empty()) {
+        hash = joaatExact(sel.s);
+        label = sel.s;
+    } else {
+        why = "a method is a name, a name hash (\"0x...\") or a slot";
+        return false;
+    }
+    std::vector<const EngineMethod*> named;
+    for (const auto& m : all)
+        if (bySlot ? m.slot == slot : m.hash == hash) named.push_back(&m);
+    if (named.empty()) { why = "the object's type has no engine method " + label + " (object.methods lists them)"; return false; }
+    for (const auto* m : named)
+        if (m->argc == cells) { out = *m; return true; }
+    why = "method " + label + " takes " + std::to_string(int(named.front()->argc) - 1) + " argument cell(s) after the object, " +
+          std::to_string(cells ? cells - 1 : 0) + " given (an entity is 2 cells, a vector 2)";
+    return false;
+}
+
+Json methodJson(const EngineMethod& m) {
+    return Json::object()
+        .set("slot", double(m.slot))
+        .set("hash", hex32(m.hash))
+        .set("token", hex32(m.token))
+        .set("owner", hex32(m.ownerType))
+        .set("argCells", int(m.argc) - 1)
+        .set("resultCells", int(m.retc))
+        .set("kinds", hex(m.kinds))
+        .set("handlerRva", hex(m.handler - gameBaseAddr()));
+}
+
+bool objectAddressOf(const Json& req, uint64_t& addr, std::string& label, std::string& why) {
+    const std::string id = objectIdOf(req);
+    if (!id.empty() && !(id.size() > 2 && id[0] == '0' && (id[1] == 'x' || id[1] == 'X'))) {
+        auto it = g_objects.find(id);
+        if (it == g_objects.end()) { why = "unknown managed object \"" + id + "\""; return false; }
+        if (!it->second.pinned) { why = "\"" + id + "\" is no longer held"; return false; }
+        addr = resolvePinned(pinHandleOf(it->second));
+        label = id;
+        if (!addr) { why = "the pinned object's address could not be resolved on this frame"; return false; }
+        const ObjInfo now = inspectManaged(addr, 8);
+        if (!now.ok || now.typeHash != it->second.typeHash) { why = "\"" + id + "\" no longer reads as its type"; return false; }
+        return true;
+    }
+    const Json* a = req.get("address");
+    const std::string text = a && a->isStr() ? a->s : id;
+    if (text.empty() || !parseCell(text, addr) || !addr) { why = "\"objectId\" (a pinned object) or \"address\" required"; return false; }
+    label = hex(addr);
+    return true;
+}
+}  // namespace
+
+Json opObjectMethods(const Json& req, std::string& err) {
+    uint64_t obj = 0;
+    std::string label, why;
+    std::vector<EngineMethod> all;
+    uint32_t typeToken = 0;
+    uint64_t typeHash = 0;
+    const Json* tv = req.get("type");
+    const Json* rv = req.get("record");
+    if (tv || rv) {
+        // A type without a live object: {"type": token} (script.types' token) or {"record": "0x..."} (its record).
+        if (!methodsLive(&why)) return envelope(simAdapter() ? "unsupported" : "failed", "engine.scriptobjects", "type", {}, {}, {}, why);
+        uint64_t rec = 0, v = 0;
+        if (tv) {
+            if (tv->isNum()) v = uint64_t(tv->n);
+            else if (!tv->isStr() || !parseCell(tv->s, v)) { err = "object.methods: \"type\" is a type token (a number or \"0x...\")"; return {}; }
+            label = "type:" + hex32(uint32_t(v));
+            if (!recordOfToken(uint32_t(v), rec, why)) return envelope("failed", "engine.scriptobjects", label, {}, {}, {}, why);
+        } else {
+            if (!rv->isStr() || !parseCell(rv->s, rec) || !rec) { err = "object.methods: \"record\" is a type record address (\"0x...\")"; return {}; }
+            label = "record:" + hex(rec);
+            uint32_t progToken = 0;
+            if (!knownTypeRecord(rec, progToken, why)) return envelope("failed", "engine.scriptobjects", label, {}, {}, {}, "refused: " + why);
+        }
+        if (!engineMethodsOfRecord(rec, all, typeToken, typeHash, why))
+            return envelope("failed", "engine.scriptobjects", label, {}, {}, {}, why);
+        Json list = Json::array();
+        for (const auto& m : all) list.push(methodJson(m));
+        return envelope("verified", "engine.scriptobjects", label,
+                        Json::object().set("record", hex(rec)).set("typeToken", hex32(typeToken)).set("typeHash", hex(typeHash))
+                            .set("count", int(all.size())).set("methods", std::move(list)),
+                        Json::object().set("method", "type-record-slot-table").set("descriptorTable", hex(kMethodTablePtrRva)));
+    }
+    if (!objectAddressOf(req, obj, label, why)) { err = "object.methods: " + why; return {}; }
+    if (!engineMethodsOf(obj, all, typeToken, typeHash, why)) {
+        return envelope(simAdapter() ? "unsupported" : "failed", "engine.scriptobjects", label, {}, {}, {}, why);
+    }
+    Json list = Json::array();
+    for (const auto& m : all) list.push(methodJson(m));
+    return envelope("verified", "engine.scriptobjects", label,
+                    Json::object().set("typeToken", hex32(typeToken)).set("typeHash", hex(typeHash)).set("count", int(all.size())).set("methods", std::move(list)),
+                    Json::object().set("method", "type-record-slot-table").set("descriptorTable", hex(kMethodTablePtrRva)));
+}
+
+bool engineMethodCall(uint64_t obj, const Json& method, const uint64_t* args, size_t nargs, uint64_t* out16, Json& info, std::string& err) {
+    std::vector<EngineMethod> all;
+    uint32_t typeToken = 0;
+    uint64_t typeHash = 0;
+    if (!engineMethodsOf(obj, all, typeToken, typeHash, err)) return false;
+    EngineMethod m;
+    if (!pickMethod(all, method, nargs + 1, m, err)) return false;
+    uint64_t cells[32] = {};
+    if (nargs + 1 > 32) { err = "more than 31 argument cells"; return false; }
+    cells[0] = obj;
+    for (size_t i = 0; i < nargs; ++i) cells[i + 1] = args[i];
+    uint64_t ret[16] = {};
+    uint64_t faultRip = 0;
+    uint32_t leak = 0;
+    setMarkerContext("method", "call", hex32(m.hash).c_str());
+    const unsigned fault = callEngineHandlerGuarded(m.handler, cells, int(nargs + 1), ret, int(m.retc), &faultRip, &leak);
+    clearMarkerContext();
+    info = methodJson(m);
+    info.set("typeHash", hex(typeHash));
+    if (fault) {
+        err = "engine method " + hex32(m.hash) + " (slot " + std::to_string(m.slot) + ") faulted (" + hex32(fault) + ") at " +
+              hex(faultRip) + "; it was caught" + (leak ? " and a leaked native lock was released" : "");
+        return false;
+    }
+    std::memcpy(out16, ret, sizeof ret);
+    return true;
+}
+
+// Calls a method of a tracked AnimScene by name. False with why when it cannot (no scene, no method, a fault).
+static bool sceneCall(const Json& req, const char* name, std::initializer_list<uint64_t> args, uint64_t* out16, std::string& label, std::string& why) {
+    uint64_t obj = 0;
+    if (!objectAddressOf(req, obj, label, why)) return false;
+    Json info;
+    const std::vector<uint64_t> a(args);
+    return engineMethodCall(obj, Json(std::string(name)), a.data(), a.size(), out16, info, why);
+}
+
 // ---- Animation Dictionaries, Clip Playback & AnimScenes -------------------------------------
 Json opAnimDictionary(const Json& req, std::string& err) {
     const Json* dv = req.get("dict");
@@ -1101,13 +1420,24 @@ Json opAnimPlay(const Json& req, std::string& err) {
             return reject("unsupported", "the animation parameter layout does not match this build");
         p.dictionary = d.hash;
         p.name = clip;
-        p.end = p.rate = 1.f;
+        const double rate = req.num("rate", 1), phase = req.num("phase", -1);
+        if (!(rate >= 0 && rate <= 10 && (phase == -1 || (phase >= 0 && phase <= 1))))
+            return reject("refused", "rate must be 0..10, phase 0..1");
+        p.end = 1.f;
+        p.rate = float(rate);
         p.blendIn = float(in);
         p.blendOut = float(out);
         p.duration = int32_t(ms);
         p.flags[0] = p.flags[1] = 1;
         p.flags[2] = 32768;
-        p.phase = -1.f;
+        // Optional raw override of the three flag words (agent-supplied, e.g. layer bits); defaults are the full-body set.
+        if (const Json* f = req.get("flags"); f && f->isArr()) {
+            for (size_t i = 0; i < 3 && i < f->a.size(); ++i)
+                if (f->a[i].isNum() && f->a[i].n >= 0) p.flags[i] = uint64_t(f->a[i].n);
+        }
+        p.phase = float(phase);
+        value.set("flags", Json::array().push(double(p.flags[0])).push(double(p.flags[1])).push(double(p.flags[2])))
+            .set("rate", rate).set("phase", phase);
         const uint64_t args[3] = {ped.a, ped.b, reinterpret_cast<uint64_t>(&p)};
         if (rawCall(kNatPlayScripted, args, 3, result)) return reject("failed", "PLAY_ENTITY_SCRIPTED_ANIM faulted");
     }
@@ -1158,7 +1488,10 @@ Json opAnimSceneDescribe(const Json& req, std::string& /*err*/) {
     (hasFind ? available : unavailable).push("find_for_entity");
     (hasRegistered ? available : unavailable).push("is_registered");
     (hasCanCreate ? available : unavailable).push("can_create");
-    const Json pending = Json::array().push("bind").push("start").push("stop");
+    std::string methodsWhy;
+    const bool methodsOk = methodsLive(&methodsWhy);
+    Json pending = Json::array();
+    for (const char* st : {"bind", "start", "stop", "variables"}) (methodsOk ? available : pending).push(st);
 
     Json value = Json::object();
     value.set("scene", name);
@@ -1175,7 +1508,7 @@ Json opAnimSceneDescribe(const Json& req, std::string& /*err*/) {
         .set("unavailableStages", std::move(unavailable))
         .set("pendingStages", pending)
         .set("missingStages", pending)
-        .set("pendingReason", kScenePendingReason)
+        .set("pendingReason", methodsOk ? Json() : Json(std::string(kSceneMethodsReason) + ": " + methodsWhy))
         .set("hasIsPlayingNative", hasNative(nat::kIsEntityPlayingAnimScene))
         .set("hasTaskEnterNative", hasNative(nat::kTaskEnterAnimScene))
         .set("gcPin", gcOk ? Json::object().set("available", true) : Json::object().set("available", false).set("reason", live ? gcWhy : liveWhy))
@@ -1259,22 +1592,156 @@ Json opAnimSceneCreate(const Json& req, std::string& err) {
     } else {
         warnings.push_back("the scene is bound to the game script thread this frame runs on and dies with it");
     }
-    warnings.push_back("bind / start / stop are pending; object.release { objectId: \"" + id + "\" } gives the scene back to the game");
+    warnings.push_back("animscene.bind / start / stop drive it; object.release { objectId: \"" + id + "\" } gives the scene back to the game");
     return envelope("verified", "engine.animation", target, std::move(value),
                     Json::object().set("method", "CREATE_ANIM_SCENE + gc_pin").set("gate", "_CAN_CREATE_ANIM_SCENE"), std::move(warnings));
 }
 
-Json opAnimSceneBind(const Json& req, std::string& /*err*/) {
-    return envelope("unsupported", "engine.animation", req.str("scene", "animscene"), Json::object().set("stage", "bind").set("pending", true), {}, {},
-                    kScenePendingReason);
+// Binding, starting and stopping go through the AnimScene type's own engine methods (SetEntity, RemoveEntity, Load,
+// IsLoaded, Start, IsRunning, Abort), called exactly as the VM calls them. A role is the scene's name for an actor
+// ("jason", "brian"), hashed like the game scripts' Hash("...").
+Json opAnimSceneBind(const Json& req, std::string& err) {
+    Ent e{};
+    const char* field = req.has("entity") ? "entity" : "ped";
+    if (!parseReqEnt(req, field, e, err)) return {};
+    const Json* rv = req.get("role");
+    const uint32_t role = rv ? parseHash(*rv) : 0;
+    if (!role) { err = "animscene.bind: \"role\" (the scene's name for this actor, or its hash) required"; return {}; }
+    const bool remove = req.boolean("remove", false);
+    const uint64_t flags = uint64_t(int64_t(req.num("flags", 0)));
+    Json value = Json::object().set("role", hex32(role)).set("entity", ledgerIdOf(e)).set("removed", remove);
+    std::string label, why;
+    if (!methodsLive(&why)) return envelope("unsupported", "engine.animation", objectIdOf(req), value, {}, {}, why);
+    if (!entityExists(e)) return envelope("failed", "engine.animation", objectIdOf(req), value, {}, {}, "the entity does not exist");
+    uint64_t r[16] = {};
+    if (remove) {
+        if (!sceneCall(req, "RemoveEntity", {role, e.a, e.b}, r, label, why)) return envelope("failed", "engine.animation", label, value, {}, {}, why);
+        return envelope("verified", "engine.animation", label, value, Json::object().set("method", "AnimScene.RemoveEntity"));
+    }
+    if (!sceneCall(req, "SetEntity", {role, e.a, e.b, flags}, r, label, why)) return envelope("failed", "engine.animation", label, value, {}, {}, why);
+    const bool accepted = (r[0] & 0xFFFFFFFFull) != 0;
+    value.set("accepted", accepted);
+    // Read the role back: GetPed answers a ped bound under that role.
+    uint64_t g[16] = {};
+    std::string why2, label2;
+    if (sceneCall(req, "GetPed", {role, 0}, g, label2, why2)) {
+        const Ent got{g[0], g[1]};
+        value.set("readBack", got.valid() ? Json(entStr(got)) : Json()).set("readBackMatches", got == e);
+        if (got == e) return envelope("verified", "engine.animation", label, value, Json::object().set("method", "AnimScene.SetEntity").set("check", "AnimScene.GetPed"));
+    }
+    if (!accepted) return envelope("failed", "engine.animation", label, value, Json::object().set("method", "AnimScene.SetEntity"), {},
+                                   "the scene refused the entity for this role: the role name may not exist in this scene (scripts.source shows the game's roles)");
+    return envelope("partial", "engine.animation", label, value, Json::object().set("method", "AnimScene.SetEntity"), {},
+                    "the scene accepted the entity; GetPed does not read it back (an object or vehicle role, or a role read under another name)");
 }
-Json opAnimSceneStart(const Json& req, std::string& /*err*/) {
-    return envelope("unsupported", "engine.animation", req.str("scene", "animscene"), Json::object().set("stage", "start").set("pending", true), {}, {},
-                    kScenePendingReason);
+
+Json opAnimSceneStart(const Json& req, std::string& err) {
+    std::string label, why;
+    uint64_t obj = 0;
+    if (!methodsLive(&why)) return envelope("unsupported", "engine.animation", objectIdOf(req), {}, {}, {}, why);
+    // The wait re-resolves the scene every frame, which only a pinned object survives: the GC moves objects, so a raw
+    // address would be reused for up to timeoutMs after it may have gone stale.
+    {
+        const std::string id = objectIdOf(req);
+        const bool raw = id.empty() || (id.size() > 2 && id[0] == '0' && (id[1] == 'x' || id[1] == 'X'));
+        if (raw) {
+            err = "animscene.start: needs \"objectId\", a pinned scene (scene:N); a raw address is not stable across the frames it waits";
+            return {};
+        }
+    }
+    if (!objectAddressOf(req, obj, label, why)) { err = "animscene.start: " + why; return {}; }
+    const double timeoutMs = std::max(200.0, std::min(60000.0, req.num("timeoutMs", 10000)));
+    uint64_t r[16] = {};
+    if (req.boolean("reset", false) && !sceneCall(req, "Reset", {}, r, label, why))
+        return envelope("failed", "engine.animation", label, {}, {}, {}, why);
+    AsyncOp op;
+    op.op = "animscene.start";
+    op.provider = "engine.animation";
+    op.target = label;
+    op.step = [req, label, timeoutMs, phase = 0, began = nowMs(), loadAt = 0.0, startAt = 0.0](AsyncOp& self, double) mutable {
+        uint64_t out[16] = {};
+        std::string lb, why;
+        auto fail = [&](const std::string& reason) {
+            return finishOperation(self, envelope("failed", self.provider, self.target,
+                Json::object().set("stage", phase == 0 ? "load" : phase == 1 ? "loading" : "start").set("waitedMs", std::floor(nowMs() - began)), {}, {}, reason));
+        };
+        auto flag = [&](const char* name) -> int {
+            uint64_t o[16] = {};
+            std::string l, w;
+            if (!sceneCall(req, name, {0}, o, l, w)) { why = w; return -1; }
+            return (o[0] & 0xFFFFFFFFull) != 0;
+        };
+        if (phase == 0) {
+            const int loaded = flag("IsLoaded");
+            if (loaded < 0) return fail(why);
+            if (!loaded && flag("IsLoading") != 1 && !sceneCall(req, "Load", {}, out, lb, why)) return fail(why);
+            loadAt = nowMs();
+            phase = 1;
+            if (!loaded) return false;
+        }
+        if (phase == 1) {
+            const int loaded = flag("IsLoaded");
+            if (loaded < 0) return fail(why);
+            if (!loaded) {
+                if (nowMs() - began > timeoutMs)
+                    return finishOperation(self, envelope("timed_out", self.provider, self.target,
+                        Json::object().set("stage", "loading").set("waitedMs", std::floor(nowMs() - began)), {}, {},
+                        "the scene did not finish loading: bind every role it needs first (scripts.source shows the game's own SetEntity calls for this scene)"));
+                return false;
+            }
+            if (!sceneCall(req, "Start", {}, out, lb, why)) return fail(why);
+            startAt = nowMs();
+            phase = 2;
+            return false;
+        }
+        const int running = flag("IsRunning");
+        if (running < 0) return fail(why);
+        if (!running && nowMs() - startAt < 1500) return false;
+        const int finished = running ? 0 : flag("IsFinished");
+        Json value = Json::object().set("running", running == 1).set("finished", finished == 1)
+                         .set("loadMs", std::floor(startAt - loadAt)).set("waitedMs", std::floor(nowMs() - began));
+        return finishOperation(self, envelope(running ? "verified" : finished == 1 ? "partial" : "failed", self.provider, self.target, value,
+            Json::object().set("method", "AnimScene.Load + Start").set("check", "AnimScene.IsRunning"), {},
+            running ? "" : finished == 1 ? "the scene started and already finished" : "Start was called but the scene does not report running"));
+    };
+    return Json::object().set("_asyncOpId", operationStart(std::move(op)));
 }
-Json opAnimSceneStop(const Json& req, std::string& /*err*/) {
-    return envelope("unsupported", "engine.animation", req.str("scene", "animscene"), Json::object().set("stage", "stop").set("pending", true), {}, {},
-                    std::string(kScenePendingReason) + ". A scene made by animscene.create is given back with object.release");
+
+Json opAnimSceneStop(const Json& req, std::string& err) {
+    std::string label, why;
+    uint64_t obj = 0;
+    if (!methodsLive(&why)) return envelope("unsupported", "engine.animation", objectIdOf(req), {}, {}, {}, why);
+    if (!objectAddressOf(req, obj, label, why)) { err = "animscene.stop: " + why; return {}; }
+    uint64_t r[16] = {};
+    const uint64_t a = uint64_t(int64_t(req.num("mode", 0)));
+    if (!sceneCall(req, "Abort", {a, 0, 0}, r, label, why)) return envelope("failed", "engine.animation", label, {}, {}, {}, why);
+    uint64_t q[16] = {};
+    const bool read = sceneCall(req, "IsRunning", {0}, q, label, why);
+    const bool running = read && (q[0] & 0xFFFFFFFFull) != 0;
+    Json value = Json::object().set("aborted", true).set("running", read ? Json(running) : Json());
+    return envelope(read && !running ? "verified" : "partial", "engine.animation", label, value,
+                    Json::object().set("method", "AnimScene.Abort").set("check", "AnimScene.IsRunning"), {},
+                    !read ? why : running ? "Abort was called and the scene still reports running (it may blend out over a few frames)" : "");
+}
+
+// The scene's own flags and timing, through its methods.
+Json opAnimSceneObjectState(const Json& req, std::string& err) {
+    std::string label, why;
+    uint64_t obj = 0;
+    if (!methodsLive(&why)) return envelope("unsupported", "engine.animation", objectIdOf(req), {}, {}, {}, why);
+    if (!objectAddressOf(req, obj, label, why)) { err = "animscene.state: " + why; return {}; }
+    Json value = Json::object();
+    for (const char* name : {"IsLoaded", "IsLoading", "IsRunning", "IsFinished", "IsAborted"}) {
+        uint64_t r[16] = {};
+        std::string l, w;
+        value.set(name, sceneCall(req, name, {0}, r, l, w) ? Json((r[0] & 0xFFFFFFFFull) != 0) : Json());
+    }
+    for (const char* name : {"GetPhase", "GetRate", "GetTime", "GetDuration"}) {
+        uint64_t r[16] = {};
+        std::string l, w;
+        value.set(name, sceneCall(req, name, {}, r, l, w) ? Json(double(cellF(r[0]))) : Json());
+    }
+    return envelope("verified", "engine.animation", label, std::move(value), Json::object().set("method", "AnimScene methods"));
 }
 
 Json opAnimSceneFind(const Json& req, std::string& err) {
@@ -1314,6 +1781,7 @@ Json opAnimSceneFind(const Json& req, std::string& err) {
 }
 
 Json opAnimSceneState(const Json& req, std::string& err) {
+    if (!objectIdOf(req).empty() && !req.has("ped")) return opAnimSceneObjectState(req, err);
     Ent ped{};
     if (!parseReqEnt(req, "ped", ped, err)) return {};
     if (!entityExists(ped)) return envelope("failed", "engine.animation", ledgerIdOf(ped), {}, {}, {}, "ped does not exist");

@@ -2419,6 +2419,229 @@ Json opMaterialsOverrides(const Json&, int, uint64_t, std::string&) {
                         .set("overrides", std::move(arr)));
 }
 
+// ---- Operation: materials.regions -----------------------------------------------------------
+// Per-material geometry regions. The drawable header and the LOD -> grmModel -> grmGeometry chain
+// use the RAGE gen8 resource layout (rmcDrawable +0x20 sphere, +0x30/+0x40 AABB, +0x50.. LOD
+// pointers; grmModel +0x08 geometries, +0x10 count, +0x18 per-geometry AABBs, +0x20 shader map;
+// grmGeometry +0x58 index count, +0x5C triangle count, +0x60 vertex count). That layout is NOT yet
+// verified statically on build 1794606036, so every value is plausibility-checked (finite floats,
+// min <= max, counts consistent) and the response says which layer passed. Vertex buffers are not
+// read: bounds come from the authored AABB structs only.
+namespace regions {
+constexpr uint64_t kDrwSphereOff = 0x20, kDrwAabbMinOff = 0x30, kDrwAabbMaxOff = 0x40, kDrwLodOff = 0x50;
+constexpr uint64_t kMdlGeomsOff = 0x08, kMdlGeomCountOff = 0x10, kMdlBoundsOff = 0x18, kMdlShaderMapOff = 0x20;
+constexpr uint64_t kGeomIdxCountOff = 0x58, kGeomTriCountOff = 0x5C, kGeomVtxCountOff = 0x60;
+
+bool finiteBox(const float mn[3], const float mx[3]) {
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(mn[i]) || !std::isfinite(mx[i])) return false;
+        if (mn[i] > mx[i] || std::fabs(mn[i]) > 1.0e5f || std::fabs(mx[i]) > 1.0e5f) return false;
+    }
+    return true;
+}
+Json vec3(const float v[3]) { return Json::array().push(round4(v[0])).push(round4(v[1])).push(round4(v[2])); }
+Json boxJson(const float mn[3], const float mx[3]) {
+    const float sz[3] = {mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]};
+    const float c[3] = {(mn[0] + mx[0]) * 0.5f, (mn[1] + mx[1]) * 0.5f, (mn[2] + mx[2]) * 0.5f};
+    return Json::object().set("min", vec3(mn)).set("max", vec3(mx)).set("center", vec3(c)).set("size", vec3(sz));
+}
+struct Region {
+    int shader = -1;
+    int lod = 0, model = 0, geometry = 0;
+    bool hasBox = false;
+    float mn[3] = {}, mx[3] = {};
+    uint32_t vertices = 0, triangles = 0, indices = 0;
+    bool countsOk = false;
+};
+}  // namespace regions
+
+Json opMaterialsRegions(const Json& req, int, uint64_t, std::string& err) {
+    using namespace regions;
+    Ent e{};
+    if (!parseReqEnt(req, "entity", e, err)) return {};
+    if (!entityExists(e)) return envelope("failed", kProv, ledgerIdOf(e), {}, {}, {}, "the entity does not exist");
+    std::string why;
+    if (!materialsReadAvailable(&why)) return envelope("unsupported", kProv, ledgerIdOf(e), {}, {}, {}, why);
+    if (simMode()) return envelope("unsupported", kProv, ledgerIdOf(e), {}, {}, {}, "materials.regions reads live drawable memory; the simulator has no geometry");
+    const int wantLod = std::clamp(int(req.num("lod", 0)), 0, 3);
+
+    EntityMaterials em;
+    if (!readEntityMaterials(e, em, false, false, true)) {
+        return envelope("failed", kProv, ledgerIdOf(e), Json::object().set("entity", entStr(e)).set("kind", em.kind), {}, {}, em.error);
+    }
+    if (!pointerLike(em.drawable)) return envelope("failed", kProv, ledgerIdOf(e), {}, {}, {}, "entity has no drawable");
+
+    Json notes = Json::array();
+    // 1) Whole-drawable bounds.
+    Json drawableJ = Json::object().set("ptr", hex(em.drawable));
+    bool drawableBoxOk = false;
+    float dmn[3] = {}, dmx[3] = {};
+    {
+        float hdr[12] = {};
+        if (readMem(em.drawable + kDrwSphereOff, hdr, sizeof hdr)) {
+            std::memcpy(dmn, hdr + 4, 12);
+            std::memcpy(dmx, hdr + 8, 12);
+            drawableBoxOk = finiteBox(dmn, dmx);
+            if (drawableBoxOk) {
+                drawableJ.set("aabb", boxJson(dmn, dmx));
+                if (std::isfinite(hdr[3]) && hdr[3] > 0.0f && hdr[3] < 1.0e5f)
+                    drawableJ.set("sphere", Json::object().set("center", vec3(hdr)).set("radius", round4(hdr[3])));
+            } else {
+                notes.push("drawable +0x30/+0x40 did not read as a finite min<=max box: header layout differs on this build");
+            }
+        } else {
+            notes.push("drawable header not readable");
+        }
+    }
+    const float slack = drawableBoxOk ? 0.05f + 0.01f * std::max({dmx[0] - dmn[0], dmx[1] - dmn[1], dmx[2] - dmn[2]}) : 0.0f;
+    auto insideDrawable = [&](const float mn[3], const float mx[3]) {
+        if (!drawableBoxOk) return true;
+        for (int i = 0; i < 3; ++i)
+            if (mn[i] < dmn[i] - slack || mx[i] > dmx[i] + slack) return false;
+        return true;
+    };
+
+    // 2) LOD -> models -> geometries.
+    std::vector<Region> regs;
+    int modelsSeen = 0, modelsRejected = 0, boxesRejected = 0, countsRejected = 0;
+    uint64_t lodPtr = 0;
+    if (readMem(em.drawable + kDrwLodOff + uint64_t(wantLod) * 8, &lodPtr, 8) && pointerLike(lodPtr)) {
+        uint64_t mdlArr = 0;
+        uint16_t mdlCount = 0;
+        if (readMem(lodPtr, &mdlArr, 8) && readMem(lodPtr + 8, &mdlCount, 2) && pointerLike(mdlArr) && mdlCount > 0 && mdlCount <= 64) {
+            uint64_t mdls[64] = {};
+            if (readMem(mdlArr, mdls, size_t(mdlCount) * 8)) {
+                for (int m = 0; m < mdlCount; ++m) {
+                    if (!pointerLike(mdls[m])) { ++modelsRejected; continue; }
+                    uint8_t mb[0x30] = {};
+                    if (!readMem(mdls[m], mb, sizeof mb)) { ++modelsRejected; continue; }
+                    uint64_t geoArr = 0, boundsPtr = 0, mapPtr = 0;
+                    uint16_t geoCount = 0;
+                    std::memcpy(&geoArr, mb + kMdlGeomsOff, 8);
+                    std::memcpy(&geoCount, mb + kMdlGeomCountOff, 2);
+                    std::memcpy(&boundsPtr, mb + kMdlBoundsOff, 8);
+                    std::memcpy(&mapPtr, mb + kMdlShaderMapOff, 8);
+                    if (!pointerLike(geoArr) || geoCount == 0 || geoCount > 256) { ++modelsRejected; continue; }
+                    ++modelsSeen;
+                    uint64_t geos[256] = {};
+                    if (!readMem(geoArr, geos, size_t(geoCount) * 8)) { ++modelsRejected; continue; }
+                    uint16_t smap[256] = {};
+                    const bool mapOk = pointerLike4(mapPtr) && readMem(mapPtr, smap, size_t(geoCount) * 2);
+                    // AABB array: one entry per geometry (+1 combined entry first when geoCount > 1), vec4 min / vec4 max.
+                    std::vector<float> bb;
+                    const size_t nBoxes = geoCount > 1 ? size_t(geoCount) + 1 : 1;
+                    bool boundsRead = false;
+                    if (pointerLike(boundsPtr)) {
+                        bb.resize(nBoxes * 8);
+                        boundsRead = readMem(boundsPtr, bb.data(), bb.size() * sizeof(float));
+                    }
+                    for (int g = 0; g < geoCount; ++g) {
+                        Region r;
+                        r.lod = wantLod; r.model = m; r.geometry = g;
+                        if (mapOk && smap[g] < em.shaders.size()) r.shader = int(smap[g]);
+                        if (boundsRead) {
+                            const size_t bi = geoCount > 1 ? size_t(g) + 1 : 0;
+                            std::memcpy(r.mn, &bb[bi * 8], 12);
+                            std::memcpy(r.mx, &bb[bi * 8 + 4], 12);
+                            r.hasBox = finiteBox(r.mn, r.mx) && insideDrawable(r.mn, r.mx);
+                            if (!r.hasBox) ++boxesRejected;
+                        }
+                        if (pointerLike(geos[g])) {
+                            uint8_t gc[0x0C] = {};
+                            if (readMem(geos[g] + kGeomIdxCountOff, gc, sizeof gc)) {
+                                uint32_t idx = 0, tri = 0;
+                                uint16_t vtx = 0;
+                                std::memcpy(&idx, gc, 4);
+                                std::memcpy(&tri, gc + 4, 4);
+                                std::memcpy(&vtx, gc + 8, 2);
+                                if (vtx > 0 && tri > 0 && (idx == tri * 3 || idx >= tri) && tri < 4000000u) {
+                                    r.vertices = vtx; r.triangles = tri; r.indices = idx; r.countsOk = true;
+                                } else {
+                                    ++countsRejected;
+                                }
+                            }
+                        }
+                        regs.push_back(r);
+                    }
+                }
+            } else {
+                notes.push("LOD model array not readable");
+            }
+        } else {
+            notes.push("LOD " + std::to_string(wantLod) + " model array failed the pointer/count check");
+        }
+    } else {
+        notes.push("drawable has no LOD " + std::to_string(wantLod) + " pointer at drawable+" + hex(kDrwLodOff + uint64_t(wantLod) * 8));
+    }
+
+    // 3) Group by shader slot.
+    Json mats = Json::array();
+    for (const auto& s : em.shaders) {
+        float mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f};
+        bool any = false;
+        uint64_t vtx = 0, tri = 0;
+        int geomN = 0, countsN = 0;
+        Json geoms = Json::array();
+        for (const auto& r : regs) {
+            if (r.shader != s.index) continue;
+            ++geomN;
+            Json gj = Json::object().set("lod", r.lod).set("model", r.model).set("geometry", r.geometry);
+            if (r.hasBox) {
+                gj.set("aabb", boxJson(r.mn, r.mx));
+                for (int i = 0; i < 3; ++i) { mn[i] = std::min(mn[i], r.mn[i]); mx[i] = std::max(mx[i], r.mx[i]); }
+                any = true;
+            }
+            if (r.countsOk) {
+                gj.set("vertices", int(r.vertices)).set("triangles", int(r.triangles));
+                vtx += r.vertices; tri += r.triangles; ++countsN;
+            }
+            geoms.push(std::move(gj));
+        }
+        Json mj = Json::object()
+                      .set("shader", s.index)
+                      .set("name", s.shaderName.empty() ? Json() : Json(s.shaderName))
+                      .set("hash", hex32(s.shaderHash))
+                      .set("role", s.role)
+                      .set("geometryCount", geomN)
+                      .set("aabb", any ? boxJson(mn, mx) : Json())
+                      .set("vertices", countsN ? Json(double(vtx)) : Json())
+                      .set("triangles", countsN ? Json(double(tri)) : Json())
+                      .set("geometries", std::move(geoms));
+        mats.push(std::move(mj));
+    }
+    int unmapped = 0;
+    for (const auto& r : regs) if (r.shader < 0) ++unmapped;
+
+    int boxed = 0, counted = 0;
+    for (const auto& r : regs) { if (r.hasBox) ++boxed; if (r.countsOk) ++counted; }
+    const bool full = !regs.empty() && boxed == int(regs.size()) && unmapped == 0;
+    const std::string boundsSource = boxed ? "grmModel per-geometry AABB array (authored bounds)"
+                                           : (drawableBoxOk ? "drawable AABB only (per-geometry bounds did not validate)" : "none");
+    if (unmapped) notes.push(std::to_string(unmapped) + " geometries had no valid shader-map index");
+    if (boxesRejected) notes.push(std::to_string(boxesRejected) + " per-geometry boxes failed the finite/inside-drawable check");
+    if (countsRejected) notes.push(std::to_string(countsRejected) + " geometries failed the vertex/triangle count check");
+    if (modelsRejected) notes.push(std::to_string(modelsRejected) + " models failed the pointer/count check");
+    notes.push("bounds are local (model) space metres, from authored AABB structs; vertex buffers are not read");
+
+    Json val = Json::object()
+                   .set("entity", entStr(e))
+                   .set("kind", em.kind)
+                   .set("model", hex32(em.modelJoaat))
+                   .set("space", "local")
+                   .set("lod", wantLod)
+                   .set("drawable", std::move(drawableJ))
+                   .set("models", modelsSeen)
+                   .set("geometryCount", int(regs.size()))
+                   .set("boundsSource", boundsSource)
+                   .set("countsSource", counted ? "grmGeometry index/triangle/vertex counts" : "none")
+                   .set("layout", "rage_gen8_assumed_unverified_on_1794606036")
+                   .set("materials", std::move(mats))
+                   .set("notes", std::move(notes));
+    const std::string st = full ? "verified" : (boxed || drawableBoxOk ? "partial" : "failed");
+    return envelope(st, kProv, ledgerIdOf(e), std::move(val),
+                    Json::object().set("method", "guarded read: drawable header, LOD -> grmModel (geometries, AABB array, shader map) -> grmGeometry counts"));
+}
+
 static const OpModule kMaterialsModule{
     kProv,
     materialsReadAvailable,
@@ -2435,6 +2658,10 @@ static const OpModule kMaterialsModule{
          "entity?: handle; param?: name|hash; all?: bool",
          "releases cloned grmShaderGroups (RemoveClonedSg 0x05238060) and restores shared overrides (SetVar / SetTexture), confirming 2 frames later",
          true},
+        {"materials.regions", opMaterialsRegions,
+         "entity: handle; lod?: 0..3 (0)",
+         "per shader slot: local-space AABB and vertex/triangle counts from the drawable's LOD -> grmModel -> grmGeometry chain (authored bounds, plausibility-checked; vertex buffers not read)",
+         false},
         {"materials.overrides", opMaterialsOverrides,
          "",
          "lists currently active per-instance shaderGroup clones and shared-shader overrides held for restore",

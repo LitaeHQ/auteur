@@ -37,6 +37,26 @@ each parameter's unit.
 Each area below names the calls that matter most and one short example taken from the reference. `help` with an
 entry's name gives the rest.
 
+Areas: [the player](#the-player) ·
+[names and state](#names-and-state-between-scripts-identity) ·
+[creating and composing](#creating-and-composing-prefab) ·
+[seeing the world](#seeing-the-world-world3d) ·
+[where things are and what is in shot](#where-things-are-and-whether-they-are-in-shot-spatial) ·
+[fitting one thing to another](#fitting-one-thing-to-another-placement) ·
+[vehicles](#vehicles-garage) ·
+[weapons and ped tasks](#weapons-and-ped-tasks-inventory) ·
+[camera, time and capture](#camera-time-and-capture-timeline-capture) ·
+[animation and directing actors](#animation-and-directing-actors-animation) ·
+[animation layers and rigs](#animation-layers-and-rigs-layers) ·
+[the game's own anim scenes](#the-games-own-anim-scenes-scenes) ·
+[speech](#speech-speech) ·
+[natives, scripts and memory](#the-games-natives-scripts-and-memory-speech-core) ·
+[materials](#materials-materials) ·
+[checking and fixing the result](#checking-the-result-and-fixing-what-is-wrong-correct) ·
+[adding to the language](#adding-to-the-language-extend) ·
+[what is known and a script's own flow](#what-is-known-and-a-scripts-own-flow).
+Then [what makes it general](#what-makes-it-general) and [when the game goes away](#when-the-game-goes-away).
+
 ### The player
 
 `me` is the player as a `Ped`. `me.teleport([x, y, z?])` and `me.goto(place)` land on a chosen layer (street, roof,
@@ -81,6 +101,37 @@ them (`limits`, `coverage`, `matched`). `world.surfaces([x, y])` lists every wal
 ```js
 const s = await world.surfaces([-2337.4, -763.5, 10.1], { load: true }); return s.layers.map(l => l.kind + " " + l.z)
 ```
+
+### Where things are and whether they are in shot (`spatial`)
+
+Readback for placing and framing, each answered in one request (`inShot` in two):
+
+- `spatial.box(e)`: the model box (`GET_MODEL_DIMENSIONS`), its 8 world corners, centre, size in metres and the pivot's offset from the box centre.
+- `spatial.axes(e)`: right / forward / up unit vectors and position, with `toWorld` and `toLocal`. This build has no `GET_ENTITY_MATRIX`; the axes come from `GET_ENTITY_ROTATION` (order 2).
+- `spatial.points(e)`: named bones (vehicle doors, windows, wheels, seats, lights; ped head, hands, feet) in world and local coordinates. Bones the model lacks are listed under `missing`.
+- `spatial.regions(e)` returns `available: false` and a whole-model box. The experimental [material bounds operation](protocol.md#material-regions) still needs live validation.
+- `spatial.inShot(list)`: `IS_ENTITY_ON_SCREEN`, the corners projected to the screen (screen box and coverage), an occlusion probe from the rendered camera to the centre, and the distance. Live (player, camera at the head): `onScreen` was true but `GET_SCREEN_COORD_FROM_WORLD_COORD` and `IS_SPHERE_VISIBLE` projected nothing, so the screen box was null. The row carries a warning when this happens.
+- `spatial.relation(a, b)`: the gap or overlap per axis in b's frame, which side, which faces of b touch, and whether a lies inside b.
+
+`spatial.relationOf`, `toWorld`, `toLocal`, `obbCorners` and `axesFromRotation` are also exported as plain functions for `placement.mjs`.
+
+```js
+const car = (await world.vehicles(30))[0]; return { box: await spatial.box(car), shot: await spatial.inShot([car, me]), rel: await spatial.relation(me, car) }
+```
+
+### Fitting one thing to another (`placement`)
+
+Use `place.fit(child, parent, { face: "top", scale: "fit" })` to fit a model to a face of an unscaled parent.
+Choose `"cover"` to fill the face or `"none"` for unit scale. `place.align` defaults to unit scale.
+For a bone, use `place.snap(child, bone, { parent })`. `place.around(parts, parent, "shell")` assigns one
+part per face and reports problems for each face.
+
+Read `measured.gapM`, `overlapM`, `posErrorM` and `rotErrDeg` after placement. The default tolerances
+are 5 cm and 2 degrees. These measurements describe model boxes. Inspect a screenshot to check the visible surfaces.
+
+Keep the returned `undo` token, including `err.undo` on errors after movement. Call `place.undo(token)`
+and inspect its per-entity results. It checks position, rotation and attachment. For objects whose previous
+scale was unknown, it assumes unit scale.
 
 ### Vehicles (`garage`)
 
@@ -146,7 +197,69 @@ concurrently. Later batches wait for earlier ones and record `lateMs`. Use timel
 motion. A failed checkpoint, exception or `run` returning false skips later batches. Cleanup attempts
 to stop the timeline, clips and scenarios and drop dictionary requests. Inspect `cleanup` for partial
 results. Stopping a scenario clears ped tasks. Use idle actors and undo callback side effects yourself.
-Cancellation or disconnection can prevent cleanup. Engine-owned AnimScene playback remains unavailable.
+Cancellation or disconnection can prevent cleanup.
+
+### Animation layers and rigs (`layers`)
+
+`anim.layer(ped, dict, clip, { layer, loop, durationMs, blendIn, blendOut, rate, phase, checkMs })` plays a
+clip and reads back `playing` and `phase` (0..1) after `checkMs`. It returns `cleanup()`. `anim.layers(ped,
+[[dict, clip], ...])` reads several named pairs in one frame with `IS_ENTITY_PLAYING_ANIM` and
+`GET_ENTITY_ANIM_CURRENT_TIME`. The game cannot list clips you do not name. `anim.stopLayer` stops one clip
+and confirms that it stopped.
+
+The addon forwards `rate`, `phase` and three flag words to `PLAY_ENTITY_SCRIPTED_ANIM`.
+Only full-body playback has live evidence. The `upper`, `secondary` and `additive` presets use
+unconfirmed flags. Even when a clip starts, these layers report at most `partial`.
+Playback alone cannot establish which bones moved or whether a requested rate took effect.
+
+Rigs, measured on 2026-12-16 with `gameplay@sports@pool@proto@outro/outro_fwd_0`:
+
+- Male and female NPCs verified, with a phase of 0 to 0.1 after 250 ms.
+- The player verified at 0 ms, but the clip had ended by 250 ms.
+- An animal did not start this human clip.
+
+The `layers` game check records these results for each rig.
+
+### The game's own anim scenes (`scenes`)
+
+An anim scene is the game's multi-actor sequence: a greeting, a handshake, a sit-down. Auteur
+drives it through the scene's own engine methods (`SetEntity`, `SetString`, `SetOrigin`, `Load`,
+`Start`), called the way the game's scripts call them. It does not simulate input.
+
+Find out how the game sets a scene up. This reads the decompiled scripts in about a second and works
+with the game closed. Each site lists the creation flags, the roles and what they are bound to, the
+variables and the lines that place and start the scene.
+
+```js
+return await anim.scene.recipe("0x8BD45BC8")
+```
+
+The example below illustrates a recipe checked offline. Live playback of this example is pending.
+`vars` picks the setter from the value. Without `origin` the scene is placed at the feet of the first
+non-player role. A scene's authored origin can be anywhere on the map, and the cast is moved there.
+
+```js
+const ped = (await world.peds(10)).find(p => p.handle !== me.handle);
+if (!ped) return "No actor nearby";
+return await anim.scene.play("0x8BD45BC8", {
+  roles: { brian: ped },
+  wait: "end" });
+```
+
+`anim.scene.create(hash)` returns a scene object for staged work: `bind`, `set`, `get`, `origin`,
+`start`, `state`, `wait`, `stop`, `ped(role)` and `release`. `bind` reads the role back. A new scene
+ignores roles for its first few frames, so `bind` retries for up to 1.5 s. `play` reports any bound
+ped that ended more than 25 m from where it started. A scene belongs to a game script thread. Release
+it when you are done.
+
+The optional method miner saves additional names under the ignored `mcp/data/` directory.
+Run `node tools/mine-method-names.mjs --fetch --write` with the game available, then start a new MCP
+session to load the names. A matching hash is a clue to a method's purpose. Verify the effect separately.
+
+`scripts.methods({ type })` and `scripts.methods({ record })` list methods without a live object.
+`scripts.methods(obj)` lists the methods available on a specific object
+with the names the scripts use. `scripts.call(obj, "GetPhase")` calls one. Arguments marshal as the VM
+expects: an entity or `[x, y, z]` is two cells, a fraction is a float, and a name is hashed.
 
 ### Speech (`speech`)
 
@@ -169,6 +282,16 @@ names, units and real call sites mined from the game's scripts. `scripts.search`
 game's own decompiled scripts; `hooks.watch` records what the game calls; `mem` reads its memory.
 `native.refusals()` lists the natives that are refused.
 
+A watch of every native (`hooks.watch("*")`) fills the 8,192-event ring in a fraction of a second, so
+it lasts 600 ms by default. `hooks.top()` counts what it caught by native and script in one read.
+`hooks.methods(obj?, { ms })` watches the game's own engine method calls for `ms` and counts them by
+type and method. The addon installs an experimental hook during the observation window.
+Live recording still needs verification. An empty window is inconclusive. The simulator has no invoker.
+
+For local scans, use
+`world.peds(r, { female: true })` and each entity's `.seen` (position, distance, heading, health)
+rather than reading each ped in turn. The filter is read in the same frame as the scan.
+
 ```js
 return await native.call("GET_MODEL_DIMENSIONS", [await me.model(), { name: "min", buf: 16 }, { name: "max", buf: 16 }], { read: { min: { xyz: [0, "vector3"] }, max: { xyz: [0, "vector3"] } } })
 ```
@@ -181,6 +304,43 @@ one and reads it back; `entity.restoreMaterials()` and `materials.restoreAll()` 
 
 ```js
 const g = await spawn.model("ds_13_bglass02"); const m = await g.materials(); return m.shaders.map(s => ({ i: s.index, name: s.name, role: s.role }))
+```
+
+### Checking the result and fixing what is wrong (`correct`)
+
+A scene is described as a list of expectations, each `{ name, read, want, fix? }`. `read` is an async readback
+(`intent.reads.pos / heading / health / model / attachedTo / speed / inShot(e)`, `intent.reads.native(name, ...args)`,
+or any function). `want` is a value, a predicate, `{ near, tol }` (a number or a position, metres), `{ min, max }` or
+`{ angle, tol }` (degrees, wraps round 360).
+
+- `intent.expect(spec)`: reads every part once and gives `{ ok, passed, failed: [{ name, want, got, why }] }`.
+- `intent.correct(spec, { budgetMs, maxAttempts, picture, settleMs })`: reads everything, calls `fix(got, attempt, { journal })`
+  for each failing part, waits `settleMs`, reads everything again (a fix can break another part) and repeats until all
+  pass, the rounds run out, the budget runs out, or nothing failing has a fix. `picture: true` takes one small `shot()`
+  before and one after. The answer has `attempts`, `elapsedMs`, `pictures`, `undo` (a journal token) and `wrong`, one
+  sentence per failed expectation describing the discrepancy.
+- Supply `look: async (picture, context) => ...` to check a screenshot before and after each round.
+  Return a boolean or `{ ok, why }`. The callback receives JPEG data when capture succeeds.
+  The caller supplies image analysis. No built-in colour classifier ships with this version.
+- `intent.journal(label)`: fixes record before they change things. `entity(e)` keeps position and heading, `vehicle(v)`
+  keeps the whole look (`Vehicle.snapshot` / `restore`), `add(name, restore)` keeps any undo function. Only the first
+  record of a thing counts, so undo goes back to the state before the first fix. `intent.undo(token | "all")` replays
+  newest first. Journals stay in the language host until they are undone.
+- `intent.place(e, pos, heading?)` moves an entity exactly (`SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_HEADING`).
+- `inShot` uses `spatial.inShot` (its `onScreen`) when that module is loaded, otherwise `IS_ENTITY_ON_SCREEN`.
+
+Live (build 1794606036): the player was moved 2 m by a fix in one round. `inShot` passed. A health expectation with no
+fix was reported as `"health above 1000" still looks wrong: wanted {"min":1000}, the game shows 170 (below 1000), and
+there is no fix for it.` Two helper pictures were taken, the whole run took 0.9 s, and undo put the player back to 0 m.
+
+```js
+const start = await me.pos(); const to = [start[0] + 2, start[1], start[2]];
+const r = await intent.correct([
+  { name: "player 2 m east", read: intent.reads.pos(me), want: { near: to, tol: 1 },
+    fix: async (got, n, { journal }) => { await journal.entity(me); await intent.place(me, to); } },
+  { name: "me in shot", read: intent.reads.inShot(me), want: true },
+], { budgetMs: 4000, picture: true });
+await intent.undo(r.undo); return r.wrong;
 ```
 
 ### Adding to the language (`extend`)

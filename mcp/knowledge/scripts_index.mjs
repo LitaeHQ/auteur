@@ -254,7 +254,7 @@ export async function findNativeCallers(nativeName, { limit = 20, lines = 3, id 
 // Scripts that are about a query, best first: { indexed, query, total, results: [{ script, hash, file, sizeBytes,
 // functions, classes, match, hits?, via?, line?, snippet? }] }.
 //   match "name": the script's own name has the words.
-//   match "uses": it uses a name or text that has them (Hash("nm_stripclub_dancer_1"), "some string"); via lists which.
+//   match "uses": it uses a name or text that has them (Hash("brian"), "some string"); via lists which.
 //   match "calls": it calls a native whose name has them; via lists which.
 //   match "text": the words stand somewhere in its text (also as the 32-bit hash of the query, 0x1234ABCD, which is
 //                 how the decompiler shows a name no list knows). Only looked for when the tables gave fewer than
@@ -360,7 +360,7 @@ function resolve(s, nameOrHash) {
 //   search:    only the lines that have it (plain text without case, or "/regex/flags"), each with `context` lines
 //              around it and its line number in front ("123>" marks the match); matches counts all of them and
 //              matchLines says where, so { line: N } reads on from one.
-// nameOrHash: the script's name ("moteldancerphonecall"), its file, or the hash of its name ("0x010A7B89"). A name
+// nameOrHash: the script's name ("storyhubs"), its file, or the hash of its name. A name
 // that fits several scripts gives { found: false, candidates }.
 export async function getScriptSource(nameOrHash, { maxChars = 6000, search, line, context = 2, maxMatches = 40, header = false } = {}) {
   const s = load();
@@ -405,4 +405,158 @@ export async function getScriptSource(nameOrHash, { maxChars = 6000, search, lin
   while (end < rows.length && (used + rows[end].length + 1 <= cap || end === fromLine - 1)) { used += rows[end].length + 1; end++; }
   const out = rows.slice(fromLine - 1, end).join('\n');
   return { ...head, ...(body ? { headerLines: body } : {}), fromLine, toLine: end, text: out.length > cap ? out.slice(0, cap) : out, truncated: end < rows.length, ...(end < rows.length ? { nextLine: end + 1 } : {}) };
+}
+
+// ---- how the game sets up one anim scene ------------------------------------------------------------------
+// animSceneRecipe(sceneHash): every place a script creates this anim scene, and what it does to the scene after:
+// the roles it binds (and to what: the player, a ped field), the strings, bools, floats and ints it sets, where it
+// sets the origin and starts it. Read from the decompiled text, so values come back as the script writes them
+// (Hash("lucia") is named and hashed, a variable filled with a literal hash earlier in the file is resolved).
+// The scene is followed from its create: in the creating function (and the locals it is copied into), into the
+// functions it is passed to (one level, by parameter), and through a this./p0. field it is stored in across the
+// file, aliases included ("AnimScene animScene_3 = p0.f_230;"). A same-named local in another function is another
+// scene and is not counted. A field reused for something else can still add a stray line: each entry keeps its line
+// numbers for getScriptSource(script, { line }).
+const SCENE_CALL = /([\w.>&()\-*\[\]]+?)\.(SetEntity|RemoveEntity|SetString|SetBool|SetFloat|SetInt|SetOrigin|SetTransform|Start|Load|Reset|Abort|SetRate|SetPaused)\((.*)\);?\s*$/;
+function splitArgs(s) {
+  const out = []; let depth = 0, cur = '';
+  for (const ch of s) {
+    if (ch === '(' || ch === '[') depth++;
+    if (ch === ')' || ch === ']') depth--;
+    if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+export async function animSceneRecipe(sceneHash, { limit = 6, budgetMs = 6000 } = {}) {
+  const s = load();
+  const want = hashOf(sceneHash) || hex32(joaat(String(sceneHash)));
+  if (!s.indexed) return { indexed: false, reason: s.reason, scene: want, sites: [] };
+  const ix = await ensureIndex();
+  const creators = new Set();
+  for (const [name, list] of ix.natives) if (nativeKey(name) === 'create_anim_scene') for (let i = 0; i < list.length; i += 2) creators.add(list[i]);
+  const needle = Buffer.from(want.slice(2));
+  const literal = (expr, consts) => {
+    const e = String(expr || '').replace(/^\((?:int|uint|Cell|Hash|long)\)\s*/, '').trim();
+    const h = /^Hash\("([^"]+)"\)$/.exec(e);
+    if (h) return { hash: hex32(joaat(h[1])), name: h[1] };
+    if (/^0x[0-9a-f]{1,8}$/i.test(e)) return { hash: hex32(parseInt(e, 16)) };
+    if (/^-?\d+$/.test(e)) return { value: Number(e) };
+    if (/^-?\d+(\.\d+)?f$/.test(e)) return { value: parseFloat(e) };
+    if (e === 'true' || e === 'false') return { value: e === 'true' };
+    if (consts.has(e)) return consts.get(e);
+    // A helper that only picks between names (return IS_PED_MALE(...) ? Hash("jason") : Hash("lucia");).
+    const call = /^(func_\w+)\(\)$/.exec(e);
+    if (call && consts.has(call[1] + '()')) return consts.get(call[1] + '()');
+    if (/\?.*Hash\("[^"]+"\).*:.*Hash\("[^"]+"\)/.test(e)) return { oneOf: [...e.matchAll(/Hash\("([^"]+)"\)/g)].map(m => ({ hash: hex32(joaat(m[1])), name: m[1] })), expr: e.slice(0, 160) };
+    if (/PLAYER_PED_ID\(\)/.test(e)) return { entity: 'player' };
+    if (/_GET_PARTNER_PED\(\)/.test(e)) return { entity: 'partner' };
+    return { expr: e.length > 120 ? e.slice(0, 120) + '...' : e };
+  };
+  const sites = [];
+  const t0 = Date.now();
+  let partial = false;
+  for (const fi of creators) {
+    if (sites.length >= limit) break;
+    if (Date.now() - t0 > budgetMs) { partial = true; break; }
+    const f = s.files[fi];
+    let buf;
+    try { buf = bytesOf(f); } catch { continue; }
+    if (buf.indexOf(needle) < 0) continue;
+    const rows = buf.toString('utf8').split(/\r?\n/);
+    // Variables filled with a literal: native.func_X(ref v, 0x..), (&v)->f_0 = 0x..;, Cell v = 0x..;
+    const consts = new Map();
+    for (const r of rows) {
+      let m = /\(ref (\w+), ((?:\(\w+\))?(?:0x[0-9A-Fa-f]+|Hash\("[^"]+"\)|-?\d+))\)/.exec(r) || /\(&(\w+)\)->f_0 = ((?:\(\w+\))?(?:0x[0-9A-Fa-f]+|Hash\("[^"]+"\)));/.exec(r);
+      // Only the decompiler's single-use temporaries (v_0EDE5B_13): local_N names are reused by every function.
+      if (m && /^v_[0-9A-F]+_\d+$/.test(m[1])) consts.set(m[1], literal(m[2], new Map()));
+    }
+    for (let k = 0; k + 2 < rows.length; k++) {
+      const d = /^Cell (func_\w+)\(\)$/.exec(rows[k]);
+      if (!d) continue;
+      const names = [...rows[k + 2].matchAll(/Hash\("([^"]+)"\)/g)].map(m => m[1]);
+      if (/^\s*return .*\?.*:/.test(rows[k + 2]) && names.length >= 2) consts.set(d[1] + '()', { oneOf: names.map(n => ({ hash: hex32(joaat(n)), name: n })), expr: rows[k + 2].trim().slice(7, 160) });
+    }
+    // Which function each line is in: a definition (at column 0, or one level in for a class's methods) is followed by
+    // "{" at its own indentation and ends at the "}" there. Lines inside lambdas belong to the enclosing function.
+    const fnAt = new Array(rows.length);
+    const params = new Map();  // function -> its parameter names, in order
+    let fn = null, fnIndent = '';
+    for (let k = 0; k < rows.length; k++) {
+      if (!fn) {
+        const d = /^(\s*)(?:[\w<>\[\]*]+\s+)+(\w+)\s*\(([^;]*)\)\s*(?:\/\/.*)?$/.exec(rows[k]);
+        if (d && rows[k + 1] === d[1] + '{' && !/^(?:if|while|for|foreach|switch|catch|using|lock)$/.test(d[2])) {
+          fn = d[2]; fnIndent = d[1];
+          if (!params.has(fn)) params.set(fn, splitArgs(d[3]).map(x => (/(\w+)\s*$/.exec(x) || [])[1]));
+        }
+      }
+      fnAt[k] = fn;
+      if (fn && rows[k] === fnIndent + '}') fn = null;
+    }
+    // An expression as the scene's holder: casts, (*x), *x and &x dropped, -> read as ".".
+    const norm = e => String(e || '').trim().replace(/^(?:\((?:int|uint|Cell|Hash|long|AnimScene|void\*)\)\s*)+/, '').replace(/^\(\*(.+)\)$/, '$1').replace(/^[*&]+/, '').replace(/^\(&(\w+)\)->/, '$1.').replace(/->/g, '.').trim();
+    const fieldOf = e => (/^(?:p0|this)\.(f_\w+(?:\[\d+\])?)$/.exec(e) || [])[1];
+    const ASSIGN = /^\s*(?:[\w<>\[\]*]+\s+)?([\w.\[\]>\-*()&]+?)\s*=\s*([^=;][^;]*);\s*$/;
+    const wantRe = new RegExp(want.slice(2), 'i');
+    for (let i = 0; i < rows.length && sites.length < limit; i++) {
+      if (!wantRe.test(rows[i])) continue;
+      // The create is on this line, or a couple below where the hash went into a variable first.
+      let at = -1, flags = null, target = null;
+      for (let k = i; k < Math.min(rows.length, i + 4); k++) {
+        const m = /^\s*(?:[\w<>\[\]*]+\s+)?([\w.>\-*()]+?)\s*=\s*ANIMSCENE\.CREATE_ANIM_SCENE\(([^)]*)\)/.exec(rows[k]);
+        if (m) { at = k; target = norm(m[1]); const a = splitArgs(m[2]); flags = literal(a[1], consts); break; }
+      }
+      if (at < 0) continue;
+      // Who holds the scene: the create's variable in its own function, the locals and fields that function copies it
+      // into (local_0.f_10 = animScene; AnimScene f_8 = animScene; void* local_29 = &local_10.f_8;), the parameter
+      // of each function it is passed to (this.func_0356A4(animScene) -> that function's p1), and a this./p0. field
+      // it is stored in, followed through the whole file. A bare local of the same name in another function is a
+      // different scene.
+      const home = fnAt[at];
+      const held = new Map([[home, new Set([target])]]);
+      const fields = new Set();
+      if (fieldOf(target)) fields.add(fieldOf(target));
+      const holds = (f, e) => { const n = norm(e); return (held.get(f) || new Set()).has(n) || (fieldOf(n) && fields.has(fieldOf(n))); };
+      const hold = (f, e) => { const n = norm(e); if (!held.has(f)) held.set(f, new Set()); held.get(f).add(n); if (fieldOf(n)) fields.add(fieldOf(n)); };
+      let start = at; while (start > 0 && fnAt[start - 1] === home && home) start--;
+      for (let k = start; k < rows.length && (k === start || fnAt[k] === home) && (home || k <= at + 200); k++) {
+        if (k < at) continue;
+        const as = ASSIGN.exec(rows[k]);
+        if (as && holds(home, as[2])) hold(home, as[1]);
+        for (const c of rows[k].matchAll(/(?:\bthis\.|[^\w.]|^)(func_\w+)\(([^;]*?)\)/g)) {
+          const names = params.get(c[1]);
+          if (!names || c[1] === home) continue;
+          splitArgs(c[2]).forEach((arg, n) => { if (names[n] && holds(home, arg)) hold(c[1], names[n]); });
+        }
+      }
+      const calls = [];
+      for (let k = 0; k < rows.length; k++) {
+        const f = fnAt[k];
+        const inHome = f === home && home;
+        if (inHome && k < at) continue;
+        if (!inHome && !held.has(f) && !fields.size) continue;
+        const as = ASSIGN.exec(rows[k]);
+        if (as && !inHome && holds(f, as[2])) { hold(f, as[1]); continue; }
+        // A call the decompiler wrapped over two or three lines is read whole.
+        let text = rows[k];
+        if (/\.(SetEntity|SetString|SetBool|SetFloat|SetInt|SetOrigin|SetTransform)\(/.test(text)) for (let j = k + 1; j < Math.min(rows.length, k + 4) && !/;\s*$/.test(text); j++) text += ' ' + rows[j].trim();
+        const m = SCENE_CALL.exec(text);
+        if (!m || !holds(f, m[1])) continue;
+        const args = splitArgs(m[3]).map(a => literal(a, consts));
+        calls.push({ line: k + 1, method: m[2], args, ...(inHome ? {} : { elsewhere: f || true }) });
+      }
+      const seen = new Set();
+      const uniq = (list, key) => list.filter(x => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; });
+      const roles = uniq(calls.filter(c => c.method === 'SetEntity').map(c => ({ role: c.args[0], entity: c.args[1], line: c.line, ...(c.elsewhere ? { elsewhere: c.elsewhere } : {}) })), r => 'r' + JSON.stringify([r.role, r.entity]));
+      const vars = uniq(calls.filter(c => /^Set(String|Bool|Float|Int)$/.test(c.method)).map(c => ({ kind: c.method.slice(3).toLowerCase(), key: c.args[0], value: c.args[1], line: c.line, ...(c.elsewhere ? { elsewhere: c.elsewhere } : {}) })), v => 'v' + JSON.stringify([v.kind, v.key, v.value]));
+      sites.push({ script: f.name, file: f.file, line: at + 1, function: home, var: target, flags, roles, vars,
+        origin: calls.filter(c => c.method === 'SetOrigin' || c.method === 'SetTransform').map(c => c.line),
+        start: calls.filter(c => c.method === 'Start').map(c => c.line),
+        other: calls.filter(c => !['SetEntity', 'SetString', 'SetBool', 'SetFloat', 'SetInt', 'SetOrigin', 'SetTransform', 'Start'].includes(c.method)).map(c => `${c.method}@${c.line}`).slice(0, 12) });
+      i = at;
+    }
+  }
+  return { indexed: true, scene: want, sites, ...(partial ? { partial: true } : {}),
+    ...(sites.length ? {} : { reason: `no decompiled script creates ${want} with a literal hash: the scene may be picked from a table (search scripts.search("${want}") for where the hash appears)` }) };
 }

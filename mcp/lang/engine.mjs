@@ -6,6 +6,7 @@
 // knowledge base; what the game can be asked comes from the natives database; what is safe comes
 // from what has run before (learned.mjs); work that belongs inside the game (asking many entities at once, waiting
 // for a condition, repeating something every frame) is handed to the addon as one request.
+import { methodName } from './method_names.mjs';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -442,7 +443,7 @@ export class Engine {
       const key = n ? n.name : String(name).toUpperCase();
       const known = REFUSED.find(r => r.re.test(key));
       if (known) throw new GtaError(`${key} is refused: ${known.why} (native.call("${key}", args, { unsafe: true }) calls it anyway.)`);
-      const stopped = E.learned.isStopped(key);
+      const stopped = E.learned ? E.learned.isStopped(key) : null;
       if (stopped) throw new GtaError(`${key} is refused: ${stopped.why}, in this game build. (native.call("${key}", args, { unsafe: true }) calls it anyway.)`);
     };
 
@@ -1403,7 +1404,20 @@ export class Engine {
     const world = {
       scan,
       vehicles: async (radius = 100, o = {}) => (await scan({ radius, kinds: 'vehicles', ...o })).vehicles,
-      peds: async (radius = 60, o = {}) => (await scan({ radius, kinds: 'peds', ...o })).peds,
+      // { female: true } / { male: true }: read each ped's sex in the same frame as the scan (one request, not one
+      // per ped) and keep those; seen.male says it for every ped returned.
+      peds: async (radius = 60, o = {}) => {
+        const { female, male, ...rest } = o;
+        if (female === undefined && male === undefined) return (await scan({ radius, kinds: 'peds', ...rest })).peds;
+        const extra = [...(rest.extra || []), ['IS_PED_MALE', '$e']];
+        const list = (await scan({ radius, kinds: 'peds', ...rest, extra })).peds;
+        const at = extra.length - 1;
+        // A sex that could not be read is null, not female: it is kept out of both filters.
+        const sexOf = x => (x === true || x === 1 || x === '1') ? true : (x === false || x === 0 || x === '0') ? false : null;
+        for (const p of list) { p.seen.male = sexOf(p.seen.extra && p.seen.extra[at]); if (!rest.extra) delete p.seen.extra; }
+        const wantMale = male !== undefined ? !!male : !female;
+        return list.filter(p => p.seen.male === wantMale);
+      },
       ground: async pos => await req('world.ground', { pos: await point(pos) }),
       scenarios: async (opts = {}) => await req('world.scenarios', opts),
       // Everything the engine holds, from its own pools; what a scan reaches where this addon build has no pool walker.
@@ -1605,32 +1619,102 @@ export class Engine {
       }
       return out;
     };
+    const RING_CAP = 8192;
+    const HOOK_READ = ['hook.events', 'hook.read', 'hooks.read'];
+    const nameEvents = list => {
+      if (!E.natives.list.length) E.natives.load();
+      for (const c of list) {
+        const nid = c && (c.nativeId || c.id);
+        if (c && !c.native && nid) { const n = E.natives.byId(nid); if (n) c.native = n.name; }
+      }
+      return list;
+    };
+    // Read the hook ring from since (default its oldest event) in pages of up to 1000 (the addon's cap per read)
+    // until it is drained (nextSeq reaches the head seen at the first read) or max events are in hand. dropped
+    // counts events the ring overwrote before they were read: behind a given since, or overtaken while paging.
+    // With no since the read starts at the ring's oldest event (fromSeq) and older history is not counted.
+    const pageRing = async (body, { since, max = RING_CAP } = {}) => {
+      const explicit = since !== undefined && since !== null;
+      let at = Number(since) || 0;
+      const events = [];
+      let dropped = 0, headSeq, fromSeq, pages = 0, last = null;
+      while (events.length < max && pages < 64) {
+        const v = settled('hooks.read', await engineOp('hooks.read', HOOK_READ, { ...body, since: at, limit: Math.max(1, Math.min(1000, max - events.length)) }, undefined, NO_HOOKS));
+        pages++;
+        last = v;
+        const list = v && (Array.isArray(v.events) ? v.events : Array.isArray(v.calls) ? v.calls : null);
+        if (!list) break;
+        if (headSeq === undefined && Number.isFinite(Number(v.headSeq))) headSeq = Number(v.headSeq);
+        const oldest = Number(v.droppedBefore) || 0;
+        if (oldest > at && (explicit || pages > 1)) dropped += oldest - at;
+        if (fromSeq === undefined) fromSeq = Math.max(at, oldest);
+        events.push(...list);
+        const next = Number(v.nextSeq);
+        if (!Number.isFinite(next) || next <= at) break;
+        at = next;
+        if (headSeq !== undefined && at >= headSeq) break;
+      }
+      return { events, dropped, nextSeq: at, headSeq, fromSeq, pages, last };
+    };
     const hooks = {
       status: async () => settled('hooks.status', await engineOp('hooks.status', ['hook.status', 'hooks.status'], {}, undefined, NO_HOOKS)),
-      watch: async (what, { for: forMs = 15000, max = 2000, args = true, inspectObjects = false, all = false, name } = {}) => {
+      watch: async (what, { for: forMs, max = 2000, args = true, inspectObjects = false, all = false, name } = {}) => {
         const targets = what === '*' || all ? [] : (Array.isArray(what) ? what : [what]).filter(x => x !== undefined && x !== null && x !== '').map(String);
         if (!all && what !== '*' && !targets.length) throw new GtaError('hooks.watch(what): a native name ("CREATE_ANIM_SCENE"), a namespace ("ANIMSCENE"), "*", or a list of them.');
         const natives = expandHookTargets(targets);
-        return settled('hooks.watch', await engineOp('hooks.watch', ['hook.watch', 'hooks.watch'], {
+        // Everything: the game makes tens of thousands of native calls a second and the ring holds 8192, so a
+        // watch of all of them is full in well under a second. Keep it short unless asked, and say so.
+        const everything = all || what === '*';
+        if (forMs === undefined || forMs === null) forMs = everything ? 600 : 15000;
+        const note = everything ? { note: 'a watch of every native fills the 8192-event ring in a fraction of a second (the game makes ~47,000 native calls/s): hooks.top() counts what it caught by native and script; watch a native or a namespace ("ANIMSCENE") to follow one thing for longer' } : {};
+        return { ...note, ...settled('hooks.watch', await engineOp('hooks.watch', ['hook.watch', 'hooks.watch'], {
           targets, natives,
           all: all || what === '*',
           inspectObjects: !!inspectObjects,
           for_ms: Math.max(100, Math.min(600000, Number(forMs) || 15000)),
           max, args: !!args,
           ...(name ? { name: String(name) } : {}),
-        }, undefined, NO_HOOKS));
+        }, undefined, NO_HOOKS)) };
+      },
+      // What a watch caught, counted: the natives called most, and by which scripts. The addon returns at most 1000
+      // events a read, oldest first, so this pages (since = nextSeq) until the ring is drained or 8192 are read.
+      top: async (nameOrOpts, { limit = 40 } = {}) => {
+        const o = nameOrOpts && typeof nameOrOpts === 'object' ? nameOrOpts : {};
+        let note;
+        if (typeof nameOrOpts === 'string' && nameOrOpts) {
+          if (!E.natives.list.length) E.natives.load();
+          const n = E.natives.find(nameOrOpts);
+          if (n) o.native = n.id;
+          else note = `events do not carry the watch's name, so "${nameOrOpts}" filters nothing: every event in the ring was counted`;
+        }
+        const body = { ...(o.native ? { native: (E.natives.find(String(o.native))?.id ?? o.native) } : {}), ...(o.scriptHash ? { scriptHash: o.scriptHash } : {}) };
+        const pg = await pageRing(body, { since: o.since, max: o.max ?? RING_CAP });
+        const calls = pg.events;
+        nameEvents(calls);
+        const byNative = new Map();
+        for (const c of calls) {
+          const k = c.native || c.nativeId || c.id || '?';
+          const row = byNative.get(k) || { native: k, count: 0, scripts: new Map() };
+          row.count++;
+          const sc = c.script || c.scriptHash || c.thread;
+          if (sc !== undefined) row.scripts.set(sc, (row.scripts.get(sc) || 0) + 1);
+          byNative.set(k, row);
+        }
+        const rows = [...byNative.values()].sort((a, b) => b.count - a.count).slice(0, limit)
+          .map(r => ({ native: r.native, count: r.count, scripts: [...r.scripts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([script, n]) => ({ script, n })) }));
+        const left = Number.isFinite(pg.headSeq) && pg.nextSeq < pg.headSeq ? pg.headSeq - pg.nextSeq : 0;
+        if (left) note = (note ? note + '; ' : '') + `stopped after ${calls.length} events with ${left} more in the ring (max: ${o.max ?? RING_CAP})`;
+        if (pg.dropped) note = (note ? note + '; ' : '') + `${pg.dropped} events were overwritten before they could be read (the ring holds ${RING_CAP})`;
+        if (pg.fromSeq > 0) note = (note ? note + '; ' : '') + `the ring starts at seq ${pg.fromSeq}: the ${pg.fromSeq} events before it (this watch's or older ones) were overwritten and are not counted`;
+        return { ...(note ? { note } : {}), events: calls.length, distinct: byNative.size, ...(pg.dropped ? { dropped: pg.dropped } : {}), ...(pg.fromSeq ? { fromSeq: pg.fromSeq } : {}), ...(left ? { partial: true, unread: left } : {}), pages: pg.pages, top: rows };
       },
       read: async (nameOrOpts, opts = {}) => {
         const o = (nameOrOpts && typeof nameOrOpts === 'object') ? nameOrOpts : { ...opts, ...(nameOrOpts ? { name: String(nameOrOpts) } : {}) };
         const body = { ...(o.name ? { name: String(o.name) } : {}), ...(o.since !== undefined ? { since: o.since } : {}), ...(o.native ? { native: (E.natives.find(String(o.native))?.id ?? o.native) } : {}), ...(o.scriptHash ? { scriptHash: o.scriptHash } : {}), limit: o.limit ?? 200 };
         const v = settled('hooks.read', await engineOp('hooks.read', ['hook.events', 'hook.read', 'hooks.read'], body, undefined, NO_HOOKS));
-        if (!E.natives.list.length) E.natives.load();
         const list = (v && (Array.isArray(v.events) ? v.events : Array.isArray(v.calls) ? v.calls : null));
         if (list) {
-          for (const c of list) {
-            const nid = c && (c.nativeId || c.id);
-            if (c && !c.native && nid) { const n = E.natives.byId(nid); if (n) c.native = n.name; }
-          }
+          nameEvents(list);
           if (!v.calls) v.calls = v.events;
         }
         return v;
@@ -1646,6 +1730,120 @@ export class Engine {
       list: async () => settled('hooks.list', await engineOp('hooks.list', ['hook.list', 'hooks.list'], {}, undefined, NO_HOOKS)),
       clear: async () => settled('hooks.clear', await engineOp('hooks.clear', ['hook.clear'], {}, undefined, NO_HOOKS)),
       stop: async name => settled('hooks.stop', await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], name === undefined ? { all: true } : { natives: expandHookTargets([String(name)]) }, undefined, NO_HOOKS)),
+      // The game's own engine type method calls (AnimScene.SetEntity and the like). For ms the addon logs them, then
+      // they are counted by type and method. Two event shapes are read: the method invoker's ({ token, nameHash, argc,
+      // retc, script, args, tokenForm }, named from the descriptor's name hash) and the older VM call window's
+      // ({ rva, argc, retc, scriptHash, args }, named only when an object's method table maps the handler).
+      // Given an object (an AnimScene, "scene:3", { address }), only that type's methods are kept.
+      methods: async (typeOrObj, { ms = 1000, limit = 40 } = {}) => {
+        let typeInfo = null;
+        if (typeOrObj !== undefined && typeOrObj !== null) {
+          const o = typeOrObj;
+          const body = typeof o === 'string' ? (/^0x[0-9a-f]+$/i.test(o) ? { address: o } : { objectId: o })
+            : o.address ? { address: String(o.address) } : o.id ? { objectId: String(o.id) } : o.objectId ? { objectId: String(o.objectId) } : null;
+          if (!body) throw new GtaError('hooks.methods(obj): an AnimScene, an objectId ("scene:3"), "0x..." or { address: "0x..." }');
+          typeInfo = settled('object.methods', await engineOp('object.methods', ['object.methods'], body, undefined, NO_HOOKS));
+        }
+        const num = x => {
+          if (x === undefined || x === null || x === '') return null;
+          const n = typeof x === 'number' ? x : parseInt(String(x), String(x).startsWith('0x') || String(x).startsWith('0X') ? 16 : 10);
+          return Number.isFinite(n) ? n >>> 0 : null;
+        };
+        const hx = n => '0x' + (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
+        const byRva = new Map(), byHash = new Map(), byToken = new Map();
+        if (typeInfo && Array.isArray(typeInfo.methods)) for (const m of typeInfo.methods) {
+          const rva = num(m.handlerRva), h = num(m.hash), t = num(m.token);
+          if (rva !== null) byRva.set(rva, m);
+          if (h !== null) byHash.set(h, m);
+          if (t !== null) byToken.set(t, m);
+        }
+        const typeToken = typeInfo ? num(typeInfo.typeToken) : null;
+        const windowMs = Math.max(50, Math.min(10000, Number(ms) || 1000));
+        let head0;
+        try {
+          head0 = settled('hooks.watch', await engineOp('hooks.watch', ['hook.watch', 'hooks.watch'], { methods: true, for_ms: windowMs + 5000 }, undefined, NO_HOOKS));
+        } catch (e) {
+          // An addon without a method watch refuses it: nothing can be recorded, and the result says why.
+          return { note: `this addon cannot watch engine method calls (${e && e.message || e}): nothing was recorded`, ms: 0, events: 0, distinct: 0, ...(typeInfo ? { typeToken: typeInfo.typeToken, typeMethods: typeInfo.count } : {}), types: [], methods: [] };
+        }
+        // A separate method ring has its own sequence; fall back to the shared ring's.
+        const seq0 = head0 && [head0.methodSeq, head0.methodRingSeq, head0.methodsSeq, head0.ringSeq].map(Number).find(Number.isFinite);
+        try {
+          await sleep(windowMs);
+        } finally {
+          // Always disarm: a cancelled script must not leave every VM method call logging into the ring.
+          await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], { methods: true }, undefined, NO_HOOKS).catch(() => {});
+        }
+        let pg = await pageRing({ methods: true }, { since: seq0 ?? 0, max: RING_CAP });
+        // A ring whose head is behind the sequence the watch reported is a different ring: read it from its start.
+        if (!pg.events.length && Number.isFinite(pg.headSeq) && seq0 && pg.headSeq < seq0) pg = await pageRing({ methods: true }, { max: RING_CAP });
+        const events = pg.events;
+        const rows = new Map();
+        let skipped = 0;
+        for (const e of events) {
+          if (!e || typeof e !== 'object') continue;
+          const args = Array.isArray(e.args) ? e.args : [];
+          const script = e.script ?? e.scriptName ?? e.scriptHash ?? e.thread ?? '?';
+          const nameHash = num(e.nameHash ?? e.methodHash);
+          let key, row;
+          if (nameHash !== null || num(e.token) !== null) {
+            // The method invoker's events: a token and the descriptor's name hash.
+            const token = num(e.token);
+            const m = (token !== null && byToken.get(token)) || (nameHash !== null && byHash.get(nameHash)) || null;
+            const evType = num(e.typeToken ?? e.ownerType ?? e.type);
+            if (typeInfo && !m && !(evType !== null && evType === typeToken)) { skipped++; continue; }
+            const hash = nameHash ?? (m ? num(m.hash) : null);
+            const type = m ? (typeInfo.typeToken ?? m.owner) : (evType !== null ? hx(evType) : undefined);
+            key = `${type ?? ''}|${hash ?? ''}|${token ?? ''}`;
+            row = rows.get(key) || {
+              ...(type !== undefined ? { type } : {}),
+              method: (hash !== null && methodName(hash)) || (hash !== null ? hx(hash) : (token !== null ? hx(token) : '?')),
+              ...(hash !== null ? { hash: hx(hash) } : {}),
+              ...(token !== null ? { token: hx(token) } : {}),
+              ...(e.tokenForm !== undefined ? { tokenForm: e.tokenForm } : {}),
+              ...(m ? { slot: m.slot } : {}),
+              argc: e.argc, retc: e.retc, count: 0, scripts: new Map(), sample: args.slice(0, 4),
+            };
+          } else {
+            // The VM call window's events: the handler's RVA, named only through an object's method table.
+            const rva = num(e.rva);
+            const m = rva !== null ? byRva.get(rva) : null;
+            if (typeInfo && !m) { skipped++; continue; }
+            key = `rva|${rva}`;
+            const h = m ? num(m.hash) : null;
+            row = rows.get(key) || {
+              ...(m ? { type: typeInfo.typeToken } : {}),
+              rva: e.rva,
+              ...(m ? { method: (h !== null && methodName(h)) || m.hash, hash: m.hash, slot: m.slot } : {}),
+              argc: e.argc, retc: e.retc, count: 0, scripts: new Map(), sample: args.slice(0, 4),
+            };
+          }
+          row.count++;
+          row.scripts.set(script, (row.scripts.get(script) || 0) + 1);
+          rows.set(key, row);
+        }
+        const top = [...rows.values()].sort((a, b) => b.count - a.count).slice(0, limit)
+          .map(r => ({ ...r, scripts: [...r.scripts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([script, n]) => ({ script, n })) }));
+        const byType = new Map();
+        for (const r of rows.values()) {
+          const t = r.type ?? '?';
+          const x = byType.get(t) || { type: t, count: 0, methods: 0 };
+          x.count += r.count; x.methods++;
+          byType.set(t, x);
+        }
+        const types = [...byType.values()].sort((a, b) => b.count - a.count);
+        const notes = [];
+        if (!events.length) notes.push('no engine method call was recorded in this window: either no script called an engine method, or this addon build does not log them (on build 1794606036 the game calls engine methods through its method invoker, 0x03DE2250, which only an addon with the method-invoker hook records)');
+        else if (!rows.size && typeInfo) notes.push(`${events.length} method calls were recorded, none of this type's (${typeInfo.typeToken})`);
+        const left = Number.isFinite(pg.headSeq) && pg.nextSeq < pg.headSeq ? pg.headSeq - pg.nextSeq : 0;
+        if (left) notes.push(`stopped after ${events.length} events with ${left} more in the ring`);
+        if (pg.dropped) notes.push(`${pg.dropped} method calls were overwritten in the ring before they could be read`);
+        return {
+          ...(notes.length ? { note: notes.join('; ') } : {}), ms: windowMs, events: events.length, distinct: rows.size,
+          ...(pg.dropped ? { dropped: pg.dropped } : {}), ...(left ? { partial: true, unread: left } : {}), ...(skipped ? { otherTypes: skipped } : {}),
+          ...(typeInfo ? { typeToken: typeInfo.typeToken, typeMethods: typeInfo.count } : {}), types, methods: top,
+        };
+      },
     };
 
     // ---- mem: the game's memory, through the addon's guarded reader ----
@@ -2110,7 +2308,21 @@ export class Engine {
           return fn;
         },
       });
-      else for (const k of Object.keys(obj)) obj[k] = wrap(obj[k], name + '.' + k, name);
+      else for (const k of Object.keys(obj)) {
+        const v = obj[k];
+        // A namespace inside a namespace (anim.scene): its calls count under their full names (anim.scene.play).
+        // The nested object is copied (descriptors kept), not changed in place, so an object shared between globals
+        // or contexts is never wrapped twice; a frozen namespace is left as it is.
+        if (Object.isFrozen(obj)) continue;
+        if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+          const copy = Object.create(Object.prototype, Object.getOwnPropertyDescriptors(v));
+          for (const j of Object.keys(copy)) {
+            const d = Object.getOwnPropertyDescriptor(copy, j);
+            if (d && 'value' in d && typeof d.value === 'function') Object.defineProperty(copy, j, { ...d, value: wrap(d.value, name + '.' + k + '.' + j, name) });
+          }
+          obj[k] = copy;
+        } else obj[k] = wrap(v, name + '.' + k, name);
+      }
     }
     // Every script runs in this one context. Its globals are fixed: a script that assigns to one by accident
     // (`scene = await scene.start(...)` without const) must not change the language for every script after it.

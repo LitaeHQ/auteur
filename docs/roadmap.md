@@ -10,23 +10,23 @@ Keep that path open even when there is no dedicated command.
 On build `1794606036`, an agent can [find and play a clip](language.md#animation-and-directing-actors-animation),
 direct actors alongside a camera timeline and check whether each actor is still playing at a chosen time.
 The [engine discovery tools](language.md#the-games-natives-scripts-and-memory-speech-core) connect a request
-to commands, native signatures and game code. [Status and limits](status.md) records the live evidence.
+to commands, native signatures and game code. Each of the four items below now has a first implementation.
+[Status and limits](status.md) records the evidence for each.
 
 ## What to build next
 
-1. **General-purpose engine access.** Validate how the game binds actors to an engine-owned AnimScene,
-   starts it and releases it. Test interrupted playback, different rigs and animation layers. For each
-   new system, expose searchable calls with argument types, examples, outcome checks and cleanup.
-   When a trigger is unavailable, show what the closest supported route can achieve.
-2. **Spatial and visual reasoning.** Give the agent dimensions, local axes, pivots, attachment points,
-   material regions and visibility from the camera. It should be able to fit a window to a wall and
-   tell whether either is in shot.
-3. **Autonomous correction.** Compare the intended result with game readbacks and pictures. Identify
-   the failed part, adjust it, then check again within a time budget. Preserve a way to undo changes
-   and report what still looks wrong.
-4. **Agent efficiency.** Give fresh agents unfamiliar requests without hints or previous solutions.
-   Record time to first useful action, total time, calls, retries, interventions and final outcome.
-   Compare the same tasks across builds. Keep rehearsed replays separate from blind trials.
+1. **Engine access.** Validate method observation while a known script runs. Verify that observation stops
+   cleanly. Compare scene recipes with the roles actually bound during playback. Verify partial-body
+   animation on each supported rig and report when a requested effect cannot be confirmed.
+2. **Spatial reasoning.** Compare projected boxes with screenshots from outside and inside a model.
+   Check the experimental material bounds against visible surfaces before exposing them through
+   `spatial.regions`. Measure placement again after moving the parent.
+3. **Correction.** Use the [correction loop](language.md#checking-the-result-and-fixing-what-is-wrong-correct)
+   on a multi-part scene. Supply checks that inspect the captured image, save before and after frames,
+   and verify that undo restores the original scene.
+4. **Agent efficiency.** Establish positive and negative controls for the [trial tasks](bench.md).
+   Run unfamiliar requests in fresh sessions and review outcomes alongside calls and elapsed time.
+   Keep scripted replays separate.
 
 ## A test that ties it together
 
@@ -34,6 +34,11 @@ to commands, native signatures and game code. [Status and limits](status.md) rec
 
 The current replay confirmed seating, material changes and cleanup. The captured view showed the seated
 player without a visible building shell. The visual test remains open.
+
+The [acceptance script](../tools/acceptance/car-from-buildings.mjs) exercises a fixed set of assets.
+Its checks cover placement, visibility estimates, attachment, movement, turning and material isolation.
+The full run and visual review are pending. The shorter blind trial asks for a building car and has
+a different scope.
 
 Start with that sentence and a clean session. The agent should find suitable pieces, fit them around
 the vehicle, recolour the windows and inspect the result from several angles. Drive, turn and film it.

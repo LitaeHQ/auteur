@@ -26,7 +26,7 @@ async function scriptsAbout(goal) {
   take(await S.searchScripts(words.join(' '), { limit: 3, content: false }));
   // Nothing has all the words: the longest ones on their own (a name is rarely the whole phrase).
   if (!seen.size && words.length > 1) {
-    // Names in the game's scripts run words together ("stripclub", "private_dance", "lapdance").
+    // Names in the game's scripts run words together ("handshake", "pool_table", "storyhubs").
     const pairs = words.slice(0, -1).flatMap((w, i) => [w + words[i + 1], w + '_' + words[i + 1]]);
     for (const p of pairs) { if (seen.size >= 4) break; take(await S.searchScripts(p, { limit: 2, content: false })); }
     if (!seen.size) for (const w of [...words].filter(w => w.length >= 5).sort((a, b) => b.length - a.length).slice(0, 2)) take(await S.searchScripts(w, { limit: 2, content: false }));

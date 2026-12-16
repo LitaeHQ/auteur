@@ -81,6 +81,9 @@ std::string g_scanWhy;
 uint64_t g_cachedBase = 0;
 std::atomic<int> g_tlsSlot{-1};
 std::atomic<bool> g_watchAll{false};
+// Methods watch: log every engine method call that goes through the VM's method invoker (RVA 0x03DE2250) into the
+// method ring below. Off by default; the invoker detour is installed on the first watch and removed on unwatch.
+std::atomic<bool> g_watchMethods{false};
 std::atomic<bool> g_watchAllInspect{false};
 std::atomic<bool> g_vmHookInstalled{false};
 std::atomic<bool> g_sessionPoisoned{false};
@@ -546,8 +549,15 @@ void vmPostHook(NativeContext* ctx, NativeHandler /*handler*/) {
     g_inCallback.fetch_sub(1, std::memory_order_release);
 }
 
-// ---- Safe 14-byte VM Patch Install / Remove (with thread freeze & RIP check) ----------------
-bool patchBytesSafely(uint64_t targetAddr, const uint8_t* expected14, const uint8_t* replacement14, std::string& err) {
+inline std::string hexRvaStr(uint64_t addr) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%llX", (unsigned long long)(addr - gameBaseAddr()));
+    return b;
+}
+
+// ---- Safe N-byte code patch install / remove (with thread freeze & RIP check) ---------------
+bool patchBytesSafely(uint64_t targetAddr, const uint8_t* expected, const uint8_t* replacement, size_t n,
+                      std::string& err) {
     const DWORD pid = GetCurrentProcessId();
     const DWORD selfTid = GetCurrentThreadId();
 
@@ -569,7 +579,7 @@ bool patchBytesSafely(uint64_t targetAddr, const uint8_t* expected14, const uint
                     CONTEXT ctx{};
                     ctx.ContextFlags = CONTEXT_CONTROL;
                     if (GetThreadContext(th, &ctx)) {
-                        if (ctx.Rip >= targetAddr && ctx.Rip < targetAddr + 14) ripCollision = true;
+                        if (ctx.Rip >= targetAddr && ctx.Rip < targetAddr + n) ripCollision = true;
                     }
                 } else {
                     CloseHandle(th);
@@ -592,26 +602,26 @@ bool patchBytesSafely(uint64_t targetAddr, const uint8_t* expected14, const uint
             continue;
         }
 
-        if (std::memcmp(reinterpret_cast<const void*>(targetAddr), expected14, 14) != 0) {
+        if (std::memcmp(reinterpret_cast<const void*>(targetAddr), expected, n) != 0) {
             resumeAll();
-            err = "VM call window bytes did not match expected 14-byte signature";
+            err = "code bytes at RVA 0x" + hexRvaStr(targetAddr) + " did not match the expected " + std::to_string(n) + "-byte signature";
             return false;
         }
 
         DWORD oldProt = 0;
-        if (!VirtualProtect(reinterpret_cast<void*>(targetAddr), 14, PAGE_EXECUTE_READWRITE, &oldProt)) {
+        if (!VirtualProtect(reinterpret_cast<void*>(targetAddr), n, PAGE_EXECUTE_READWRITE, &oldProt)) {
             resumeAll();
-            err = "VirtualProtect failed on VM call window";
+            err = "VirtualProtect failed at RVA 0x" + hexRvaStr(targetAddr);
             return false;
         }
-        std::memcpy(reinterpret_cast<void*>(targetAddr), replacement14, 14);
-        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(targetAddr), 14);
+        std::memcpy(reinterpret_cast<void*>(targetAddr), replacement, n);
+        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(targetAddr), n);
         DWORD ig = 0;
-        VirtualProtect(reinterpret_cast<void*>(targetAddr), 14, oldProt, &ig);
+        VirtualProtect(reinterpret_cast<void*>(targetAddr), n, oldProt, &ig);
         resumeAll();
         return true;
     }
-    err = "could not freeze threads cleanly outside VM call window after 10 attempts";
+    err = "could not freeze threads cleanly outside the patched bytes after 10 attempts";
     return false;
 }
 
@@ -705,10 +715,210 @@ bool ensureVmHookInstalled(std::string& err) {
     const uint64_t stubAddr = reinterpret_cast<uint64_t>(g_stubPage);
     std::memcpy(jmp14 + 6, &stubAddr, 8);
 
-    if (!patchBytesSafely(base + kRvaVmCallWindow, kSigVmCallWindow, jmp14, err)) return false;
+    if (!patchBytesSafely(base + kRvaVmCallWindow, kSigVmCallWindow, jmp14, sizeof(jmp14), err)) return false;
     g_hookStartMs = nowMs();
     g_patchApplied = true;
     g_vmHookInstalled.store(true, std::memory_order_release);
+    return true;
+}
+
+// ---- Engine method invoker detour (RVA 0x03DE2250) and its own event ring --------------------
+// uint32_t invoke(void* vmCtx, uint32_t token, uint64_t* args, uint64_t* ret, int32_t argcOverride) runs every engine
+// type method the VM calls. Bit 30 of the token picks how it is resolved: set, the descriptor is
+// (*(base+0x098C4848))[token & 0x3FFFFFFF] (+0x00 name hash, +0x14 result cells, +0x15 argument cells, +0x20
+// handler); clear, a 0x20-byte record at [(base+0x0ABC3CB0) + ((token>>16)&0x3FFF)*0x88 + 0x28] + (token&0xFFFF)*0x20
+// (same +0x14/+0x15 cells, no name). The first 17 bytes (push r14/rsi/rdi/rbp/rbx; sub rsp,40h; mov ebp,[rsp+90h])
+// hold no rip-relative operand, so they run verbatim from a trampoline. The detour jumps to a permanent stub page
+// that calls methodPreHook with the five arguments and then jumps to the trampoline: no frame of ours is on the
+// stack while the method runs, so unloading the addon never leaves a return address into freed code.
+constexpr uint64_t kRvaMethodInvoker   = 0x03DE2250ull;
+constexpr uint64_t kRvaMethodResume    = 0x03DE2261ull;
+constexpr uint64_t kRvaMethodDescTable = 0x098C4848ull;
+constexpr uint64_t kRvaMethodRecTable  = 0x0ABC3CB0ull;
+constexpr uint64_t kRvaInvokerResolve  = 0x03DE229Bull;
+constexpr uint64_t kRvaInvokerDispatch = 0x03DE2344ull;
+constexpr uint8_t kSigMethodInvoker[17] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC,
+                                           0x40, 0x8B, 0xAC, 0x24, 0x90, 0x00, 0x00, 0x00};
+constexpr uint8_t kSigInvokerResolve[5] = {0xE8, 0x60, 0x48, 0x7E, 0x01};  // call 0x055C6B00 (token resolver)
+constexpr uint8_t kSigInvokerDispatch[2] = {0xFF, 0x10};                   // call qword [rax] (the handler)
+constexpr uint64_t kMethodStubMagic = 0x4155544555523032ull;               // "AUTEUR02"
+// Stub page layout.
+constexpr size_t kMsStub = 0x00, kMsTramp = 0x80, kMsPassPre = 0xC0, kMsPrePtr = 0xD0, kMsTrampPtr = 0xD8,
+                 kMsMagic = 0xE0;
+
+constexpr uint64_t kMethodRingCap = 8192;
+constexpr uint64_t kMethodRingMask = kMethodRingCap - 1;
+struct MethodEvent {
+    std::atomic<uint64_t> readySeq{0};  // 0 = writing, seq+1 = valid
+    double tMs = 0;
+    uint32_t token = 0;
+    uint32_t nameHash = 0;    // bit-30 tokens only (descriptor +0x00), else 0
+    uint32_t handlerRva = 0;  // bit-30 tokens only (descriptor +0x20 - base), else 0
+    uint32_t threadId = 0;
+    uint32_t scriptHash = 0;
+    int32_t argc = -1;        // effective argument cells (override, else the descriptor/record's), -1 unreadable
+    int32_t retc = -1;
+    uint64_t args[4] = {};
+};
+MethodEvent g_methodRing[kMethodRingCap];
+std::atomic<uint64_t> g_methodSeq{0};
+std::atomic<int> g_methodInFlight{0};
+std::atomic<bool> g_methodHookInstalled{false};
+uint8_t* g_methodPage = nullptr;
+double g_methodStartMs = 0;
+
+void __fastcall methodPreHook(void* /*vm*/, uint32_t token, uint64_t* args, uint64_t* /*ret*/, int32_t argcOv) {
+    if (!g_watchMethods.load(std::memory_order_relaxed)) return;  // disabled cost: this one load
+    g_methodInFlight.fetch_add(1, std::memory_order_acq_rel);
+    const uint64_t base = gameBaseAddr();
+    uint32_t nameHash = 0, handlerRva = 0;
+    int32_t argc = -1, retc = -1;
+    uint64_t cells[4] = {};
+    __try {
+        const uint8_t* rec = nullptr;
+        if (token & 0x40000000u) {
+            const uint64_t tbl = *reinterpret_cast<const uint64_t*>(base + kRvaMethodDescTable);
+            if (tbl) rec = *reinterpret_cast<const uint8_t* const*>(tbl + uint64_t(token & 0x3FFFFFFFu) * 8);
+            if (rec) {
+                nameHash = *reinterpret_cast<const uint32_t*>(rec);
+                const uint64_t h = *reinterpret_cast<const uint64_t*>(rec + 0x20);
+                if (h > base && h < base + b1794606036::kImageSize) handlerRva = uint32_t(h - base);
+            }
+        } else {
+            const uint64_t chunk = *reinterpret_cast<const uint64_t*>(
+                base + kRvaMethodRecTable + uint64_t((token >> 16) & 0x3FFFu) * 0x88 + 0x28);
+            if (chunk) rec = reinterpret_cast<const uint8_t*>(chunk + uint64_t(token & 0xFFFFu) * 0x20);
+        }
+        if (rec) {
+            retc = rec[0x14];
+            argc = argcOv == -1 ? int32_t(rec[0x15]) : argcOv;
+        } else if (argcOv != -1) {
+            argc = argcOv;
+        }
+        const int32_t n = std::min<int32_t>(argc, 4);
+        for (int32_t i = 0; i < n && args; ++i) cells[i] = args[i];
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (argc < 0 && argcOv != -1) argc = argcOv;
+    }
+    uint32_t tid = 0, sh = 0;
+    readCallerFast(tid, sh);
+    const uint64_t seq = g_methodSeq.fetch_add(1, std::memory_order_acq_rel);
+    MethodEvent& ev = g_methodRing[seq & kMethodRingMask];
+    ev.readySeq.store(0, std::memory_order_release);
+    ev.tMs = nowMs() - g_methodStartMs;
+    ev.token = token;
+    ev.nameHash = nameHash;
+    ev.handlerRva = handlerRva;
+    ev.threadId = tid;
+    ev.scriptHash = sh;
+    ev.argc = argc;
+    ev.retc = retc;
+    std::memcpy(ev.args, cells, sizeof cells);
+    ev.readySeq.store(seq + 1, std::memory_order_release);
+    g_methodInFlight.fetch_sub(1, std::memory_order_release);
+}
+
+void buildDetour17(uint8_t out[17], uint64_t target) {
+    std::memset(out, 0xCC, 17);
+    out[0] = 0xFF; out[1] = 0x25;
+    std::memset(out + 2, 0, 4);
+    std::memcpy(out + 6, &target, 8);
+}
+
+bool ensureMethodHookInstalled(std::string& err) {
+    if (simAdapter()) { err = "the simulator has no engine method invoker"; return false; }
+    if (g_methodHookInstalled.load(std::memory_order_acquire)) return true;
+    if (!checkBuild1794606036(&err)) return false;
+    const uint64_t base = gameBaseAddr();
+    if (!base) { err = "game image base unknown"; return false; }
+    const uint64_t target = base + kRvaMethodInvoker;
+    const uint64_t pPre = reinterpret_cast<uint64_t>(&methodPreHook);
+
+    // Re-attach to a detour a previous load of the addon left in place (shutdown keeps it, passing through).
+    uint8_t cur[17] = {};
+    if (readMem(target, cur, 17) && cur[0] == 0xFF && cur[1] == 0x25 && !cur[2] && !cur[3] && !cur[4] && !cur[5]) {
+        uint64_t page = 0, magic = 0;
+        std::memcpy(&page, cur + 6, 8);
+        if (readMem(page + kMsMagic, &magic, 8) && magic == kMethodStubMagic) {
+            g_methodPage = reinterpret_cast<uint8_t*>(page);
+            g_methodStartMs = nowMs();
+            InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_methodPage + kMsPrePtr), LONG64(pPre));
+            g_methodHookInstalled.store(true, std::memory_order_release);
+            return true;
+        }
+        err = "the method invoker at RVA 0x03DE2250 is already patched by something else";
+        return false;
+    }
+    if (!checkSig(kRvaMethodInvoker, kSigMethodInvoker, sizeof kSigMethodInvoker) ||
+        !checkSig(kRvaInvokerResolve, kSigInvokerResolve, sizeof kSigInvokerResolve) ||
+        !checkSig(kRvaInvokerDispatch, kSigInvokerDispatch, sizeof kSigInvokerDispatch)) {
+        err = "the engine method invoker at RVA 0x03DE2250 does not match build 1794606036";
+        return false;
+    }
+
+    if (!g_methodPage) {
+        // Never freed: threads may sit in the stub or trampoline at any time after the detour is removed.
+        uint8_t* pg = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (!pg) { err = "VirtualAlloc failed for the method invoker stub"; return false; }
+        std::memset(pg, 0xCC, 4096);
+        // 0x00 push rcx; push rdx; push r8; push r9; sub rsp,38h      (rsp 16-aligned for the call)
+        // 0x0A mov eax,[rsp+80h]; mov [rsp+20h],eax                    (5th argument: argcOverride)
+        // 0x15 call qword [rip+0B5h]  -> 0xD0 pre hook (or 0xC0 ret)
+        // 0x1B add rsp,38h; pop r9; pop r8; pop rdx; pop rcx
+        // 0x25 jmp qword [rip+0ADh]   -> 0xD8 trampoline (0x80)
+        const uint8_t stub[] = {
+            0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x48, 0x83, 0xEC, 0x38,
+            0x8B, 0x84, 0x24, 0x80, 0x00, 0x00, 0x00,
+            0x89, 0x44, 0x24, 0x20,
+            0xFF, 0x15, 0xB5, 0x00, 0x00, 0x00,
+            0x48, 0x83, 0xC4, 0x38, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59,
+            0xFF, 0x25, 0xAD, 0x00, 0x00, 0x00};
+        static_assert(sizeof(stub) == 0x2B, "method stub layout");
+        std::memcpy(pg + kMsStub, stub, sizeof stub);
+        // Trampoline: the 17 original bytes, then jmp qword [rip+0] -> base + 0x03DE2261.
+        std::memcpy(pg + kMsTramp, kSigMethodInvoker, 17);
+        uint8_t back[14] = {0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+        const uint64_t resume = base + kRvaMethodResume;
+        std::memcpy(back + 6, &resume, 8);
+        std::memcpy(pg + kMsTramp + 17, back, sizeof back);
+        pg[kMsPassPre] = 0xC3;  // ret: the pre hook after shutdown or uninstall
+        const uint64_t tramp = reinterpret_cast<uint64_t>(pg + kMsTramp);
+        std::memcpy(pg + kMsPrePtr, &pPre, 8);
+        std::memcpy(pg + kMsTrampPtr, &tramp, 8);
+        const uint64_t magic = kMethodStubMagic;
+        std::memcpy(pg + kMsMagic, &magic, 8);
+        FlushInstructionCache(GetCurrentProcess(), pg, 256);
+        g_methodPage = pg;
+    } else {
+        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_methodPage + kMsPrePtr), LONG64(pPre));
+    }
+
+    uint8_t detour[17];
+    buildDetour17(detour, reinterpret_cast<uint64_t>(g_methodPage + kMsStub));
+    if (!patchBytesSafely(target, kSigMethodInvoker, detour, sizeof detour, err)) return false;
+    g_methodStartMs = nowMs();
+    g_methodHookInstalled.store(true, std::memory_order_release);
+    return true;
+}
+
+void drainMethodHook() {
+    for (int i = 0; i < 100000 && g_methodInFlight.load(std::memory_order_acquire) > 0; ++i) _mm_pause();
+}
+
+// Stop logging and put the invoker's original bytes back (unwatch). The stub page stays allocated.
+bool removeMethodHook(std::string& err) {
+    g_watchMethods.store(false, std::memory_order_release);
+    if (simAdapter() || !g_methodPage || !g_methodHookInstalled.load(std::memory_order_acquire)) return true;
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_methodPage + kMsPrePtr),
+                          LONG64(reinterpret_cast<uint64_t>(g_methodPage + kMsPassPre)));
+    drainMethodHook();
+    uint8_t detour[17];
+    buildDetour17(detour, reinterpret_cast<uint64_t>(g_methodPage + kMsStub));
+    if (!patchBytesSafely(gameBaseAddr() + kRvaMethodInvoker, detour, kSigMethodInvoker, sizeof detour, err)) {
+        // The detour stays, passing straight through; the next watch re-attaches to it.
+        return false;
+    }
+    g_methodHookInstalled.store(false, std::memory_order_release);
     return true;
 }
 
@@ -842,8 +1052,17 @@ void hooksMemShutdown() {
     // Safe to call inside DllMain(DLL_PROCESS_DETACH): zero SuspendThread, zero loader-lock hazards.
     // Atomically redirect permanent stub pointers to in-stub pass-through routines and drain in-flight calls.
     g_watchAll.store(false, std::memory_order_release);
+    g_watchMethods.store(false, std::memory_order_release);
     for (uint32_t i = 0; i < g_slotCount; ++i) {
         g_watchFlags[i].store(0, std::memory_order_relaxed);
+    }
+    if (!simAdapter() && g_methodPage) {
+        // Method invoker detour: point the stub's pre hook at its in-page ret and leave the detour in place (it
+        // passes straight through to the trampoline); the next load re-attaches via kMethodStubMagic.
+        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_methodPage + kMsPrePtr),
+                              LONG64(reinterpret_cast<uint64_t>(g_methodPage + kMsPassPre)));
+        g_methodHookInstalled.store(false, std::memory_order_release);
+        drainMethodHook();
     }
     if (!simAdapter() && g_stubPage) {
         const uint64_t passPre = reinterpret_cast<uint64_t>(g_stubPage + 0x60);
@@ -856,6 +1075,27 @@ void hooksMemShutdown() {
         }
         // Intentionally never VirtualFree(g_stubPage); next hot-reload re-attaches via kStubMagic!
     }
+}
+
+unsigned callEngineHandlerGuarded(uint64_t handlerAddr, uint64_t* args, int argc, uint64_t* ret, int retc,
+                                  uint64_t* faultRip, uint32_t* lockLeak) {
+    if (simAdapter()) return 1;
+    const uint64_t base = gameBaseAddr();
+    if (!base || handlerAddr < base + kRvaTextStart || handlerAddr >= base + kRvaTextEnd) return 1;
+    if (g_sessionPoisoned.load(std::memory_order_acquire)) return 1;
+    uint8_t* tls = findGameTlsBlock();
+    if (!tls) return 1;
+    const bool canReleaseLock = checkSig(kRvaLockRelease, kSigLockRelease, sizeof(kSigLockRelease));
+    NativeContext ctx{};
+    ctx.args = argc > 0 ? args : nullptr;
+    ctx.ret = retc > 0 ? ret : nullptr;
+    ctx.argc = argc;
+    ctx.retc = retc;
+    const DirectCallResult r = execDirectNative(reinterpret_cast<NativeHandler>(handlerAddr), &ctx, base, tls, canReleaseLock);
+    if (r.fault == STATUS_STACK_OVERFLOW || r.fault == STATUS_GUARD_PAGE_VIOLATION) g_sessionPoisoned.store(true, std::memory_order_release);
+    if (faultRip) *faultRip = r.faultRip;
+    if (lockLeak) *lockLeak = r.lockLeak;
+    return r.fault;
 }
 
 Json opHookStatus(const Json& /*req*/, std::string& /*err*/) {
@@ -885,6 +1125,10 @@ Json opHookStatus(const Json& /*req*/, std::string& /*err*/) {
                  .set("ringSeq", double(g_ringSeq.load(std::memory_order_acquire)))
                  .set("ringCapacity", double(kRingCap))
                  .set("totalObserved", double(g_totalObserved.load(std::memory_order_relaxed)))
+                 .set("watchMethods", g_watchMethods.load(std::memory_order_relaxed))
+                 .set("methodHookInstalled", g_methodHookInstalled.load(std::memory_order_acquire))
+                 .set("methodSeq", double(g_methodSeq.load(std::memory_order_acquire)))
+                 .set("methodRingCapacity", double(kMethodRingCap))
                  .set("poisoned", g_sessionPoisoned.load(std::memory_order_relaxed));
     return envelope(avail ? "verified" : "unsupported", "engine.hooks", "hooks", std::move(v),
                     Json::object().set("method", "vm-dispatch-hook"), {}, why);
@@ -892,13 +1136,15 @@ Json opHookStatus(const Json& /*req*/, std::string& /*err*/) {
 
 Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::string& err) {
     const bool all = req.boolean("all", false);
+    const bool methods = req.boolean("methods", false);
     const bool inspectObjects = req.boolean("inspectObjects", false);
     const Json* list = req.get("natives");
-    if (!all && (!list || !list->isArr() || list->a.empty())) {
-        err = "hook.watch: provide \"natives\": [\"0x...\", ...] or \"all\": true";
+    const bool needVm = all || (list && list->isArr() && !list->a.empty());
+    if (!needVm && !methods) {
+        err = "hook.watch: provide \"natives\": [\"0x...\", ...], \"all\": true or \"methods\": true";
         return {};
     }
-    if (!ensureVmHookInstalled(err)) {
+    if ((needVm || simAdapter()) && !ensureVmHookInstalled(err)) {
         const std::string why = err; err.clear();
         return envelope("unsupported", "engine.hooks", "watch", {}, {}, {}, why);
     }
@@ -923,6 +1169,17 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
 
     Json armed = Json::array();
     std::vector<std::string> warnings;
+    if (methods) {
+        std::string why;
+        if (!needVm) ensureNativeScan(&why);  // best effort: the scan finds the TLS slot that names the caller
+        why.clear();
+        if (!ensureMethodHookInstalled(why)) {
+            if (!needVm) return envelope("unsupported", "engine.hooks", "watch", {}, {}, {}, why);
+            warnings.push_back("methods: " + why);
+        } else {
+            g_watchMethods.store(true, std::memory_order_release);
+        }
+    }
     if (all) {
         g_watchAllInspect.store(inspectObjects, std::memory_order_release);
         g_watchAll.store(true, std::memory_order_release);
@@ -942,8 +1199,12 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
     }
     return envelope("verified", "engine.hooks", "watch",
                     Json::object()
-                        .set("installed", true)
+                        .set("installed", g_vmHookInstalled.load(std::memory_order_acquire) ||
+                                              g_methodHookInstalled.load(std::memory_order_acquire))
                         .set("watchAll", g_watchAll.load(std::memory_order_relaxed))
+                        .set("watchMethods", g_watchMethods.load(std::memory_order_relaxed))
+                        .set("methodHookInstalled", g_methodHookInstalled.load(std::memory_order_acquire))
+                        .set("methodSeq", double(g_methodSeq.load(std::memory_order_acquire)))
                         .set("inspectObjects", inspectObjects)
                         .set("armed", std::move(armed))
                         .set("ringSeq", double(g_ringSeq.load(std::memory_order_acquire))),
@@ -951,7 +1212,7 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
 }
 
 Json opHookUnwatch(const Json& req, std::string& /*err*/) {
-    const bool all = req.boolean("all", !req.has("natives"));
+    const bool all = req.boolean("all", !req.has("natives") && !req.has("methods"));
     if (simAdapter()) {
         if (all) {
             g_simWatch.watchAll = false;
@@ -966,6 +1227,11 @@ Json opHookUnwatch(const Json& req, std::string& /*err*/) {
     }
 
     int cleared = 0;
+    std::vector<std::string> warnings;
+    if (req.boolean("methods", false) || all) {
+        std::string why;
+        if (!removeMethodHook(why)) warnings.push_back("method invoker detour left in place, passing through: " + why);
+    }
     if (all) {
         g_watchAll.store(false, std::memory_order_release);
         for (uint32_t i = 0; i < g_slotCount; ++i) {
@@ -981,7 +1247,12 @@ Json opHookUnwatch(const Json& req, std::string& /*err*/) {
             }
         }
     }
-    return envelope("verified", "engine.hooks", "unwatch", Json::object().set("cleared", cleared).set("all", all));
+    return envelope("verified", "engine.hooks", "unwatch",
+                    Json::object()
+                        .set("cleared", cleared)
+                        .set("all", all)
+                        .set("methodHookInstalled", g_methodHookInstalled.load(std::memory_order_acquire)),
+                    {}, std::move(warnings));
 }
 
 Json opHookOverride(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::string& err) {
@@ -1046,6 +1317,62 @@ Json opHookOverride(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::
                     Json::object().set("method", "vm-dispatch-override"));
 }
 
+// hook.events {methods:true}: the method invoker ring (see "Watching engine method calls" in docs/protocol.md).
+static Json methodEvents(const Json& req, uint64_t since, size_t limit, uint64_t filterScript) {
+    uint64_t filterToken = 0, filterHash = 0;
+    if (const Json* ft = req.get("token")) parseU64Field(*ft, filterToken);
+    if (const Json* fh = req.get("nameHash")) parseU64Field(*fh, filterHash);
+    const uint64_t head = g_methodSeq.load(std::memory_order_acquire);
+    const uint64_t oldest = head > kMethodRingCap ? (head - kMethodRingCap) : 0;
+    uint64_t cur = std::max(since, oldest);
+    Json events = Json::array();
+    uint64_t nextSeq = cur;
+    for (; cur < head && events.a.size() < limit; ++cur) {
+        const MethodEvent& slot = g_methodRing[cur & kMethodRingMask];
+        const uint64_t r1 = slot.readySeq.load(std::memory_order_acquire);
+        if (r1 != cur + 1) continue;
+        const double tMs = slot.tMs;
+        const uint32_t token = slot.token, nameHash = slot.nameHash, handlerRva = slot.handlerRva;
+        const uint32_t tid = slot.threadId, sh = slot.scriptHash;
+        const int32_t argc = slot.argc, retc = slot.retc;
+        uint64_t args[4];
+        std::memcpy(args, slot.args, sizeof args);
+        if (slot.readySeq.load(std::memory_order_acquire) != r1) continue;
+        nextSeq = cur + 1;
+        if (filterScript && uint64_t(sh) != filterScript) continue;
+        if (filterToken && uint64_t(token) != filterToken) continue;
+        if (filterHash && uint64_t(nameHash) != filterHash) continue;
+        const bool descForm = (token & 0x40000000u) != 0;
+        Json aArr = Json::array();
+        for (int32_t i = 0; i < std::min<int32_t>(argc, 4); ++i) aArr.push(hex(args[i]));
+        Json ev = Json::object()
+                      .set("seq", double(cur + 1))
+                      .set("tMs", std::floor(tMs))
+                      .set("token", hex32(token))
+                      .set("tokenForm", descForm ? "descriptor" : "record")
+                      .set("argc", int(argc))
+                      .set("retc", int(retc))
+                      .set("threadId", double(tid))
+                      .set("scriptHash", hex32(sh))
+                      .set("args", std::move(aArr));
+        ev.set("nameHash", descForm && nameHash ? Json(hex32(nameHash)) : Json());
+        if (handlerRva) ev.set("rva", hex32(handlerRva));
+        events.push(std::move(ev));
+    }
+    const int evCount = int(events.a.size());
+    return envelope("verified", "engine.hooks", "events",
+                    Json::object()
+                        .set("events", std::move(events))
+                        .set("count", evCount)
+                        .set("headSeq", double(head))
+                        .set("nextSeq", double(std::max(nextSeq, cur)))
+                        .set("droppedBefore", double(oldest))
+                        .set("methods", true)
+                        .set("watching", g_watchMethods.load(std::memory_order_relaxed))
+                        .set("installed", g_methodHookInstalled.load(std::memory_order_acquire)),
+                    Json::object().set("method", "method-invoker-ring"));
+}
+
 Json opHookEvents(const Json& req, std::string& /*err*/) {
     const uint64_t since = uint64_t(std::max(0.0, req.num("since", 0.0)));
     const size_t limit = size_t(std::max(1.0, std::min(1000.0, req.num("limit", 200.0))));
@@ -1053,6 +1380,7 @@ Json opHookEvents(const Json& req, std::string& /*err*/) {
     if (const Json* fn = req.get("native")) parseU64Field(*fn, filterNative);
     uint64_t filterScript = 0;
     if (const Json* fs = req.get("scriptHash")) parseU64Field(*fs, filterScript);
+    if (req.boolean("methods", false)) return methodEvents(req, since, limit, filterScript);
 
     const uint64_t head = g_ringSeq.load(std::memory_order_acquire);
     const uint64_t oldest = head > kRingCap ? (head - kRingCap) : 0;
@@ -1072,6 +1400,7 @@ Json opHookEvents(const Json& req, std::string& /*err*/) {
         const uint32_t rva = slot.handlerRva;
         const uint32_t tid = slot.threadId;
         const uint32_t sh = slot.scriptHash;
+        const uint32_t evFlags = slot.flags;
         const uint32_t argc = std::min<uint32_t>(slot.argc, 16u);
         const uint32_t retc = std::min<uint32_t>(slot.retc, 4u);
         uint64_t args[16] = {};
@@ -1171,6 +1500,8 @@ Json opHookList(const Json& /*req*/, std::string& /*err*/) {
 Json opHookClear(const Json& /*req*/, std::string& /*err*/) {
     for (uint64_t i = 0; i < kRingCap; ++i) g_ring[i].readySeq.store(0, std::memory_order_relaxed);
     g_ringSeq.store(0, std::memory_order_release);
+    for (uint64_t i = 0; i < kMethodRingCap; ++i) g_methodRing[i].readySeq.store(0, std::memory_order_relaxed);
+    g_methodSeq.store(0, std::memory_order_release);
     g_totalObserved.store(0, std::memory_order_relaxed);
     g_hookStartMs = nowMs();
     return envelope("verified", "engine.hooks", "clear", Json::object().set("cleared", true));

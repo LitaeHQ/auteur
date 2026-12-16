@@ -60,7 +60,95 @@ The asset may stay resident if another user holds it.
 
 The language handles streaming in `anim.play`. Search, timed actor cues and checkpoints are language
 features documented in [Animation and directing actors](language.md#animation-and-directing-actors-animation).
-The separate `animscene.bind`, `animscene.start` and `animscene.stop` operations remain unsupported.
+### Material regions
+
+`materials.regions` takes `entity` (a handle) and an optional `lod` (0 to 3, default 0). It returns the
+geometry each shader slot draws, in the model's local space and in metres. It reads only memory, through guarded
+reads, and changes nothing.
+
+The walk goes drawable, then LOD, then `grmModel`, then `grmGeometry`. The bounds come from the authored AABB
+structs: one per drawable and one per geometry. Vertex buffers are not read. Those offsets follow the RAGE gen8
+resource layout and are not yet verified statically on build `1794606036`. Each value is checked before it is
+used: floats must be finite with min <= max, a geometry box must lie inside the drawable box, and the counts must
+agree. `value.layout` names this assumption.
+
+| Field | Meaning |
+|---|---|
+| `drawable.aabb`, `drawable.sphere` | The whole drawable's box (`min`, `max`, `center`, `size`) and its bounding sphere. These are left out if they fail the check. |
+| `boundsSource` | Where the boxes come from: the `grmModel` per-geometry AABB array, the drawable AABB only, or `none`. |
+| `countsSource` | Where the counts come from: `grmGeometry` index, triangle and vertex counts, or `none`. |
+| `models`, `geometryCount` | How many models and geometries the chosen LOD has. |
+| `materials[]` | One entry per shader slot, in `materials.inspect` order: `shader` (index), `name`, `hash`, `role`, `geometryCount`, `aabb` (the union of its geometries, or null), `vertices`, `triangles`, and `geometries[]` (`lod`, `model`, `geometry`, `aabb`, `vertices`, `triangles`). The shader-map index links each geometry to its slot. |
+| `notes` | Each layer that failed its check, and why. |
+
+`state` is `verified` when every geometry has a checked box and a shader slot. It is `partial` when only some do,
+or when only the drawable box was read. It is `failed` when no bounds could be read. The simulator has no geometry,
+so there the operation answers `unsupported`.
+
+## Anim scenes and engine methods
+
+Engine type methods do not pass through the native table. The addon finds a method from the object's
+type record and calls its handler with the object as `this`, under the same fault guard as
+`native.callDirect`. Method names are the case-sensitive Jenkins hash of the plain name.
+
+| Operation | Fields | Result |
+|---|---|---|
+| `object.methods` | `objectId` or `address`, or a type with no live object: `type` (a `script.types` token) or `record` (a `0x` record address) | `typeToken`, `count`, `methods: [{ slot, hash, token, argCells, resultCells, kinds, handlerRva }]`; `record` too when listed by type |
+| `call` with `method` | `method` (name, `0x` hash or `slot:N`), `this` (`{ objectId }`, `0x` address or `$step.cell`), `args` (cells) | `{ cells, method }`. Works inside batches and jobs. |
+| `animscene.create` | `scene`, `flags` | A pinned `objectId` (`scene:N`) |
+| `animscene.bind` | `objectId`, `role`, `ped` or `entity`, `flags`, `remove` | `SetEntity` or `RemoveEntity`, then `GetPed` readback. Verified when it matches. |
+| `animscene.start` | `objectId`, `reset`, `timeoutMs` | Async. Load if needed, wait for `IsLoaded`, `Start`, then check `IsRunning`. Needs a pinned `objectId`: a raw address is refused, because the wait re-resolves the scene every frame and the GC moves objects. |
+| `animscene.stop` | `objectId`, `mode` | `Abort`, then `IsRunning` |
+| `animscene.state` | `objectId` (or `ped` for a ped's playback) | `IsLoaded`, `IsRunning`, `IsFinished`, phase, rate, time and duration |
+
+A raw `this` or `address` is checked before anything is called or read through it: the address must be
+readable and its first qword must be a type record that `script.types` lists (on a record boundary inside a
+module's own record array). Anything else is refused with `does not read as a managed object`. The method
+must be one of the engine methods in that type's slot table. A `record` given to `object.methods` gets the
+same check, and a `type` token must lie in one of the program's token ranges. Listing by type reads the record
+directly: the slot table at +0x58, the slot count at +0x7E and the type's token at +0x1C.
+
+`argCells` counts argument cells after `this`. An entity and a `Vector3` take two cells each. The kind's
+low nibble gives the result type: 0 void, 1 integer or boolean, 3 float, 7 handle. Any entity field also
+accepts `"player"` or `"me"`. The simulator answers these operations as unsupported.
+
+### Watching engine method calls
+
+`hook.watch` with `"methods": true` records every engine method call the game's scripts make. These calls go
+through the VM's method invoker (RVA 0x03DE2250), not the native call window. The first such watch installs a
+17-byte detour at the invoker's entry. Before patching, the addon checks the invoker's prologue
+(`41 56 56 57 55 53 48 83 EC 40 8B AC 24 90 00 00 00`), the resolver call at 0x03DE229B (`E8 60 48 7E 01`) and
+the dispatch at 0x03DE2344 (`FF 10`). A build where any of them differs is answered `unsupported`. The detour
+jumps to a stub that is never freed. The stub passes the invoker's five arguments (VM context, token, argument
+cells, result cells, argument count override) to a pre hook, then runs the 17 original bytes from a trampoline
+and jumps back to 0x03DE2261. None of the addon's frames is on the stack while a method runs. When the watch is
+off, a call costs one relaxed atomic load.
+
+`hook.unwatch` with `"methods": true`, or with `"all": true`, stops recording and writes the original bytes
+back. Without `natives`, it no longer clears native watches. At addon shutdown the stub's pre hook is pointed at
+a `ret` inside the stub, and the detour stays in place, passing calls straight through. This avoids suspending
+threads under the loader lock. The next load finds the stub by its magic (`AUTEUR02`) and re-attaches to it.
+
+Method events go into a ring of their own (8,192 events), separate from the native ring.
+`hook.events` with `"methods": true` reads that ring. `since` is a method-ring sequence number, and `limit`,
+`scriptHash`, `token` and `nameHash` filter the results. Each event looks like this:
+
+| Field | Meaning |
+|---|---|
+| `seq` | Method-ring sequence number (pass the answer's `nextSeq` as the next `since`) |
+| `tMs` | Milliseconds since the watch was installed |
+| `token` | The method token the VM passed (`0x` hex) |
+| `tokenForm` | `descriptor` when bit 30 of the token is set. The descriptor is `(*(base+0x098C4848))[token & 0x3FFFFFFF]`. `record` when bit 30 is clear: the 0x20-byte record at `[(base+0x0ABC3CB0) + ((token>>16)&0x3FFF)*0x88 + 0x28] + (token&0xFFFF)*0x20`. |
+| `nameHash` | The method name's case-sensitive Jenkins hash (descriptor +0x00), the same hash `object.methods` lists. Set only for the `descriptor` form, otherwise null. |
+| `rva` | The handler's RVA (descriptor +0x20). Set only for the `descriptor` form. |
+| `argc`, `retc` | Argument and result cells. `argc` is the caller's override when it is not -1, otherwise the descriptor's or record's +0x15. `retc` is +0x14. -1 means it could not be read. |
+| `args` | The first `min(argc, 4)` argument cells (`0x` hex). For an instance method, cell 0 is `this`. |
+| `threadId`, `scriptHash` | The calling script thread, when the addon's TLS slot is known (it is found by the native scan); otherwise 0 |
+
+The answer also carries `headSeq`, `nextSeq`, `droppedBefore` (events already overwritten), `watching` and
+`installed`. `hook.status` reports `watchMethods`, `methodHookInstalled`, `methodSeq` and
+`methodRingCapacity`. `hook.clear` empties both rings. Result cells are not recorded, because the hook runs
+only before the call. The simulator has no method invoker: a methods watch there is accepted, and its method ring stays empty.
 
 ## Files beside ViceHook.dll
 

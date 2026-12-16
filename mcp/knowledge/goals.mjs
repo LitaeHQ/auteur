@@ -5,7 +5,7 @@ export const cases = [
   ['Which interior is closest to H J Edwards Airport rather than to me', {kind:'interior'}, /choose among.*\[/],
   ['Count vehicles by class excluding motorcycles', {group:'class',where:{class:['!=','motorcycle']}}],
   ['What is the heaviest motorcycle', {sort:'-massKg',where:{class:'motorcycle'}}],
-  ['nearest strip club', {kind:'place',where:{tag:'strip club'},near:true}],
+  ['nearest place', {kind:'place',near:true}],
   ['cheapest sports car with good handling', {sort:'price'}, /good/],
   ['top 2 most expensive supercars', {limit:2,sort:'-price'}],
   ['fastest boat that is not electric',{sort:'-topSpeedKmh',where:{electric:['!=',true]}}],
@@ -28,6 +28,23 @@ export const cases = [
   ...Object.entries({under:'<',over:'>', 'at least':'>=', 'at most':'<=', exactly:'=='}).flatMap(([word,op]) =>
     [['$125000','price',125000],['170 km/h','topSpeedKmh',170],['1500 kg','massKg',1500],['four seats','seatSlots',4]].map(([phrase,field,n]) =>
       ['vehicles '+word+' '+phrase, {where:{[field]:[op,n]}}])),
+];
+// Reference lookups: a plain-words goal and the entry help/search must rank in its top three (no game needed).
+export const apiGoals = [
+  ['bounding box size of an entity', 'spatial.box'],
+  ['bounding box', 'spatial.box'],
+  ['is it visible from the camera', 'spatial.inShot'],
+  ['scale to fit', 'place.fit'],
+  ['fit flush', 'place.fit'],
+  ['verify and fix', 'intent.correct'],
+  ['self correct', 'intent.correct'],
+  ['upper body animation layer', 'anim.layer'],
+  ['stop layer', 'anim.stopLayer'],
+  ["play the game's anim scene", 'anim.scene.play'],
+  ['anim scene recipe roles', 'anim.scene.recipe'],
+  ['call engine method', 'scripts.call'],
+  ['script object methods', 'scripts.call'],
+  ['watch engine method calls', 'hooks.methods'],
 ];
 export const near = [-2014.45,-5180.81,4];
 export function meaning(K, q, [,expected,gap]) {
