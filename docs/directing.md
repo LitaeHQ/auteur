@@ -52,6 +52,35 @@ The example only waits; replace the wait with the action you want to measure if 
 A missing or stale frame is an unknown result. Camera motion can change the pixels even when
 the subject did not change; inspect the camera comparison before reading much into an RGB delta.
 
+## Keep the better take
+
+For a correction whose side effects can be restored, opt into `intent.correct(..., { keepBest: true })`.
+Register the current state in the supplied journal before each change. Earlier successful checks
+must not get worse just because the current fix improves a different check.
+
+```js
+const [prop] = await spawn.recent();
+if (!prop) return { state: 'not-run', reason: 'No trial entity' };
+const subject = await entity(prop.handle);
+const [x, y, z] = await subject.pos();
+const goal = [x + 1, y, z];
+const result = await intent.correct([{
+  name: 'trial entity at mark',
+  read: intent.reads.pos(subject),
+  want: { near: goal, tol: 0.05 },
+  fix: async (_got, _attempt, { journal }) => {
+    await journal.entity(subject);
+    await intent.place(subject, goal);
+  },
+}], { keepBest: true });
+return { state: result.state, rounds: result.rounds,
+  restored: result.undo ? await intent.undo(result.undo) : null };
+```
+
+This changes and then restores a trial entity. Use only a disposable object you created for this
+check. A partial rollback is a reason to stop and inspect, not to make another round of changes.
+This checks position only; add independent framing or picture checks if the outcome is visual.
+
 ## Carry lessons forward
 
 Use `ext.list("keywords")` to find local recipes, and `ext.source(name)` to read the code,
