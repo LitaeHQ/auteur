@@ -8,6 +8,12 @@ export const api=[{
   tags,example:example+'return s',
   summary:'Offline. Choose alternating virtual footfall marks and landing times from supplied support rectangles and time windows. Checks sole inset, nonoverlapping left/right stance, stride/rise/yaw, bounded swing speed and periods with both feet planted. Uses a bounded frame-grid search so a locally valid landing cannot hide a later failure. Synthetic foot choreography only; no walk command, balance, world collision, or visual evidence. See docs/gait-design.md.',
 },{
+  name:'gait.landings',sig:'gait.landings(originalPlan)',
+  returns:'{state:"authored",durationS,landings:[{id,side,on,mark,atS,pos}],executed:false,runtimeContact:null}',
+  required:['state','durationS','landings','runtimeContact'],
+  tags,example:example+'return gait.landings(s)',
+  summary:'Offline. Read chosen landing times, surface IDs and world points directly from the original gait-plan receipt. Initial standing marks are not landings. No contact was observed.',
+},{
   name:'gait.contacts',sig:'gait.contacts(originalPlan)',
   returns:'{state:"authored",left:[{id,fromS,toS,target}],right:[{id,fromS,toS,target}],executed:false,visualConfirmed:null,runtimeContact:null}',
   required:['state','left','right','runtimeContact'],
@@ -200,6 +206,12 @@ export function install({GtaError}) {
     need(s,'use the original successful gait.plan within the same invocation');
     return s;
   }
+  function landings(p) {
+    const s=original(p);
+    return {...flags,state:'authored',durationS:s.durationS,landings:s.score.map(x=>({
+      id:x.id,side:x.side,on:x.to.on,mark:x.to.id,atS:x.landS,pos:[...x.to.pos],
+    }))};
+  }
   function contacts(p) {
     const s=original(p),bySide=sides.map((side,i)=>{
       let mark=s.initial[i],t=0;
@@ -231,5 +243,5 @@ export function install({GtaError}) {
       return {side,state:'planted',mark:mark.id,pos:[...mark.pos],yawDeg:mark.yaw};
     })}))};
   }
-  return {globals:{gait:{plan,contacts,pose}}};
+  return {globals:{gait:{plan,landings,contacts,pose}}};
 }
