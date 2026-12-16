@@ -63,7 +63,7 @@ export const api = [
 
 // Decode only the helper's non-interlaced RGB(A) PNGs, as in capture/test.mjs. Bound inflation by
 // the requested image size. A truncated picture or unknown filter is not a black, unchanged frame.
-function decodeStill(r, maxWidth) {
+export function decodeStill(r, maxWidth) {
   const { width: w, height: h } = r;
   if (!Number.isInteger(w) || w < 1 || w > maxWidth || !Number.isInteger(h) || h < 1 || h > OBSERVE_HEIGHT)
     throw Error('unexpected picture dimensions');
