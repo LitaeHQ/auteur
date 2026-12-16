@@ -29,12 +29,12 @@ function scene() {
   const writes = [];
   const native = {
     GET_ENTITY_COORDS: e => [...e.pos],
-    GET_ENTITY_HEADING: e => e.heading,
+    GET_ENTITY_HEADING: e => e.heading * (Math.PI / 180),
     SET_ENTITY_COORDS_NO_OFFSET(e, pos) {
       writes.push(pos[0]);
       if (!e.stuck) e.pos = [...pos];
     },
-    SET_ENTITY_HEADING(e, angle) { e.heading = angle; },
+    SET_ENTITY_HEADING(e, angle) { e.heading = angle / (Math.PI / 180); },
     batch: calls => calls.map(([name, ...args]) => native[name](...args)),
   };
   return { panel, writes, intent: api({ native }) };

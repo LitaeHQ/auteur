@@ -58,6 +58,7 @@ claude mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
 |---|---|
 | [docs/install.md](docs/install.md) | Requirements, installing, configuration, registering with an agent, updating, uninstalling. |
 | [docs/directing.md](docs/directing.md) | Compose rehearsal, camera inspection, frame evidence and correction without overstating what was verified. |
+| [docs/preview.md](docs/preview.md) | Try the directing preview without the game, then check the candidate on Windows before merging. |
 | [docs/language.md](docs/language.md) | The MCP tools, the GTA language by area, what keeps it general, and what happens when the game goes away. |
 | [docs/knowledge.md](docs/knowledge.md) | Where the data comes from and what stays on your machine. |
 | [docs/testing.md](docs/testing.md) | The simulator, the checks, the capture helper's test and the benchmarks. |

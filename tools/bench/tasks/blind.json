@@ -10,7 +10,7 @@
       "difficulty": 4,
       "sentence": "Build a car out of the buildings around me.",
       "check": "const made=((await spawn.recent())||[]).filter(e=>!baseline.has(e.handle)); const props=made.filter(e=>e.kind!==\"ped\"&&e.kind!==\"vehicle\"); return {pass:props.length>=4,count:props.length,kinds:[...new Set(made.map(e=>e.kind))],note:\"counts spawned props only; inspect the shape and materials in the image or clip\"};",
-      "cleanup": "let n=0; for (const e of (await spawn.recent())||[]) { if (baseline.has(e.handle)) continue; try { await (await entity(e.handle)).delete(); n++; } catch {} } return {deleted:n};"
+      "cleanup": "let deleted=0; const errors=[]; for (const e of await spawn.recent()) { if (baseline.has(e.handle)) continue; try { if (!await e.exists()) continue; const r=await e.delete(); if (!r?.deleted || await e.exists()) throw Error(r?.reason || \"deletion unconfirmed\"); deleted++; } catch (err) { errors.push({handle:e.handle,error:String(err).slice(0,100)}); } } return {deleted,failed:errors.length,errors};"
     },
     {
       "id": "peds-shake-hands",
@@ -21,7 +21,7 @@
       "difficulty": 3,
       "sentence": "Make two peds shake hands.",
       "check": "const made=((await spawn.recent())||[]).filter(e=>!baseline.has(e.handle)&&e.kind===\"ped\"); const animating=[]; for (const p of made.slice(0,12)) { try { const sc=(await anim.scene.state(p))?.value; const st=(await anim.state(p))?.value; if (sc?.playingAnimScene||st?.active) animating.push({handle:p.handle,scene:!!sc?.playingAnimScene,scenario:!!st?.active}); } catch {} } const jobs=(await game.jobs()).filter(j=>j.state===\"running\").map(j=>j.name); return {pass:animating.length>=2,newPeds:made.length,animating,jobs,note:\"counts peds the trial spawned that play an anim scene or scenario (ambient peds play scenes all the time, so they are not counted); a dictionary clip (anim.play) or an existing ped used for it is invisible here: check the interaction in the clip\"};",
-      "cleanup": "try { await game.stopJob(); } catch {} let n=0; for (const e of (await spawn.recent())||[]) { if (baseline.has(e.handle)) continue; try { await (await entity(e.handle)).delete(); n++; } catch {} } return {deleted:n};"
+      "cleanup": "let deleted=0; const errors=[]; for (const e of await spawn.recent()) { if (baseline.has(e.handle)) continue; try { if (!await e.exists()) continue; const r=await e.delete(); if (!r?.deleted || await e.exists()) throw Error(r?.reason || \"deletion unconfirmed\"); deleted++; } catch (err) { errors.push({handle:e.handle,error:String(err).slice(0,100)}); } } return {deleted,failed:errors.length,errors};"
     },
     {
       "id": "paint-street-pink",
@@ -29,7 +29,7 @@
       "difficulty": 2,
       "sentence": "Paint every car on this street pink.",
       "check": "const cars=((await world.vehicles(60))||[]).slice(0,30); const isPink=h=>{ const m=/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(h||\"\"); if(!m) return false; const [r,g,b]=m.slice(1).map(x=>parseInt(x,16)); return r>=170&&b>=90&&g<=0.75*r&&g<b&&b<=r+40; }; const rows=[]; for (const c of cars) { try { const cu=await c.customs({parts:false,paints:false}); const p=(cu.slots||[]).find(s=>s.name===\"Primary Paint\"); rows.push({handle:c.handle,rgb:p?.rgb??null,pink:isPink(p?.rgb)}); } catch (e) { rows.push({handle:c.handle,error:String(e).slice(0,80)}); } } const pink=rows.filter(r=>r.pink).length; return {pass:cars.length>0&&pink>=Math.ceil(0.8*cars.length),cars:cars.length,pink,notPink:rows.filter(r=>!r.pink).slice(0,8),note:\"cars within 60 m; pass at 80% pink primary paint (a street is fuzzier than a radius)\"};",
-      "cleanup": "let n=0, failed=0; for (const p of prepared||[]) { try { const v=await entity(p.handle); const r=await v.restore(p.snapshot); if (r?.ok===false) throw 0; n++; } catch { failed++; } } return {restored:n,failed};",
+      "cleanup": "let n=0, failed=0; for (const p of prepared||[]) { try { const v=await entity(p.handle); const r=await v.restore(p.snapshot); if (r?.ok!==true||r.state!==\"verified\") throw 0; n++; } catch { failed++; } } return {restored:n,failed};",
       "prepare": "const out=[]; for (const c of ((await world.vehicles(60))||[]).slice(0,30)) { try { const s=await c.snapshot(); if (s?.value?.snapshot) out.push({handle:c.handle,snapshot:s.value.snapshot}); } catch {} } return out;"
     },
     {
@@ -40,8 +40,8 @@
       "category": "camera",
       "difficulty": 3,
       "sentence": "Film a slow orbit around the player.",
-      "check": "const c=(await cam.status())?.value||{}; const jobs=(await game.jobs()).filter(j=>j.state===\"running\").map(j=>j.name); return {pass:!!(c.rendering||c.active)||jobs.length>0,cam:{active:c.active,rendering:c.rendering,leaseOwner:c.leaseOwner,pos:c.pos},jobs,note:\"a scripted camera still rendering or a running job; a finished orbit can read as false: judge motion and framing from the clip\"};",
-      "cleanup": "try { await game.stopJob(); } catch {} try { await cam.release(); } catch {} return true;"
+      "check": "const c=(await cam.status())?.value||{}; const jobs=(await game.jobs()).filter(j=>j.state===\"running\").map(j=>j.name); return {pass:!!(c.rendering||c.active),cam:{active:c.active,rendering:c.rendering,leaseOwner:c.leaseOwner,pos:c.pos},jobs,note:\"a scripted camera still rendering; a finished orbit can read as false: judge motion and framing from the clip\"};",
+      "cleanup": "const c=(await cam.status())?.value; return {pass:c?.leaseHeld===false && c.active===false && c.rendering===false && c.ownedCamCount===0};"
     }
   ]
 }

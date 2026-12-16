@@ -3,11 +3,13 @@
 Developed against one game build: GTA VI Xbox Series 1.0.2.1, build `1794606036`. Everything that touches engine
 internals checks the build and the first bytes of each routine before use and reports itself unavailable otherwise.
 
-## New directing tools: portable evidence only
+## New directing tools: offline and simulator evidence
 
-The table below retains evidence for the earlier game build. It does not certify these newly added
-paths. The portable [checks](testing.md#portable-checks) exercise the public language, MCP startup and
+The [historical checks](#what-is-checked-where) below do not certify these newly added paths.
+The portable [checks](testing.md#portable-checks) exercise the public language, MCP startup and
 synthetic game/capture replies, not the Windows helper, ViceHook or a live Story Mode session.
+The [preview guide](preview.md) records the focused Windows palette simulator pass at
+`787226c` separately. That check does not render real glass.
 
 | Tool | What its new check establishes | What it does not establish |
 |---|---|---|

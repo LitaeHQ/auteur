@@ -103,3 +103,13 @@ test('errors and unchecked trials cannot be promoted; reject invalid evidence an
   decide(id, 'pass', 'still.png', /one reviewable trial/);
   assert.ok(!fs.existsSync(file + '.reviews.jsonl'));
 });
+
+test('legacy negative cleanup readbacks cannot be promoted by an otherwise successful proxy', t => {
+  const { list, compare } = fixture(t, [
+    { ...sample, outcome: 'fail', cleanupError: 'retained camera' },
+    { ...sample, outcome: 'review', cleanup: { deleted: 1, failed: 1 } },
+    { ...sample, task: paint, outcome: 'pass', cleanup: { restored: 2, failed: 1 } },
+  ]);
+  assert.deepEqual(list('--all'), []);
+  assert.deepEqual(compare().map(r => [r.pass, r.review]), [['0/2', '0'], ['0/1', '0']]);
+});

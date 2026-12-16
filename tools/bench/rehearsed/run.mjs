@@ -4,6 +4,7 @@
 // check and cleanup from tools/bench/tasks/*.json (with the same `baseline` prelude blind.mjs uses), and appends
 // a row with mode:"rehearsed" to .local/bench/trials.jsonl in blind.mjs's schema.
 import fs from 'node:fs';
+import { assertIdle, finishTrial } from '../trial-state.mjs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,7 @@ const host = new LanguageHost();
 const run = (code, s = 60) => host.run(code, { timeoutMs: s * 1000 }).catch(e => ({ ok: false, error: e.message }));
 
 
+await assertIdle(run);
 const build = (await run('return (await game.status()).build ?? null')).value ?? null;
 const b = await run('return ((await spawn.recent()) || []).map(e => e.handle)');
 if (!b.ok || !Array.isArray(b.value)) { console.error('baseline failed:', b.error); process.exit(1); }
@@ -33,21 +35,22 @@ const prepared = await prepare(task, run);
 const t0 = Date.now();
 const sol = await run(withBaseline(fs.readFileSync(file, 'utf8'), baseline, prepared), Number(arg('--timeout-s', 90)));
 const totalMs = Date.now() - t0;
-let check = null, cleanup = null;
+let check = null, cleanup = null, cleanupError = null;
 try {
   check = process.argv.includes('--no-check') ? null : await run(withBaseline(task.check, baseline, prepared));
 } finally {
-  cleanup = await run(withBaseline(task.cleanup, baseline, prepared)); // always, even if the check throws
+  ({ cleanup, cleanupError } = await finishTrial(run, withBaseline(task.cleanup, baseline, prepared)));
 }
-const outcome = sol.ok ? trialOutcome(task, check) : 'fail';
+const success = sol.ok && !sol.value?.error && sol.value?.ok !== false && sol.value !== false;
+const outcome = success ? trialOutcome(task, check, false, null, { cleanupError }) : 'fail';
 const row = { at: new Date().toISOString(), task: task.id, category: task.category, difficulty: task.difficulty, mode: 'rehearsed',
   build: arg('--build', build), auteurCommit: git('git rev-parse --short HEAD'), dirty: !!git('git status --porcelain'),
-  model: null, mcpConnected: true, timeToFirstUsefulMs: sol.ok ? totalMs : null, totalMs, toolCalls: 1, auteurCalls: 1,
-  failedCalls: sol.ok ? 0 : 1, retries: 0, interventions: 0, turns: null, costUsd: null,
-  agentEnded: sol.ok ? 'success' : 'error', agentSummary: JSON.stringify(sol.ok ? sol.value : sol.error ?? null)?.slice(0, 500) ?? '',
-  outcome, reviewMedia: task.reviewMedia, check: check ? (check.ok ? check.value : check.error) : null, cleanupError: cleanup?.ok ? null : (cleanup?.error ?? 'cleanup failed'),
+  model: null, mcpConnected: true, timeToFirstUsefulMs: success ? totalMs : null, totalMs, toolCalls: 1, auteurCalls: 1,
+  failedCalls: success ? 0 : 1, retries: 0, interventions: 0, turns: null, costUsd: null,
+  agentEnded: success ? 'success' : 'error', agentSummary: JSON.stringify(sol.ok ? sol.value : sol.error ?? null)?.slice(0, 500) ?? '',
+  outcome, reviewMedia: task.reviewMedia, check: check ? (check.ok ? check.value : check.error) : null, cleanupError,
   cleanup: cleanup?.ok ? cleanup.value : null, script: path.relative(root, file), gameCalls: sol.calls ?? null };
 fs.mkdirSync(path.dirname(resultsFile), { recursive: true });
 fs.appendFileSync(resultsFile, JSON.stringify(row) + '\n');
 console.log(JSON.stringify(row, null, 1));
-process.exit(0);
+process.exit(success && !cleanupError && outcome !== 'check-error' && outcome !== 'fail' ? 0 : 1);

@@ -7,6 +7,7 @@
 //     [--mode blind|rehearsed] [--model <id>] [--build <game build>] [--tasks <file>] [--timeout-min 15] [--no-check]
 // Results are appended to .local/bench/trials.jsonl (git-ignored). Compare with tools/bench/compare.mjs.
 import fs from 'node:fs';
+import { assertIdle, finishTrial } from './trial-state.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
@@ -173,9 +174,10 @@ if (import.meta.main) {
     const args = ['-p', task.sentence, '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', mcpConfig,
       '--setting-sources', 'project', '--no-session-persistence', '--allowedTools', 'mcp__auteur', '--disallowedTools', 'Bash,PowerShell,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Agent'];
     if (model) args.push('--model', model);
+    await assertIdle(gameRun).catch(e => { closeGame(); throw e; });
     const build = await gameBuild(); const baseline = await takeBaseline(); const prepared = await prepare(task);
     const t0 = Date.now(); const events = []; let buf = '';
-    let timedOut = false, spawnError = null, check = null, cleanup = null, metrics = null;
+    let timedOut = false, spawnError = null, check = null, cleanup = null, cleanupError = null, metrics = null;
     // Kill the whole tree (claude and the MCP server it started), not only claude.exe.
     const killTree = pid => { try { process.platform === 'win32' ? execSync(`taskkill /pid ${pid} /T /F`, { stdio: 'ignore' }) : process.kill(-pid, 'SIGKILL'); } catch {} };
     const child = spawn('claude', args, { cwd: work, stdio: ['ignore', 'pipe', 'inherit'], shell: false, detached: process.platform !== 'win32' });
@@ -191,12 +193,9 @@ if (import.meta.main) {
       metrics = parseStream(events);
       check = process.argv.includes('--no-check') ? null : await gameRun(withBaseline(task.check, baseline, prepared)).catch(e => ({ error: String(e) }));
     } finally {
-      cleanup = await gameRun(withBaseline(task.cleanup, baseline, prepared)).catch(e => ({ error: String(e) }));
+      ({ cleanup, cleanupError } = await finishTrial(gameRun, withBaseline(task.cleanup, baseline, prepared)));
     }
     const wallMs = Date.now() - t0;
-    const cleanupError = cleanup?.error ?? (cleanup?.value == null || cleanup.value === false
-      ? 'No successful cleanup result' : cleanup.value?.ok === false || cleanup.value?.pass === false
-        || Number(cleanup.value?.failed) > 0 ? 'Cleanup reported failure' : null);
     const outcome = trialOutcome(task, check, timedOut, spawnError, { agentEnded: metrics?.agentEnded, cleanupError });
     const row = { at: new Date().toISOString(), task: task.id, category: task.category, difficulty: task.difficulty, mode,
       build: arg('--build', build), auteurCommit: git('git rev-parse --short HEAD'), dirty: !!git('git status --porcelain'),

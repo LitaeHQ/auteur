@@ -33,7 +33,7 @@ export const api = [
     sig: 'intent.journal(label?) -> { token, entity(e), vehicle(v), add(name, restore), entries() }  |  await intent.undo(token | "all")  |  intent.journals()',
     returns: 'journal: { token, entries() }; undo: { undone: [name], checked: [entity pose read back], failed: [name: why], token }',
     tags: ['undo', 'journal', 'rollback', 'put back', 'restore', 'revert a fix', 'intent'],
-    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and heading (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_HEADING, checked within 0.1 m and 1 degree), vehicle(v) its whole look (Vehicle.snapshot, put back with Vehicle.restore), add(name, restore) any other undo as a function (throw or return false / { ok: false } on failure). The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" undoes every journal still open in this language host. intent.journals() lists open journals with records.',
+    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and heading (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_HEADING, checked within 0.1 m and 1 degree), vehicle(v) its whole look (Vehicle.snapshot, put back with Vehicle.restore), add(name, restore) any other undo as a function (throw or return false / { ok: false } on failure). The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first in the same game and addon instance and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" and intent.journals() only see records for this game session. Offline records are script-local. A changed player blocks the recorded player pose until the original character returns. Custom callbacks must guard their own targets.',
     example: 'const j = intent.journal("move"); await j.entity(me); const [x, y, z] = await me.pos(); await intent.place(me, [x + 2, y, z]); const u = await intent.undo(j.token); return u;',
   },
   {
@@ -41,7 +41,7 @@ export const api = [
     sig: 'intent.reads.pos(e) | heading(e) | health(e) | model(e) | attachedTo(e) | speed(e) | inShot(e) | native(name, ...args)  |  await intent.place(e, [x, y, z], heading?)',
     returns: 'async () => value, for an expectation\'s read',
     tags: ['readback', 'read', 'intent', 'expect', 'in shot', 'visible', 'on screen'],
-    summary: 'Ready-made reads for expectations: pos ([x, y, z], metres), heading (degrees), health, model (hash), attachedTo (handle or 0), speed (m/s), inShot (true when the entity is on screen: spatial.inShot when that module is present, else IS_ENTITY_ON_SCREEN), native(name, ...args) any getter. intent.place(e, pos, heading) moves an entity exactly (a typical fix).',
+    summary: 'Ready-made reads for expectations: pos ([x, y, z], metres), heading (degrees, 0 north), health, model (hash), attachedTo (handle or 0), speed (m/s), inShot (true when the entity is on screen: spatial.inShot when that module is present, else IS_ENTITY_ON_SCREEN), native(name, ...args) any getter. intent.place(e, pos, heading) takes degrees and moves an entity exactly (a typical fix).',
     example: 'return await intent.expect([{ name: "me on screen", read: intent.reads.inShot(me), want: true }]);',
   },
 ];
@@ -139,11 +139,14 @@ export function judge(got, want) {
   return deepEq(got, want) ? { ok: true } : { ok: false, why: 'different' };
 }
 
-// Journals outlive one script (install runs per script; the engine stays), so they are kept per engine: another
-// host process, or another engine in this one, never sees or undoes them.
+// The Engine shares one installed namespace across scripts, even when the game restarts.
+// Tokens must not collide with earlier tokens after restarting the language host either.
 const BOOKS = new WeakMap();
-const NO_ENGINE = {};
 const MAX_CLOSED = 200;
+const RAD = Math.PI / 180;
+const degrees = radians => finite(radians) ? (radians / RAD % 360 + 360) % 360 : NaN;
+const sessionKey = h => h?.instance || h?.pid
+  ? JSON.stringify([h.instance, h.pid, h.game_build, !!h.simulator]) : null;
 
 // Compare errors only within a single check, never add metres to degrees or count a gained
 // check against a lost one. Motion inside tolerance is still a pass. Handles are not distances.
@@ -193,27 +196,46 @@ async function within(run, ms, what, writer) {
   try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer); }
 }
 
-export function install({ globals, GtaError, handleOf, E }) {
+export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me }) {
   const g = () => globals;
   const nat = (name, ...args) => g().native[name](...args);
   const asHandle = async e => {
-    if (handleOf && e && typeof e === 'object') { try { return String(await handleOf(e)); } catch { /* a plain object */ } }
-    return String(e?.handle ?? e);
+    // handleOf(me) may use a per-script cache. Ask again before an undo, and use
+    // a *concrete* handle for the writes even if the player switches mid-request.
+    const h = e?.handle === 'player' && me?.ref ? await me.ref()
+      : handleOf && e && typeof e === 'object' ? await handleOf(e) : e?.handle ?? e;
+    if (!h || h === 'player') throw new GtaError('journal: cannot resolve the current entity');
+    return String(h);
   };
-  const key0 = E || NO_ENGINE;
-  if (!BOOKS.has(key0)) BOOKS.set(key0, { all: new Map(), next: 1 });
-  const book = BOOKS.get(key0);
-  const open = () => [...book.all.values()].filter(st => !st.closed);
+  const host = E ?? {};
+  if (!BOOKS.has(host)) BOOKS.set(host, { all: new Map() });
+  const book = BOOKS.get(host);
+  // s is a proxy for the currently running script. Never read it while installing.
+  const scope = () => s ? sessionKey(s.h) ?? s.controller : E?._helloKey ?? host;
+  const matches = st => st.scope === scope() && (!E?.bridge?.hello || !s || sessionKey(E.bridge.hello) === st.scope);
+  const guard = st => {
+    if (!matches(st)) throw new GtaError(`journal ${st.token} belongs to a different game session; no replay across restarts or reloads`);
+  };
+  const open = () => [...book.all.values()].filter(st => !st.closed && matches(st));
   const forget = () => {
     const closed = [...book.all.values()].filter(st => st.closed);
     for (const st of closed.slice(0, Math.max(0, closed.length - MAX_CLOSED))) book.all.delete(st.token);
   };
 
   function journal(label = 'changes') {
-    const token = 'undo:' + book.next++;
-    const st = { token, label: String(label), list: [], seen: new Set(), closed: false };  // list: { name, key, restore }
+    const token = 'undo:' + randomUUID();
+    const st = { token, scope: scope(), label: String(label), list: [], seen: new Set(), closed: false };  // list: { name, key, restore }
+    guard(st);
+    // Drop old closures once another game is connected, not on a temporary outage.
+    if (sessionKey(s?.h)) {
+      for (const [id, old] of book.all)
+        if (!old.busy && !old.pending && !matches(old)) book.all.delete(id);
+    }
     book.all.set(token, st);
+    if (s?.controller && !sessionKey(s.h))
+      s.controller.signal.addEventListener('abort', () => book.all.delete(token), { once: true });
     const alive = what => {
+      guard(st);
       if (st.closed) throw new GtaError(`journal ${token} was undone already: ${what} would never be undone. Start a new intent.journal().`);
     };
     // A guarded round records its own baseline even if the outer journal already
@@ -240,12 +262,22 @@ export function install({ globals, GtaError, handleOf, E }) {
         const h = await asHandle(e);
         const key = 'entity:' + h;
         if (seen(key)) return false;
-        const [pos, heading] = await g().native.batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_HEADING', e]]);
+        const target = Entity && e instanceof Entity ? new Entity(h) : e;
+        const read = async () => {
+          const [pos, radians] = await g().native.batch([['GET_ENTITY_COORDS', target, false], ['GET_ENTITY_HEADING', target]]);
+          return [pos, degrees(radians)];
+        };
+        const [pos, heading] = await read();
         if (!Array.isArray(pos) || pos.length < 3 || !pos.slice(0, 3).every(finite) || !finite(heading))
           throw new GtaError(`journal.entity: could not read where ${h} is (got ${fmt(pos)}, heading ${fmt(heading)}); nothing recorded`);
         const at = pos.slice(0, 3);
-        return add(`place of ${h}`, () => place(e, at, heading), key, async () => {
-          const [p, a] = await g().native.batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_HEADING', e]]);
+        return add(`place of ${h}`, async () => {
+          if (await asHandle(e) !== h) throw new GtaError('target changed; switch back to the original character before retrying');
+          if (target.exists && !await target.exists()) throw new GtaError('entity no longer exists');
+          guard(st);
+          return place(target, at, heading);
+        }, key, async () => {
+          const [p, a] = await read();
           if (!judge(p, { near: at, tol: 0.1 }).ok || !judge(a, { angle: heading, tol: 1 }).ok)
             throw new GtaError(`restore not confirmed: expected ${fmt(at)} at ${fmt(heading)}°, read ${fmt(p)} at ${fmt(a)}°`);
         });
@@ -255,12 +287,15 @@ export function install({ globals, GtaError, handleOf, E }) {
         if (!v || typeof v.snapshot !== 'function' || typeof v.restore !== 'function') throw new GtaError('journal.vehicle(v): v must be a Vehicle (snapshot and restore)');
         const hv = await asHandle(v), key = 'vehicle:' + hv;
         if (seen(key)) return false;
-        const snap = await v.snapshot();
+        const target = Vehicle && v instanceof Vehicle ? new Vehicle(hv) : v;
+        const snap = await target.snapshot();
         if (!snap || snap.ok === false) throw new GtaError(`journal.vehicle: the look of ${hv} could not be read${snap?.reason || snap?.error ? ` (${snap.reason || snap.error})` : ''}; nothing recorded`);
         const look = snap.value?.snapshot ?? snap.value ?? snap;
         if (!look || typeof look !== 'object') throw new GtaError(`journal.vehicle: the snapshot of ${hv} is empty; nothing recorded`);
         return add(`look of vehicle ${hv}`, async () => {
-          const r = await v.restore(look);
+          if (await asHandle(v) !== hv) throw new GtaError('vehicle target changed');
+          guard(st);
+          const r = await target.restore(look);
           if (r && r.ok === false) throw new Error(r.reason || r.error || 'Vehicle.restore said no');
           return r;
         }, key);
@@ -289,6 +324,7 @@ export function install({ globals, GtaError, handleOf, E }) {
     for (const entry of order) {
       if (st.pending) { fail(entry, 'a previous restore is still running'); continue; }
       try {
+        guard(st);
         const answer = await within(entry.restore, left(), `restore of "${entry.name}"`, st);
         if (answer === false || answer?.ok === false || ['failed', 'partial', 'refused', 'unsupported', 'timed_out'].includes(answer?.state))
           throw new GtaError(answer?.reason || answer?.error || answer?.state || 'restore said no');
@@ -298,6 +334,7 @@ export function install({ globals, GtaError, handleOf, E }) {
       if (!entry.verify || retry.has(entry)) continue;
       if (st.pending) { fail(entry, 'cannot check while a restore is running'); continue; }
       try {
+        guard(st);
         await within(entry.verify, left(), `readback of "${entry.name}"`);
         checked.push(entry.name);
       } catch (e) { fail(entry, e); }
@@ -306,6 +343,7 @@ export function install({ globals, GtaError, handleOf, E }) {
   }
 
   async function replay(st, result) {
+    if (!matches(st)) { result.failed.push(`${st.token}: different game session; nothing replayed`); return; }
     if (st.busy || st.pending) { result.failed.push(`${st.token}: a change is still running; retry undo after it settles`); return; }
     st.busy = true;
     try {
@@ -335,15 +373,17 @@ export function install({ globals, GtaError, handleOf, E }) {
   }
 
   async function place(e, [x, y, z], heading) {
-    const calls = [['SET_ENTITY_COORDS_NO_OFFSET', e, [x, y, z], false, false, false]];
-    if (typeof heading === 'number') calls.push(['SET_ENTITY_HEADING', e, heading]);
+    if (![x, y, z].every(finite) || (heading !== undefined && !finite(heading)))
+      throw new GtaError('intent.place: give [x, y, z] in metres and optionally a finite heading in degrees');
+    const calls = [['SET_ENTITY_COORDS_NO_OFFSET', e, [x, y, z], false, false, false, -1]];
+    if (heading !== undefined) calls.push(['SET_ENTITY_HEADING', e, (heading % 360) * RAD]);
     await g().native.batch(calls);
     return { pos: [x, y, z], heading };
   }
 
   const reads = {
     pos: e => async () => nat('GET_ENTITY_COORDS', e, false),
-    heading: e => async () => nat('GET_ENTITY_HEADING', e),
+    heading: e => async () => degrees(await nat('GET_ENTITY_HEADING', e)),
     health: e => async () => nat('GET_ENTITY_HEALTH', e),
     model: e => async () => nat('GET_ENTITY_MODEL', e),
     attachedTo: e => async () => nat('GET_ENTITY_ATTACHED_TO', e),
@@ -475,6 +515,7 @@ export function install({ globals, GtaError, handleOf, E }) {
     const j = jr === undefined ? journal('intent.correct') : jr;
     const st = j && book.all.get(j.token);
     if (!st || j !== st.journal) throw new GtaError('intent.correct: journal must be one from intent.journal()');
+    guard(st);
     if (st.closed) throw new GtaError(`intent.correct: journal ${j.token} was undone already; start a new intent.journal()`);
     if (st.pending || st.busy) throw new GtaError(`intent.correct: journal ${j.token} is still in use`);
     st.busy = true;
@@ -537,6 +578,7 @@ export function install({ globals, GtaError, handleOf, E }) {
           tries[i]++;
           const count = st.trial?.records;
           try {
+            guard(st);
             const answer = await within(() => x.fix(r.got, attempts, { journal: j, want: x.want, why: r.why }),
               working(), `the fix of "${x.name}"`, st);
             if (keepBest && (answer === false || answer?.ok === false))

@@ -58,7 +58,8 @@ return r
 
 `node --test tools/tests/palette.test.mjs` uses real language scripts with synthetic
 addon replies. On Windows run `node tools/verify.mjs --sim --only palette:` for
-mixed colour routes, control checks and undo in the simulator.
+mixed colour routes, control checks and undo in the simulator. This [focused check](preview.md)
+passed at `787226c` on Windows. The simulator does not render the panels.
 
 **Small live check (not yet run).** In offline Story Mode on a disposable save,
 start on foot with the camera free, an open area 10 m ahead, the game window

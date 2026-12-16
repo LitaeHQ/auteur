@@ -2,7 +2,11 @@
 
 A blind trial gives a fresh agent one sentence and access to Auteur. A rehearsed run uses a reference
 script or a previously seen task. Compare these modes separately. Both use a live game and can change
-the world. Use a disposable session and check cleanup before another run.
+the world. Use a disposable, idle session, with no other agents or players changing it. Full trials
+refuse to start with a running game job or leased camera. Cleanup never stops *all* jobs: the
+job list does not prove which agent started one. A remaining job or camera, failed deletion or
+failed restore blocks a pass. Inspect the reported names and handles before trying another run.
+Check-only mode inspects the current scene; it does not release a camera acquired by another script.
 
 ## Run a trial
 
@@ -30,12 +34,17 @@ best effort, especially if traffic changes or an agent starts a background job.
 |---|---|---|
 | Building car | Number of new props | Inspect the shape and materials in the image. |
 | Handshake | Actors with active scenes or scenarios | Check both actors, hand contact and timing. |
-| Orbit | Active camera or job | Review the footage. The camera may have stopped before the check. |
+| Orbit | Active camera | Review the footage. The camera may have stopped before the check. |
 | Street paint | Pink primary paint on at least 80% of up to 30 vehicles within 60 m | Treat this as a sample of nearby traffic. |
 
 The first three tasks return `review` even when the automatic check succeeds. Their recorded checks
 are supporting evidence. The comparison shows how many runs still require review. Other outcomes
-include `pass`, `fail`, `timeout`, `launch-error`, `check-error` and `unchecked`.
+include `pass`, `fail`, `timeout`, `launch-error`, `agent-error`, `cleanup-error`, `check-error` and `unchecked`.
+
+The handshake reference requires an indexed setup with two direct roles. It checks the cast
+during playback and waits for completion and release. A missing setup is a failed rehearsal, not
+evidence that every handshake is impossible. The orbit reference releases the camera when it
+finishes, so the proxy can be false even after a complete orbit.
 
 The first-run metric (`timeToFirstUsefulMs`) measures time to the first successful Auteur run,
 including read-only queries. Failed calls include tool errors and responses containing `"ok":false`,
