@@ -15,7 +15,7 @@ export const api=[{
   returns:'{state:"proxy_rendered",source:"supplied-proxy",executed:false,visualConfirmed:null,image,viewport,palette,frames,rig?}',
   required:['state','source','image','frames','visualConfirmed'],
   tags:['storyboard','previsualization','contact sheet','proxy render','draft footage','articulated rig','occlusion preview'],
-  summary:'Offline. Attach one labelled solid-box PNG sheet for 1–6 viewpoints or beats. Depth-order opaque model proxies per pixel, using authored world boxes and optional exact rig.at poses. Compare visible, behind and tied proxy pixels, not photos or real proof. Supports per-tile camera or box-pose overrides. No capture, game or file calls. See docs/proxy-playblast.md.',
+  summary:'Offline. Attach one labelled solid-box PNG sheet for 1–6 viewpoints or beats. Depth-order opaque model proxies per pixel, using authored world boxes and optional exact rig.at poses. Compare visible, behind and tied proxy pixels, not photos or real proof. Supports an optional opticalCenter [u,v] and per-tile camera or box-pose overrides. No capture, game or file calls. See docs/proxy-playblast.md.',
   example:ex,
 }];
 
@@ -102,8 +102,8 @@ function paint(B,camera,width,height,focus,out,offsetX,offsetY,stride,bg) {
   const stats=B.map(()=>[0,0,0,0]), seen=focus.map(()=>[Infinity,Infinity,-1,-1]);
   const focusIndex=new Map(focus.map((n,i)=>[n,i]));
   const d=new Float64Array(B.length), faces=new Uint8Array(B.length);
-  const sx=Float64Array.from({length:width},(_,x)=>(2*(x+.5)/width-1)*camera.slope*width/height);
-  const sy=Float64Array.from({length:height},(_,y)=>(1-2*(y+.5)/height)*camera.slope);
+  const sx=Float64Array.from({length:width},(_,x)=>(2*(x+.5)/width-2*camera.opticalCenter[0])*camera.slope*width/height);
+  const sy=Float64Array.from({length:height},(_,y)=>(2*camera.opticalCenter[1]-2*(y+.5)/height)*camera.slope);
   // Fixed face shading for readability: not a real light or colour model.
   const scales=[.88,.82,1,.76,.64,1];
   let depthTies=0;
@@ -146,9 +146,11 @@ export function install({globals,s,GtaError}) {
   const require=(ok,why)=>{if(!ok) throw new GtaError('playblast: '+why);};
   const fields=(o,ks,label)=>require(obj(o)&&Object.keys(o).every(k=>ks.includes(k)),'unexpected '+label+' fields');
   function makeCamera(v) {
-    fields(v,['pos','target','rotDeg','rollDeg','fov'],'view');
+    fields(v,['pos','target','rotDeg','rollDeg','fov','opticalCenter'],'view');
     require(xyz(v.pos)&&num(v.fov,10,130),'view needs bounded XYZ and vertical FOV 10..130°');
-    const {pos,fov}=v;
+    const {pos,fov,opticalCenter=[.5,.5]}=v;
+    require(Array.isArray(opticalCenter)&&opticalCenter.length===2&&[...opticalCenter].every(x=>num(x,0,1)),
+      'view opticalCenter must be a normalized [u,v] inside the image');
     let rot=v.rotDeg;
     if(v.target!==undefined) {
       const roll=v.rollDeg===undefined?0:v.rollDeg;
@@ -159,7 +161,7 @@ export function install({globals,s,GtaError}) {
     } else {
       require(v.rollDeg===undefined&&xyz(rot,360),'view without target needs explicit pitch, roll, yaw in rotDeg');
     }
-    return {pos,fov,...axesFromRotation(rot),slope:Math.tan(fov*radi/2)};
+    return {pos,fov,opticalCenter:[...opticalCenter],...axesFromRotation(rot),slope:Math.tan(fov*radi/2)};
   }
   function extent({min,max},label) {
     require(xyz(min,100)&&xyz(max,100)&&min.every((v,i)=>max[i]-v>=.001),
