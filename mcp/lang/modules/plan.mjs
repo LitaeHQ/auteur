@@ -8,7 +8,7 @@ export const api = [{
   sig: 'await game.plan(goalOrCalls, { readOnly = false, requireUndo = false } = {})',
   returns: '{ state: "draft" | "blocked", executed: false, source, blockers, preflight, steps, recheck, finally, limits }',
   tags: ['planner', 'ordered', 'workflow', 'dependencies', 'preconditions', 'explain', 'recovery', 'read only'],
-  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
+  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior survey or watch results to reuse, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
   example: 'return await game.plan(["capture.start", "place.fit", "cam.orbit", "journey.watch"])',
 }];
 
@@ -32,9 +32,14 @@ const trip = {
   proof: 'Require arrived, reached == total, ordered legs and final dwell. Report sampling gaps.',
 };
 const profiles = new Map(Object.entries({
-  'continuity.watch': read('Bind distinct roles; set bounded sample spacing.', 'Check synchronized sample coverage. Motion between samples is unknown.', [], ['continuity.analyse']),
+  'continuity.watch': read('Recheck identities and bind distinct entities, not survey rows. Set bounded spacing. Keep the original result in this script.', 'Check source, sample count and gaps. Does not cause motion. Motion between samples is unknown.', [], ['continuity.analyse']),
+  'continuity.analyse': offline('Use an original same-script watch result or supplied pose intervals. Define tolerances and require motion separately from formation.', 'Check source and each witness. Provided rows are replay only; neither pose nor timing proves visibility.'),
+  'continuity.frames': read('Use the original same-script watch result, not a JSON copy. Select a bounded sample window.', 'Inspect interval bounds and missing samples. Copies replay as provided data.', ['continuity.watch']),
+  'continuity.at': read('Use the original same-script watch result and a timestamp on the same host clock, not a survey receipt time.', 'Reject gap or outside. Even overlap does not establish a rendered pose.', ['continuity.watch']),
   'world.scan': read('Bound radius and counts.', 'Inspect coverage, warnings and truncation; missing is not absent.'),
   'world.survey': read('Bound radius and candidate count.', 'Inspect sources and relationships. Candidates do not establish visibility or absence.'),
+  'world.select': offline('Use a full current or saved survey. Choose anchor handle and filters; side uses its heading, not the camera.', 'Sample only. Check coverage and recheck identity live before acting. A match is not permission.'),
+  'world.changes': offline('Use two full surveys in receipt order from one known session and build.', 'Check ambiguous identities and sample turnover. Endpoint shifts do not prove a path, spawn or removal.'),
   'prefab.parts': offline('Choose dimensions and material.', 'Inspect errors and no-match. Catalog estimates are not streamed geometry.'),
   'game.lightPlan': offline('Pick named looks or times.', 'Validate each preset. A time is not a prediction of light.'),
   'anim.rehearse': offline('Name roles and time the cues.', 'Inspect timing conflicts and warnings. No playback evidence.'),
@@ -136,6 +141,12 @@ const profiles = new Map(Object.entries({
 }));
 
 const limit = 8;
+// Suggest candidate receipts, not bindings. Saved surveys/frames can come from outside this plan.
+const observations = new Map([
+  ['world.select', ['world.survey', 1]], ['world.changes', ['world.survey', 2]],
+  ['continuity.analyse', ['continuity.watch', 1]], ['continuity.frames', ['continuity.watch', 1]],
+  ['continuity.at', ['continuity.watch', 1]],
+]);
 const singleCall = /^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/;
 const negative = /\b(?:without|never|avoid|do not|don['’]t|not|no|read[- ]only)\b/i;
 
@@ -162,7 +173,7 @@ export function planScene(input, options, registry, ErrorType = Error) {
     else clauses.forEach((s, i) => {
       const { paths, gaps } = sceneRoutes(s, planFor(s), registry);
       for (const gap of gaps) if (!gap.includes('excluded by the request')) blockers.push(gap);
-      if (!paths.length && !gaps.some(g => g.includes('excluded by the request'))) blockers.push('Clause ' + (i + 1) + ' has no independent route. Specify the missing action.');
+      if (!paths.length && !gaps.some(g => g.includes('excluded by the request'))) blockers.push('Clause ' + (i + 1) + ' has no independent route. Check help and provide an explicit call list.');
       // Film this beat and what follows; don't record earlier setup by mistake.
       if (paths.some(p => p.use === 'capture.start')) names.push('capture.start');
       for (const { use } of paths) if (use !== 'capture.start') names.push(use);
@@ -198,7 +209,7 @@ export function planScene(input, options, registry, ErrorType = Error) {
     const required = new Set([use, ...before, ...verify, ...(undo ? [undo] : [])]);
     if ([...required].some(n => n.startsWith('capture.'))) preflight.add('capture.status');
     if (p.effect === 'placement' && use !== 'place.snap' &&
-        names.slice(id).some(n => ['journey.drive', 'journey.watch', 'me.enter', 'intent.correct'].includes(n))) {
+        names.slice(id).some(n => ['journey.drive', 'journey.watch', 'continuity.watch', 'me.enter', 'intent.correct'].includes(n))) {
       required.add('place.recheck');
       recheck.push({ for: id, use: 'place.recheck', proof: 'After motion, before undo: check each final pose and attachment; inspect fresh pictures separately.' });
     }
@@ -208,7 +219,12 @@ export function planScene(input, options, registry, ErrorType = Error) {
       const row = { for: id, use: undo, restore };
       cleanup.push(row);
     }
-    steps.push({ id, use, help: commandEntry(registry, use)?.name, ...spec, before: [...before], verify: [...verify] });
+    // Frames and timestamps must refer to the same take, not a fresh watch for each query.
+    const [producer, count] = observations.get(use) ?? [];
+    const candidates = producer && steps.filter(s => s.use === producer).slice(-count).map(s => s.id);
+    const reuse = !!candidates && candidates.length === count;
+    steps.push({ id, use, help: commandEntry(registry, use)?.name, ...spec,
+      ...(reuse && { inputSteps: candidates }), before: before.filter(n => !reuse || n !== producer), verify: [...verify] });
   }
   for (const n of preflight) if (!has(n)) blockers.push('Missing preflight: ' + n + '.');
   // Close the take before changing the scene back. Remaining resource owners unwind LIFO.

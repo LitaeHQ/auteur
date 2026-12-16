@@ -31,3 +31,36 @@ Here the observer watches an independently driven trip. It doesn't start a drive
 - **Blocked:** no partial action list is returned for missing required references, unsupported calls, policy conflicts or detected ambiguities. Resolve the blockers and plan again. A draft is only a static checklist: it does not validate concrete arguments, deadlines, asset availability, identity, permission, actual visibility, success or restoration.
 
 For a quick offline-only preview of other operations, request `await game.plan(["prefab.parts", "anim.rehearse", "game.lightPlan"], { readOnly: true })`. The output describes those three operations; it does not perform them.
+
+## Follow the same subjects through a take
+
+“Did the couriers stay in formation?” needs more than two endpoints. If the
+English brief has no route, use this explicit read-only plan in **run**:
+
+```js
+return await game.plan([
+  "world.survey", "world.select", "continuity.watch", "continuity.analyse",
+  "continuity.frames", "continuity.at", "world.survey", "world.changes"
+], { readOnly: true })
+```
+
+`inputSteps` suggests the latest matching earlier receipts by ID. Here selection
+uses survey 1; analysis, frame inspection and timestamp lookup can share take 3;
+the endpoint comparison uses surveys 1 and 7, in order. These are suggestions,
+not automatic bindings. Check the actual subjects, session and timing. For
+[selection](world-survey.md), inspect each chosen handle before passing
+`entity(handle)` to [the watch](continuity.md). Reject ambiguous identities.
+Keep the original watch result in that script for `frames` and `at`. Use a
+same-host capture clock for `at`, **not** the survey receipt time. Omit the
+lookup when there is no timed capture.
+
+- A pair of pedestrians can switch sides and return between surveys. Check
+  relative drift throughout the take as well as travel. An unchanged endpoint
+  doesn't prove they held formation.
+- For a banner fitted to a turning boat, plan `["place.fit","continuity.watch","continuity.analyse"]`
+  with `requireUndo:true`. The observer doesn't move the boat. Check that it
+  turned, inspect sampling gaps and run the suggested `place.recheck` before
+  undo. A good fit doesn't prove the banner was visible.
+- With only saved observations, plan `["world.select","world.changes","continuity.analyse"]`.
+  Supply full surveys and separate timed poses. Survey headings are not 3D
+  rotations, and replayed poses count as provided data, not a live take.

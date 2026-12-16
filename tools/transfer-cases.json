@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "repeats": 2,
+  "tasks": [
+    {
+      "id": "window-seat", "family": "composition", "media": "image",
+      "prompt": "Frame a seated reader through a doorway with both jambs visible and a clear view of their hands.",
+      "criteria": ["Both sides of the doorway frame the reader.", "The reader is seated and their hands are unobstructed."]
+    },
+    {
+      "id": "negative-space", "family": "composition", "media": "image",
+      "prompt": "Arrange three planters at different depths so their shadows overlap but each pot has a distinct silhouette.",
+      "criteria": ["Three planters read separately at different depths.", "Cast shadows intersect without the pots obscuring each other."]
+    },
+    {
+      "id": "echo", "family": "performance", "media": "clip",
+      "prompt": "Film a dancer on the right copying the left dancer's gesture one beat later, keeping both in view.",
+      "criteria": ["Both performers stay visible in their assigned places.", "The same gesture is repeated with a clear delay, left first."]
+    },
+    {
+      "id": "passing", "family": "performance", "media": "clip",
+      "prompt": "Have two walkers cross paths under a streetlight then turn to look back at each other without colliding.",
+      "criteria": ["Both walkers pass under the light without intersecting.", "Both turn back toward the other only after passing."]
+    },
+    {
+      "id": "awning", "family": "materials", "media": "image",
+      "prompt": "Build a row of three matching stalls and change just the middle awning to yellow, leaving the counters untouched.",
+      "criteria": ["Matching stalls form one row with a yellow centre awning.", "Baseline and result show the same counters and unchanged outer awnings."]
+    },
+    {
+      "id": "glass", "family": "materials", "media": "clip",
+      "prompt": "Tint one half of a glass divider blue then move past it so the same lamp can be seen through both halves.",
+      "criteria": ["Only one half of the glass gains a blue tint.", "The lamp remains visible through both halves during the move."]
+    },
+    {
+      "id": "occlusion", "family": "tracking", "media": "clip",
+      "prompt": "Follow a cyclist past a column then pick up that same cyclist on the other side without cutting away.",
+      "criteria": ["The column briefly hides the cyclist during a continuous take.", "Identity and direction match before and after the obstruction."]
+    },
+    {
+      "id": "parallel", "family": "tracking", "media": "clip",
+      "prompt": "Film a bus pulling away from a shelter while the waiting passenger stays fixed on the left of the frame.",
+      "criteria": ["The bus visibly departs from the shelter.", "The same stationary passenger remains at frame left throughout."]
+    },
+    {
+      "id": "dusk", "family": "lighting", "media": "clip",
+      "prompt": "Show the same shop in afternoon sun then at twilight without moving the camera and keep the sign readable in both.",
+      "criteria": ["The shop and framing match across two distinct lighting conditions.", "Lettering is legible in both views."]
+    },
+    {
+      "id": "wall", "family": "lighting", "media": "image",
+      "prompt": "Stage two empty chairs against a blank wall and light them from the side so the shadows form a single arch.",
+      "criteria": ["Two empty chairs are clearly visible against a blank wall.", "Side lighting creates a joined arch in the shadows."]
+    }
+  ]
+}
