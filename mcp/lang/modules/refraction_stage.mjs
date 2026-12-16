@@ -1,6 +1,7 @@
 // Ideal refractive planar geometry; no assets, game, material or pixels.
 import {isProxy} from 'node:util/types';
-import {axesFromRotation} from './spatial.mjs';
+import {axesFromRotation,obbCorners} from './spatial.mjs';
+import {renderRefractionProxy} from '../refraction_proxy.mjs';
 
 const tags=['refractive window','flat glass','water interface','Snell','apparent shift','optical framing','offline'];
 export const api=[{
@@ -27,6 +28,14 @@ export const api=[{
   tags,
   summary:'Trace the inverse calibrated pixel ray through the same bounded faces to an authored far-side axial plane. Refuse backward, edge, aperture or total-internal-reflection cases without guessing a destination. Can independently reproject a planned ray.',
   example:'const r=refractionStage.inspect(p,"hero","lamp"); return refractionStage.trace(p,{view:"hero",pixel:r.pixel,farDepthM:3})',
+},{
+  name:'refractionStage.preview',
+  sig:'refractionStage.preview(original,{view?,boxes,width?,height?,compareMatched=true,focus?,attach=true})',
+  returns:'{state:"proxy_rendered",review,order,visualConfirmed:null,worldClearance:null}',
+  required:['state','review','order','visualConfirmed'],
+  tags:[...tags,'split-level proxy','depth order','finite interface coverage'],
+  summary:'Offline. Rasterize declared opaque boxes before and after the same finite refracting interface, resolving the nearest hit across both media and identifying clipped or internally reflected paths. Optional matched-index comparison preserves both apertures. No capture, material or game evidence. See docs/refraction-preview.md.',
+  example:'return refractionStage.preview(p,{view:"hero",boxes:{lamp:{pos:[2,5,1],min:[-.2,-.18,-.3],max:[.2,.18,.3]}},focus:["lamp"]})',
 }];
 
 const meta=()=>({source:'supplied-parallel-planar-refraction-model',visualConfirmed:null,worldClearance:null,executed:false});
@@ -112,9 +121,9 @@ function screen(c,q){
   const d=sub(q,c.pos),f=dot(d,c.forward);
   return f>.005?[c.cx+c.fx*dot(d,c.right)/f,c.cy-c.fy*dot(d,c.up)/f]:null;
 }
-function aperture(P,q,r){
+function aperture(P,q,r,entryOnly=false){
   const entryClear=Math.min(...P.size.map((a,i)=>a*.5-Math.abs(q[i])));
-  const exitClear=P.d?Math.min(...P.exit.map((a,i)=>a*.5-Math.abs(r[i]-P.offset[i]))):entryClear;
+  const exitClear=P.d&&!entryOnly?Math.min(...P.exit.map((a,i)=>a*.5-Math.abs(r[i]-P.offset[i]))):entryClear;
   const clear=Math.min(entryClear,exitClear);
   const state=clear<-1e-9?'aperture_miss':clear<P.edgeM-1e-9||clear<=1e-9?'near_aperture_edge':'inside_windows';
   return {state,entryClearM:R(entryClear),exitClearM:R(exitClear),limiting:entryClear<=exitClear?'entry':'exit'};
@@ -155,27 +164,40 @@ function refracted(P,c,target,margin){
     emergentDeg:R(Math.asin(b/P.farIOR)/rad),opticalM:R(optical),geometricM:R(geom),
     aperture:{entryClearM:a.entryClearM,exitClearM:a.exitClearM,limiting:a.limiting}};
 }
-function trace(P,v,pixel,depth){
-  const A=local(P,v.pos),x=unit(add(v.forward,add(mul(v.right,(pixel[0]-v.cx)/v.fx),mul(v.up,(v.cy-pixel[1])/v.fy))));
-  const z=dot(x,P.N);
-  if(A[2]>-.01)return {state:'unknown',reason:'camera_not_in_near_medium'};
-  if(z<=1e-8)return {state:'unknown',reason:'backward_or_grazing_pixel_ray'};
-  const xy=[dot(x,P.U),dot(x,P.V)],lateral=norm(xy),b=P.nearIOR*lateral,n=P.d?P.paneIOR:P.farIOR;
-  const along=lateral>0?mul(xy,1/lateral):[0,0],entry=add(A.slice(0,2),mul(xy,-A[2]/z)),E=world(P,[...entry,0]);
-  const en=aperture({...P,d:0},entry,entry);
-  if(en.state!=='inside_windows')return {state:'unknown',reason:en.state,entry:RV(E),limiting:'entry'};
-  const refractFailure=(n,stage,extra)=>b>n+1e-11?{state:'unknown',reason:'total_internal_reflection',stage,...extra}:
-      b>=n-1e-11?{state:'unknown',reason:'critical_or_grazing',stage,...extra}:null;
-  const first=refractFailure(n,'entry',{entry:RV(E)});
+// The unrounded transport is shared by the public inverse and depth renderer.
+// Preserve the incident segment even when transmission is refused.
+function transport(P,v,pixel,matched=false,A=local(P,v.pos)){
+  const ray=unit(add(v.forward,add(mul(v.right,(pixel[0]-v.cx)/v.fx),mul(v.up,(v.cy-pixel[1])/v.fy))));
+  const z=dot(ray,P.N),base={ray,preM:Infinity};
+  if(A[2]>-.01)return {...base,reason:'camera_not_in_near_medium'};
+  if(z<=1e-8)return {...base,reason:'backward_or_grazing_pixel_ray'};
+  const nearIOR=P.nearIOR,paneIOR=matched?nearIOR:P.paneIOR,farIOR=matched?nearIOR:P.farIOR;
+  const xy=[dot(ray,P.U),dot(ray,P.V)],lateral=norm(xy),b=nearIOR*lateral,n=P.d?paneIOR:farIOR;
+  const along=lateral>0?mul(xy,1/lateral):[0,0],preM=-A[2]/z,
+    entry=add(A.slice(0,2),mul(xy,preM)),E=world(P,[...entry,0]),pre={ray,preM,entry:E};
+  const en=aperture(P,entry,entry,true);
+  if(en.state!=='inside_windows')return {...pre,reason:en.state,limiting:'entry'};
+  const failure=(value,stage,extra)=>b>value+1e-11?{...extra,reason:'total_internal_reflection',stage}:
+      b>=value-1e-11?{...extra,reason:'critical_or_grazing',stage}:null;
+  const first=failure(n,'entry',pre);
   if(first)return first;
-  const exit=P.d?add(entry,mul(along,P.d*tan(n,b))):entry,X=world(P,[...exit,P.d]),a=aperture(P,entry,exit);
-  if(a.state!=='inside_windows')return {state:'unknown',reason:a.state,entry:RV(E),exit:RV(X),limiting:a.limiting};
-  const second=refractFailure(P.farIOR,'exit',{entry:RV(E),exit:RV(X)});
+  const xyz=P.d?add(entry,mul(along,P.d*tan(n,b))):entry,X=world(P,[...xyz,P.d]),a=aperture(P,entry,xyz),
+    post={...pre,exit:X};
+  if(a.state!=='inside_windows')return {...post,reason:a.state,limiting:a.limiting};
+  const second=failure(farIOR,'exit',post);
   if(second)return second;
-  const J=add(exit,mul(along,depth*tan(P.farIOR,b))),p=world(P,[...J,P.d+depth]);
-  return {state:'predicted',point:RV(p),entry:RV(E),exit:RV(X),farDepthM:depth,
-    incidentDeg:R(Math.asin(b/P.nearIOR)/rad),emergentDeg:R(Math.asin(b/P.farIOR)/rad),
-    clearM:[a.entryClearM,a.exitClearM]};
+  const slope=tan(farIOR,b),dir=unit(add(P.N,add(mul(P.U,along[0]*slope),mul(P.V,along[1]*slope))));
+  return {...post,dir,depthAtExit:preM+P.d*Math.hypot(1,tan(n,b)),xyz,along,slope,
+    incidentDeg:Math.asin(b/nearIOR)/rad,emergentDeg:Math.asin(b/farIOR)/rad,clearM:[a.entryClearM,a.exitClearM]};
+}
+function trace(P,v,pixel,depth){
+  const q=transport(P,v,pixel);
+  if(q.reason)return {state:'unknown',reason:q.reason,
+    ...(q.entry?{entry:RV(q.entry)}:{}),...(q.exit?{exit:RV(q.exit)}:{}),
+    ...(q.limiting?{limiting:q.limiting}:{}),...(q.stage?{stage:q.stage}:{})};
+  const J=add(q.xyz,mul(q.along,depth*q.slope)),p=world(P,[...J,P.d+depth]);
+  return {state:'predicted',point:RV(p),entry:RV(q.entry),exit:RV(q.exit),farDepthM:depth,
+    incidentDeg:R(q.incidentDeg),emergentDeg:R(q.emergentDeg),clearM:q.clearM};
 }
 
 export function install({GtaError,E,s}) {
@@ -219,7 +241,7 @@ export function install({GtaError,E,s}) {
     const a={...meta(),state:good.length?'planned':'blocked',chosen:good[0]?.id??null,candidates,
       geometry:{entrySizeM:[...P.size],thicknessM:P.d,exitSizeM:[...P.exit],exitOffsetM:[...P.offset],edgeM:P.edgeM,
         indices:P.d?[P.nearIOR,P.paneIOR,P.farIOR]:[P.nearIOR,P.farIOR]}};
-    originals.set(a,{P,V,T,details,session:session()});return a;
+    originals.set(a,{P,V,T,details,chosen:a.chosen,session:session()});return a;
   }
   function model(p){
     const m=p&&originals.get(p);
@@ -238,5 +260,52 @@ export function install({GtaError,E,s}) {
     need(num(px[0],0,c.w)&&num(px[1],0,c.h),'pixel outside declared image');
     return {...meta(),...trace(m.P,c,px,q.farDepthM)};
   }
-  return {globals:{refractionStage:{plan,inspect,trace:inverse}}};
+  function preview(p,raw){
+    const m=model(p),q=rec(raw,['view','boxes','width','height','compareMatched','focus','attach'],7,need,'preview'),
+      id=q.view??m.chosen;
+    need(named(id)&&Object.hasOwn(m.V,id),'preview needs an authored view');
+    const c=m.V[id],A=local(m.P,c.pos);
+    need(A[2]<=-.01,'preview camera must be in the authored near medium');
+    const {width=192,height=Math.min(180,Math.max(48,Math.round(width*c.h/c.w))),compareMatched=true,attach=true}=q;
+    need(int(width,64,320)&&int(height,48,180)&&typeof compareMatched==='boolean'&&typeof attach==='boolean',
+      'invalid preview raster or switches');
+    const byId=rec(q.boxes,null,12,need,'preview boxes'),keys=Object.keys(byId).sort();
+    need(keys.length>=1&&new Set(keys.map(k=>k.toLowerCase())).size===keys.length,
+      'preview needs 1..12 distinct proxy roles');
+    const boxes=keys.map((role,i)=>{
+      const x=rec(byId[role],['pos','rotDeg','min','max','colour'],5,need,role+' box'),pos=vec(x.pos,3,100000,need,role+' position'),
+        frame={pos,...axesFromRotation(vec(x.rotDeg??[0,0,0],3,3600,need,role+' rotation'))},
+        min=vec(x.min,3,100,need,role+' min'),max=vec(x.max,3,100,need,role+' max');
+      need(min.every((v,k)=>max[k]-v>=.001),role+' needs increasing box axes of at least .001 m');
+      need(x.colour===undefined||typeof x.colour==='string'&&/^#[a-f0-9]{6}$/i.test(x.colour),role+' colour must be #rrggbb');
+      const sides=obbCorners(frame,min,max).map(a=>local(m.P,a)[2]);
+      const near=sides.every(v=>v<-1e-7),far=sides.every(v=>v>m.P.d+1e-7);
+      need(near||far,role+' intersects or occupies the modeled interface/pane; split wholly near/far proxies');
+      return {id:role,i,frame,min,max,medium:near?'near':'far',colour:x.colour};
+    });
+    const focus=list(q.focus??keys.slice(0,4),0,4,need,'preview focus');
+    need(new Set(focus).size===focus.length&&focus.every(k=>named(k)&&Object.hasOwn(byId,k)),'invalid preview focus IDs');
+    const {frames,order,palette,diagnostic,sheet,viewport,png}=renderRefractionProxy({
+      camera:c,boxes,width,height,compareMatched,focus,
+      ray:(pixel,matched)=>transport(m.P,c,pixel,matched,A),makeImage:attach
+    });
+    let image=null,issue=null;
+    if(attach){
+      const o=session();need(Array.isArray(o?.images),'image attachment budget unavailable');
+      if(o.images.length>=12)issue='attachment_count_budget';
+      else {
+        const data=png.toString('base64');
+        if(o.images.reduce((n,x)=>n+(x.data?.length??0),0)+data.length>8*1024*1024)issue='attachment_bytes_budget';
+        else {
+          o.images.push({data,mimeType:'image/png',via:'supplied-proxy',
+            note:'AUTEUR OFFLINE REFRACTION PROXY: opaque boxes and authored optics only; not game capture.'});
+          image=o.images.length;
+        }
+      }
+    }
+    return {...meta(),source:'supplied-refracted-opaque-proxies',state:'proxy_rendered',view:id,order,
+      review:{image,issue,frames,sheet,viewport,palette,diagnostic,focus,
+        scope:'Finite source-pixel rays through authored windows and opaque boxes, max geometric path 500 m. No physical material, reflection image, capture or world evidence.'}};
+  }
+  return {globals:{refractionStage:{plan,inspect,trace:inverse,preview}}};
 }
