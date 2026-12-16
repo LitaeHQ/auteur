@@ -223,5 +223,14 @@ test('MCP help and run expose the offline plan through stdio', { timeout: 15000 
     assert.match(answers.get(1), /prefab\.parts/);
     assert.match(answers.get(2), /wall_alpha/);
     assert.match(answers.get(2), /0 request\(s\) to the game carrying 0 native call/);
-  } finally { reader.close(); child.stdin.end(); }
+  } finally {
+    // Windows cannot remove tmp while the server still runs in it, so wait for exit before after() deletes it.
+    reader.close();
+    const exited = child.exitCode !== null || child.signalCode !== null
+      ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve));
+    child.stdin.end();
+    const kill = setTimeout(() => child.kill(), 5000);
+    await exited;
+    clearTimeout(kill);
+  }
 });
