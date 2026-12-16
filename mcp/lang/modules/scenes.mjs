@@ -6,11 +6,19 @@ import { methodName, joaatExact } from '../method_names.mjs';
 
 export const api = [{
   name: 'anim.scene.play',
-  sig: 'await anim.scene.play(scene, { roles: { role: ped }, vars: { key: value }, origin?: [x,y,z] | { pos, rot } | ped | false, at?: ped, flags = 0, wait = "end" | "start", release = true, read?: [key], timeoutMs = 60000 })',
-  returns: '{ state: "completed" | "running" | "stopped" | "failed", scene, roles: { role: boundPed }, origin, duration, phase, outputs?, moved?, warnings, reason? }',
+  sig: 'await anim.scene.play(scene, { roles: { role: ped }, vars: { key: value }, origin?: [x,y,z] | { pos, rot } | ped | false, at?: ped, flags = 0, wait = "end" | "start", release = true, read?: [key], checkCast = false, timeoutMs = 60000 })',
+  returns: '{ state: "completed" | "running" | "stopped" | "failed", scene, roles: { role: boundPed }, origin, duration, phase, outputs?, moved?, cast?: { plan, state, roles, reason? }, warnings, reason? }',
   tags: ['animscene', 'scene', 'cutscene', 'sync scene', 'multi actor', 'interaction', 'sit', 'play', 'direct', 'game scene', 'cast'],
-  summary: 'Play one of the game\'s own anim scenes with your cast, the way its scripts do: create it, bind each role to a ped (role names such as "jason" or hashes such as "0x2913C629"; "player"/me for the player), set its variables, place it, load, start and (wait: "end") wait until it finishes, then give it back. vars picks the setter by value: true/false SetBool, an integer SetInt, a fraction SetFloat, a name or "0x..." hash SetString ({ float: 1 } / { int: 1 } / { hash: "x" } force one). Without origin the scene plays where its actors are: at `at`, else the first role that is not the player, at that ped\'s feet and heading. A scene\'s authored origin can be a place across the map, which carries the cast there: origin: false keeps it anyway. read lists GetHashString keys to read when the scene ends (a scene that picks a variant for the next one reports it there). anim.scene.recipe(scene) answers which roles and variables the game sets for it.',
-  example: 'const ped = (await world.peds(6)).find(p => p.handle !== me.handle); if (!ped) return "No actor nearby"; return await anim.scene.play("0x8BD45BC8", { roles: { brian: ped }, wait: "end" })',
+  summary: 'Play one of the game\'s own anim scenes with your cast, the way its scripts do: create it, bind each role to a ped (role names such as "jason" or hashes such as "0x2913C629"; "player"/me for the player), set its variables, place it, load, start and (wait: "end") wait until it finishes, then give it back. vars picks the setter by value: true/false SetBool, an integer SetInt, a fraction SetFloat, a name or "0x..." hash SetString ({ float: 1 } / { int: 1 } / { hash: "x" } force one). Without origin the scene plays where its actors are: at `at`, else the first role that is not the player, at that ped\'s feet and heading. A scene\'s authored origin can be a place across the map, which carries the cast there: origin: false keeps it anyway. read lists GetHashString keys to read when the scene ends (a scene that picks a variant for the next one reports it there). checkCast: true compares your roles with the indexed recipes before creation, then uses GetPed during playback. Check cast.state separately from playback state; even a completed scene can have the wrong actor. See anim.scene.planCast.',
+  example: 'const player = await me.ref(); const ped = (await world.peds(6)).find(p => p.handle !== player); if (!ped) return "No actor nearby"; return await anim.scene.play("0x8BD45BC8", { roles: { brian: ped }, checkCast: true, wait: "end" })',
+}, {
+  name: 'anim.scene.planCast',
+  sig: 'await anim.scene.planCast(scene, { roles = {}, limit = 6 } = {})',
+  returns: '{ scene, indexed, requested: [{ role, hash }], sites: [{ script, line, flags, roles, missing, extra }], partial?, reason? }',
+  required: ['requested', 'sites'],
+  tags: ['animscene', 'cast', 'preflight', 'script', 'role', 'interaction', 'handshake', 'verify', 'actors', 'offline'],
+  summary: 'Check cast names against each scripted setup before playing, even with the game closed. Pass the same roles as play (or placeholders); no actors are resolved. Each site shows direct roles not supplied (missing), names not seen there (extra), oneOf choices, computed names and calls elsewhere. These are clues, not requirements. To test the actual peds, play with checkCast: true, or call sc.checkCast() on a running scene after bind. Only cast.state === "verified" confirms every requested GetPed result during the sample; it does not confirm contact or appearance.',
+  example: 'return await anim.scene.planCast("0x8BD45BC8", { roles: { brian: "guest", player: me } })',
 }, {
   name: 'anim.scene.recipe',
   sig: 'await anim.scene.recipe(scene, { limit = 6 } = {})',
@@ -21,10 +29,10 @@ export const api = [{
 }, {
   name: 'anim.scene.create',
   sig: 'const sc = await anim.scene.create(scene, { flags = 0 } = {})  |  anim.scene.of("scene:3")',
-  returns: 'an AnimScene: sc.id, sc.hash, sc.warnings (a role the scene accepted but GetPed does not read back: an object or vehicle role), and the methods bind(roles), unbind(role), set(vars), get(key, "hash" | "bool" | "float"), origin(pos, rot?) or origin(ped), start({ reset, timeoutMs }), state(), wait({ until: "end" | "running", timeoutMs }), stop(mode), ped(role), methods(), call(name, ...args), release()',
+  returns: 'an AnimScene: sc.id, sc.hash, sc.warnings (a role the scene accepted but GetPed does not read back: an object or vehicle role), and the methods bind(roles), unbind(role), set(vars), get(key, "hash" | "bool" | "float"), origin(pos, rot?) or origin(ped), start({ reset, timeoutMs }), state(), wait({ until: "end" | "running", timeoutMs }), stop(mode), ped(role), checkCast(roles = sc.roles), methods(), call(name, ...args), release()',
   tags: ['animscene', 'scene', 'create', 'bind', 'role', 'origin', 'engine method', 'object'],
-  summary: 'An anim scene as an object, step by step, for what anim.scene.play does not cover: bind roles one at a time, set variables between stages, read what the scene reports (get), stop it early, chain one scene into the next. Every method is one direct engine call with the result read back (bind reads the role\'s ped back with GetPed; start checks IsRunning). The scene belongs to a game script thread and dies with it; release() gives it back when you are done. sc.call(name, ...args) reaches any of its 110 engine methods (sc.methods() lists them, named).',
-  example: 'const sc = await anim.scene.create("0x8BD45BC8"); const ped = (await world.peds(6)).find(p => p !== me); await sc.bind({ brian: ped }); await sc.origin(ped); await sc.start(); const end = await sc.wait(); await sc.release(); return end',
+  summary: 'An anim scene as an object, step by step, for what anim.scene.play does not cover: bind roles one at a time, set variables between stages, read what the scene reports (get), stop it early, chain one scene into the next. bind reads the role\'s ped back with GetPed; start checks IsRunning. checkCast(roles) checks each supplied handle between two running states (default: the roles bound by this wrapper). The scene belongs to a game script thread and dies with it; release() gives it back when you are done. sc.call(name, ...args) reaches any of its 110 engine methods (sc.methods() lists them, named).',
+  example: 'const player = await me.ref(); const ped = (await world.peds(6)).find(p => p.handle !== player); if (!ped) return "No actor nearby"; const sc = await anim.scene.create("0x8BD45BC8"); try { await sc.bind({ brian: ped }); await sc.origin(ped); await sc.start(); return await sc.checkCast() } finally { try { await sc.stop() } finally { await sc.release() } }',
 }, {
   name: 'scripts.call',
   sig: 'await scripts.call(object, method, ...args)  |  scripts.methods(object)  |  scripts.release(object)',
@@ -161,7 +169,7 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
     }
     while (cells.length < m.argCells) cells.push(0);
     const r = await req('call', { method: m.hash, this: thisOf(o), args: cells });
-    if (!r || !Array.isArray(r.cells)) throw new GtaError(`${m.name || m.hash}: ${(r && (r.error || r.reason)) || 'no answer'}`);
+    if (!r || r.ok === false || !Array.isArray(r.cells)) throw new GtaError(`${m.name || m.hash}: ${(r && (r.error || r.reason)) || 'no answer'}`);
     const d = decode(m, r.cells);
     return { result: d.result, kind: d.kind, cells: r.cells, method: { name: m.name, hash: m.hash, slot: m.slot, argCells: m.argCells, resultCells: m.resultCells } };
   };
@@ -173,16 +181,118 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
   const posOf = async e => { const x = typeof e.pos === 'function' ? e : await asEnt(e); return await x.pos(); };
   const headingOf = async e => { if (!(e instanceof Entity)) e = await asEnt(e); const h = await globals.native.GET_ENTITY_HEADING(e); return typeof h === 'number' ? h : Number(h) || 0; };
 
+  // Compare by the same 32-bit keys bind sends. A spelling and its hash cannot be two slots.
+  const roleKeys = roles => {
+    if (!roles || typeof roles !== 'object' || Array.isArray(roles))
+      throw new GtaError('Pass roles as { role: ped }; use {} to see the scripted roles without a cast');
+    const seen = new Map(), keys = Object.keys(roles);
+    if (keys.length > 32) throw new GtaError('Check up to 32 cast members at once');
+    return keys.map(role => {
+      const hash = asHash(role);
+      if (!role.trim() || hash === hex(0) || /^0x/i.test(role.trim()) && !/^0x[0-9a-f]{1,8}$/i.test(role.trim()))
+        throw new GtaError('Use a role name or a non-zero 32-bit hash, not ' + JSON.stringify(role));
+      if (seen.has(hash)) throw new GtaError(`Roles "${role}" and "${seen.get(hash)}" both bind ${hash}; use just one spelling`);
+      if (roles[role] == null) throw new GtaError(`No actor supplied for ${role}; omit the role or provide a ped`);
+      seen.set(hash, role);
+      return { role, hash };
+    });
+  };
+  const planCast = async (scene, { roles = {}, limit = 6 } = {}) => {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 12) throw new GtaError('limit must be 1..12 creation sites');
+    const requested = roleKeys(roles);
+    const plan = { scene: asHash(scene), requested, sites: [] };
+    let source;
+    try { source = await recipe(scene, { limit }); }
+    catch (e) { return { ...plan, indexed: false, reason: e.message }; }
+    plan.indexed = source.indexed;
+    if (source.reason) plan.reason = source.reason;
+    if (source.partial || source.sites.length === limit) plan.partial = true;
+    for (const site of source.sites) {
+      // A conditional name, a helper or a reused field is not evidence that a specific role is required.
+      const mentioned = new Set(), missing = new Set();
+      const rows = site.roles.map(({ role, entity, line, elsewhere }) => {
+        const choices = role?.oneOf || [role];
+        const hashes = choices.map(c => c?.hash ?? (Number.isInteger(c?.value) ? c.value : null))
+          .filter(v => v != null).map(asHash).filter(h => h !== hex(0));
+        const matched = requested.filter(r => hashes.includes(r.hash)).map(r => r.role);
+        for (const key of matched) mentioned.add(key);
+        if (!elsewhere && !role?.oneOf && hashes.length && !matched.length) missing.add(role.name || hashes[0]);
+        return { role, entity, line, ...(elsewhere ? { elsewhere } : {}), matched };
+      });
+      const { script, line, flags } = site;
+      plan.sites.push({ script, line, flags, roles: rows, missing: [...missing],
+        extra: requested.map(r => r.role).filter(key => !mentioned.has(key)) });
+    }
+    return plan;
+  };
+
+  // Keep the live answer compact: join the confirmed role names to each script's own setup.
+  // Never count a guessed branch or a role bound in another function as a direct match.
+  const castReport = (plan, sample) => {
+    const matched = new Set(sample.roles.filter(row => sample.sampled && row.state === 'matched').map(row => row.role));
+    const sites = plan.sites.map(({ script, line, missing, extra, roles }) => {
+      const direct = new Set(roles.filter(r => !r.elsewhere && !r.role?.oneOf).flatMap(r => r.matched));
+      return { script, line, missing, extra, confirmed: [...direct].filter(r => matched.has(r)),
+        unconfirmed: [...direct].filter(r => !matched.has(r)) };
+    });
+    return { ...sample, plan: { ...plan, sites } };
+  };
+
+  const actorHandle = async who => {
+    const raw = isEntity(who) ? who.handle : who;
+    if (typeof raw === 'string' && HANDLE.test(raw)) return raw;
+    return await handleOf(await asEnt(who));
+  };
+  const sameHandle = (a, b) => {
+    const x = HANDLE.exec(a), y = HANDLE.exec(b);
+    return x && y && BigInt(x[1]) === BigInt(y[1]) && BigInt(x[2]) === BigInt(y[2]);
+  };
+  const running = st => st.IsRunning === true && !st.IsFinished && !st.IsAborted;
+  // GetPed at bind time only confirms setup. Sample again between two running states; if a short
+  // scene ends during the reads, we cannot tell which roles were still in play. Never probe guessed roles.
+  const readCast = async (sc, roles, before) => {
+    const rows = roleKeys(roles);
+    const out = { state: 'unconfirmed', sampled: false, roles: rows };
+    if (!rows.length) return { ...out, reason: 'No requested roles to check; pass sc.checkCast({ role: ped })' };
+    for (const row of rows) {
+      row.state = 'unconfirmed';
+      try { row.expected = await actorHandle(roles[row.role]); }
+      catch (e) { row.reason = e.message; }
+    }
+    try {
+      before ??= await sc.state();
+      out.before = { running: before.IsRunning, phase: before.GetPhase };
+      if (!running(before)) return { ...out, reason: 'The scene did not report running before the cast check' };
+      for (const row of rows) {
+        if (row.reason) continue;
+        try {
+          const ped = await sc.ped(row.hash);
+          row.actual = ped?.handle ?? null;
+          if (!row.actual) row.reason = 'GetPed returned no ped; check the role name and whether it is an object or vehicle';
+          else if (!HANDLE.test(row.expected) || !HANDLE.test(row.actual)) row.reason = 'Expected two complete entity handles';
+          else row.state = sameHandle(row.expected, row.actual) ? 'matched' : 'mismatch';
+        } catch (e) { row.reason = e.message; }
+      }
+      const after = await sc.state();
+      out.after = { running: after.IsRunning, phase: after.GetPhase };
+      if (!running(after)) return { ...out, reason: 'The scene did not stay running through the cast check' };
+    } catch (e) { return { ...out, reason: e.message }; }
+    out.sampled = true;
+    if (rows.some(r => r.state === 'mismatch')) return { ...out, state: 'mismatch', reason: 'GetPed returned a different actor; compare expected and actual handles' };
+    if (rows.some(r => r.state !== 'matched')) return { ...out, reason: 'Some roles could not be read back; see cast.roles' };
+    return { ...out, state: 'verified' };
+  };
+
   class AnimScene {
-    constructor(id, info = {}) { this.id = id; this.hash = info.sceneHash || info.hash || null; this.roles = {}; this.info = info; this.warnings = []; }
+    constructor(id, info = {}) { this.id = id; this.hash = info.sceneHash || info.hash || null; this.roles = Object.create(null); this.info = info; this.warnings = []; }
     toJSON() { return { scene: this.hash, objectId: this.id, roles: this.roles }; }
     async methods() { return await methodsOf(this); }
     async call(method, ...args) { return await callMethod(this, method, args); }
     async bind(roles) {
-      const out = {};
+      const out = Object.create(null);
       for (const [role, who] of Object.entries(roles || {})) {
         if (who === null || who === undefined) throw new GtaError(`bind ${role}: no ped given for this role`);
-        const h = await handleOf(who === 'player' || who === 'me' ? me : isEntity(who) ? who : entity(String(who)));
+        const h = await actorHandle(who);
         // A scene made a moment ago takes no roles for its first few frames: the game's scripts bind on later
         // frames and never see it. Ask again for up to 1.5 s while the scene refuses (accepted: false); an entity
         // that does not exist is not worth asking again for.
@@ -262,7 +372,7 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
       for (;;) {
         st = await this.state();
         if (until === 'running' ? st.IsRunning : (st.IsFinished || (!st.IsRunning && !st.IsLoading))) break;
-        if (Date.now() - t0 > timeoutMs) return { ...st, timedOut: true, waitedMs: Date.now() - t0 };
+        if (Date.now() - t0 >= timeoutMs) return { ...st, timedOut: true, waitedMs: Date.now() - t0 };
         await sleep(everyMs);
       }
       return { ...st, waitedMs: Date.now() - t0 };
@@ -273,8 +383,9 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
       const t0 = Date.now();
       let st = { IsRunning: v.running };
       while (st.IsRunning && Date.now() - t0 < 1500) { await sleep(50); st = await this.state(); }
-      return { aborted: v.aborted, running: !!st.IsRunning, waitedMs: Date.now() - t0 };
+      return { aborted: v.aborted, running: st.IsRunning ?? null, waitedMs: Date.now() - t0 };
     }
+    async checkCast(roles = this.roles) { return await readCast(this, roles); }
     async ped(role) { const r = await callMethod(this, 'GetPed', [asHash(role), 0]); return r.result; }
     async release() { methodCache.delete(this.id); return await req('object.release', { objectId: this.id }); }
   }
@@ -286,20 +397,30 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
     return new AnimScene(v.objectId, v);
   };
 
-  const play = async (scene, { roles = {}, vars = {}, origin, at, flags = 0, wait = 'end', release = true, read = [], timeoutMs = 60000, reset = false } = {}) => {
+  const play = async (scene, { roles = {}, vars = {}, origin, at, flags = 0, wait = 'end', release = true, read = [], timeoutMs = 60000, reset = false, checkCast = false } = {}) => {
     const warnings = [];
+    if (typeof checkCast !== 'boolean') throw new GtaError('checkCast must be true or false');
+    const plan = checkCast ? await planCast(scene, { roles }) : null;
+    const out = { scene: asHash(scene) };
+    if (plan) out.cast = castReport(plan, { state: 'unconfirmed', sampled: false, reason: 'Playback did not reach the cast check', roles: [] });
     // One deadline for the whole play: loading and waiting share timeoutMs.
     const deadline = Date.now() + timeoutMs;
     let sc, timedOut = false;
     try { sc = await create(scene, { flags }); }
-    catch (e) { return { scene: asHash(scene), state: 'failed', reason: e.message, warnings }; }
-    const out = { scene: sc.hash, objectId: sc.id };
+    catch (e) { return { ...out, state: 'failed', reason: e.message, warnings }; }
+    out.objectId = sc.id;
     try {
-      const bound = await sc.bind(roles);
+      // Resolve a ledger name once, so a later lookup cannot change the actor used for origin or movement.
+      const cast = [], resolved = Object.create(null);
+      for (const [role, who] of Object.entries(roles)) {
+        if (who == null) throw new GtaError(`bind ${role}: no ped given for this role`);
+        resolved[role] = await asEnt(who);
+        cast.push(resolved[role]);
+      }
+      const bound = await sc.bind(resolved);
       out.roles = bound;
       if (Object.keys(vars).length) out.vars = await sc.set(vars);
       // Where it plays. Without one the scene keeps its authored origin, which can be anywhere on the map.
-      const cast = Object.values(roles).map(w => w === 'player' || w === 'me' ? me : isEntity(w) ? w : entity(String(w)));
       if (origin !== false) {
         const anchor = origin !== undefined ? origin : at || cast.find(e => e !== me && e.handle !== 'player') || cast[0] || me;
         out.origin = await sc.origin(anchor);
@@ -310,6 +431,11 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
       out.loadMs = started.loadMs;
       let st = await sc.state();
       out.duration = st.GetDuration;
+      if (plan) {
+        out.cast = castReport(plan, await readCast(sc, bound, st));
+        if (out.cast.state !== 'verified') warnings.push('cast: ' + out.cast.reason);
+        if (wait !== 'end') st = await sc.state();
+      }
       if (wait === 'end') {
         st = await sc.wait({ until: 'end', timeoutMs: Math.max(0, deadline - Date.now()) });
         if (st.timedOut) { timedOut = true; warnings.push(`the scene still ran after ${timeoutMs} ms`); }
@@ -337,14 +463,15 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
       // A failed scene is always given back. A running one is given back when it was to be waited for to its end
       // (wait: "end" that timed out: stopped first); wait: "start" with release keeps it for the caller.
       if (release && timedOut && out.state === 'running') {
-        await sc.stop().catch(e => warnings.push(`stop: ${e.message}`));
-        out.state = 'stopped';
-        warnings.push('stopped and released at the deadline (timeoutMs)');
+        const stop = await sc.stop().catch(e => { warnings.push(`stop: ${e.message}`); });
+        if (stop?.running === false) out.state = 'stopped';
+        else warnings.push('stop at the deadline was not confirmed; the scene is still held');
       }
       if (out.state === 'failed' || (release && out.state !== 'running')) {
         const rr = await sc.release().catch(e => ({ ok: false, reason: e.message }));
-        out.released = !!rr && rr.ok !== false && rr.state !== 'failed';
-        if (!out.released) { out.sceneObject = sc; warnings.push(`release failed (${(rr && (rr.reason || rr.error)) || 'no answer'}): the scene is still held; sceneObject.release() gives it back`); }
+        out.released = rr?.state === 'verified' && rr.ok !== false && rr.value?.released === true;
+        if (rr?.value?.released && !out.released) warnings.push('scene untracked but release was not confirmed: ' + (rr.reason || rr.state));
+        else if (!out.released) { out.sceneObject = sc; warnings.push(`release failed (${(rr && (rr.reason || rr.error)) || 'no answer'}): the scene is still held; sceneObject.release() gives it back`); }
       } else {
         out.sceneObject = sc;
         if (out.state === 'running') warnings.push(`the scene is still running and held: ${sc.id}; sceneObject.release() (or anim.scene.release("${sc.id}")) gives it back`);
@@ -362,7 +489,7 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
   const prev = globals.anim.scene || {};
   const pedState = async (ped, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped ?? me), sceneId });
   const sceneApi = {
-    play, recipe, create,
+    play, recipe, planCast, create,
     of: id => new AnimScene(String(id)),
     describe: prev.describe || (async name => await req('animscene.describe', { scene: asHash(name) })),
     // state(sceneOrPed): an AnimScene or "scene:N" reads the scene; a ped reads what scene it is in.
@@ -388,6 +515,12 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
 }
 
 export const checks = [{
+  name: 'cast plan checks names and aliases without resolving any actors',
+  code: `const p = await anim.scene.planCast("0x8BD45BC8", { roles: { brian: "guest" } });
+    let why = ""; try { await anim.scene.planCast(p.scene, { roles: { brian: me, "0x2913C629": me } }) } catch (e) { why = e.message }
+    return p.requested[0].hash === "0x2913C629" && /both bind/.test(why) &&
+      (p.indexed === false ? !!p.reason : p.sites.some(s => s.roles.some(r => r.matched.includes("brian"))));`,
+}, {
   // Knowledge only: answers with the game closed, from the decompiled scripts when they are on this machine.
   name: 'scene recipe reads the roles a game scene binds',
   code: 'const r = await anim.scene.recipe("0x8BD45BC8"); log(r.indexed, r.sites && r.sites.length); return r.indexed === false || r.sites.some(s => s.roles.some(x => x.role.hash === "0x2913C629"))',
@@ -398,5 +531,24 @@ export const checks = [{
   // A game scene (0x8BD45BC8, keysbossplanedinnerdateintro: roles brian + player), its brian role played on the nearest
   // ped where it stands, then stopped and given back. 0x8BD45BC8: recipe only, live check pending.
   name: 'a game anim scene plays with a bound cast, reads its state and is released', in: ['game'], changes: true,
-  code: 'const d = (await world.peds(15)).find(p => p.handle !== me.handle); if (!d) { log("no ped nearby"); return false } const sc = await anim.scene.create("0x8BD45BC8"); try { await sc.bind({ brian: d }); await sc.origin(d); await sc.start(); const st = await sc.state(); const back = await sc.ped("brian"); const loaded = await scripts.call(sc, "IsLoaded", 0); const m = await scripts.methods(sc); const stop = await sc.stop(); log(st.GetDuration, back && back.handle, loaded.result, m.count, stop.running); return st.IsRunning === true && back && back.handle === d.handle && loaded.result === true && m.count > 100 && stop.running === false } finally { await sc.release() }',
+  code: `const player = await me.ref();
+    const d = (await world.peds(15)).find(p => p.handle !== player);
+    if (!d) { log("no ped nearby"); return false }
+    const sc = await anim.scene.create("0x8BD45BC8");
+    let started = false, ok, stop, release;
+    try {
+      await sc.bind({ brian: d });
+      await sc.origin(d);
+      started = true;
+      await sc.start();
+      const cast = await sc.checkCast();
+      const loaded = await scripts.call(sc, "IsLoaded", 0);
+      const m = await scripts.methods(sc);
+      log(cast, loaded.result, m.count);
+      ok = cast.state === "verified" && cast.roles[0].expected === d.handle && loaded.result === true && m.count > 100;
+    } finally {
+      try { if (started) stop = await sc.stop() }
+      finally { release = await sc.release(); log(stop, release.state) }
+    }
+    return ok && stop.running === false && release.state === "verified" && release.value.released === true;`,
 }];
