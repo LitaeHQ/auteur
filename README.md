@@ -7,6 +7,11 @@ Auteur is an independent, non-commercial MCP server and [ViceHook](https://githu
 Use Claude, Codex, or Gemini to query game data, control characters and vehicles, and direct the camera.
 You can also [run scripts from the terminal](docs/language.md) without an agent.
 
+For a quick animation, try `await anim.perform(me, "hiphop headbobbing")`. Auteur searches the local
+clip index and checks playback in the game. Use [`anim.sequence`](docs/language.md#animation-and-directing-actors-animation)
+to coordinate actors and a camera. When a command is missing, `await game.routes("vehicle door")` finds
+related commands, native signatures and examples from locally indexed game scripts, even with the game closed.
+
 ![An AI agent communicates with Auteur over MCP. A local pipe connects Auteur to the ViceHook add-on inside GTA VI.](branding/auteur-flow.svg)
 
 One `run` call executes a script that acts in the game, lets the game play it out and checks the result. This one

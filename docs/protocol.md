@@ -41,6 +41,27 @@ waits meanwhile. One that runs across frames is an operation with an id: the req
 
 A native that faults is caught per call and reported; the rest of the batch goes on.
 
+### Scripted ped clips
+
+Direct pipe clients first send `anim.dictionary` with `dict` and `action: "load"`. Wait for
+`value.loaded` before sending `anim.play`. The latter takes a ped handle, a dictionary and a clip
+(`ped`, `dict`, `clip`). Both names and 32-bit hashes work on build `1794606036`.
+
+| `anim.play` action | Result |
+|---|---|
+| `play` (default) | Dispatch the task and check the exact pair on subsequent frames. If it was already playing, a restart is unconfirmed and the result is `partial`. |
+| `status` | Read `value.playing` without changing the task. A verified read can return false. |
+| `stop` | Stop only that pair and check that it is inactive. An already inactive pair needs no dispatch. |
+
+Playback defaults to `durationMs: 5500` with `blendIn` and `blendOut` of 0.125 seconds each.
+Play and stop wait up to 1.2 seconds for the expected state. A successful start says nothing about
+later interruption. Release your dictionary request with `anim.dictionary` and `action: "remove"`.
+The asset may stay resident if another user holds it.
+
+The language handles streaming in `anim.play`. Search, timed actor cues and checkpoints are language
+features documented in [Animation and directing actors](language.md#animation-and-directing-actors-animation).
+The separate `animscene.bind`, `animscene.start` and `animscene.stop` operations remain unsupported.
+
 ## Files beside ViceHook.dll
 
 | File | |

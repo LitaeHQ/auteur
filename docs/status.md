@@ -26,7 +26,7 @@ on the machine and build in front of you.
 | Timeline cuts, cues, loops, restore, bounds, path avoidance (`timeline.probe` / `avoid`), per-frame controllers, scene state (weather/snapshot/restore) | Simulator (weather read-back by name & restore also verified in the game) |
 | Garage: customs, paint by colour, window tint, fitting and removing parts, presets, snapshot and restore | In the game |
 | Vehicle dirt | Dispatched only: the game has no getter |
-| Assemblies: the owner's example (hidden drivable car carrying scaled building walls, per-instance pink glass tower, and cone ring) | In the game |
+| Assemblies with a hidden vehicle, scaled building pieces and per-instance glass colour | Live checks confirmed seating, material changes and root deletion. The building shell was missing from the replay picture. The [visual acceptance test](roadmap.md#a-test-that-ties-it-together) remains open. |
 | Entity controls (scale, alpha, tint) on a prop, a glass facade and a vehicle, and a lamp's light colour; attach rotation, offset frame, flags and a scaled parent | In the game; the light colour has no getter, so the check shows it in pictures rather than reading it |
 | Assembly part changes, clone, hide; refusal of a bad tree; bones | Simulator |
 | `ped.speak`: a line the voice has is spoken, one it lacks is declined | In the game |
@@ -41,6 +41,7 @@ on the machine and build in front of you.
 | Wardrobe (what is worn) | In the game |
 | MetaPed inspection and strip, appearance-preserving heal; Looks; body controls | Earlier live runs |
 | Script threads and type reflection, script and clip search, native hooks, memory workbench | Earlier live runs |
+| `game.routes` command and native discovery | Tested with the game running and closed. Source excerpts depend on the local script index. Search never runs the candidate native. |
 | Protagonist switch, suspicion inspector and stealth level | Earlier live runs |
 | Scripted ped clips by name, hash or search, playback checks and targeted stop | In the game on 1794606036. Missing dictionary and missing clip tested separately. |
 | Authored sequences | Two actors playing at the 0.55 s checkpoint, camera timeline stopped and both actors stopped. A deliberate interruption failed its checkpoint and ran cleanup. Dictionary release can remain unconfirmed. |

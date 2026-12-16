@@ -5,12 +5,19 @@ Common requests should take one short script. For a request nobody anticipated, 
 to discover the relevant game systems, combine them in JavaScript and save a useful new command for next time.
 Keep that path open even when there is no dedicated command.
 
+## What works today
+
+On build `1794606036`, an agent can [find and play a clip](language.md#animation-and-directing-actors-animation),
+direct actors alongside a camera timeline and check whether each actor is still playing at a chosen time.
+The [engine discovery tools](language.md#the-games-natives-scripts-and-memory-speech-core) connect a request
+to commands, native signatures and game code. [Status and limits](status.md) records the live evidence.
+
 ## What to build next
 
-1. **General-purpose engine access.** Play named clips, coordinate actors and direct scenes alongside
-   cameras, props and world state. Expose deeper game systems through searchable calls with examples,
-   argument types, checks and cleanup. For a missing trigger, show the closest usable routes and say
-   exactly what each can achieve. Keep engine-owned scenes distinct from sequences authored in Auteur.
+1. **General-purpose engine access.** Validate how the game binds actors to an engine-owned AnimScene,
+   starts it and releases it. Test interrupted playback, different rigs and animation layers. For each
+   new system, expose searchable calls with argument types, examples, outcome checks and cleanup.
+   When a trigger is unavailable, show what the closest supported route can achieve.
 2. **Spatial and visual reasoning.** Give the agent dimensions, local axes, pivots, attachment points,
    material regions and visibility from the camera. It should be able to fit a window to a wall and
    tell whether either is in shot.
@@ -24,6 +31,9 @@ Keep that path open even when there is no dedicated command.
 ## A test that ties it together
 
 > Make a drivable car out of scaled-down buildings with pink windows.
+
+The current replay confirmed seating, material changes and cleanup. The captured view showed the seated
+player without a visible building shell. The visual test remains open.
 
 Start with that sentence and a clean session. The agent should find suitable pieces, fit them around
 the vehicle, recolour the windows and inspect the result from several angles. Drive, turn and film it.
