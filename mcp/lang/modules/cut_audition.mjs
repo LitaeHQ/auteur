@@ -5,6 +5,7 @@ import {axesFromRotation,obbCorners,toLocal,toWorld} from './spatial.mjs';
 
 const tags=['cut audition','camera editorial','editorial alternatives','match on action','eyeline','same source clock','continuity','synthetic cut pairs'];
 const demo='const box=(x,z)=>({pos:[x,0,z],min:[-.25,-.14,-.45],max:[.25,.14,.45]});const brief={name:"Parcel cross",fps:24,frames:24,boxes:{parcel:box(0,1.3),reader:box(1.6,1.3)},motion:{parcel:[{frame:0,pos:[-.3,0,1.3]},{frame:24,pos:[.3,0,1.3]}]},axis:["parcel","reader"],cameras:{wide:{pos:[0,-5,1.4],target:[0,0,1.4],fov:48},detail:{pos:[.3,-4.7,1.45],target:[.1,0,1.4],fov:46},side:{pos:[.4,-5.1,1.5],target:[.1,0,1.4],fov:47}},beats:[{id:"intro",atFrame:0,roles:["parcel"]},{id:"arrival",atFrame:12,roles:["parcel"],join:"cut"}],formats:{wide:{raster:[160,90]}}};const a=cutAudition.plan({brief,axisSide:"right",schedules:{first:{cameras:{intro:"wide",arrival:"detail"}},second:{cameras:{intro:"wide",arrival:"side"}}},marks:{parcel:{role:"parcel",local:[0,0,0]}},checks:{arrival:{action:{mark:"parcel"}}}});';
+const finishExample="const a=cutAudition.plan({\"brief\":{\"name\":\"Gallery dialogue finish\",\"fps\":24,\"frames\":36,\"boxes\":{\"host\":{\"pos\":[-1.05,0,1.35],\"colour\":\"#e89647\",\"min\":[-0.28,-0.14,-0.48],\"max\":[0.28,0.14,0.53]},\"guest\":{\"pos\":[1.05,0,1.35],\"colour\":\"#4cc595\",\"min\":[-0.28,-0.14,-0.48],\"max\":[0.28,0.14,0.53]}},\"axis\":[\"host\",\"guest\"],\"cameras\":{\"lead\":{\"pos\":[-0.4,-5,1.51],\"target\":[-0.4,0,1.51],\"fov\":45},\"loose\":{\"pos\":[-0.43,-5.4,1.49],\"target\":[-0.43,0,1.49],\"fov\":45},\"answer\":{\"pos\":[0.4,-5,1.51],\"target\":[0.4,0,1.51],\"fov\":45}},\"beats\":[{\"id\":\"host\",\"atFrame\":0,\"roles\":[\"host\"],\"cues\":[{\"id\":\"ask\",\"frame\":14}]},{\"id\":\"answer\",\"atFrame\":22,\"roles\":[\"guest\"],\"join\":\"cut\",\"cues\":[{\"id\":\"reply\",\"frame\":27}]}],\"formats\":{\"wide\":{\"raster\":[160,90]},\"portrait\":{\"raster\":[99,176],\"maxPanUVPerS\":[0.2,0.15]}}},\"axisSide\":\"right\",\"marks\":{\"host_eye\":{\"role\":\"host\",\"local\":[0,-0.13,0.435]},\"guest_eye\":{\"role\":\"guest\",\"local\":[0.15,-0.13,0.43]}},\"checks\":{\"answer\":{\"eyeline\":{\"out\":\"host_eye\",\"in\":\"guest_eye\",\"minRoom\":0.55,\"outDirection\":\"right\"}}},\"schedules\":{\"close\":{\"cameras\":{\"host\":\"lead\",\"answer\":\"answer\"}},\"loose\":{\"cameras\":{\"host\":\"loose\",\"answer\":\"answer\"}}}});const f=cutAudition.finish(a,\"close\",{\"windows\":[{\"enter\":\"answer\",\"format\":\"portrait\",\"side\":\"outgoing\",\"spanFrames\":8,\"holdFrames\":2,\"maxDeltaUV\":[0.04,0]}]});";
 export const api=[
   {name:'cutAudition.plan',sig:'cutAudition.plan({brief,axisSide,schedules,cutWindows?,marks,checks})',
     returns:'{state:"qualified_options"|"blocked",clock,options,qualified,auditionKey,visualConfirmed:null}',
@@ -14,6 +15,16 @@ export const api=[
     returns:'{state:"qualified"|"cut-conflict"|"blocked",cut,format,proof,picture?,auditionKey,visualConfirmed:null}',
     required:['state','auditionKey','visualConfirmed'],tags,example:demo+'return cutAudition.cut(a,"first","arrival","wide")',
     summary:'Offline. Read exact at-cut optical witnesses and, optionally, render actual previous/next integer frames in the same authored edit. Keeps an editorial rejection inspectable without creating a valid handoff.'},
+  {name:'cutAudition.finish',sig:'cutAudition.finish(original,option,{windows,maxTiles?})',
+    returns:'{state:"finish-qualified"|"finish-blocked"|"unchanged",reason?,baselinePackageKey,packageKey?,changes,qualified,visualConfirmed:null}',
+    required:['state','baselinePackageKey','changes','qualified','visualConfirmed'],tags:[...tags,'lookroom finish','crop-only correction','eyeline rescue'],
+    example:finishExample+'return f',
+    summary:'Offline. Correct a named eyeline’s look-room or vertical alignment using only an authorized source-crop offset and local native fade/hold. Never change masters, acting, cut positions, cues or existing delivery limits; re-audit the complete result before allowing handoff.'},
+  {name:'cutAudition.compareFinish',sig:'cutAudition.compareFinish(originalFinish,enter,format)',
+    returns:'{state,baselinePackageKey,packageKey,auditionKey,eyeReadback,before,after,picture,visualConfirmed:null}',
+    required:['state','baselinePackageKey','packageKey','visualConfirmed'],tags:[...tags,'lookroom finish','crop-only correction'],
+    example:finishExample+'return cutAudition.compareFinish(f,"answer","portrait")',
+    summary:'Offline. Render untreated/finished authored views at the same native source frame using one unchanged master camera and scene. Show the cut eye-room readings separately at their exact mathematical boundary.'},
   {name:'cutAudition.handoff',sig:'cutAudition.handoff(original,option)',
     returns:'{format:"auteur.camera-editorial/1",packageKey,clock,shots,edit,turnover,visualConfirmed:null}',
     required:['format','packageKey','edit','turnover','visualConfirmed'],tags,example:demo+'return cutAudition.handoff(a,"first")',
@@ -55,7 +66,7 @@ const numeric=(n,a,b)=>Number.isFinite(n)&&a<=n&&n<=b,
   };
 
 export function install({globals,s,GtaError}){
-  const receipts=new WeakMap(),need=(ok,why)=>{if(!ok)throw new GtaError('cutAudition: '+why);};
+  const receipts=new WeakMap(),finishes=new WeakMap(),need=(ok,why)=>{if(!ok)throw new GtaError('cutAudition: '+why);};
   function cloneInput(v){
     let budget=5000;
     function clone(x,depth){
@@ -285,6 +296,33 @@ export function install({globals,s,GtaError}){
     return result;
   }
 
+  function qualify(c,P,option,picks){
+    const pack=globals.cameraEditorial.handoff(P),proof=new Map(),issues=[],master=pack.formats[0].id;
+    for(const q of pack.shots){
+      // Camera Editorial has already checked each crossing analytically
+      // inside its beat; verify its constant side matches this common
+      // audition brief, not merely that the schedule is self-consistent.
+      const f=globals.cameraEditorial.frame(P,q.atFrame,{format:master,side:'right'}),[a,b]=c.brief.axis.map(k=>f.poses[k].pos),
+        [x,y]=diff(b,a),[u,v]=diff(f.view.pos,a),side=x*v-y*u>0?'left':'right';
+      if(side!==c.axisSide)issues.push({reason:'outside-frozen-action-side',enter:q.id,atFrame:q.atFrame,expected:c.axisSide,observed:side});
+    }
+    if(issues.length)return {header:{id:option,state:'blocked',picks,issues},proof};
+    for(let i=1;i<pack.shots.length;i++){
+      const prior=pack.shots[i-1],next=pack.shots[i],T=next.atFrame,Z=c.checks[next.id];
+      for(const [format,F] of Object.entries(c.formatBank)){
+        const L=globals.cameraEditorial.frame(P,T,{format,side:'left'}),H=globals.cameraEditorial.frame(P,T,{format,side:'right'}),checks=[];
+        need(L.shot===prior.id&&H.shot===next.id&&L.atFrame===T&&H.atFrame===T,'Camera Editorial returned wrong cut sides');
+        if(Z.action)checks.push(motion(c,F,prior,next,T,Z.action,L,H,t=>globals.cameraEditorial.frame(P,t,{format,side:'right'})));
+        if(Z.eyeline)checks.push(gaze(c,F,prior,next,Z.eyeline,L,H));
+        for(const k of checks)for(const e of k.issues)issues.push({enter:next.id,atFrame:T,format,kind:k.kind,reason:e.reason,next:e.next});
+        proof.set(next.id+'/'+format,{enter:next.id,format,atFrame:T,from:{shot:prior.id,camera:prior.camera},
+          to:{shot:next.id,camera:next.camera},checks,state:checks.every(k=>!k.issues.length)?'qualified':'cut-conflict'});
+      }
+    }
+    return {header:{id:option,state:issues.length?'cut-conflict':'qualified',picks,packageKey:pack.packageKey,
+      issues:issues.slice(0,12),issueCount:issues.length,checkedCutFormats:proof.size},P,pack,proof};
+  }
+
   function plan(input){
     requireCamera();
     const c=config(input),rows=new Map();
@@ -299,30 +337,7 @@ export function install({globals,s,GtaError}){
           witness:first,continuity:P.coverage??null}]},proof:new Map()});
         continue;
       }
-      const pack=globals.cameraEditorial.handoff(P),proof=new Map(),issues=[],master=pack.formats[0].id;
-      for(const q of pack.shots){
-        // Camera Editorial has already checked each crossing analytically
-        // inside its beat; verify its constant side matches this common
-        // audition brief, not merely that the schedule is self-consistent.
-        const f=globals.cameraEditorial.frame(P,q.atFrame,{format:master,side:'right'}),[a,b]=c.brief.axis.map(k=>f.poses[k].pos),
-          [x,y]=diff(b,a),[u,v]=diff(f.view.pos,a),side=x*v-y*u>0?'left':'right';
-        if(side!==c.axisSide)issues.push({reason:'outside-frozen-action-side',enter:q.id,atFrame:q.atFrame,expected:c.axisSide,observed:side});
-      }
-      if(issues.length){rows.set(v.id,{header:{id:v.id,state:'blocked',picks,issues},proof});continue;}
-      for(let i=1;i<pack.shots.length;i++){
-        const prior=pack.shots[i-1],next=pack.shots[i],T=next.atFrame,Z=c.checks[next.id];
-        for(const [format,F] of Object.entries(c.formatBank)){
-          const L=globals.cameraEditorial.frame(P,T,{format,side:'left'}),H=globals.cameraEditorial.frame(P,T,{format,side:'right'}),checks=[];
-          need(L.shot===prior.id&&H.shot===next.id&&L.atFrame===T&&H.atFrame===T,'Camera Editorial returned wrong cut sides');
-          if(Z.action)checks.push(motion(c,F,prior,next,T,Z.action,L,H,t=>globals.cameraEditorial.frame(P,t,{format,side:'right'})));
-          if(Z.eyeline)checks.push(gaze(c,F,prior,next,Z.eyeline,L,H));
-          for(const k of checks)for(const e of k.issues)issues.push({enter:next.id,atFrame:T,format,kind:k.kind,reason:e.reason,next:e.next});
-          proof.set(next.id+'/'+format,{enter:next.id,format,atFrame:T,from:{shot:prior.id,camera:prior.camera},
-            to:{shot:next.id,camera:next.camera},checks,state:checks.every(k=>!k.issues.length)?'qualified':'cut-conflict'});
-        }
-      }
-      rows.set(v.id,{header:{id:v.id,state:issues.length?'cut-conflict':'qualified',picks,packageKey:pack.packageKey,
-        issues:issues.slice(0,12),issueCount:issues.length,checkedCutFormats:proof.size},P,pack,proof});
+      rows.set(v.id,qualify(c,P,v.id,picks));
     }
     const options=[...rows.values()].map(k=>k.header),qualified=options.filter(k=>k.state==='qualified').map(k=>k.id),
       clock={fps:c.fps,frames:c.frames,sourceFrameZero:0},
@@ -338,6 +353,112 @@ export function install({globals,s,GtaError}){
     const use=receipts.get(r);need(use,'expected original cut audition');const h=use.rows.get(option);
     need(h,'unknown audition schedule');return {use,h};
   }
+  function finish(r,option,options){
+    const {use,h}=input(r,option),c=use.c,o=fields(cloneInput(options),['windows','maxTiles'],'finish authority'),
+      {maxTiles=1000}=o;
+    need(globals.cameraEditorial?.reframeLocal,'local crop refinement is unavailable');
+    need(Array.isArray(o.windows)&&int(o.windows.length,1,4)&&int(maxTiles,1,1000),'authorize 1..4 windows and a bounded raster budget');
+    const slots=new Set(),request=o.windows.map(x=>{
+      const v=fields(x,['enter','format','side','spanFrames','holdFrames','maxDeltaUV'],'finish window'),
+        {enter,format,side,spanFrames,holdFrames=1,maxDeltaUV}=v,k=enter+'/'+format;
+      need(c.byId.has(enter)&&c.byId.get(enter)>0&&id(format)&&Object.hasOwn(c.formatBank,format)&&
+        (side==='outgoing'||side==='incoming')&&int(spanFrames,3,24)&&int(holdFrames,1,spanFrames-1)&&
+        Array.isArray(maxDeltaUV)&&maxDeltaUV.length===2&&maxDeltaUV.every(n=>numeric(n,0,.25))&&maxDeltaUV.some(n=>n>0)&&
+        !slots.has(k),'one exact side per cut+format; authorize fade/hold and bounded source-UV offsets');
+      slots.add(k);return {enter,format,side,spanFrames,holdFrames,maxDeltaUV};
+    });
+    const data={...flags,source:'authored-eyeline-finish',option,clock:{fps:c.fps,frames:c.frames,sourceFrameZero:0},
+      requested:request,originalAuditionKey:use.auditionKey,baselinePackageKey:h.header.packageKey??null,axisSide:c.axisSide,selection:null};
+    const changes=[],windows=[],held=[];
+    const done=(state,extra,after=null)=>{
+      const accepted=after?.header.state==='qualified'&&(state==='finish-qualified'||state==='unchanged');
+      const auditionKey=digest({original:use.auditionKey,option,authority:request,changes,held,
+        packageKey:after?.header.packageKey??null,state,extra,checks:[...(after?.proof?.values()??[])]});
+      const result=structuredClone({...data,state,auditionKey,changes,held,...extra,qualified:accepted?[option]:[],
+        packageKey:accepted?after.header.packageKey:null,previewPackageKey:after?.header.packageKey??null});
+      const row=after??{header:{id:option,state:'blocked',picks:h.header.picks,issues:[{reason:extra.reason}]},proof:new Map()};
+      receipts.set(result,{c,rows:new Map([[option,row]]),auditionKey});
+      if(after&&h.P)finishes.set(result,{c,option,before:h,after,auditionKey,changes});
+      return result;
+    };
+    if(!h.P)return done('finish-blocked',{reason:'no-authorized-source-edit',issues:h.header.issues});
+    const problems=[];
+    for(const a of request){
+      const i=c.byId.get(a.enter),left=a.side==='outgoing',index=left?0:1,proof=h.proof.get(a.enter+'/'+a.format),
+        e=proof.checks.find(k=>k.kind==='eyeline'),label={enter:a.enter,format:a.format,side:a.side};
+      const fail=(reason,extra={})=>problems.push({...label,reason,...extra});
+      if(!e){fail('no-authored-eyeline-check');continue;}
+      const notPatchable=e.issues.find(x=>x.reason!=='look-room'&&x.reason!=='eye-height-jump');
+      if(notPatchable){fail('eyeline-not-solvable-by-crop',{witness:notPatchable.reason});continue;}
+      const T=proof.atFrame,shot=h.pack.shots[i-(left?1:0)],from=left?T-a.spanFrames:T,to=left?T:T+a.spanFrames;
+      if(from<shot.atFrame||to>shot.endFrame){fail('local-window-exceeds-shot',{from,to,shot:[shot.atFrame,shot.endFrame]});continue;}
+      const R=globals.cameraEditorial.frame(h.P,T,{format:a.format,side:left?'left':'right'}).rectUvNano,
+        w=(R[2]-R[0])/1e9,l=(R[3]-R[1])/1e9,rooms=e.lookRoomUvNano.map(q=>q/1e9),
+        direction=Math.sign(e.horizontalLookUvNano[index]),Y=e.eyeUVNano.map(q=>q[1]/1e9),
+        min=e.tolerance.minRoom,gap=e.tolerance.maxHeightJump;
+      if(rooms[1-index]+5e-9<min){
+        fail('other-side-needs-correction',{otherRoomUvNano:e.lookRoomUvNano[1-index],limitUvNano:nano(min)});continue;
+      }
+      // A constant-size crop translates UV while retaining its ray scale.
+      // Choose only the minimum directed offset, with two millionths of
+      // output UV inset to keep floating-point/transport boundary stable.
+      const dY=Y[index]-Y[1-index],padding=.000002,dx=rooms[index]<min-5e-9?(min-rooms[index]+padding)*w*direction:0,
+        dy=Math.abs(dY)>gap+5e-9?(Math.abs(dY)-gap+padding)*l*Math.sign(dY):0,
+        deltaUV=[dx||0,dy||0];
+      if(!deltaUV.some(x=>x!==0)){held.push({...label,reason:'already-within-eyeline-gates'});continue;}
+      if(deltaUV.some((v,i)=>Math.abs(v)>a.maxDeltaUV[i]+1e-10)){
+        fail('offset-exceeds-authority',{neededUvNano:deltaUV.map(nano),allowedUvNano:a.maxDeltaUV.map(nano)});continue;
+      }
+      const keys=left?[{frame:from,deltaUV:[0,0]},{frame:T-a.holdFrames,deltaUV},{frame:T,deltaUV}]:
+        [{frame:T,deltaUV},{frame:T+a.holdFrames,deltaUV},{frame:to,deltaUV:[0,0]}];
+      windows.push({shot:shot.id,format:a.format,keys});
+      changes.push({...label,shot:shot.id,atFrame:T,window:[from,to],holdFrames:a.holdFrames,
+        deltaUvNano:deltaUV.map(nano),before:{lookRoomUvNano:e.lookRoomUvNano,heightJumpUvNano:e.heightJumpUvNano}});
+    }
+    if(problems.length)return done('finish-blocked',{reason:'requested-crop-cannot-resolve-eyeline',issues:problems});
+    if(!windows.length)return h.header.state==='qualified'?done('unchanged',{issues:[]},h):
+      done('finish-blocked',{reason:'no-eligible-eyeline-change',issues:h.header.issues});
+    const P=globals.cameraEditorial.reframeLocal(h.P,{windows,maxTiles});
+    if(P.state!=='planned')return done('finish-blocked',{reason:'reframed-camera-refused',cameraWitness:{
+      reason:P.reason,shot:P.shot??null,format:P.format??null,witness:P.witness??null,workTiles:P.workTiles}});
+    const A=qualify(c,P,option,h.header.picks);
+    need(A.pack&&digest(A.pack.shots)===digest(h.pack.shots)&&digest(A.pack.edit)===digest(h.pack.edit)&&
+      digest(A.pack.clock)===digest(h.pack.clock),'crop refinement changed the frozen cut/source contract');
+    for(const x of changes){
+      const E=A.proof.get(x.enter+'/'+x.format).checks.find(k=>k.kind==='eyeline');
+      x.after={lookRoomUvNano:E.lookRoomUvNano??null,heightJumpUvNano:E.heightJumpUvNano??null};
+    }
+    return done(A.header.state==='qualified'?'finish-qualified':'finish-blocked',
+      {...(A.header.state==='qualified'?{}:{reason:'rechecked-cut-conflict'}),issues:A.header.issues,
+       localWindows:P.localWindows,checkedCutFormats:A.header.checkedCutFormats},A);
+  }
+
+  function compareFinish(r,enter,format){
+    const Z=finishes.get(r);need(Z,'expected a finish with an audited crop draft');
+    const {c,before,after,auditionKey,changes}=Z,a=changes.find(x=>x.enter===enter&&x.format===format);
+    need(a,'no refined cut side for that format');
+    const atFrame=a.side==='outgoing'?a.atFrame-1:a.atFrame,F=c.formatBank[format],
+      L=globals.cameraEditorial.frame(before.P,atFrame,{format,side:'right'}),H=globals.cameraEditorial.frame(after.P,atFrame,{format,side:'right'});
+    // Same physical pinhole position, aim, secondary FOV, original shape
+    // and role poses. Only the crop principal coordinate may differ.
+    need(L.shot===H.shot&&digest(L.poses)===digest(H.poses)&&digest(L.view.pos)===digest(H.view.pos)&&
+      digest(L.view.rotDeg)===digest(H.view.rotDeg)&&Math.abs(L.view.fov-H.view.fov)<=1e-10,'comparison did not retain the same source camera and event');
+    const q=globals.playblast.sheet({boxes:c.boxes,frames:[L,H].map(k=>({atS:k.atFrame/c.fps,view:k.view,poses:k.poses})),
+      width:F.raster[0],height:F.raster[1],columns:2});
+    const data=Number.isInteger(q.image)?s?.images?.[q.image-1]?.data:null,picture=typeof data==='string'?{
+      kind:'cut-audition-same-frame-finish',proxyOnly:true,image:q.image,sha256:createHash('sha256').update(Buffer.from(data,'base64')).digest('hex')
+    }:null;
+    const role=a.side==='outgoing'?c.marks[c.checks[enter].eyeline.out].role:c.marks[c.checks[enter].eyeline.in].role,
+      roleIndex=q.palette.findIndex(k=>k[0]===role),stats=q.frames.map(k=>{
+        const [projectedPx,visiblePx,occludedPx,tiedPx]=k.stats[roleIndex];
+        return {tile:k.tile,role,projectedPx,visiblePx,occludedPx,tiedPx};
+      });
+    return structuredClone({...flags,source:'authored-eyeline-finish-comparison',state:picture?'proxy_rendered':'proxy_partial',auditionKey,
+      baselinePackageKey:before.pack.packageKey,packageKey:after.pack.packageKey,format,enter,atFrame,side:a.side,
+      exactEyeBoundaryFrame:a.atFrame,eyeReadback:{before:a.before,after:a.after},picture,
+      before:{...stats[0],rectUvNano:L.rectUvNano},after:{...stats[1],rectUvNano:H.rectUvNano},attachmentIssue:q.issue});
+  }
+
   function onPass(r,option){
     const x=input(r,option);need(x.h.header.state==='qualified','schedule has not qualified in every delivery aspect');
     return x;
@@ -370,5 +491,5 @@ export function install({globals,s,GtaError}){
     }:null;
     return structuredClone({...common,state:proof.state,proof,picture,views,attachmentIssue:q.issue});
   }
-  return {globals:{cutAudition:{plan,cut,handoff,preview}}};
+  return {globals:{cutAudition:{plan,cut,finish,compareFinish,handoff,preview}}};
 }

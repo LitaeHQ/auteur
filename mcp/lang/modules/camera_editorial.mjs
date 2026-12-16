@@ -29,6 +29,11 @@ export const api=[
     example:demo.replace('const p=cameraEditorial.plan(', 'const brief=(')+
       'const r=cameraEditorial.repair(brief,{}); return cameraEditorial.compareRepair(r,{beforeCamera:"wide",format:"wide",atFrame:12})',
     summary:'Offline. Render a named eligible original-camera hypothesis and the selected corrected edit at the same native event. Exact before/after raster pixel readback, not a pass made from a borrowed screenshot.'},
+  {name:'cameraEditorial.reframeLocal',sig:'cameraEditorial.reframeLocal(original,{windows,maxTiles?})',
+    returns:'{state:"planned"|"blocked",reason?,packageKey?,baselinePackageKey,localWindows?,visualConfirmed:null}',
+    required:['state','baselinePackageKey','visualConfirmed'],tags:[...tags,'delivery crop finish','pinned crop authorization'],
+    example:demo+'return cameraEditorial.reframeLocal(p,{windows:[{shot:"reveal",format:"portrait",keys:[{frame:0,deltaUV:[.01,0]},{frame:12,deltaUV:[0,0]}]}]})',
+    summary:'Offline. Apply only explicit per-format source-UV crop offsets inside authorized native windows; hold the exact original path outside, do not move master or cuts, and recheck all continuous protected corners and actual proxy pixels before returning a fresh camera-edit receipt.'},
   {name:'cameraEditorial.handoff',sig:'cameraEditorial.handoff(original)',
     returns:'{format:"auteur.camera-editorial/1",packageKey,clock,formats,shots,edit,turnover,visualConfirmed:null}',
     required:['format','packageKey','edit','turnover','visualConfirmed'],tags,
@@ -247,30 +252,37 @@ export function install({GtaError,globals,s}) {
         return refusal('master-safe-frame',{frame:b.keys[i],role});
     }
     for(const f of m.formats){
-      const protect=Object.fromEntries(b.roles.map(r=>[r,f.safe])),track={id:b.id,protect,keys:b.keys.map((t,i)=>({
-        atS:(t-b.atFrame)/m.fps,boxes:Object.fromEntries(b.roles.map(r=>[r,rect(c,paths[i][r])]))
-      }))};
-      const crop=globals.reframeTrack.plan({sourceAspect:m.aspect,outputAspect:f.aspect,maxPanUVPerS:f.pan,retained:[1],ease:'linear',shots:[track]});
-      if(crop.state!=='planned')return refusal('crop-plan',{format:f.id,detail:crop.reason??crop.attempts?.[0]?.fail??null});
-      k.crops[f.id]=crop;
-      const crops=b.keys.map(t=>viewAt(m,k,f,t));
-      const not=crops.findIndex(p=>p.state!=='modeled');
-      if(not>=0)return refusal('crop-view-unrepresentable',{frame:b.keys[not],format:f.id,detail:crops[not].reason});
-      let worst=null;
-      for(let j=1;j<b.keys.length;j++)for(const r of b.roles){
-        const q=continuous(c,paths[j-1][r],paths[j][r],crops[j-1].rect,crops[j].rect,f.safe),t=b.keys[j-1]+q.u*(b.keys[j]-b.keys[j-1]);
-        if(worst===null||q.value<worst.marginDepthM)worst={role:r,frame:t,marginDepthM:q.value,axis:q.axis,side:q.side};
-      }
-      if(worst.marginDepthM<-edge)return refusal('continuous-crop-margin',{format:f.id,...worst});
-      k.proof[f.id]={safeRegion:f.safe,normalizedUvScale:1e9,
-        cropKeys:b.keys.map((frame,i)=>({frame,rectUvNano:crops[i].rect.map(nano)})),
-        continuous:{method:'affine world corner vs moving crop; quadratic signed gate extrema',worst}};
+      const r=buildCrop(m,k,f,b.keys,paths);
+      if(r.fail)return refusal(r.fail.reason,Object.fromEntries(Object.entries(r.fail).filter(([a])=>a!=='reason')));
+      k.crops[f.id]=r.crop;k.proof[f.id]=r.proof;
     }
     return k;
   }
-  function screenSamples(m,k,times,quota){
+  function buildCrop(m,k,f,keys,paths,pins){
+    const b=k.beat,c=k.camera,protect=Object.fromEntries(b.roles.map(r=>[r,f.safe]));
+    const track={id:b.id,protect,keys:keys.map((t,i)=>({
+      atS:(t-b.atFrame)/m.fps,boxes:Object.fromEntries(b.roles.map(r=>[r,rect(c,paths[i][r])])),
+      ...(pins?{pin:pins[i]}:{})
+    }))};
+    const refusal=(reason,extra={})=>({fail:{reason,format:f.id,...extra}});
+    const crop=globals.reframeTrack.plan({sourceAspect:m.aspect,outputAspect:f.aspect,maxPanUVPerS:f.pan,retained:[1],ease:'linear',shots:[track]});
+    if(crop.state!=='planned')return refusal('crop-plan',{detail:crop.reason??null,witness:crop.attempts?.[0]?.witness??null});
+    const v={...k,crops:{...k.crops,[f.id]:crop}},crops=keys.map(t=>viewAt(m,v,f,t));
+    const not=crops.findIndex(p=>p.state!=='modeled');
+    if(not>=0)return refusal('crop-view-unrepresentable',{frame:keys[not],detail:crops[not].reason});
+    let worst=null;
+    for(let j=1;j<keys.length;j++)for(const r of b.roles){
+      const q=continuous(c,paths[j-1][r],paths[j][r],crops[j-1].rect,crops[j].rect,f.safe),t=keys[j-1]+q.u*(keys[j]-keys[j-1]);
+      if(worst===null||q.value<worst.marginDepthM)worst={role:r,frame:t,marginDepthM:q.value,axis:q.axis,side:q.side};
+    }
+    if(worst.marginDepthM<-edge)return refusal('continuous-crop-margin',worst);
+    return {crop,proof:{safeRegion:f.safe,normalizedUvScale:1e9,
+      cropKeys:keys.map((frame,i)=>({frame,rectUvNano:crops[i].rect.map(nano)})),
+      continuous:{method:'affine world corner vs moving crop; quadratic signed gate extrema',worst}}};
+  }
+  function screenSamples(m,k,times,quota,formats=m.formats){
     const report={};
-    for(const f of m.formats){
+    for(const f of formats){
       const rows={},b=k.beat;
       b.roles.forEach(r=>{rows[r]={minVisible:1,minProjectedPx:Infinity,minVisibleFrame:times[0],minProjectedFrame:times[0]};});
       for(let i=0;i<times.length;i+=6){
@@ -573,6 +585,73 @@ export function install({GtaError,globals,s}) {
         .update(Buffer.from(data,'base64')).digest('hex')}:null});
   }
 
+  function reframeLocal(p,input){
+    const z=original(p),o=fields(input,['windows','maxTiles'],'local crop refinement'),{maxTiles=MAX_TILES}=o;
+    need(Number.isInteger(maxTiles)&&num(maxTiles,1,MAX_TILES),'invalid local-raster budget');
+    const m=z.m,groups=new Map(),quota={used:0,max:maxTiles},common={...flags,baselinePackageKey:z.buildKey};
+    const nonzero=v=>v.some(x=>x!==0);
+    for(const q of list(o.windows,1,4,'crop windows')){
+      const x=fields(q,['shot','format','keys'],'crop window'),k=z.selected.find(k=>k.beat.id===x.shot),
+        f=m.formats.find(k=>k.id===x.format);
+      need(k&&f,'crop window requires an existing shot/format');
+      const b=k.beat,keys=list(x.keys,2,4,'crop offset keys').map(v=>{
+        const row=fields(v,['frame','deltaUV'],'crop offset key');
+        need(Number.isInteger(row.frame)&&num(row.frame,b.atFrame,b.endFrame),'crop keys in the chosen native shot only');
+        return {frame:row.frame,deltaUV:vector(row.deltaUV,2,-.25,.25,'source crop offset')};
+      });
+      const first=keys[0],last=keys.at(-1);
+      need(keys.slice(1).every((v,i)=>v.frame>keys[i].frame)&&keys.some(v=>nonzero(v.deltaUV))&&
+        (!nonzero(first.deltaUV)||first.frame===b.atFrame)&&(!nonzero(last.deltaUV)||last.frame===b.endFrame),
+        'order localized nonzero crop keys and return to the original path at interior window boundaries');
+      const key=b.id+'/'+f.id;
+      if(!groups.has(key))groups.set(key,{k,f,windows:[]});
+      const a=groups.get(key).windows;
+      need(!a.some(q=>first.frame<=q.at(-1).frame&&q[0].frame<=last.frame),'crop windows on one shot and format must not overlap');
+      a.push(keys);
+    }
+    const selected=[...z.selected],witnesses=[];
+    const refuse=(why,details)=>({...common,state:'blocked',reason:why,packageKey:null,workTiles:quota.used,...details});
+    function offsetAt(keys,frame){
+      if(frame<keys[0].frame||frame>keys.at(-1).frame)return [0,0];
+      const i=keys.findIndex(k=>k.frame>=frame);
+      if(i===0)return keys[0].deltaUV;
+      const a=keys[i-1],b=keys[i];
+      return mix(a.deltaUV,b.deltaUV,(frame-a.frame)/(b.frame-a.frame));
+    }
+    for(const {k,f,windows} of groups.values()){
+      const b=k.beat,key={shot:b.id,format:f.id};
+      const idx=z.selected.indexOf(k),draft={...selected[idx],crops:{...selected[idx].crops},proof:{...selected[idx].proof},
+        audit:{...selected[idx].audit}};
+      const K=[...new Set([...k.proof[f.id].cropKeys.map(v=>v.frame),...b.keys,...windows.flatMap(w=>w.map(q=>q.frame))])].sort((a,b)=>a-b);
+      if(K.length>16)return refuse('local-crop-knot-budget',{...key,needed:K.length});
+      const pins=K.map(frame=>{
+        const base=globals.reframeTrack.frame(k.crops[f.id],(frame-b.atFrame)/m.fps).center;
+        const window=windows.find(w=>frame>=w[0].frame&&frame<=w.at(-1).frame),d=window?offsetAt(window,frame):[0,0];
+        return base.map((x,i)=>x+d[i]);
+      });
+      const invalid=pins.findIndex(v=>v.some(q=>!num(q,0,1)));
+      if(invalid>=0)return refuse('local-crop-center-outside-source',{...key,frame:K[invalid]});
+      const r=buildCrop(m,draft,f,K,K.map(t=>corners(m,k.camera,b.roles,t)),pins);
+      if(r.fail)return refuse(r.fail.reason,{...key,witness:r.fail});
+      // Every original and correction knot is pinned; both paths are
+      // affine between them. Equality outside the authorized windows
+      // follows continuously, not just on the sampled image times.
+      const pinError=r.crop.shots[0].keys.reduce((worst,row,i)=>Math.max(worst,...row.center.map((v,j)=>Math.abs(v-pins[i][j]))),0);
+      if(pinError>1e-8)return refuse('local-crop-pin-recheck',{...key,pinError});
+      draft.crops[f.id]=r.crop;draft.proof[f.id]=r.proof;
+      const A=screenSamples(m,draft,Array.from({length:b.endFrame-b.atFrame},(_,i)=>b.atFrame+i),quota,[f]);
+      if(A.stop)return refuse(A.stop,key);
+      if(A.failure)return refuse(A.failure.reason,{...key,witness:A.failure});
+      draft.audit[f.id]=A.report[f.id];
+      witnesses.push({...key,fromFrame:b.atFrame,endFrame:b.endFrame,
+        windows:windows.map(w=>w.map(q=>({frame:q.frame,deltaUvNano:q.deltaUV.map(nano)}))),
+        exactPinsChecked:K.length,framesReaudited:A.report[f.id].sampledFrames});
+      selected[idx]=draft;
+    }
+    const revised=finish(m,selected,quota,selected.filter((k,i)=>i>0&&k.camera.id!==selected[i-1].camera.id).length,[]);
+    if(revised.state!=='planned')return refuse(revised.reason,{detail:revised.detail??null});
+    return Object.assign(revised,common,{localWindows:structuredClone(witnesses),authorityScope:'source crop offsets only within declared windows'});
+  }
   function original(p){
     const m=saved.get(p);need(m,'expected original verified camera-editorial plan');return m;
   }
@@ -634,5 +713,5 @@ export function install({GtaError,globals,s}) {
     }
     return {...r,...flags,packageKey:z.buildKey,format:f.id,previewFps:fps,artifacts};
   }
-  return {globals:{cameraEditorial:{plan,repair,compareRepair,handoff,shot,frame,preview}}};
+  return {globals:{cameraEditorial:{plan,repair,compareRepair,reframeLocal,handoff,shot,frame,preview}}};
 }

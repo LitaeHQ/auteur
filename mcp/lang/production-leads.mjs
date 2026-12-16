@@ -50,6 +50,17 @@ const specs = [
     proof: 'Check the combined modeled capsule clearances and finite handle ends. Not game animation, wrist binding or physical grip.',
   },
   {
+    topic: 'Crop-only eyeline finish at a fixed authored cut', use: 'cutAudition.finish', before: ['cutAudition.plan'],
+    verify: ['cutAudition.compareFinish', 'cutAudition.handoff', 'cutAudition.preview'],
+    all: [/\b(?:authored|supplied|offline|proxy|previs)\b/,
+      /\b(?:look room|headroom|eye height|eyeline)\b/, /\b(?:cut|cut side|native cut|edit)\b/,
+      /\b(?:local crop|crop shift|off.axis crop|crop.only|delivery crop|refram\w*)\b/,
+      /\b(?:recover\w*|correct\w*|finish\w*|restor\w*|preserv\w*)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original Cut Audition with a camera-qualified option, exact cut side and format, and allowed native fade/hold and source crop displacement. Masters, casts and cue/cut clocks are frozen.',
+    proof: 'Reaudit every affected integer proxy frame and continuous protected corner, and recheck all cut gates before handoff. Compare the same native event before/after, not unrelated shots or captured eyes.',
+  },
+  {
     topic: 'Editorial timecode alignment', use: 'timecodeIngest.plan', verify: ['timecodeIngest.framesAt', 'timecodeIngest.label'],
     all: [/\b(?:time\s*code|tmcd|smpte)\b/, /\b(?:movs?|quicktime|camera angles?|multicam\w*|angle tracks?|edit tracks?|editorial)\b/,
       /\b(?:align\w*|line up|lining up|stack\w*|ingest\w*|map\w*|sync\w*|intersect\w*|overlap\w*|gap\w*)\b/],
@@ -140,6 +151,14 @@ const specs = [
       /\b(?:handoff|review|exploratory|evidence gaps?|occlu\w*|protected control)\b/],
     need: 'Original Scene Docket receipt, author-prioritized placement choices, frozen world-space camera choices and opaque scene proxies with a fixed control.',
     proof: 'Grounded/saved-scope and FirstTake pixel gates both must pass. Preserve baseline, offer targeted acquisition or authored review, and revoke outdated handoffs without a live call.',
+  },
+  {
+    topic: 'Scoped First Look editorial relay', use: 'reviewRelay.start', before: ['reviewRelay.schema'],
+    verify: ['reviewRelay.frame','reviewRelay.refresh','reviewRelay.handoff','reviewRelay.finishPlan'],
+    all: [/\b(?:first look|review receipts?|proxy review)\b/, /\b(?:edit|editorial|timeline|native cuts?)\b/,
+      /\b(?:refresh|revoke\w*|stale|freshness|affected clips?|keep unrelated|keep cut addresses)\b/],
+    need: 'Original First Look receipts, fixed native source windows and authored cut order. Keep editorial placeholders separate from real picture and sound.',
+    proof: 'Recheck only related clips and adjacent cuts after scope changes. Preserve unbound frame addresses and offer explicitly scoped healthy islands; no footage binding or promotion.',
   },
 ];
 

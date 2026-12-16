@@ -17,6 +17,9 @@ export const api=[
   {name:'firstLook.inspect',sig:'firstLook.inspect(original,candidate,{attach=false}={})',returns:'{state,placement,firstTake,next,media?,executed:false}',tags,
     summary:'Offline. Inspect one authored candidate independently. Optionally attach the actual baseline and correction contact sheets, clearly scoped even if the placement is only exploratory.',
     example:'const look=firstLook.plan(docket,shotBrief); return firstLook.inspect(look,shotBrief.placements[0],{attach:true})'},
+  {name:'firstLook.lineage',sig:'firstLook.lineage(original)',returns:'{state,briefSha256,docketBriefSha256,docketRevisionSha256,ancestors,candidateIds,executed:false}',tags,
+    summary:'Offline. Read original same-script authored First Look and Docket lineage, even when no placement qualifies. Downstream review recipes can reject a copied, older or unrelated source.',
+    example:'return firstLook.lineage(originalFirstLook)'},
   {name:'firstLook.handoff',sig:'firstLook.handoff(original,candidate?)',returns:'{state,reason?,artifact?,executed:false}',tags,
     summary:'Offline. Return exact authored FirstTake input, accepted attempt and scoped Scene Docket provenance only if both gates pass. This is not a game or visual release approval.',
     example:'const look=firstLook.plan(docket,shotBrief); return firstLook.handoff(look)'},
@@ -233,6 +236,11 @@ export function install({GtaError,E,s,globals}){
     limits:limitations,...meta()};}
   function plan(d,b){return save(calculation(d,parse(b,need)));}
   function follow(o,d){const v=m(o);return save(calculation(d,v.brief,v));}
+  function lineage(o){
+    const v=m(o);
+    return {state:'scoped_offline_history',briefSha256:digest(v.brief),docketBriefSha256:v.line.briefSha256,
+      docketRevisionSha256:v.line.revisionSha256,ancestors:[...v.line.ancestors],candidateIds:[...v.brief.placements],...meta()};
+  }
   function inspect(o,key,opts={}){
     const v=m(o),x=forEntry(v,key),{attach=false}=fields(data(opts,need),['attach'],[],need,'inspection options');
     need(typeof attach==='boolean','attach must be Boolean');
@@ -263,5 +271,5 @@ export function install({GtaError,E,s,globals}){
       reason:q?'artifact_does_not_match_exact_replay':'candidate_no_longer_ready_or_in_scope',...meta()};
     return {state:'checked',artifactSha256:q.sha256,docketRevisionSha256:q.docket.revisionSha256,...meta()};
   }
-  return {globals:{firstLook:{schema,plan,follow,inspect,handoff,wirePage,check}}};
+  return {globals:{firstLook:{schema,plan,follow,inspect,lineage,handoff,wirePage,check}}};
 }

@@ -104,6 +104,16 @@ function sharedWords(kind) {
 }
 const AGE_WORDS = { AGE_OLD: 'old elderly senior aged', AGE_YOUNG: 'young child kid teen', AGE_ADULT: 'adult' };
 const GENDER_WORDS = { female: 'woman women lady female', male: 'man men guy male' };
+// Author-facing API families are camel-case namespaces. Match their full
+// name as a phrase rather than enabling a single vague component word.
+const splitApiWords = s => norm(s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2'));
+function apiFamily(name) {
+  const base=String(name).split('.',1)[0], phrase=splitApiWords(base);
+  return {key:norm(base),phrase,qualified:phrase.includes(' ')};
+}
+function completeApiFamily(f,q) {
+  return f.qualified&&(' '+q+' ').includes(' '+f.phrase+' ');
+}
 function fields(r) {
   if (cache.has(r)) return cache.get(r);
   const name = norm(r.name), id = norm(r.id), aliases = (r.aliases ?? r.tags ?? []).map(norm);
@@ -115,7 +125,8 @@ function fields(r) {
   // A word many things of the kind share (a category, a district, a class) says which group a thing is in; it is
   // not another name for it. Only a word few of them carry counts as a name ("rpg", "private jet").
   const shared = sharedWords(r.kind);
-  const entry = { name, id, aliases: aliases.filter(a => (shared.get(a) || 0) <= 12), all: ' ' + all, description: text };
+  const api=r.kind==='api'?{family:apiFamily(r.name),call:splitApiWords(r.name)}:null;
+  const entry = { name, id, aliases: aliases.filter(a => (shared.get(a) || 0) <= 12), all: ' ' + all, description: text, api };
   cache.set(r, entry);
   return entry;
 }
@@ -156,10 +167,15 @@ function candidates(kind, ws, acr) {
 // acr: the initials of a query of three words or more: "vice city international airport" is the place named VCIA.
 // Things a call of the language acts on directly: a hit on one of them ranks above a recipe or a reference entry.
 const ACTED_ON = ['vehicle', 'ped', 'weapon', 'clothing', 'place', 'animation'];
-function score(r, q, ws, acr) {
+function score(r, q, ws, acr, apiOnly=false) {
   const f = fields(r);
   let n = f.name === q ? 150 : f.id === q ? 148 : acr && f.name === acr ? 140 : f.aliases.includes(q) ? 135 :
     hasAll(' ' + f.name, ws) ? 105 : hasAll(f.all, ws) ? 80 : hasAll(f.all + f.description, ws) ? 25 : 0;
+  if (apiOnly&&f.api) {
+    const {call,family}=f.api;
+    if(call===q)n=Math.max(n,145);
+    else if(completeApiFamily(family,q)&&hasAll(f.all+' '+call+f.description,ws))n=Math.max(n,family.phrase===q?138:118);
+  }
   if (!n) return 0;
   if (r.kind === 'api' || r.kind === 'example') n -= 20;
   else if (ACTED_ON.includes(r.kind)) n += 10;
@@ -193,16 +209,35 @@ function nativeHits(q, limit) {
   return nativesDb.search(q, limit).map((n, i) => ({ kind: 'native', id: n.name, name: n.name, aliases: [], summary: `${nativesDb.signature(n)}${n.desc ? ' — ' + n.desc : ''}`, trust: trustOf(n.name), score: 60 - i, use: `await native.${n.name}(${n.params.map((t, k) => (n.pnames && n.pnames[k]) || t).join(', ')})` }));
 }
 
+// With no explicit family, equally ranked related methods should not fill
+// every result slot. Diversify ties only: no weaker category outranks a
+// stronger result, and a named family keeps its normal method order.
+function rankApiTies(rows,q) {
+  if(rows.some(h=>completeApiFamily(apiFamily(h.name),q)))return rows;
+  const result=[];
+  for(let i=0;i<rows.length;){
+    const families=new Map(),rank=rows[i].score;
+    while(i<rows.length&&rows[i].score===rank){
+      const h=rows[i++],key=apiFamily(h.name).key;
+      if(!families.has(key))families.set(key,[]);
+      families.get(key).push(h);
+    }
+    const peers=[...families.values()];
+    for(let offset=0;peers.some(p=>offset<p.length);offset++)for(const p of peers)if(offset<p.length)result.push(p[offset]);
+  }
+  return result;
+}
 export function search(query, { kinds: only, limit = 10, game = 'VI', relax = false } = {}) {
   const q = norm(query).replace(/^(?:give me (?:an? )?|(?:the )?(?:best|fastest|biggest) |spawn (?:an? )?)/, '');
   if (!q || limit <= 0) return [];
   const ws = q.split(' '), results = [];
   const acr = ws.length >= 3 ? ws.map(w => w[0]).join('') : null;
   const selected = only ? [only].flat().map(singular) : [...KINDS.filter(k => k !== 'native'), 'wiki'];
+  const apiOnly=selected.length===1&&selected[0]==='api';
   for (const k of selected) {
     if (k === 'native') { results.push(...nativeHits(q, limit)); continue; }
     for (const r of candidates(k, ws, acr)) {
-      const s = score(r, q, ws, acr);
+      const s = score(r, q, ws, acr, apiOnly);
       if (s) results.push(hit(r, s));
     }
   }
@@ -254,7 +289,8 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
     }
     for (const h of by.values()) results.push({ ...h, partial: true, matched: h.words, score: Math.round(h.score * 0.5) + h.words.length * 30, words: undefined });
   }
-  return results.sort((a, b) => b.score - a.score).slice(0, limit);
+  const ranked=results.sort((a,b)=>b.score-a.score);
+  return (apiOnly?rankApiTies(ranked,q):ranked).slice(0,limit);
 }
 
 // ---- one filter over any kind ---------------------------------------------------------------------------------

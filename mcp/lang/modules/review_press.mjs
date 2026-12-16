@@ -28,6 +28,15 @@ const id=x=>typeof x==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(x);
 const title=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9 _.(),-]{0,55}$/.test(x);
 const integer=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
 
+export function reviewPressPlanningBlock(rate,frames,segments,sources){
+  if(!rates.has(rate))return 'review_press_unsupported_native_rate';
+  if(frames<2)return 'review_press_requires_at_least_two_frames';
+  const [num,den]=rate.split('/').map(Number);
+  if(!integer(frames,2,192)||frames*den>6*num)return 'review_press_window_too_long';
+  if(segments>8||sources>8)return 'review_press_recipe_too_large';
+  return null;
+}
+
 export function stableReviewJSON(x){
   if(x===null||typeof x!=='object')return JSON.stringify(x);
   if(Array.isArray(x))return '['+x.map(stableReviewJSON).join(',')+']';
@@ -79,9 +88,10 @@ export function install({GtaError}) {
     const edit=turnover.edit,shot=exportEditorialOtio({...turnover,placeholders:true}).report;
     need(Array.isArray(shot.manifest),'authored timeline is blocked: '+shot.reason);
     const p=editTime.plan(edit),[num,den]=rate.split('/').map(Number),hz=48000;
-    need(p.state==='planned'&&Math.abs(num/den-p.fps)<1e-10&&integer(p.outputFrames,2,192)&&
-      p.outputFrames*den<=6*num,'review clock must match the edit, 2..192 frames and at most six seconds');
-    need(shot.manifest.length<=8&&Object.keys(edit.sources).length<=8,'review fits 1..8 segments and 1..8 sources');
+    const blocked=reviewPressPlanningBlock(rate,p.outputFrames,shot.manifest.length,Object.keys(edit.sources).length);
+    need(p.state==='planned'&&Math.abs(num/den-p.fps)<1e-10&&(!blocked||blocked==='review_press_recipe_too_large'),
+      'review clock must match the edit, 2..192 frames and at most six seconds');
+    need(!blocked,'review fits 1..8 segments and 1..8 sources');
     if(camera)need(camera.handoff.clock.frames===p.outputFrames&&Math.abs(camera.handoff.clock.fps-p.fps)<1e-10,
       'camera manifest and authored edit clock disagree');
     const use=new Map(),rows=[];
