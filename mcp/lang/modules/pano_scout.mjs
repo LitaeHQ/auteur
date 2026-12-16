@@ -103,6 +103,7 @@ function hits(boxes,d,hit,faces) {
     if(i!==first&&Math.abs(hit[i]-t)<=tieTol(t))return {t,first,tied:true};
   return {t,first,tied:false};
 }
+export const tracePanoProxyBoxes=hits;
 const tieTol=t=>Math.max(1e-8,t*1e-9);
 function bearing(cols,w) {
   const pos=[];
