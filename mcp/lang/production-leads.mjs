@@ -132,6 +132,15 @@ const specs = [
     need: 'Original authored candidates, a fixed world grid, independently witnessed calibrated depth bundles and declared dated saved survey scope.',
     proof: 'Append supplied evidence only; keep unsupported or disputed floor unavailable and exploratory placements out of checked handoffs. No game calls, physical clearance or release.',
   },
+  {
+    topic: 'Staged first-look evidence handoff', use: 'firstLook.plan', before: ['firstLook.schema'],
+    verify: ['firstLook.inspect','firstLook.follow','firstLook.handoff','firstLook.check'],
+    all: [/\b(?:first look|initial look|first shot)\b/, /\b(?:offline|supplied|authored|docket|grounded)\b/,
+      /\b(?:docket|staging evidence|placement evidence|grounded placement|saved survey)\b/,
+      /\b(?:handoff|review|exploratory|evidence gaps?|occlu\w*|protected control)\b/],
+    need: 'Original Scene Docket receipt, author-prioritized placement choices, frozen world-space camera choices and opaque scene proxies with a fixed control.',
+    proof: 'Grounded/saved-scope and FirstTake pixel gates both must pass. Preserve baseline, offer targeted acquisition or authored review, and revoke outdated handoffs without a live call.',
+  },
 ];
 
 // Preserve execution/negation scope in mixed prose. A sentence explicitly

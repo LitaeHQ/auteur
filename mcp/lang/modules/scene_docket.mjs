@@ -19,6 +19,9 @@ export const api=[
   {name:'sceneDocket.inspect',sig:'sceneDocket.inspect(original,id)',returns:'{state,ground,scope,disposition,previewLayout,next,executed:false}',tags,
     example:"const d=sceneDocket.start(stagingBrief, firstRound); return sceneDocket.inspect(d, stagingBrief.placement.candidates[0].id)",
     summary:'Offline. Inspect one candidate’s evidence, why it is exploratory, or a separately labelled preview layout. Missing placement support cannot produce even a preview.'},
+  {name:'sceneDocket.lineage',sig:'sceneDocket.lineage(original)',returns:'{state,briefSha256,revisionSha256,ancestors,candidateIds,executed:false}',tags,
+    example:"const d=rounds.reduce((p,r)=>p?sceneDocket.advance(p,r):sceneDocket.start(stagingBrief,r),null); return sceneDocket.lineage(d)",
+    summary:'Offline. Read the verified append-only revision lineage of the original same-script docket. A continuation consumer can reject unrelated or stale revisions without trusting copied summaries.'},
   {name:'sceneDocket.handoff',sig:'sceneDocket.handoff(original,id)',returns:'{state,reason?,artifact?,executed:false}',tags,
     example:"const d=rounds.reduce((p,r)=>p?sceneDocket.advance(p,r):sceneDocket.start(stagingBrief,r),null); return sceneDocket.handoff(d, candidateId)",
     summary:'Offline. Handoff a portable draft only for one candidate checked against witnessed model terrain and explicit dated saved point-kind scope. No handoff for exploratory, contradicted or unsupported candidates.'},
@@ -261,7 +264,8 @@ export function install({GtaError,E,s,globals}){
         'exploratory_only':all.some(x=>x.state==='needs_surface_evidence')?'needs_acquisition':'authored_blocked';
     const result={state,round:R.id,revisionSha256,candidates:decisions,changes,next:all.flatMap(x=>x.next?[x.next]:[]),
       terrain:mesh.summary,modelHeightGuardM:r5(mesh.guardM),...meta()};
-    return {...h,brief:b,briefSha256,mesh,all,result,revisionSha256};
+    const ancestors=p?p.ancestors.concat(p.revisionSha256):[];
+    return {...h,brief:b,briefSha256,mesh,all,result,revisionSha256,ancestors};
   }
   function save(m){
     const publicResult=structuredClone(m.result);
@@ -298,6 +302,11 @@ export function install({GtaError,E,s,globals}){
   function advance(o,R){const a=get(o);return save(one(a.brief,a,R));}
   function inspect(o,key){const m=get(o),c=find(m,key);return {...structuredClone(c),revisionSha256:m.revisionSha256,
     disposition:c.state==='exploratory_only'?'preview_not_portable_review':'not_live_evidence',limits,...meta()};}
+  function lineage(o){
+    const m=get(o);
+    return {state:'scoped_offline_history',briefSha256:m.briefSha256,revisionSha256:m.revisionSha256,
+      ancestors:[...m.ancestors],candidateIds:m.all.map(c=>c.id),...meta()};
+  }
   function handoff(o,key){
     const m=get(o),a=portable(m,find(m,key));return a?{state:'ready_for_offline_review',artifact:structuredClone(a),...meta()}:
       {state:'blocked',reason:'candidate_not_model_review_ready',...meta()};
@@ -327,5 +336,5 @@ export function install({GtaError,E,s,globals}){
       return {state:'blocked',reason:a?'artifact_does_not_match_exact_replay':'candidate_not_model_review_ready',...meta()};
     return {state:'checked',sha256:a.sha256,revisionSha256:m.revisionSha256,...meta()};
   }
-  return {globals:{sceneDocket:{schema,start,advance,inspect,handoff,wirePage,check}}};
+  return {globals:{sceneDocket:{schema,start,advance,inspect,lineage,handoff,wirePage,check}}};
 }

@@ -245,5 +245,15 @@ test('fresh disconnected public MCP discovers the workflow and really renders qu
     assert.equal(art.length,4);assert.equal(art[0].frames.length,0);assert.equal(art[1].frames.length,0);
     for(const [i,p] of art.entries()){assert.equal(r.pictures[i].sha256,sha(p.bytes));assert.equal(r.pictures[i].proxyOnly,true);}
     for(const p of art.slice(2))closeNum(p.frames.reduce((t,s)=>t+s,0),40/24,4e-5);
+    // Displaying deep objects inside a batch can abbreviate nested pin
+    // records. Publish a single compact exact handoff independently.
+    const pkg=await call('run',{code:'const a=cutAudition.plan('+JSON.stringify(fixture())+');'+
+      'return JSON.stringify(cutAudition.handoff(a,"balanced"));'}),text=pkg.content.find(c=>c.type==='text').text;
+    assert.ok(!pkg.isError,text);assert.equal(pkg._meta.requests,0);
+    const [json,tail]=text.split(String.fromCharCode(10));
+    assert.ok(json.startsWith('=> ')&&tail.includes('0 native call(s)'),text);
+    const h=JSON.parse(JSON.parse(json.slice(3)));
+    assert.equal(h.packageKey,r.packs[0]);
+    assert.deepEqual(exportEditorialOtio(h.turnover).report.manifest.map(x=>x.sourceRange),[[0,13],[13,28],[28,40]]);
   }finally{close();}
 });
