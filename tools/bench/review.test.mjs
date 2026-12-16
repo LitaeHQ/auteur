@@ -113,3 +113,21 @@ test('legacy negative cleanup readbacks cannot be promoted by an otherwise succe
   assert.deepEqual(list('--all'), []);
   assert.deepEqual(compare().map(r => [r.pass, r.review]), [['0/2', '0'], ['0/1', '0']]);
 });
+
+test('recorded evidence is bound before the decision: cannot swap takes or bless changed bytes', async t => {
+  const { fingerprint } = await import('./record.mjs');
+  const { file, dir, list, decide, compare } = fixture(t, []);
+  const recording = { name: 'still.png', sha256: fingerprint(file, 'still.png', 'image-or-clip') };
+  fs.writeFileSync(file, jsonl([{ ...sample, recording }, { ...sample, recording: { error: 'stale frame' } }]));
+  const [pending] = list();
+  assert.equal(compare()[0].captureErr, '1');
+  assert.equal(pending.recording.name, 'still.png');
+  assert.equal(list().length, 1);
+  decide(pending.id, 'pass', 'orbit.mp4', /recorded for this trial/);
+  decide(pending.id, 'pass');
+  assert.equal(compare()[0].pass, '1/2');
+  fs.appendFileSync(path.join(dir, 'still.png'), 'changed');
+  assert.match(list()[0].problem, /Recorded evidence changed/);
+  decide(pending.id, 'pass', 'still.png', /Recorded evidence changed/);
+  assert.equal(compare()[0].pass, '0/2');
+});

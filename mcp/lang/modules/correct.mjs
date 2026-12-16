@@ -31,9 +31,9 @@ export const api = [
   {
     name: 'intent.journal',
     sig: 'intent.journal(label?) -> { token, entity(e), vehicle(v), add(name, restore), entries() }  |  await intent.undo(token | "all")  |  intent.journals()',
-    returns: 'journal: { token, entries() }; undo: { undone: [name], checked: [entity pose read back], failed: [name: why], token }',
+    returns: 'journal: { token, entries() }; undo: { undone: [name], checked: [pose or vehicle look read back], failed: [name: why], token }',
     tags: ['undo', 'journal', 'rollback', 'put back', 'restore', 'revert a fix', 'intent'],
-    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and heading (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_HEADING, checked within 0.1 m and 1 degree), vehicle(v) its whole look (Vehicle.snapshot, put back with Vehicle.restore), add(name, restore) any other undo as a function (throw or return false / { ok: false } on failure). The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first in the same game and addon instance and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" and intent.journals() only see records for this game session. Offline records are script-local. A changed player blocks the recorded player pose until the original character returns. Custom callbacks must guard their own targets.',
+    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and heading (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_HEADING, checked within 0.1 m and 1 degree), vehicle(v) its readable look (requires a complete verified Vehicle.snapshot; checks kit, slots and fitted parts again after all restores; dirt is not included), add(name, restore) any other undo as a function (throw or return false / { ok: false } on failure; if returning an envelope, only state "verified" confirms it). The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first in the same game and addon instance and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" and intent.journals() only see records for this game session. Offline records are script-local. A changed player blocks the recorded player pose until the original character returns. Custom callbacks must guard their own targets.',
     example: 'const j = intent.journal("move"); await j.entity(me); const [x, y, z] = await me.pos(); await intent.place(me, [x + 2, y, z]); const u = await intent.undo(j.token); return u;',
   },
   {
@@ -222,6 +222,28 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
     for (const st of closed.slice(0, Math.max(0, closed.length - MAX_CLOSED))) book.all.delete(st.token);
   };
 
+  // Garage envelopes also set ok:true for "partial" and "dispatched". Never
+  // authorize a change from an incomplete snapshot: restore cannot fill holes.
+  const readLook = async (target, hv) => {
+    const snap = await target.snapshot();
+    const value = snap?.value, look = value?.snapshot;
+    const slots = look?.slots, parts = look?.parts;
+    const fail = why => { throw new GtaError(`journal.vehicle: the look of ${hv} could not be read (${why})`); };
+    if (snap?.ok !== true || snap.state !== 'verified')
+      fail(snap?.reason || snap?.error || snap?.state || 'snapshot not verified');
+    if (snap.warnings?.length) fail(snap.warnings.join('; '));
+    if (!slots || typeof slots !== 'object' || Array.isArray(slots) || !Array.isArray(parts)
+        || (!Object.keys(slots).length && !parts.length)) fail('empty or invalid snapshot');
+    if (look.unread?.length || look.partsSource === '' || look.partsSource === 'native'
+        || (value.slots !== undefined && value.slots !== Object.keys(slots).length)
+        || (value.parts !== undefined && value.parts !== parts.length)
+        || [...Object.values(slots), ...parts].some(x => !x || x === 'unknown'))
+      fail('unread slots or incomplete fitted parts');
+    return structuredClone(look);
+  };
+  // Fitted parts can come back in a different order; timestamps are not appearance.
+  const appearance = ({ vehicle, kit, slots, parts }) => ({ vehicle, kit, slots, parts: [...parts].sort() });
+
   function journal(label = 'changes') {
     const token = 'undo:' + randomUUID();
     const st = { token, scope: scope(), label: String(label), list: [], seen: new Set(), closed: false };  // list: { name, key, restore }
@@ -288,17 +310,19 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
         const hv = await asHandle(v), key = 'vehicle:' + hv;
         if (seen(key)) return false;
         const target = Vehicle && v instanceof Vehicle ? new Vehicle(hv) : v;
-        const snap = await target.snapshot();
-        if (!snap || snap.ok === false) throw new GtaError(`journal.vehicle: the look of ${hv} could not be read${snap?.reason || snap?.error ? ` (${snap.reason || snap.error})` : ''}; nothing recorded`);
-        const look = snap.value?.snapshot ?? snap.value ?? snap;
-        if (!look || typeof look !== 'object') throw new GtaError(`journal.vehicle: the snapshot of ${hv} is empty; nothing recorded`);
+        const look = await readLook(target, hv);
         return add(`look of vehicle ${hv}`, async () => {
           if (await asHandle(v) !== hv) throw new GtaError('vehicle target changed');
           guard(st);
-          const r = await target.restore(look);
-          if (r && r.ok === false) throw new Error(r.reason || r.error || 'Vehicle.restore said no');
+          const r = await target.restore(structuredClone(look));
+          if (r?.ok !== true || r.state !== 'verified' || r.value?.unknown || r.value?.missed)
+            throw new GtaError(r?.reason || r?.error || `Vehicle.restore not confirmed (${r?.state ?? 'no verified answer'})`);
           return r;
-        }, key);
+        }, key, async () => {
+          const after = await readLook(target, hv);
+          if (!deepEq(appearance(look), appearance(after)))
+            throw new GtaError('restore not confirmed: vehicle, kit, slots or fitted parts differ');
+        });
       },
       entries: () => st.list.map(x => x.name),
       get closed() { return st.closed; },
@@ -316,7 +340,7 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
     }
   }
 
-  // Check poses AFTER all writes. An earlier journal entry can move an entity again.
+  // Check poses and vehicle looks AFTER all writes. An earlier entry can disturb either.
   // Distinguish functions that ran successfully from transforms we actually read back.
   async function restoreEntries(list, st, left = () => Infinity) {
     const order = [...list].reverse(), failed = [], checked = [], retry = new Set();
@@ -326,7 +350,7 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
       try {
         guard(st);
         const answer = await within(entry.restore, left(), `restore of "${entry.name}"`, st);
-        if (answer === false || answer?.ok === false || ['failed', 'partial', 'refused', 'unsupported', 'timed_out'].includes(answer?.state))
+        if (answer === false || answer?.ok === false || (answer && typeof answer === 'object' && 'state' in answer && answer.state !== 'verified'))
           throw new GtaError(answer?.reason || answer?.error || answer?.state || 'restore said no');
       } catch (e) { fail(entry, e); }
     }
@@ -712,7 +736,9 @@ return r.ok && r.undo === null && u.ok && u.undone[0] === "n" && n === 0 && refu
   {
     name: 'correct undoes a vehicle look through journal.vehicle',
     code: `let look = { paint: "red" }; const restored = [];
-const car = { handle: "0xfake:0x1", snapshot: async () => ({ ok: true, value: { ...look } }), restore: async (s) => { restored.push(s); look = { ...s }; return { ok: true } } };
+const car = { handle: "0xfake:0x1",
+  snapshot: async () => ({ ok: true, state: "verified", value: { snapshot: { slots: { ...look }, parts: [] } } }),
+  restore: async (s) => { restored.push(s); look = { ...s.slots }; return { ok: true, state: "verified" } } };
 const r = await intent.correct([{ name: "car blue", read: async () => look.paint, want: "blue", fix: async (got, n, { journal }) => { await journal.vehicle(car); await journal.vehicle(car); look = { paint: "blue" } } }], { settleMs: 0 });
 const blue = look.paint === "blue";
 const u = await intent.undo(r.undo);

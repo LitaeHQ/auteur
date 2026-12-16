@@ -11,7 +11,7 @@ is not automatically evidence that the scene looks right. Use four separate ques
    after the first piece. When the shot matters, read back each subject. A clear ray to its centre
    is not proof that every part of it is visible.
 3. **Does it look right?** Compare actual pictures. The silhouette estimate in `spatial.inShot`
-   is geometry of an unscaled model box, not a rendered mask. A fresh capture can establish that
+   is a projected model box, not a rendered mask. A fresh capture can establish that
    pixels changed, but does not establish that the intended feature changed or that it looks right.
 4. **Did a fix improve the result?** Use explicit checks, take screenshots when appearance matters,
    and record the old state before changing it. Keep uncertainty visible; do not promote a
@@ -37,6 +37,25 @@ return plan.views.map(({ angleDeg, distanceM, clearance }) => ({ angleDeg, dista
 After choosing clear views, remove `planOnly` and add `pictures: true` to get actual views and
 camera release status. Do not start it over a camera another script owns. For an occluder, a tight
 close-up, or scaled parts, examine the image before claiming the result.
+
+For a fitted prop, use its scale consistently. Otherwise the camera may try to frame a full-size
+wall rather than the set piece. Given `panel`, `car` and a successful `place.fit` result named `fit`:
+
+```js
+const scale = fit.scaleApplied ?? fit.scale;
+const wall = { entity: panel, scale };
+const bounds = await spatial.box(panel, { scale });
+const contact = await spatial.relation(wall, car);
+const plan = await cam.inspect([car, wall], { angles: [30, 150, 270], planOnly: true });
+const [chassis, panelNow] = await spatial.inShot([car, wall]); // current view, not a planned cut
+return { size: bounds.size, contact, views: plan.views, panelNow };
+```
+
+The scale must be a number above 0 and below 2. It changes the estimated box and centre probe
+about the prop's pivot, not the prop itself. `scaleSource: "supplied"` is not a new measurement.
+For an Assembly, `cam.inspect` uses the collision probe when available. With only a requested scale
+it frames both the original and requested extents. A scaled part can still produce a `partial`
+inspection even with clear centre rays. Inspect fresh pictures for the visible result.
 
 To compare screen changes before and after a selected scene action, keep both observations in the
 same script:

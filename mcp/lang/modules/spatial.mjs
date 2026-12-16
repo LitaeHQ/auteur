@@ -8,6 +8,16 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
+// GET_MODEL_DIMENSIONS is shared by every instance. Never infer a live scale from
+// the model (or e.scale, which is a setter). A descriptor is an explicit estimate.
+export function boxSubject(value) {
+  if (!value || typeof value !== 'object' || value.handle || !Object.hasOwn(value, 'entity')) return { entity: value };
+  if (Object.keys(value).some(k => k !== 'entity' && k !== 'scale') ||
+      !Number.isFinite(value.scale) || value.scale <= 0 || value.scale >= 2)
+    throw Error('A scaled subject expects { entity: prop, scale } with a numeric scale above 0 and below 2.');
+  return { entity: value.entity, scale: value.scale };
+}
+
 // The game's entity rotation (degrees, rotation order 2 = ZXY: R = Rz * Rx * Ry) as right (+X), forward (+Y), up (+Z).
 export function axesFromRotation([rx, ry, rz]) {
   const [x, y, z] = [rx * D2R, ry * D2R, rz * D2R];
@@ -71,6 +81,7 @@ export function relationOf(a, b, { touchM = 0.05 } = {}) {
   const axisGap = Math.hypot(...axes.map(k => Math.max(0, per[k].gap)));
   const distance = sepM > 0 ? Math.max(sepM, axisGap) : 0;
   return { axes: per, separated, contact, overlapping, touching, inside,
+    ...(a.scaleSource || b.scaleSource ? { suppliedScales: { a: a.scale ?? null, b: b.scale ?? null } } : {}),
     separationM: Number(sepM.toFixed(3)), penetrationM: sepM < 0 ? Number((-sepM).toFixed(3)) : 0, separatingAxis: sepM > 0 ? sepAxis : null, ...(contact && sepAxis ? { contactAxis: sepAxis } : {}),
     distanceM: Number(distance.toFixed(3)), frame: 'b' };
 }
@@ -212,10 +223,10 @@ export const POINT_NAMES = {
 };
 
 export const api = [{
-  name: 'spatial.box', sig: 'await spatial.box(entity)',
-  returns: '{ model, min, max, size: [w, l, h], centre, pivot, pivotFromCentre, corners: [8 x [x,y,z]], frame: { pos, rot, right, forward, up } }',
-  tags: ['dimensions', 'bounds', 'bounding box', 'size', 'obb', 'corners', 'pivot', 'spatial', 'how big'],
-  summary: 'An entity\'s model box in one request: GET_MODEL_DIMENSIONS (min/max in the model\'s own frame: +X right, +Y front, +Z up), the entity\'s position and rotation, and from them the 8 world corners (bottom face first), the world centre, size in metres (width along X, length along Y, height along Z) and the pivot (the entity position) as an offset from the box centre in the model frame (a ped\'s pivot sits near its middle; a prop\'s often at its base).',
+  name: 'spatial.box', sig: 'await spatial.box(entity, { scale }?)',
+  returns: '{ model, min, max, size: [w, l, h], centre, pivot, pivotFromCentre, corners: [8 x [x,y,z]], frame: { pos, rot, right, forward, up }, scale?, scaleSource?: "supplied" }',
+  tags: ['dimensions', 'bounds', 'bounding box', 'size', 'obb', 'corners', 'pivot', 'spatial', 'how big', 'scaled prop'],
+  summary: 'An entity\'s model box in one request: GET_MODEL_DIMENSIONS (min/max in the model\'s own frame: +X right, +Y front, +Z up), the entity\'s position and rotation, and from them the 8 world corners (bottom face first), the world centre, size in metres (width along X, length along Y, height along Z) and the pivot (the entity position) as an offset from the box centre in the model frame (a ped\'s pivot sits near its middle; a prop\'s often at its base). For an object, optional scale (0 < scale < 2) estimates the box about its pivot without changing the object; use fit.scaleApplied ?? fit.scale after a successful place.fit. Not a current size measurement.',
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.box(car)',
 }, {
   name: 'spatial.axes', sig: 'await spatial.axes(entity)  |  spatial.toWorld(frame, [x,y,z])  |  spatial.toLocal(frame, [x,y,z])',
@@ -249,15 +260,15 @@ export const api = [{
   example: 'const b = await spatial.box(me); return spatial.modelScreenFootprint(b.corners, spatial.toWorld(b.frame, [0, -4, 0]), { ...b.frame, hfov: 90, vfov: 60 })',
 }, {
   name: 'spatial.inShot', sig: 'await spatial.inShot(entities, { occlusion = true, camera } = {})',
-  returns: '[{ entity, onScreen, centreOnScreen, cornersVisible (0..1), screenBox: [x0,y0,x1,y1] or null, coverage, silhouetteCoverage, coverageConfidence, occluded (true/false/null), occludedBy?, distanceM, partial?, screenBoxFrom?, coverageLowerBound?, cameraInside?, cameraWarning?, warning? }], camera: { pos } or spatial.view({ camera })',
-  tags: ['in shot', 'on screen', 'visible', 'framing', 'camera', 'occluded', 'line of sight', 'spatial'],
-  summary: 'onScreen is IS_ENTITY_ON_SCREEN, independent of geometry. coverage is the fraction of screen in the enclosing rectangle, silhouetteCoverage the fraction in the clipped convex projection of the unscaled model box, not visible mesh pixels. coverageConfidence: "projected" for eight valid GET_SCREEN_COORD_FROM_WORLD_COORD corners; "estimated" for a partial view rebuilt by modelScreenFootprint with a rendering camera model (16:9, near 5 cm, gameplay pose and FOV approximate); "lower bound" from only the valid projected samples when no consistent model is available; "unknown" for insufficient data (screenBox null, coverage 0 for compatibility, silhouetteCoverage null). cameraInside flags a camera in or within 5 cm of the box. A non-rendering scripted camera affects distance and occlusion, never projections. occluded tests only the line to the box centre (world, vehicles, peds, objects), skipping the player on a second probe if needed. Unknown or disabled probes give null. occludedBy is the handle hit or "world" when known.',
+  returns: '[{ entity, onScreen, centreOnScreen, cornersVisible (0..1), screenBox: [x0,y0,x1,y1] or null, coverage, silhouetteCoverage, coverageConfidence, occluded (true/false/null), occludedBy?, distanceM, scale?, scaleSource?, partial?, screenBoxFrom?, coverageLowerBound?, cameraInside?, cameraWarning?, warning? }], camera: { pos } or spatial.view({ camera })',
+  tags: ['in shot', 'on screen', 'visible', 'framing', 'camera', 'occluded', 'line of sight', 'spatial', 'scaled prop'],
+  summary: 'Is it visible from the camera? Compare the onScreen flag (IS_ENTITY_ON_SCREEN), framing and occlusion separately. coverage is the fraction of screen in the enclosing rectangle, silhouetteCoverage the fraction in the clipped convex projection of the model box, not visible mesh pixels. For a scaled prop, pass { entity: prop, scale } instead of the prop (including in a mixed array). This scales the box, centre and probe target about the pivot. scaleSource is supplied: even a directly projected box does not measure scale. coverageConfidence: "projected" for eight valid GET_SCREEN_COORD_FROM_WORLD_COORD corners; "estimated" for a partial view rebuilt by modelScreenFootprint with a rendering camera model (16:9, near 5 cm, gameplay pose and FOV approximate); "lower bound" from only the valid projected samples when no consistent model is available; "unknown" for insufficient data (screenBox null, coverage 0 for compatibility, silhouetteCoverage null). cameraInside flags a camera in or within 5 cm of the box. A non-rendering scripted camera affects distance and occlusion, never projections. occluded tests only the line to the box centre (world, vehicles, peds, objects), skipping the player on a second probe if needed. Unknown or disabled probes give null. occludedBy is the handle hit or "world" when known.',
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.inShot([car, me])',
 }, {
   name: 'spatial.relation', sig: 'await spatial.relation(a, b, { touchM = 0.05 })  |  spatial.relationOf(boxA, boxB)',
-  returns: '{ axes: { x|y|z: { gap, overlap, penetration, side } }, separated, contact, overlapping, touching: [faces of b], inside, separationM, penetrationM, separatingAxis, contactAxis?, distanceM }',
+  returns: '{ axes: { x|y|z: { gap, overlap, penetration, side } }, separated, contact, overlapping, touching: [faces of b], inside, separationM, penetrationM, separatingAxis, contactAxis?, distanceM, suppliedScales? }',
   tags: ['gap', 'overlap', 'contact', 'touching', 'inside', 'relation', 'between', 'penetration', 'separating axis', 'obb', 'spatial'],
-  summary: 'How a sits against b. separated, contact and overlapping come from a full oriented-box separating-axis test (the 3 face normals of each box and the 9 edge cross products), so turned boxes are exact: separationM is the separation along the best separating axis (> 0 apart by at least that, named in separatingAxis, e.g. "a.x" or "a.x×b.z"; within touchM of 0 is contact, with contactAxis), penetrationM the smallest push that parts interpenetrating boxes. Per axis of b (axes.x|y|z): gap (a\'s extent against b\'s along that axis, negative = push-out through the nearer face, also as penetration), overlap (the length the two extents actually share: a 0.2 m box inside a 2 m box overlaps 0.2) and side (which side of b a\'s centre is on: left/right, back/front, bottom/top). touching lists the faces of b that a rests against (empty for an edge or corner contact), inside says a lies wholly within b, distanceM is a lower bound on the gap. Both boxes are read in one request.',
+  summary: 'How a sits against b. Either object can be { entity: prop, scale } to estimate the relation at that scale (suppliedScales reports the assumptions, null for a plain model). separated, contact and overlapping come from a full oriented-box separating-axis test (the 3 face normals of each box and the 9 edge cross products), so turned boxes are exact: separationM is the separation along the best separating axis (> 0 apart by at least that, named in separatingAxis, e.g. "a.x" or "a.x×b.z"; within touchM of 0 is contact, with contactAxis), penetrationM the smallest push that parts interpenetrating boxes. Per axis of b (axes.x|y|z): gap (a\'s extent against b\'s along that axis, negative = push-out through the nearer face, also as penetration), overlap (the length the two extents actually share: a 0.2 m box inside a 2 m box overlaps 0.2) and side (which side of b a\'s centre is on: left/right, back/front, bottom/top). touching lists the faces of b that a rests against (empty for an edge or corner contact), inside says a lies wholly within b, distanceM is a lower bound on the gap. Both boxes are read in one request.',
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.relation(me, car)',
 }];
 
@@ -273,26 +284,35 @@ export function install({ globals, GtaError, s }) {
   // Box calls for one entity: 6 results.
   const boxCalls = (e, k) => [['GET_ENTITY_MODEL', e], { name: 'GET_MODEL_DIMENSIONS', args: [`$${k + 1}`, { buf: 32 }, { buf: 32 }] },
     ['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_ROTATION', e, 2], ['GET_ENTITY_TYPE', e], ['DOES_ENTITY_EXIST', e]];
-  const boxOf = (e, r) => {
+  const boxOf = ({ entity: e, scale }, r) => {
     const [model, dim, pos, rawRot, type, exists] = r;
     if (!exists) throw new GtaError(`${e.handle} does not exist.`);
     if (!dim || !dim.bufs) throw new GtaError(`GET_MODEL_DIMENSIONS gave nothing for ${e.handle}.`);
-    const min = vec(dim.bufs[0]), max = vec(dim.bufs[1]);
+    if (scale !== undefined && type !== 3) throw new GtaError('A scale estimate is only supported for an object, not a ped or vehicle.');
+    // Scale in the local frame about the pivot BEFORE rotating and translating;
+    // a facade's origin need not be at the centre or even inside its box.
+    const min = mul(vec(dim.bufs[0]), scale ?? 1), max = mul(vec(dim.bufs[1]), scale ?? 1);
     const rot = entityDegrees(rawRot), frame = { pos, rot, ...axesFromRotation(rot) };
     const mid = mul(add(min, max), 0.5);
     const corners = obbCorners(frame, min, max);
     return { entity: e, model: typeof model === 'number' ? '0x' + (model >>> 0).toString(16).toUpperCase() : model,
+      ...(scale !== undefined ? { scale, scaleSource: 'supplied' } : {}),
       kind: ({ 1: 'ped', 2: 'vehicle', 3: 'object' })[type] || 'entity', min: r3(min), max: r3(max), size: r3(sub(max, min)),
       centre: r3(toWorld(frame, mid)), pivot: r3(pos), pivotFromCentre: r3(mul(mid, -1)), corners: corners.map(r3), frame };
   };
   const boxes = async list => {
-    const calls = []; list.forEach((e, i) => calls.push(...boxCalls(need(e), i * 6)));
+    const subjects = Array.from(list, boxSubject);
+    const calls = []; subjects.forEach(({ entity }, i) => calls.push(...boxCalls(need(entity), i * 6)));
     const r = await native.batch(calls);
-    return list.map((e, i) => boxOf(e, r.slice(i * 6, i * 6 + 6)));
+    return subjects.map((subject, i) => boxOf(subject, r.slice(i * 6, i * 6 + 6)));
   };
   const withFns = f => ({ ...f, toWorld: l => r3(toWorld(f, l)), toLocal: w => r3(toLocal(f, w)) });
   const spatial = {
-    box: async e => (await boxes([e]))[0],
+    box: async (e, opts) => {
+      if (opts !== undefined && (!opts || typeof opts !== 'object' || Array.isArray(opts) || Object.keys(opts).some(k => k !== 'scale')))
+        throw new GtaError('spatial.box expects an entity and optional { scale }.');
+      return (await boxes([opts && Object.hasOwn(opts, 'scale') ? { entity: e, scale: opts.scale } : e]))[0];
+    },
     axes: async e => {
       need(e);
       const [pos, rawRot] = await native.batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_ROTATION', e, 2]]);
@@ -379,6 +399,7 @@ export function install({ globals, GtaError, s }) {
           }
         }
         return { entity: b.entity, onScreen: !!s[9], centreOnScreen: !!samples[8], cornersVisible: visible / 8,
+          ...(b.scaleSource ? { scale: b.scale, scaleSource: b.scaleSource } : {}),
           screenBox: footprint?.screenBox ?? null, coverage: footprint?.coverage ?? 0,
           silhouetteCoverage: footprint?.silhouetteCoverage ?? null,
           coverageConfidence: footprint ? (partial ? 'lower bound' : 'projected') : 'unknown',

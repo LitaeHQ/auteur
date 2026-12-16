@@ -17,9 +17,10 @@ const med = xs => { xs = xs.filter(x => x != null).sort((a, b) => a - b); return
 const s = ms => ms == null ? '-' : (ms / 1000).toFixed(1) + 's';
 const groups = new Map();
 for (const r of rows) { const k = [r.task, r.mode, r.build ?? '?', (r.auteurCommit ?? '?') + (r.dirty ? '+' : ''), r.model ?? '?'].join('\t'); (groups.get(k) ?? groups.set(k, []).get(k)).push(r); }
-const table = [['task', 'mode', 'build', 'commit', 'model', 'runs', 'pass', 'partial', 'review', 'first', 'total', 'calls', 'failed', 'retries', 'interv']];
+const table = [['task', 'mode', 'build', 'commit', 'model', 'runs', 'pass', 'partial', 'review', 'cleanupErr', 'captureErr', 'first', 'total', 'calls', 'failed', 'retries', 'interv']];
 for (const [k, rs] of [...groups].sort()) table.push([...k.split('\t'), rs.length, `${rs.filter(r => r.outcome === 'pass').length}/${rs.length}`,
   rs.filter(r => r.outcome === 'partial').length, rs.filter(r => r.outcome === 'review').length,
+  rs.filter(r => r.cleanupError || r.outcome === 'cleanup-error').length, rs.filter(r => r.recording?.error || r.outcome === 'capture-error').length,
   s(med(rs.map(r => r.timeToFirstUsefulMs))), s(med(rs.map(r => r.totalMs))), med(rs.map(r => r.toolCalls)), med(rs.map(r => r.failedCalls)), med(rs.map(r => r.retries)), med(rs.map(r => r.interventions))].map(String));
 const w = table[0].map((_, i) => Math.max(...table.map(r => r[i].length)));
 for (const r of table) console.log(r.map((c, i) => c.padEnd(w[i])).join('  '));

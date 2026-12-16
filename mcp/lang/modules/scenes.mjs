@@ -6,10 +6,10 @@ import { methodName, joaatExact } from '../method_names.mjs';
 
 export const api = [{
   name: 'anim.scene.play',
-  sig: 'await anim.scene.play(scene, { roles: { role: ped }, vars: { key: value }, origin?: [x,y,z] | { pos, rot } | ped | false, at?: ped, flags = 0, wait = "end" | "start", release = true, read?: [key], checkCast = false, timeoutMs = 60000 })',
-  returns: '{ state: "completed" | "running" | "stopped" | "failed", scene, roles: { role: boundPed }, origin, duration, phase, outputs?, moved?, cast?: { plan, state, roles, reason? }, warnings, reason? }',
-  tags: ['animscene', 'scene', 'cutscene', 'sync scene', 'multi actor', 'interaction', 'sit', 'play', 'direct', 'game scene', 'cast'],
-  summary: 'Play one of the game\'s own anim scenes with your cast, the way its scripts do: create it, bind each role to a ped (role names such as "jason" or hashes such as "0x2913C629"; "player"/me for the player), set its variables, place it, load, start and (wait: "end") wait until it finishes, then give it back. vars picks the setter by value: true/false SetBool, an integer SetInt, a fraction SetFloat, a name or "0x..." hash SetString ({ float: 1 } / { int: 1 } / { hash: "x" } force one). Without origin the scene plays where its actors are: at `at`, else the first role that is not the player, at that ped\'s feet and heading. A scene\'s authored origin can be a place across the map, which carries the cast there: origin: false keeps it anyway. read lists GetHashString keys to read when the scene ends (a scene that picks a variant for the next one reports it there). checkCast: true compares your roles with the indexed recipes before creation, then uses GetPed during playback. Check cast.state separately from playback state; even a completed scene can have the wrong actor. See anim.scene.planCast.',
+  sig: 'await anim.scene.play(scene, { roles: { role: ped }, vars: { key: value }, origin?: [x,y,z] | { pos, rot } | ped | false, at?: ped, flags = 0, wait = "end" | "start", release = true, read?: [key], checkCast = false, beats?: [{ phase, run? }], timeoutMs = 60000 })',
+  returns: '{ state: "completed" | "running" | "stopped" | "failed", scene, roles: { role: boundPed }, origin, duration, phase, outputs?, moved?, cast?: { plan, state, roles, reason? }, beats?: [{ phase, observed?, cast?, state, result?, reason? }], warnings, released?, reason? }',
+  tags: ['animscene', 'scene', 'cutscene', 'sync scene', 'multi actor', 'interaction', 'sit', 'play', 'direct', 'game scene', 'cast', 'phase', 'beats', 'choreography'],
+  summary: 'Play one of the game\'s own anim scenes with your cast, the way its scripts do: create it, bind each role to a ped (role names such as "jason" or hashes such as "0x2913C629"; "player"/me for the player), set its variables, place it, load, start and (wait: "end") wait until it finishes, then give it back. vars picks the setter by value: true/false SetBool, an integer SetInt, a fraction SetFloat, a name or "0x..." hash SetString ({ float: 1 } / { int: 1 } / { hash: "x" } force one). Without origin the scene plays where its actors are: at `at`, else the first role that is not the player, at that ped\'s feet and heading. A scene\'s authored origin can be a place across the map, which carries the cast there: origin: false keeps it anyway. read lists GetHashString keys to read when the scene ends (a scene that picks a variant for the next one reports it there). checkCast: true compares your roles with the indexed recipes before creation, then uses GetPed during playback. Check cast.state separately from playback state; even a completed scene can have the wrong actor. See anim.scene.planCast. Optional beats (wait: "end") use 1–16 rising phases in [0,1), not seconds. Each polls GetPhase and optionally calls run({actors, phase}) at the observed phase. With checkCast, check every role at each beat before run; cast reports the last sample. A missed window (over 0.1 late or already at the next beat), failed check or false callback stops the sequence. Check released; callbacks own their effects.',
   example: 'const player = await me.ref(); const ped = (await world.peds(6)).find(p => p.handle !== player); if (!ped) return "No actor nearby"; return await anim.scene.play("0x8BD45BC8", { roles: { brian: ped }, checkCast: true, wait: "end" })',
 }, {
   name: 'anim.scene.planCast',
@@ -42,7 +42,7 @@ export const api = [{
   example: 'const sc = await anim.scene.create("0x8BD45BC8"); const r = await scripts.call(sc, "IsLoaded", 0); await sc.release(); return r.result',
 }];
 
-export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep, GtaError, round }) {
+export function install({ E, req, handleOf, Entity, Ped, me, entity, globals, sleep, GtaError, round }) {
   const hex = n => '0x' + (Number(n) >>> 0).toString(16).toUpperCase().padStart(8, '0');
   const asHash = v => {
     if (typeof v === 'number') return hex(v);
@@ -175,7 +175,7 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
   };
 
   const settledValue = (r, what) => {
-    if (r && r.ok !== false && r.state !== 'failed' && r.state !== 'unsupported' && r.state !== 'refused' && r.state !== 'unavailable') return r.value || {};
+    if (r && r.ok !== false && !['failed', 'unsupported', 'refused', 'unavailable', 'timed_out'].includes(r.state)) return r.value || {};
     throw new GtaError(`${what}: ${(r && (r.reason || r.error)) || 'no answer'}`);
   };
   const posOf = async e => { const x = typeof e.pos === 'function' ? e : await asEnt(e); return await x.pos(); };
@@ -247,7 +247,9 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
     const x = HANDLE.exec(a), y = HANDLE.exec(b);
     return x && y && BigInt(x[1]) === BigInt(y[1]) && BigInt(x[2]) === BigInt(y[2]);
   };
-  const running = st => st.IsRunning === true && !st.IsFinished && !st.IsAborted;
+  // The native read can succeed while individual getters returned null.
+  const notAborted = st => st.IsAborted === false || st.IsAborted === undefined;
+  const running = st => st.IsRunning === true && st.IsFinished === false && notAborted(st);
   // GetPed at bind time only confirms setup. Sample again between two running states; if a short
   // scene ends during the reads, we cannot tell which roles were still in play. Never probe guessed roles.
   const readCast = async (sc, roles, before) => {
@@ -371,7 +373,8 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
       let st;
       for (;;) {
         st = await this.state();
-        if (until === 'running' ? st.IsRunning : (st.IsFinished || (!st.IsRunning && !st.IsLoading))) break;
+        if (typeof st.IsRunning !== 'boolean') throw new GtaError('No IsRunning readback for ' + this.id);
+        if (until === 'running' ? running(st) : !st.IsRunning && (st.IsFinished || st.IsAborted || st.IsLoading !== true)) break;
         if (Date.now() - t0 >= timeoutMs) return { ...st, timedOut: true, waitedMs: Date.now() - t0 };
         await sleep(everyMs);
       }
@@ -397,15 +400,92 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
     return new AnimScene(v.objectId, v);
   };
 
-  const play = async (scene, { roles = {}, vars = {}, origin, at, flags = 0, wait = 'end', release = true, read = [], timeoutMs = 60000, reset = false, checkCast = false } = {}) => {
+  // Validate and copy the cues before creation. A callback cannot rewrite subsequent cues.
+  const schedule = (beats, wait) => {
+    if (beats === undefined) return null;
+    if (wait !== 'end' || !Array.isArray(beats) || !beats.length || beats.length > 16)
+      throw new GtaError('Provide 1..16 beats with wait: "end"');
+    let previous = -1;
+    return Array.from(beats, beat => {
+      const { phase, run } = beat || {};
+      if (!Number.isFinite(phase) || phase < 0 || phase >= 1 || phase <= previous)
+        throw new GtaError('Beat phases must increase strictly in [0,1)');
+      if (run !== undefined && typeof run !== 'function') throw new GtaError('Beat run must be a function');
+      previous = phase;
+      return { phase, run };
+    });
+  };
+
+  // Never "catch up" by firing several cues at one late sample. GetPed can take several
+  // frames, so check the observed phase again after the last requested role.
+  const direct = async ({ sc, sheet, actors, plan, out, st, deadline, sameGame }) => {
+    let last = 0;
+    for (const [i, { phase, run }] of sheet.entries()) {
+      const row = out.beats[i];
+      const observe = value => {
+        sameGame();
+        row.observed = value;
+        if (!Number.isFinite(value) || value < 0 || value > 1) throw new GtaError('No usable GetPhase readback');
+        if (value < last) throw new GtaError('Scene phase went backwards');
+        if (value >= (sheet[i + 1]?.phase ?? 1) || value > phase + .1 || Date.now() >= deadline) {
+          row.state = 'missed';
+          throw new GtaError('Missed beat window or deadline');
+        }
+        last = value;
+      };
+      try {
+        if (i) st = await sc.state();
+        for (;;) {
+          if (!running(st)) {
+            row.state = 'missed';
+            throw new GtaError('Scene no longer confirmed running');
+          }
+          observe(st.GetPhase);
+          if (last >= phase) break;
+          await sleep(Math.max(0, Math.min(50, deadline - Date.now())));
+          sameGame();
+          st = await sc.state();
+        }
+        if (plan) {
+          row.cast = await readCast(sc, out.roles, st);
+          out.cast = castReport(plan, row.cast);
+          if (row.cast.state !== 'verified') throw new GtaError(row.cast.reason);
+          observe(row.cast.after.phase);
+        }
+        if (run) {
+          const result = await run({ actors: { ...actors }, phase: last });
+          row.result = result;
+          if (result === false || result?.ok === false ||
+              ['failed', 'unsupported', 'unavailable', 'refused', 'timed_out', 'partial'].includes(result?.state))
+            throw new GtaError(result?.reason || 'Beat callback failed');
+        }
+        sameGame();
+        row.state = 'reached';
+      } catch (e) {
+        if (row.state !== 'missed') row.state = 'failed';
+        row.reason = e?.message || String(e);
+        throw new GtaError('Beat ' + i + ' at phase ' + phase + ': ' + row.reason);
+      }
+    }
+  };
+
+  const play = async (scene, { roles = {}, vars = {}, origin, at, flags = 0, wait = 'end', release = true, read = [], timeoutMs = 60000, reset = false, checkCast = false, beats } = {}) => {
     const warnings = [];
     if (typeof checkCast !== 'boolean') throw new GtaError('checkCast must be true or false');
+    const sheet = schedule(beats, wait);
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new GtaError('timeoutMs must be a finite non-negative number');
+    if (sheet && checkCast && !roleKeys(roles).length) throw new GtaError('Cast checks at beats need at least one role');
     const plan = checkCast ? await planCast(scene, { roles }) : null;
     const out = { scene: asHash(scene) };
+    if (sheet) out.beats = sheet.map(({ phase }) => ({ phase, state: 'skipped' }));
     if (plan) out.cast = castReport(plan, { state: 'unconfirmed', sampled: false, reason: 'Playback did not reach the cast check', roles: [] });
     // One deadline for the whole play: loading and waiting share timeoutMs.
     const deadline = Date.now() + timeoutMs;
-    let sc, timedOut = false;
+    const world = E?._helloKey;
+    const sameGame = () => {
+      if (world !== E?._helloKey) throw new GtaError('The game session changed; the scene id is stale');
+    };
+    let sc, timedOut = false, mayBeRunning = false;
     try { sc = await create(scene, { flags }); }
     catch (e) { return { ...out, state: 'failed', reason: e.message, warnings }; }
     out.objectId = sc.id;
@@ -417,6 +497,7 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
         resolved[role] = await asEnt(who);
         cast.push(resolved[role]);
       }
+      sameGame();
       const bound = await sc.bind(resolved);
       out.roles = bound;
       if (Object.keys(vars).length) out.vars = await sc.set(vars);
@@ -427,11 +508,14 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
       } else warnings.push('origin: false keeps the scene\'s authored origin: the cast moves to wherever the scene was made for');
       const before = [];
       for (const e of cast) before.push(await posOf(e).catch(() => null));
+      sameGame();
+      mayBeRunning = true;
       const started = await sc.start({ reset, timeoutMs: Math.max(200, Math.min(deadline - Date.now(), 20000)) });
       out.loadMs = started.loadMs;
       let st = await sc.state();
       out.duration = st.GetDuration;
-      if (plan) {
+      if (sheet) await direct({ sc, sheet, actors: resolved, plan, out, st, deadline, sameGame });
+      else if (plan) {
         out.cast = castReport(plan, await readCast(sc, bound, st));
         if (out.cast.state !== 'verified') warnings.push('cast: ' + out.cast.reason);
         if (wait !== 'end') st = await sc.state();
@@ -441,7 +525,9 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
         if (st.timedOut) { timedOut = true; warnings.push(`the scene still ran after ${timeoutMs} ms`); }
       }
       out.phase = st.GetPhase;
-      out.state = st.IsFinished ? 'completed' : st.IsRunning ? 'running' : 'stopped';
+      if (typeof st.IsRunning !== 'boolean') throw new GtaError('No IsRunning readback for ' + sc.id);
+      mayBeRunning = st.IsRunning;
+      out.state = st.IsRunning ? 'running' : st.IsFinished && notAborted(st) ? 'completed' : 'stopped';
       if (read.length) { out.outputs = {}; for (const k of read) out.outputs[k] = await sc.get(k).catch(e => `(${e.message})`); }
       const moved = {};
       for (let i = 0; i < cast.length; i++) {
@@ -460,21 +546,27 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
       out.reason = e.message;
     } finally {
       if (sc.warnings.length) warnings.push(...sc.warnings);
-      // A failed scene is always given back. A running one is given back when it was to be waited for to its end
-      // (wait: "end" that timed out: stopped first); wait: "start" with release keeps it for the caller.
-      if (release && timedOut && out.state === 'running') {
+      // An interrupted state read or callback may leave playback active. Stop before unpinning,
+      // but never send a stale scene id to another game session.
+      if (mayBeRunning && world === E?._helloKey && (out.state === 'failed' || (release && timedOut))) {
         const stop = await sc.stop().catch(e => { warnings.push(`stop: ${e.message}`); });
-        if (stop?.running === false) out.state = 'stopped';
-        else warnings.push('stop at the deadline was not confirmed; the scene is still held');
+        mayBeRunning = stop?.running !== false;
+        if (mayBeRunning) warnings.push('stop was not confirmed; the scene is still held');
+        else if (timedOut) out.state = 'stopped';
       }
-      if (out.state === 'failed' || (release && out.state !== 'running')) {
+      if (world !== E?._helloKey) {
+        out.released = false;
+        out.state = 'failed';
+        out.reason ||= 'The game session changed; the scene id is stale';
+        warnings.push('Game session changed: do not reuse this scene id; cleanup is unknown');
+      } else if (!mayBeRunning && (out.state === 'failed' || release)) {
         const rr = await sc.release().catch(e => ({ ok: false, reason: e.message }));
         out.released = rr?.state === 'verified' && rr.ok !== false && rr.value?.released === true;
         if (rr?.value?.released && !out.released) warnings.push('scene untracked but release was not confirmed: ' + (rr.reason || rr.state));
         else if (!out.released) { out.sceneObject = sc; warnings.push(`release failed (${(rr && (rr.reason || rr.error)) || 'no answer'}): the scene is still held; sceneObject.release() gives it back`); }
       } else {
         out.sceneObject = sc;
-        if (out.state === 'running') warnings.push(`the scene is still running and held: ${sc.id}; sceneObject.release() (or anim.scene.release("${sc.id}")) gives it back`);
+        if (mayBeRunning) warnings.push(`Check ${sc.id} with sceneObject.state(), stop it if running, then sceneObject.release()`);
       }
     }
     out.warnings = warnings;
@@ -515,6 +607,12 @@ export function install({ req, handleOf, Entity, Ped, me, entity, globals, sleep
 }
 
 export const checks = [{
+  name: 'scene beats reject out-of-order phases before creating a scene', in: ['sim'],
+  code: `let ran = false;
+    try { await anim.scene.play("rehearsal", { beats: [{ phase:.6, run: () => ran = true }, { phase:.5 }] }); }
+    catch (e) { return !ran && /Beat phases/.test(e.message); }
+    return false;`,
+}, {
   name: 'cast plan checks names and aliases without resolving any actors',
   code: `const p = await anim.scene.planCast("0x8BD45BC8", { roles: { brian: "guest" } });
     let why = ""; try { await anim.scene.planCast(p.scene, { roles: { brian: me, "0x2913C629": me } }) } catch (e) { why = e.message }

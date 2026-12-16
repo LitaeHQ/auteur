@@ -1,4 +1,5 @@
 import { buildCalls } from '../../natives.mjs';
+import { boxSubject } from './spatial.mjs';
 
 // What timeline status() and the end state (the answer of stop(), and status() after the end) hold, field by field.
 // One text, used by the timeline entry and by timeline.status, so they cannot drift apart.
@@ -111,7 +112,7 @@ export const api = [
   {
     name: 'cam.inspect',
     sig: 'await cam.inspect(subject, { angles = [0,90,180,270], elevationDeg = 15, fov = 45, aspect = 16/9, margin = 0.1, planOnly = false, pictures = false } = {})',
-    returns: '{ state: "planned" | "verified" | "partial", subjects: [{ name, handle, seenFrom?, bestAngleDeg?, bestCoverage? }], views: [{ angleDeg, pos, target, fov, distanceM, clearance, camera?, members?, picture? }], omitted, problems, released }',
+    returns: '{ state: "planned" | "verified" | "partial", subjects: [{ name, handle, scale, scaleSource, seenFrom?, bestAngleDeg?, bestCoverage? }], views: [{ angleDeg, pos, target, fov, distanceM, clearance, camera?, members?, picture?, pictureConfirmed? }], omitted, problems, released }',
     tags: ['camera', 'assembly', 'group', 'inspect', 'coverage', 'multi-angle', 'framing', 'occlusion', 'shot list', 'storyboard', 'clearance', 'turntable'],
     changes: 'temporarily cuts between camera poses and releases its lease (planOnly: reads only)',
     required: ['state', 'subjects', 'views', 'problems', 'released'],
@@ -119,7 +120,7 @@ export const api = [
       'Inspect a stationary entity, array of entities, Group or prefab Assembly (up to 64 subjects). Fits all model-box corners at each of 1-8 angles (degrees from world north, + counter-clockwise; elevation above horizontal, vertical fov in degrees; margin is a fraction of each edge). Positions are world metres. ' +
       'planOnly returns poses and probes without touching the camera. Hard cuts, not a continuous path: checks 3 short lines through each pose and the central sightline up to the nearest box depth. Skips blocked or unknown clearance. Samples, not proof of empty space. ' +
       'Otherwise refuses a busy camera, reads each pose back, checks each member via spatial.inShot and releases in finally. pictures attaches one fresh still per confirmed pose. seenFrom lists angles with the entire model box inside the margin, on screen and a clear centre probe; bestAngleDeg picks the largest of those screen rectangles. ' +
-      'Verified requires every angle to show at least one member and every included member to be seen at least once. This measures projections, not visible pixels. Anchors and known hidden parts are omitted; non-unit assembly scales are estimates (partial): inShot projects unscaled model boxes.',
+      'Verified requires every angle to show at least one member and every included member to be seen at least once. This measures projections, not visible pixels. Anchors and known hidden parts are omitted. For a scaled prop, give { entity: prop, scale } alone or in the array. Assembly scale comes from its collision probe when possible. A requested but unconfirmed assembly scale also keeps the unscaled bounds in the camera fit. Scaled views are estimates (partial); inspect the pictures.',
     example: 'const r = await cam.inspect(me, { angles: [45, 135, 225, 315], pictures: true }); return { subjects: r.subjects, problems: r.problems }',
   },
   {
@@ -560,14 +561,18 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
     const degrees = Array.from(angles, a => ((num(a, 'angle', -3600, 3600) % 360) + 360) % 360);
     if (new Set(degrees).size !== angles.length) throw Error('cam.inspect: give distinct angles (0 and 360 are the same view)');
     const subjects = [], entities = [], omitted = [], problems = [];
-    const add = (e, part) => {
+    const add = (value, part) => {
+      const { entity: e, scale: supplied } = boxSubject(value);
       if (!(e instanceof Entity) || !e.handle) throw Error('cam.inspect needs an entity, entity array, Group or Assembly');
       const name = part?.name ?? e.label ?? e.handle;
       const scale = part?.settings?.scale;
-      const factor = scale?.read ?? scale?.asked ?? 1;
-      if (factor !== 1) problems.push(name + ': scaled part; screen readback is for the unscaled model box');
-      subjects.push({ name, handle: e.handle, scale: factor });
-      entities.push(e);
+      const measured = scale?.read > 0 && scale.read < 2 && Number.isFinite(scale.read);
+      const factor = supplied ?? (measured ? scale.read : scale?.asked) ?? 1;
+      const scaleSource = supplied !== undefined ? 'supplied' : measured ? 'collision probe' : scale ? 'requested' : 'model';
+      if (factor !== 1 || (scale && scale.confirmed !== true))
+        problems.push(name + ': scaled part; framing uses a ' + scaleSource + ' scale estimate, not the visible mesh');
+      subjects.push({ name, handle: e.handle, scale: factor, scaleSource });
+      entities.push(scaleSource === 'model' ? e : boxSubject({ entity: e, scale: factor }));
     };
     if (subject?.parts && typeof subject.inspect === 'function') {
       const { partsRead } = await subject.inspect();
@@ -580,18 +585,21 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
         } else add(subject.parts[p.name], p);
       }
     } else {
-      const list = subject instanceof Entity ? [subject] : Group && subject instanceof Group ? subject.members : subject;
+      const list = subject instanceof Entity || subject?.entity instanceof Entity ? [subject] : Group && subject instanceof Group ? subject.members : subject;
       if (!Array.isArray(list) || list.length > 64) throw Error('cam.inspect expects an entity, entity array, Group or Assembly (up to 64 members)');
       for (const e of list) add(e);
     }
     if (!entities.length || entities.length > 64) throw Error('cam.inspect needs 1 to 64 non-hidden subjects');
     const corners = [];
-    for (const [i, e] of entities.entries()) {
-      const b = await globals.spatial.box(e);
-      const scale = subjects[i].scale;
-      corners.push(...b.corners);
-      // Enclose BOTH boxes when a prop is scaled, including one whose pivot is outside the box.
-      if (scale !== 1) for (const p of b.corners) corners.push(p.map((v, k) => b.pivot[k] + (v - b.pivot[k]) * scale));
+    for (const [i, input] of entities.entries()) {
+      const { entity, scale } = boxSubject(input);
+      const b = await globals.spatial.box(entity);
+      if (scale !== undefined && b.kind && b.kind !== 'object') throw Error('cam.inspect: scale is supported only on props');
+      // When the assembly's write could not be measured it may not have applied.
+      // Fit both possibilities, including an off-centre pivot; otherwise frame only the scaled box.
+      if (scale === undefined || scale === 1 || subjects[i].scaleSource === 'requested') corners.push(...b.corners);
+      if (scale !== undefined && scale !== 1)
+        for (const p of b.corners) corners.push(p.map((v, k) => b.pivot[k] + (v - b.pivot[k]) * scale));
     }
     const target = [0, 1, 2].map(k => {
       const c = corners.map(p => p[k]);
@@ -616,6 +624,7 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
       // Even if the acquire reply is lost, the lease may have been granted. Check ownership in finally.
       const lease = await op('camera.acquire', { owner });
       if (!lease.acquired || lease.leaseOwner !== owner) throw Error('cam.inspect: camera lease not confirmed');
+      let lastClock = 0;
       for (const v of usable) {
         const { angleDeg, pos, target } = v;
         const c = await op('camera.lookAt', { owner, pos, target, fov, roll: 0, frame: false });
@@ -642,13 +651,17 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
             s.seenFrom.push(angleDeg);
             if (s.bestCoverage == null || r.coverage > s.bestCoverage) { s.bestCoverage = r.coverage; s.bestAngleDeg = angleDeg; }
           }
-          return { name: s.name, handle: s.handle, seen, framed, occluded: r.occluded ?? null, by: r.occludedBy,
+          return { name: s.name, handle: s.handle, seen, framed, scale: s.scale, scaleSource: s.scaleSource, occluded: r.occluded ?? null, by: r.occludedBy,
             coverage: r.coverage, screenBox: box, coverageConfidence: r.coverageConfidence, silhouetteCoverage: r.silhouetteCoverage };
         });
         if (!v.members.some(m => m.seen)) problems.push(angleDeg + ' deg: no member fully framed with a clear centre probe');
         if (pictures) {
           v.picture = await globals.shot({ fresh: true, maxWidth: 960 });
-          if (v.picture.via !== 'helper' || v.picture.freshNote || v.picture.window?.minimized) problems.push(angleDeg + ' deg: fresh picture not confirmed');
+          const clock = v.picture.frame?.clockMs;
+          v.pictureConfirmed = v.picture.via === 'helper' && !v.picture.freshNote && !v.picture.window?.minimized &&
+            Number.isFinite(clock) && clock > lastClock;
+          if (!v.pictureConfirmed) problems.push(angleDeg + ' deg: fresh picture not confirmed');
+          if (Number.isFinite(clock)) lastClock = Math.max(lastClock, clock);
         }
       }
     } finally {

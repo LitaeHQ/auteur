@@ -14,6 +14,18 @@ import { LanguageHost } from '../../mcp/lang/host.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Building pieces with glass, tried in order; the first whose live materials show a glass shader is used.
 const CANDIDATES = ['td_resi_wall_windows_a_3', 'ds_13_bglass02'];
+// entity.attachments reports a ledger ID for a tracked parent, a raw handle otherwise.
+// Await entity(...) in the stage so stale references and name aliases cannot count as a match.
+const ATTACHED_TO_CAR = `
+const attachedToCar = async part => {
+  const r = await part.attachments();
+  const ref = r?.value?.parent;
+  if (r?.ok === false || r?.value?.attached !== true || typeof ref !== "string" || !ref) return false;
+  try {
+    const parent = await entity(ref);
+    return parent.handle === car.handle && (ref === parent.handle || ref === parent.id);
+  } catch { return false; }
+};`;
 // Each stage is one script body run in the game. It returns { pass, evidence }.
 export function buildingCarStages(outDir, K) {
   return {
@@ -55,10 +67,16 @@ for (let i = 0; i < 5; i++) {
   parts.push(await spawn.model(model, { at: [p[0], p[1], p[2] + 20 + i * 6] }));
   await state.set(${JSON.stringify(K)} + 'parts', parts.map(x => x.handle));
 }
-const r = await place.around(parts, car, "shell");
-const faces = Object.fromEntries(Object.entries(r.placed || {}).map(([f, x]) => [f, { state: x.state, scale: x.scale, measured: x.measured }]));
+const order = ["front", "back", "left", "right", "top"];
+const r = await place.around(parts, car, order);
+const faces = Object.fromEntries(order.map((f, i) => {
+  const x = r.placed?.[f] || {};
+  return [f, { handle: parts[i].handle, state: x.state, scale: x.scale, scaleApplied: x.scaleApplied ?? x.scale, measured: x.measured }];
+}));
 await shot({ focus: car, distance: 9, height: 3, angleDeg: 150 });
-const ok = r.ok && Object.keys(faces).length === 5 && Object.values(faces).every(x => x.measured && x.measured.gapM < 0.1 && x.measured.overlapM < 0.1);
+const ok = r.ok && Object.values(faces).every(x => x.measured && x.measured.gapM < 0.1 && x.measured.overlapM < 0.1 &&
+  Number.isFinite(x.scaleApplied) && x.scaleApplied > 0 && x.scaleApplied < 2);
+if (ok) await state.set(${JSON.stringify(K)} + 'scales', Object.fromEntries(Object.values(faces).map(x => [x.handle, x.scaleApplied])));
 return { pass: ok, evidence: { state: r.state, problems: r.problems, faces } };
 ` },
 
@@ -78,28 +96,44 @@ return { pass: rows.length > 0 && rows.every(r => r.state === "verified" && r.sc
   4: { name: 'check the assembly in shot and in place from several angles', timeoutS: 120, code: `
 const car = entity(await state.get(${JSON.stringify(K)} + 'car'));
 const parts = (await state.get(${JSON.stringify(K)} + 'parts')).map(h => entity(h));
+const scales = await state.get(${JSON.stringify(K)} + 'scales');
+const fitted = parts.map(entity => ({ entity, scale: scales?.[entity.handle] }));
+if (parts.length !== 5 || new Set(parts.map(p => p.handle)).size !== 5 || fitted.some(p => !Number.isFinite(p.scale) || p.scale <= 0 || p.scale >= 2))
+  return { pass: false, evidence: { reason: "missing parts or fitted scales" } };
+${ATTACHED_TO_CAR}
 const relations = [];
-for (const part of parts) { const r = await spatial.relation(part, car); relations.push({ handle: part.handle, axes: r.axes, touching: r.touching, separationM: r.separationM, inside: r.inside }); }
+for (const part of fitted) {
+  const r = await spatial.relation(part, car);
+  relations.push({ handle: part.entity.handle, scale: part.scale, axes: r.axes, touching: r.touching, separationM: r.separationM, inside: r.inside });
+}
 const angles = [];
 let lastClock = 0;
 try {
   for (const angleDeg of [30, 150, 270]) {
-    await cam.lookAt(car, { distance: 9, height: 3, angleDeg });
+    let pose = await cam.lookAt(car, { distance: 9, height: 3, angleDeg });
     const fixed = await intent.correct([
       { name: "car in shot", read: intent.reads.inShot(car), want: true,
-        fix: async (got, n) => { await cam.lookAt(car, { distance: 9 + n * 3, height: 3 + n, angleDeg }); } },
-      ...parts.map((part, i) => ({ name: "part " + i + " attached to car", read: async () => (await part.attachments()).value?.parent, want: car.handle })),
+        fix: async (got, n) => { pose = await cam.lookAt(car, { distance: 9 + n * 3, height: 3 + n, angleDeg }); } },
+      ...parts.map((part, i) => ({ name: "part " + i + " attached to car", read: () => attachedToCar(part), want: true })),
     ], { budgetMs: 4000, settleMs: 300 });
-    const shotRows = await spatial.inShot([car, ...parts]);
+    const shotRows = await spatial.inShot([car, ...fitted]);
+    const pos = shotRows.camera?.pos, pivot = await car.pos();
+    const dx = pos?.[0] - pivot[0], dy = pos?.[1] - pivot[1];
+    const bearing = (Math.atan2(-dx, dy) * 180 / Math.PI + 360) % 360;
+    const distinct = pose?.state === "verified" && pose.value?.rendering === true &&
+      Number.isFinite(bearing) && Math.hypot(dx, dy) > 0.5 &&
+      angles.every(a => Math.abs((bearing - a.bearing + 540) % 360 - 180) >= 60);
     const picture = await shot({ fresh: true });
-    const shell = shotRows.slice(1).map((r, i) => ({ handle: parts[i].handle,
-      onScreen: r.onScreen, coverage: r.coverage, occluded: r.occluded }));
-    const visible = shell.filter(r => r.onScreen && r.coverage > 0 && r.occluded === false).map(r => r.handle);
+    const shell = shotRows.slice(1).map((r, i) => ({ handle: parts[i].handle, scale: r.scale, screenBox: r.screenBox,
+      onScreen: r.onScreen, coverage: r.coverage, silhouetteCoverage: r.silhouetteCoverage, occluded: r.occluded,
+      framed: r.scale === fitted[i].scale && r.onScreen && r.centreOnScreen && !r.cameraInside &&
+        r.coverageConfidence === "projected" && r.silhouetteCoverage > 0 && r.occluded === false }));
+    const visible = shell.filter(r => r.framed).map(r => r.handle);
     const clock = picture.frame?.clockMs;
     const fresh = picture.via === "helper" && !picture.freshNote && picture.window?.minimized === false
       && Number.isFinite(clock) && clock > lastClock;
-    if (fresh) lastClock = clock;
-    angles.push({ angleDeg, ok: fixed.ok && visible.length > 0 && fresh,
+    if (Number.isFinite(clock)) lastClock = Math.max(lastClock, clock);
+    angles.push({ angleDeg, bearing, distinct, ok: fixed.ok && distinct && shell.length === 5 && visible.length > 0 && fresh,
       visible, wrong: fixed.wrong || fixed.failed, shell, fresh, clock });
   }
 } finally { await cam.release(); }
@@ -148,11 +182,9 @@ finally {
 if (!before || !after || filmError) return { pass: false, evidence: { filmError, videoFrames: film?.file?.videoFrames ?? 0 } };
 const moved = Math.hypot(after.pos[0] - before.pos[0], after.pos[1] - before.pos[1]);
 const turned = Math.abs((((after.heading - before.heading) % 360) + 540) % 360 - 180);
+${ATTACHED_TO_CAR}
 const partsAttached = [];
-for (const part of parts) {
-  const attachment = (await part.attachments()).value;
-  partsAttached.push(attachment?.attached === true && attachment.parent === car.handle);
-}
+for (const part of parts) partsAttached.push(await attachedToCar(part));
 const localDriftM = before.offsets.map((b, i) => Math.hypot(...b.map((v, k) => v - after.offsets[i][k])));
 return { pass: moved > 10 && turned >= 10 && partsAttached.length === 5 && partsAttached.every(Boolean)
     && localDriftM.every(n => n <= 0.35) && Number(film?.file?.videoFrames) > 1,
@@ -202,7 +234,7 @@ for (const h of probes) await step("probe " + h, () => remove(h));
 if (car) await step("car", () => remove(car));
 // These are disposable spawned objects, so delete them rather than replaying
 // a placement undo token from a different script or moving the player.
-if (!errors.length) for (const k of ['car', 'model', 'parts', 'pinked', 'driver', 'probes']) await state.delete(K + k);
+if (!errors.length) for (const k of ['car', 'model', 'parts', 'scales', 'pinked', 'driver', 'probes']) await state.delete(K + k);
 return { pass: errors.length === 0, evidence: { done, errors, remainingState: errors.length ? K : null } };
 ` },
   };

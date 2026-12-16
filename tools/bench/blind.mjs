@@ -4,9 +4,10 @@
 //   node tools/bench/blind.mjs --check-only <id> [--setup <js>] [--cleanup]
 //                                                          run only the task's check against the live game (seconds), no agent;
 //                                                          --setup makes a success state by hand first (positive control)
-//     [--mode blind|rehearsed] [--model <id>] [--build <game build>] [--tasks <file>] [--timeout-min 15] [--no-check]
+//     [--mode blind|rehearsed] [--model <id>] [--build <game build>] [--tasks <file>] [--timeout-min 15] [--no-check] [--record]
 // Results are appended to .local/bench/trials.jsonl (git-ignored). Compare with tools/bench/compare.mjs.
 import fs from 'node:fs';
+import { beginRecording } from './record.mjs';
 import { assertIdle, finishTrial } from './trial-state.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,15 +86,16 @@ export function parseStream(events) {
 // One MCP connection for the whole process (mcp-call.mjs is a module singleton: closing it ends it for good).
 let mcp = null;
 const closeGame = () => mcp?.close();
-async function gameRun(code) {
+async function gameRun(code, timeout_s = 60) {
   mcp ??= await import('../mcp-call.mjs');
   {
-    const r = await mcp.call('run', { code });
-    const text = resultText(r?.content);
+    const r = await mcp.call('run', { code, timeout_s });
+    const text = resultText(r?.content).trim();
     // run answers "=> <json>\n(N ms; ...)": strip the arrow and the timing line
     const body = text.replace(/^=>\s*/, '').replace(/\n\(\d[^\n]*\)\s*$/, '');
     let value = null; try { value = JSON.parse(body); } catch { const m = text.match(/\{[\s\S]*\}/); try { value = m && JSON.parse(m[0]); } catch {} }
-    return { error: r?.isError ? text.slice(0, 400) : null, value, text: text.slice(0, 400) };
+    return { error: r?.isError ? text.slice(0, 400) : null, value, text: text.slice(0, 400),
+      ...(r?.content?.some(c => c.type === 'image') ? { images: r.content.filter(c => c.type === 'image') } : {}) };
   }
 }
 
@@ -118,11 +120,12 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const git = c => { try { return execSync(c, { cwd: root, encoding: 'utf8' }).trim(); } catch { return null; } };
 
 // A proxy like an active camera cannot establish that an orbit was filmed.
-export function trialOutcome(task, check, timedOut, spawnError, { agentEnded, cleanupError } = {}) {
+export function trialOutcome(task, check, timedOut, spawnError, { agentEnded, cleanupError, recording } = {}) {
   if (spawnError) return 'launch-error';
   if (timedOut) return 'timeout';
   if (agentEnded && agentEnded !== 'success') return 'agent-error';
   if (cleanupError) return 'cleanup-error';
+  if (recording?.error) return 'capture-error';
   if (check == null) return 'unchecked';
   if (check.ok === false || check.error || typeof check.value?.pass !== 'boolean') return 'check-error';
   if (task.requiresReview) return 'review';
@@ -176,13 +179,17 @@ if (import.meta.main) {
     if (model) args.push('--model', model);
     await assertIdle(gameRun).catch(e => { closeGame(); throw e; });
     const build = await gameBuild(); const baseline = await takeBaseline(); const prepared = await prepare(task);
+    const timeoutSec = Number(arg('--timeout-min', 15)) * 60;
+    const finishRecording = process.argv.includes('--record')
+      ? await beginRecording(gameRun, task, resultsFile, timeoutSec).catch(e => { closeGame(); throw e; }) : null;
+    let recording;
     const t0 = Date.now(); const events = []; let buf = '';
     let timedOut = false, spawnError = null, check = null, cleanup = null, cleanupError = null, metrics = null;
     // Kill the whole tree (claude and the MCP server it started), not only claude.exe.
     const killTree = pid => { try { process.platform === 'win32' ? execSync(`taskkill /pid ${pid} /T /F`, { stdio: 'ignore' }) : process.kill(-pid, 'SIGKILL'); } catch {} };
     const child = spawn('claude', args, { cwd: work, stdio: ['ignore', 'pipe', 'inherit'], shell: false, detached: process.platform !== 'win32' });
     child.on('error', e => { spawnError = String(e); });
-    const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, Number(arg('--timeout-min', 15)) * 60000);
+    const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutSec * 1000);
     const onInt = () => { killTree(child.pid); }; process.once('SIGINT', onInt);
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', d => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0;) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { events.push({ t: Date.now() - t0, msg: JSON.parse(l) }); } catch {} } });
@@ -193,16 +200,18 @@ if (import.meta.main) {
       metrics = parseStream(events);
       check = process.argv.includes('--no-check') ? null : await gameRun(withBaseline(task.check, baseline, prepared)).catch(e => ({ error: String(e) }));
     } finally {
+      recording = await finishRecording?.();
       ({ cleanup, cleanupError } = await finishTrial(gameRun, withBaseline(task.cleanup, baseline, prepared)));
     }
     const wallMs = Date.now() - t0;
-    const outcome = trialOutcome(task, check, timedOut, spawnError, { agentEnded: metrics?.agentEnded, cleanupError });
+    const outcome = trialOutcome(task, check, timedOut, spawnError, { agentEnded: metrics?.agentEnded, cleanupError, recording });
     const row = { at: new Date().toISOString(), task: task.id, category: task.category, difficulty: task.difficulty, mode,
       build: arg('--build', build), auteurCommit: git('git rev-parse --short HEAD'), dirty: !!git('git status --porcelain'),
-      reviewMedia: task.reviewMedia, ...metrics, model: metrics.model ?? model, timedOut, wallMs, spawnError, outcome, check: check?.value ?? check?.error ?? null, cleanupError, cleanup: cleanup?.value ?? null, stream: path.join(work, 'stream.jsonl') };
+      reviewMedia: task.reviewMedia, recording, ...metrics, model: metrics.model ?? model, timedOut, wallMs, spawnError, outcome, check: check?.value ?? check?.error ?? null, cleanupError, cleanup: cleanup?.value ?? null, stream: path.join(work, 'stream.jsonl') };
     fs.mkdirSync(path.dirname(resultsFile), { recursive: true });
     fs.appendFileSync(resultsFile, JSON.stringify(row) + '\n');
     closeGame();
     console.log(JSON.stringify(row, null, 1));
+    if (cleanupError || recording?.error) process.exitCode = 1;
   }
 }

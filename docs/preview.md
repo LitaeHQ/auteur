@@ -21,8 +21,9 @@ on the actual candidate, including both dry runs.
 
 **Windows simulator, `787226c`.** The linked worktree lacked ViceHook. With a verified export
 of the pinned `c9d87a9` source in that worktree, the addon and simulator built locally and the
-focused palette check passed (1/1). This was not a full simulator run. Live appearance, camera
-release and cleanup in Story Mode still need verification.
+focused palette check passed (1/1). The capture helper passed its separate self-test on test
+windows. Neither was a live game run. Appearance, camera release and cleanup in Story Mode
+still need verification.
 
 ## Try it with the game closed
 
@@ -44,47 +45,76 @@ This only plans the takes. It does not touch the clock or weather or produce any
 For an automated check of the real MCP client and server, run
 `node --test tools/tests/release-stdio.test.mjs`.
 
-## Check the candidate on Windows
+## Fetch the exact candidate on Windows
 
-Use the [Windows prerequisites](install.md#requirements). Run from the review checkout root,
-one step at a time. Stop on any error. A linked worktree can have an empty `upstream/vicehook`
-even when the main checkout is complete. It also starts without the ignored binaries and local data.
-
-```powershell
-git rev-parse HEAD
-git status --short
-git submodule status -- upstream/vicehook
-git ls-tree HEAD upstream/vicehook
-```
-
-Require a clean checkout at the intended commit. The submodule status must start with a space
-and match the commit in the tree. A leading `-` means uninitialised, `+` a different revision,
-and `U` a conflict. The simulator needs both the SDK and the native database under that
-folder. Setting `VICEHOOK_SDK` alone is not sufficient.
-
-If the linked worktree is missing ViceHook, leave the original checkout alone. For a published
-candidate, substitute its branch and clone into a **new** directory outside the checkout:
+Use [PowerShell 7 and the Windows build tools](install.md#requirements). Get the approved
+branch and full commit ID from the release owner. In an existing Auteur checkout with
+`origin` pointing to the project and an initialised ViceHook submodule, run from the root:
 
 ```powershell
-git clone --recurse-submodules --branch <review-branch> https://github.com/LitaeHQ/auteur.git Auteur-review
+$branch = Read-Host 'Approved review branch'
+git check-ref-format "refs/heads/$branch"
+if ($LASTEXITCODE) { throw 'Invalid branch name' }
+$sha = (Read-Host 'Approved 40-character commit SHA').Trim().ToLowerInvariant()
+if ($sha -notmatch '^[0-9a-f]{40}$') { throw 'Need the full commit SHA' }
+$sdk = Join-Path $PWD 'upstream/vicehook'
+git fetch --no-tags --no-recurse-submodules origin "refs/heads/$branch"
+if ($LASTEXITCODE) { throw 'Fetch failed' }
+$tip = git rev-parse --verify 'FETCH_HEAD^{commit}'
+if ($LASTEXITCODE -or $tip -ne $sha) { throw 'Branch moved or candidate unavailable' }
+$review = Join-Path $PWD "../Auteur-review-$($sha.Substring(0,12))"
+if (Test-Path -LiteralPath $review) { throw 'Choose a new review directory' }
+git worktree add --detach $review $sha
+if ($LASTEXITCODE) { throw 'Worktree creation failed' }
+Set-Location -LiteralPath $review -ErrorAction Stop
 ```
 
-Repeat the checks above in `Auteur-review`. Don't use `--remote` to replace the pinned revision.
+This does not pull into `main`. If the branch moved, confirm the new SHA before testing it.
+With a fresh recursive clone already at that revision, just set `$sha` to the approved
+full commit ID and omit `--sdk-from $sdk` below. Never substitute the newest ViceHook revision for the pinned one.
 
-These commands build inside the checkout, without installing or reloading the addon in the game:
+## Run the offline preflight
+
+For candidates with [the preflight tool](../tools/preflight.mjs), run from the review root:
 
 ```powershell
-cmd /c addon\build.bat
-node tools/verify-build.mjs
-cmd /c tools\sim\build.bat
-node tools/verify.mjs --sim --only palette:
-cmd /c capture\build.bat
-node capture/test.mjs
+node tools/preflight.mjs --windows --expect $sha --sdk-from $sdk && node capture/test.mjs
 ```
 
-The simulator checks the material operations, not the colour. The capture test uses its own
-windows. Neither is the live test. If a prerequisite is missing, report the blocked step instead
-of switching to a different checkout's results.
+Stop on any error. The Windows preflight checks the exact clean commit at the start and
+end. It reads pinned SDK headers and the native database from local Git objects into an empty
+worktree submodule folder, or verifies existing inputs instead of overwriting them. A missing
+pin or mismatched input blocks the build.
+
+The tool runs the portable tests, journey checks and two dry runs, builds and checks the
+addon, builds the simulator, runs only the palette simulator check and builds the
+capture helper. It does not install or reload anything in the game. The **separate** capture
+self-test uses its own windows. Neither step verifies the colour of the glass in the game.
+
+The temporary lock covers **Windows preflight only**, not the capture self-test or live game.
+If busy, check the reported lock file's PID and wait for its owner; never steal the lock.
+For just the portable checks, run `node tools/preflight.mjs --expect <full-sha>` with the
+approved SHA substituted. For older commits without this tool, use the [manual checks](testing.md).
+
+## Hand off one live session
+
+Assign one operator (for example, one Astra agent) the terminal, approved SHA and one test.
+Wait for the previous operator to finish and confirm that no other client is sending commands.
+Do not start a second game or stop someone else's jobs. Keep the same worktree and commit
+through cleanup. Use only a designated offline test save.
+
+Before and after the [two-panel check](material-palette.md#checks), independently record
+`game.status()` (same build and instance, not a simulator), `game.jobs()`, `cam.status()`,
+`materials.overrides()` and the panel handles from `world.find({ model: "ds_13_bglass02" })`.
+This is a ledger query, not a scan of all visible props. Require no running jobs, no active
+camera and no shared overrides before starting. Check that jobs, overrides and panel handles
+return to baseline. If a read fails, is truncated or leaves cleanup uncertain, stop and
+report the gap rather than starting the next trial.
+
+Keep the command, exit code, readings and three same-run JPEGs together in a private run
+folder outside version control. Record the SHA-256 of each file; if another reviewer needs
+the evidence, transfer only these test artifacts privately and check the hashes on receipt.
+Hand back the terminal only after confirming cleanup or explicitly reporting a blocked session.
 
 ## Before merging
 
@@ -95,8 +125,9 @@ of switching to a different checkout's results.
 2. **Verify the two panels.** Follow the [small live check](material-palette.md#checks). Keep
    all three pictures from that run. Compare before, applied and restored: only the target
    should turn pink. Check both deletions and that control of the camera returns. Compare
-   `(await cam.status()).value` before and after: `leaseHeld: false`, `rendering: false` and
-   `ownedCamCount: 0`. Missing pictures are inconclusive; failed cleanup blocks the next test.
+   `(await cam.status()).value` before and after: `leaseHeld: false`, `active: false`,
+   `rendering: false`, `ownedCamCount: 0`. Missing pictures are inconclusive; failed cleanup
+   blocks the next test.
 3. **Match the claim to the evidence.** A passing panel test covers that edit only. To claim
    the [building car](roadmap.md#a-test-that-ties-it-together) works, review all seven stages,
    three distinct views and the filmed turn. The earlier capture lacked the shell. Keep the

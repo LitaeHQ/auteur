@@ -41,6 +41,47 @@ For staged work call `await sc.checkCast()` while running. A wrapper reopened by
 `anim.scene.of(id)` has no record of earlier binds: pass `await sc.checkCast(savedRoles)` with
 the expected roles. Check timing, contact and appearance separately in pictures or footage.
 
+## Direct a scene by phase
+
+Use `beats` to take measurements or issue cues when the scene reaches a particular point, not
+after a guessed delay. For example, on a disposable offline save, with a scene and two idle actors
+already chosen, this measures the distance between their positions at two points. Replace
+`lead` and `guest` with the roles for **one** scripted setup. Position is not hand contact.
+
+```js
+const measure = async ({ actors, phase }) => {
+  const a = await actors.lead.pos(), b = await actors.guest.pos();
+  return { phase, gapM: Math.hypot(...a.map((v, i) => v - b[i])) };
+};
+const r = await anim.scene.play(sceneHash, {
+  roles: { lead: firstPed, guest: secondPed }, checkCast: true,
+  beats: [{ phase: 0.2, run: measure }, { phase: 0.6, run: measure }],
+  wait: "end", timeoutMs: 15000
+});
+return { state: r.state, reason: r.reason, beats: r.beats, warnings: r.warnings,
+  released: r.released, objectId: r.objectId };
+```
+
+- Provide 1–16 strictly increasing phases, from 0 inclusive to 1 exclusive. `wait: "start"`
+  cannot drive beats. Omit `run` for a checkpoint without a callback.
+- Auteur polls the scene's `GetPhase`. Each beat records its requested `phase` and the last
+  `observed` phase before dispatch. With `checkCast: true`, the cast is checked **at each beat**
+  instead of just after start. Each `beat.cast` keeps its own readback; `r.cast` describes
+  the last cast sample, not the whole scene. The callback receives the resolved actors and
+  observed phase, and its answer is in `beat.result`.
+- A cue cannot fire more than 0.1 phase late, at or beyond the next beat, or after the scene
+  ends. The window is checked again after reading the cast. The callback itself can take
+  several frames; these are sampled cues, not frame-accurate synchronization.
+- A missed window, missing or reversed phase, unconfirmed cast, thrown error, `false` or
+  failed/partial callback result fails the take. Inspect `reached`, `missed`, `failed` and
+  `skipped` on the individual beats. A reached beat does not verify a callback's effects.
+  Keep callbacks short and handle their own cleanup. Auteur attempts to stop the scene
+  after a failure and won't unpin it while the stop is uncertain. Check `released` and
+  warnings before another take. Never reuse an object ID after a session change.
+
+Offline coverage: `node --test tools/tests/scene-beats.test.mjs` uses the real language runner
+with scripted game replies. Live phase timing and appearance still need checking.
+
 ## Small live check (pending)
 
 Windows, offline Story Mode, disposable session on foot near one idle NPC. The example scene

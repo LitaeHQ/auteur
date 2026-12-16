@@ -10,6 +10,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { crc32, inflateSync } from 'node:zlib';
 import * as captureHelper from '../../capture.mjs';
+import { parseColour } from './materials.mjs';
 
 const MAX_PICTURES = 12;          // pictures one script attaches (a contact sheet is one picture)
 const MAX_BYTES = 8 * 1024 * 1024; // their base64, together: a tool result has to stay reasonable to read
@@ -27,6 +28,12 @@ export const api = [
     changes: 'images', required: ['state', 'frames', 'attached', 'semanticVerdict'],
     summary: 'Request 1-4 fresh PNGs from the helper without moving the camera. Or pass the original previous report from this script to compare its last frame with the next. Image numbers are 1-based across the script. Wait everyMs (0-2000) between samples. maxWidth 160-960 px, height at most 720. maxAgeMs (1-2000) bounds the time from the camera status reply to the game frame, and from frame to receipt. Partial means evidence is missing or suspect: see stopped, issues and delta.skipped. Camera status and optional overlay are not synchronized to the pixels. A covered window is still captured; a minimized, approximate, stale or repeated frame is not used for a delta. delta.changed counts pixels in normalized [left,top,right,bottom] whose largest RGB channel difference from the preceding image is at least threshold (1-255). On reliable frames, tones reports regional 8-bit luma percentiles (p05, lower median, p95) and pixel counts near black (≤8) and white (≥247) after any tone mapping, not display brightness. Compare poseChanged too: images are not aligned or interpreted. Neither a pixel change nor captured proves what happened in the scene. Check game readbacks separately.',
     example: 'const before = await capture.observe({ frames: 1 }); await sleep(500); const after = await capture.observe({ frames: 1, previous: before, region: [0.25, 0.25, 0.75, 0.75] }); return { before, after }' },
+  { name: 'capture.colourChange', sig: 'capture.colourChange({ before, after, restored?, target, control, colour, minGain = 16, minFraction = 0.2, maxDrift = 0.05 })',
+    returns: '{ state: "measured" | "partial", semanticVerdict: null, score: number | null, isolatedGain: boolean | null, backToBaseline: boolean | null, images, applied?, restoration?, issues }',
+    tags: ['capture', 'observe', 'colour', 'color', 'pixels', 'visual', 'compare', 'before and after', 'pink', 'palette', 'isolation', 'control', 'restore', 'correction'],
+    required: ['state', 'score', 'isolatedGain', 'backToBaseline', 'semanticVerdict'],
+    summary: 'Measure a tint change against a separate untouched region. Use original overlay-free capture.observe reports in one script, fixed camera; compares their last frames. target and control: disjoint normalized [left,top,right,bottom] boxes of at least 16 pixels each. Use 0 ≤ maxDrift < minFraction ≤ 1. colour: a non-grey material name, hex RGB or RGB array. Count pixels gaining at least minGain (12–255) of tint both directly and after normalizing peak RGB to 255, ending within 30° of the requested hue. score is target fraction minus control fraction. isolatedGain needs score ≥ minFraction. Check optional restored against before in BOTH regions. A drift is a pixel moving ≥12 in any RGB channel or ≥minGain in tint. More than maxDrift fraction in the control or a failed restoration makes score null, as do missing or incomparable frames. For intent.correct use a numeric read of score with want:{min:0.2}; throw on null. Measurements concern encoded pixels only. They neither identify objects nor prove an edit, rollback or alignment: inspect attached images and check bindings separately.',
+    example: 'const before = await capture.observe({frames:1}); /* apply edit, hold camera */ const after = await capture.observe({frames:1, previous:before}); /* undo edit */ const restored = await capture.observe({frames:1, previous:after}); return capture.colourChange({before,after,restored,target:[0.2,0.3,0.4,0.7],control:[0.6,0.3,0.8,0.7],colour:"pink"})' },
   { name: 'capture.sheet', sig: 'capture.sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = "jpeg", save } = {})',
     returns: '{ path, width, height, columns, rows, frames: [{ i, clockMs, offsetMs, repeated }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attached }',
     tags: ['see', 'picture', 'motion', 'contact sheet', 'storyboard', 'capture', 'animation', 'timing'],
@@ -196,7 +203,46 @@ function compareStills(before, after, opts) {
   const pose = c => [c.camId, c.rendering, ...c.pos, ...c.rot, c.fov];
   const old = pose(a.camera);
   return { ...result, poseChanged: pose(b.camera).some((n, i) => n !== old[i]), gapMs: b.clockMs - a.clockMs,
-    ...pixelDelta(before, after, opts.region, opts.threshold) };
+    ...(opts ? pixelDelta(before, after, opts.region, opts.threshold) : {}) };
+}
+
+// Project the colour onto the plane perpendicular to the grey axis. The positive
+// weights sum to 1, negatives to -1: white/black both score zero and the full
+// 8-bit channel range bounds each projection. This is not a perceptual colour space.
+function tintDirection(rgb) {
+  const grey = (rgb[0] + rgb[1] + rgb[2]) / 3;
+  const axis = rgb.map(x => x - grey);
+  const scale = axis.reduce((sum, x) => sum + Math.max(x, 0), 0);
+  return axis.map(x => x / scale);
+}
+
+function tintDelta(before, after, regionPx, axis, minGain) {
+  const [left, top, right, bottom] = regionPx;
+  const [cr, cg, cb] = axis;
+  const cosLimitSquared = 0.75 * (cr * cr + cg * cg + cb * cb); // 30° either side
+  const pixels = (right - left) * (bottom - top);
+  let gained = 0, drifted = 0, sum = 0;
+  for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+    const n = y * after.frame.width + x, i = n * before.channels, j = n * after.channels;
+    const r = after.px[j], g = after.px[j + 1], b = after.px[j + 2];
+    const dr = r - before.px[i], dg = g - before.px[i + 1], db = b - before.px[i + 2];
+    const gain = dr * cr + dg * cg + db * cb;
+    sum += gain;
+    if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) >= 12 || Math.abs(gain) >= minGain) drifted++;
+    if (gain < minGain) continue;
+    // Removing a complementary tint might merely make the region grey. Require
+    // both a gain and chroma of the requested hue in the resulting pixel.
+    const tint = r * cr + g * cg + b * cb;
+    // A brighter picture of an already tinted surface can gain raw chroma
+    // without changing colour. Also require a gain at matched peak intensity.
+    const normalizedGain = 255 * (tint / Math.max(1, r, g, b) -
+      (tint - gain) / Math.max(1, before.px[i], before.px[i + 1], before.px[i + 2]));
+    if (normalizedGain < minGain) continue;
+    const grey = (r + g + b) / 3;
+    const energy = (r - grey) ** 2 + (g - grey) ** 2 + (b - grey) ** 2;
+    if (tint >= minGain && tint * tint >= cosLimitSquared * energy) gained++;
+  }
+  return { regionPx, pixels, gained, gainedFraction: gained / pixels, drifted, driftFraction: drifted / pixels, meanGain: sum / pixels };
 }
 
 export function install(ctx, cap = captureHelper) {
@@ -356,7 +402,8 @@ export function install(ctx, cap = captureHelper) {
       note: 'Image evidence only. Camera status precedes each request, not synchronized to the pixels. Changes may be camera motion, lighting or unrelated activity.' };
     let before = base?.last;
     const pid = needHelper('capture.observe');
-    report.process = { pid, build: s.h.game_build };
+    const { instance, game_build: build } = s.h;
+    report.process = { pid, build };
     for (let i = 0; i < frames; i++) {
       const { left, bytesLeft } = budget();
       if (left <= 0 || bytesLeft <= 0) { report.stopped = 'picture budget exhausted'; break; }
@@ -409,12 +456,85 @@ export function install(ctx, cap = captureHelper) {
     }
     if (report.attached === frames && report.frames.every(f => !f.issues.length && !f.delta?.skipped)) report.state = 'captured';
     const last = report.attached === frames ? { ...before, frame: structuredClone(before.frame) } : null;
-    baselines.set(report, { images: s.images, last });
+    baselines.set(report, { images: s.images, last, captured: report.state === 'captured',
+      pid, instance, build });
+    return report;
+  }
+
+  // The original reports are keys, not evidence. Use the private snapshots and
+  // decoded pixels even if a script has edited the returned report in the meantime.
+  function colourChange(options) {
+    const fail = why => { throw new GtaError('capture.colourChange: ' + why); };
+    if (!options || typeof options !== 'object' || Array.isArray(options)) fail('expected an options object');
+    const { before, after, restored, target, control, colour, color, minGain = 16, minFraction = 0.2, maxDrift = 0.05, ...unknown } = options;
+    if (Object.keys(unknown).length) fail('unknown field ' + Object.keys(unknown)[0]);
+    if ((colour === undefined) === (color === undefined)) fail('specify exactly one colour or color');
+    const { rgba } = parseColour(colour ?? color, 'capture.colourChange', GtaError);
+    const rgb = rgba.slice(0, 3);
+    if (!rgb.every(x => Number.isFinite(x) && x >= 0 && x <= 1) || rgba[3] !== 1 ||
+        Math.max(...rgb) - Math.min(...rgb) < 1 / 255) fail('use an opaque, non-grey RGB colour');
+    if (!Number.isInteger(minGain) || minGain < 12 || minGain > 255) fail('minGain must be an integer from 12 to 255');
+    if (!Number.isFinite(maxDrift) || !Number.isFinite(minFraction) || maxDrift < 0 || maxDrift >= minFraction || minFraction > 1)
+      fail('use fractions with 0 <= maxDrift < minFraction <= 1');
+    for (const box of [target, control]) {
+      if (!Array.isArray(box) || box.length !== 4 || !Array.from(box).every(v => Number.isFinite(v) && v >= 0 && v <= 1) ||
+          box[0] >= box[2] || box[1] >= box[3]) fail('target and control must be [left, top, right, bottom] in 0..1 with positive area');
+    }
+    const names = restored === undefined ? ['before', 'after'] : ['before', 'after', 'restored'];
+    const originals = [before, after, restored];
+    const refs = names.map((name, i) => {
+      const ref = baselines.get(originals[i]);
+      if (!ref || ref.images !== s.images) fail(name + ' must be an original capture.observe result from this script');
+      return ref;
+    });
+    const report = { state: 'partial', semanticVerdict: null, score: null, isolatedGain: null, backToBaseline: null,
+      images: refs.map(r => r.last?.frame.image ?? null), issues: [], settings: { rgb, target: [...target], control: [...control], minGain, minFraction, maxDrift },
+      note: 'Fixed-pose pixel evidence only. Check alignment, objects and bindings separately.' };
+    for (const [i, ref] of refs.entries()) {
+      if (!ref.captured || !ref.last) report.issues.push(names[i] + ': incomplete or unreliable observation');
+      else if (ref.last.frame.overlay.included) report.issues.push(names[i] + ': use overlay:false');
+      if (ref.pid !== refs[0].pid || ref.instance !== refs[0].instance || ref.build !== refs[0].build)
+        report.issues.push(names[i] + ': game-session-changed');
+    }
+    if (report.issues.length) return report;
+    const samples = refs.map(ref => ref.last);
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1], b = samples[i];
+      const delta = compareStills(a, b);
+      if (delta.skipped) report.issues.push(names[i] + ': ' + delta.skipped);
+      else if (delta.poseChanged) report.issues.push(names[i] + ': camera-pose-changed');
+      if (b.frame.image <= a.frame.image || b.frame.index <= a.frame.index || b.frame.clockMs <= a.frame.clockMs ||
+          b.frame.requestedMs < a.frame.receivedMs) report.issues.push(names[i] + ': samples not strictly sequential');
+    }
+    if (report.issues.length) return report;
+    const [t, c] = [target, control].map(box => regionPixels(samples[0].frame, box));
+    if (t[0] < c[2] && c[0] < t[2] && t[1] < c[3] && c[1] < t[3]) fail('target and control overlap after pixel rounding');
+    if ([t, c].some(([l, u, r, b]) => (r - l) * (b - u) < 16)) fail('use at least 16 pixels in each region');
+    const axis = tintDirection(rgb);
+    const measure = frame => ({
+      target: tintDelta(samples[0], frame, t, axis, minGain),
+      control: tintDelta(samples[0], frame, c, axis, minGain),
+    });
+    report.state = 'measured';
+    report.frames = samples.map(({ frame }) => ({ image: frame.image, clockMs: frame.clockMs, sha256: frame.sha256 }));
+    const applied = report.applied = measure(samples[1]);
+    if (applied.control.driftFraction > maxDrift) report.issues.push('control drifted during edit');
+    if (samples[2]) {
+      const undo = report.restoration = measure(samples[2]);
+      report.backToBaseline = undo.target.driftFraction <= maxDrift && undo.control.driftFraction <= maxDrift;
+      if (!report.backToBaseline) report.issues.push('regions did not return to baseline');
+    }
+    if (!report.issues.length) {
+      // Divide once to preserve exact thresholds, e.g. 21/100 - 1/100 >= 0.2.
+      const { target: a, control: b } = applied;
+      report.score = (a.gained * b.pixels - b.gained * a.pixels) / (a.pixels * b.pixels);
+    }
+    report.isolatedGain = report.score !== null && report.score >= minFraction;
     return report;
   }
 
   const capture = {
-    observe,
+    observe, colourChange,
     async sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = 'jpeg', quality = 82, save, attach = true } = {}) {
       const pid = needHelper('capture.sheet');
       if (attach) ensureRoom('the contact sheet');
@@ -508,6 +628,11 @@ export function install(ctx, cap = captureHelper) {
 }
 
 export const checks = [
+  { name: 'fixed-view target and control can be compared without claiming a colour verdict', in: ['game'], image: true,
+    code: `const before = await capture.observe({ frames: 1 });
+const after = await capture.observe({ frames: 1, previous: before });
+const r = capture.colourChange({ before, after, target: [0.2,0.3,0.4,0.7], control: [0.6,0.3,0.8,0.7], colour: "pink" });
+log(r); return r.state === "measured" && r.semanticVerdict === null && r.backToBaseline === null && r.applied.target.pixels >= 16;` },
   { name: 'fresh observations compare pixels, not intent', in: ['game'], image: true,
     code: 'const r = await capture.observe(); log(r.state, r.stopped, r.frames.map(f => [f.issues, f.delta])); return r.state === "captured" && r.semanticVerdict === null && r.attached === 2 && r.frames.every(f => f.fresh) && r.frames[1].delta.pixels > 0' },
   // The simulator has no window: shot() takes the fallback path and attaches its one-pixel test picture.

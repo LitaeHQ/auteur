@@ -21,4 +21,4 @@ The reports contain counts and outcomes only. Calls include help and find. Reque
 
 ## Blind trials
 
-`node tools/bench/blind.mjs` gives a fresh headless agent only a task's sentence and the Auteur MCP server, then records time to first successful run, total time, calls, retries, interventions and the outcome in `.local/bench/trials.jsonl`. `node tools/bench/compare.mjs --task <id>` compares runs across builds, commits and modes. `--dry` validates the task files and the stream parser in seconds. See `docs/bench.md`.
+`node tools/bench/blind.mjs` gives a fresh headless agent only a task's sentence and the Auteur MCP server, then records time to first successful run, total time, calls, retries, interventions and the outcome in `.local/bench/trials.jsonl`. `node tools/bench/compare.mjs --task <id>` compares runs across builds, commits and modes. `--dry` validates the task files and the stream parser in seconds. For a visual trial, add `--record` to save fresh media locally before cleanup; the capture does not decide the result. See [the trial guide](../../docs/bench.md).

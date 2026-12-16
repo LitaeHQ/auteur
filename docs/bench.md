@@ -24,6 +24,29 @@ Blind runs require the `claude` executable on PATH. Windows needs a directly exe
 The harness starts the agent in an empty temporary directory with an Auteur-only MCP configuration.
 It saves the raw stream there and appends a row to `.local/bench/trials.jsonl`. Keep both local.
 
+## Capture the trial automatically (opt in)
+
+Append `--record` to a **visual** blind trial or scripted replay. This needs the capture helper
+and a visible game window. If either is unavailable, the harness refuses to start the take.
+For example, to rehearse the orbit and then inspect the local review queue:
+
+```powershell
+node tools/bench/rehearsed/run.mjs orbit-camera --record
+node tools/bench/review.mjs --task orbit-camera
+```
+
+- For the building car the harness saves one fresh PNG after the check but before cleanup.
+  It doesn't aim the camera: a missing shell must remain apparent.
+- For the handshake and orbit it starts filming **before** the agent or script, including
+  deliberation time. It stops before cleanup and checks for multiple decoded frames. The MP4
+  has no audio or helper overlay. Allow up to 384 MB per clip plus a small contact sheet.
+  The maximum task timeout when recording motion is 29 minutes.
+- Evidence stays beside the trial log in `.local/bench/`. Inspect the file named in
+  `recording.name` and leave it there. Its name and SHA-256 are part of the trial. A stale still,
+  a truncated clip, or a failed recording cannot be turned into a pass with substitute footage.
+  Start a new trial instead. A successful recording still requires visual review.
+- Without `--record`, capture manually as described below. Keep all media and logs local.
+
 ## Interpret the evidence
 
 Each [task](../tools/bench/tasks/blind.json) defines a check and cleanup. The harness records recent
@@ -39,7 +62,7 @@ best effort, especially if traffic changes or an agent starts a background job.
 
 The first three tasks return `review` even when the automatic check succeeds. Their recorded checks
 are supporting evidence. The comparison shows how many runs still require review. Other outcomes
-include `pass`, `fail`, `timeout`, `launch-error`, `agent-error`, `cleanup-error`, `check-error` and `unchecked`.
+include `pass`, `fail`, `timeout`, `launch-error`, `agent-error`, `cleanup-error`, `capture-error`, `check-error` and `unchecked`.
 
 The handshake reference requires an indexed setup with two direct roles. It checks the cast
 during playback and waits for completion and release. A missing setup is a failed rehearsal, not
@@ -55,8 +78,9 @@ For simulator prompts and request-cost measurements see the [benchmark guide](..
 
 ## Record a visual decision offline
 
-Save the evidence **during** the run, before cleanup. The harness doesn't record it for you.
-Put the JPEG, PNG or MP4 beside the trial log in `.local/bench/`. One image or clip can show a
+For an automatically recorded trial omit `--evidence` to use the bound file. Otherwise save
+the evidence **during** the run, before cleanup. Put the JPEG, PNG or MP4 beside the trial log
+in `.local/bench/`. One image or clip can show a
 building car; use a clip for handshake timing or camera movement. Inspect it yourself. A count,
 a seated driver, or an active camera doesn't show that the requested scene was visible.
 
@@ -79,5 +103,5 @@ node tools/bench/compare.mjs --task car-from-buildings
 - Older visual proxy passes **and failures** from successful runs also need review. A failed
   script, timeout, launch error, check error or unchecked run can't be promoted by review.
 
-Run `node --test tools/bench/review.test.mjs` for the offline CLI checks with synthetic logs and
+Run `node --test tools/tests/benchmark-*.test.mjs tools/bench/review.test.mjs` for the offline CLI checks with synthetic logs and
 file signatures. Neither the tests nor the review and comparison commands start an agent or a game.

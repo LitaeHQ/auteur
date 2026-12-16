@@ -38,18 +38,20 @@ const runStage = (n, env) => new AsyncFunction(...Object.keys(env), stages[n].co
 
 test('a visible chassis cannot pass the framing stage without a visible shell', async () => {
   const handles = ['a', 'b', 'c', 'd', 'e'];
-  const car = { handle: 'car' };
-  const yes = { onScreen: true, coverage: 0.1, occluded: false };
+  const car = { handle: 'car', pos: async () => [0, 0, 0] };
+  const yes = { onScreen: true, centreOnScreen: true, scale: 0.25, coverage: 0.1, occluded: false,
+    silhouetteCoverage: 0.09, coverageConfidence: 'projected' };
   let release = 0;
   let shots = 0;
   let visible = false;
   let stale = false;
   const env = {
-    state: { get: k => k.endsWith('parts') ? handles : 'car' },
+    state: new Map([['test.parts', handles], ['test.car', 'car'], ['test.scales', Object.fromEntries(handles.map(h => [h, 0.25]))]]),
     entity: handle => handle === 'car' ? car : { handle, attachments: async () => ({ value: { parent: 'car' } }) },
-    spatial: { relation: async () => ({}), inShot: async () => [yes, ...handles.map(() => visible ? yes : { ...yes, occluded: null })] },
+    spatial: { relation: async () => ({}), inShot: async () => Object.assign([yes, ...handles.map(() => visible ? yes : { ...yes, occluded: null })],
+      { camera: { pos: [[0, 9, 3], [9, 0, 3], [0, -9, 3]][shots % 3] } }) },
     intent: { correct: async () => ({ ok: true }), reads: { inShot: () => true } },
-    cam: { lookAt: async () => {}, release: async () => { release++; } },
+    cam: { lookAt: async () => ({ state: 'verified', value: { rendering: true } }), release: async () => { release++; } },
     shot: async () => { shots++; return { via: stale ? 'powershell' : 'helper', window: { minimized: false }, frame: { clockMs: shots } }; },
   };
   const missing = await runStage(4, env);
@@ -62,6 +64,61 @@ test('a visible chassis cannot pass the framing stage without a visible shell', 
   assert.equal((await runStage(4, env)).pass, false);
   assert.equal(release, 3);
   assert.equal(shots, 9);
+});
+test('fit scales follow each handle into three distinct rendered views; stale parents and substituted boxes fail', async () => {
+  const car = { handle: '0x1:0x9', pos: async () => [0,0,0] };
+  const state = new Map([['test.car', car.handle], ['test.model', { model: 'panel' }]]);
+  let count = 0, clock = 0, angle, stale = false, stuck = false, wrongScale = false;
+  const env = {
+    state,
+    entity: handle => {
+      if (handle === car.handle) return car;
+      if (handle === 'veh:2') {
+        if (stale) throw Error('parent gone');
+        return { ...car, id: handle };
+      }
+      return { handle, attachments: async () => ({ ok: true, value: { attached: true, parent: 'veh:2' } }) };
+    },
+    spawn: { model: async () => ({ handle: 'p' + ++count }) },
+    place: { around: async (parts, vehicle, faces) => {
+      assert.equal(vehicle, car);
+      assert.deepEqual(faces, ['front','back','left','right','top']);
+      // The response's property order need not match the face layout.
+      return { ok: true, placed: Object.fromEntries(faces.map((face, i) => [face, {
+        state: 'verified', scale: 0.5, ...(i === 0 ? { scaleApplied: 0.25 } : {}), measured: { gapM: 0, overlapM: 0 },
+      }]).reverse()) };
+    } },
+    shot: async () => ({ via: 'helper', window: { minimized: false }, frame: { clockMs: ++clock } }),
+    spatial: {
+      relation: async ({ entity, scale }) => { assert.equal(scale, entity.handle === 'p1' ? 0.25 : 0.5); return {}; },
+      inShot: async ([vehicle, ...shell]) => {
+        assert.equal(vehicle, car);
+        assert.deepEqual(shell.map(p => p.scale), [0.25, 0.5, 0.5, 0.5, 0.5]);
+        const rows = shell.map(({ scale }, i) => ({ scale: wrongScale && i === 0 ? 1 : scale, onScreen: true,
+          centreOnScreen: true, coverageConfidence: 'projected', silhouetteCoverage: 0.01, occluded: false }));
+        return Object.assign([{}, ...rows], { camera: { pos: [-9 * Math.sin(angle), 9 * Math.cos(angle), 3] } });
+      },
+    },
+    intent: { reads: { inShot: () => () => true }, correct: async checks => {
+      for (const c of checks) if (await c.read() !== c.want) return { ok: false };
+      return { ok: true };
+    } },
+    cam: { release: async () => {}, lookAt: async (vehicle, { angleDeg }) => {
+      angle = stuck ? 0 : angleDeg * Math.PI / 180;
+      return { state: 'verified', value: { rendering: true } };
+    } },
+  };
+  assert.equal((await runStage(2, env)).pass, true);
+  assert.deepEqual(state.get('test.scales'), { p1: 0.25, p2: 0.5, p3: 0.5, p4: 0.5, p5: 0.5 });
+  assert.equal((await runStage(4, env)).pass, true);
+  stale = true;
+  assert.equal((await runStage(4, env)).pass, false);
+  stale = false; stuck = true;
+  assert.equal((await runStage(4, env)).pass, false);
+  stuck = false; wrongScale = true;
+  assert.deepEqual((await runStage(4, env)).evidence.missing, ['p1']);
+  state.delete('test.scales');
+  assert.match((await runStage(4, env)).evidence.reason, /missing/);
 });
 test('cleanup reads back deletion and keeps failed cleanup state for recovery', async () => {
   const data = new Map([['test.car', 'car'], ['test.parts', ['stuck', 'gone']], ['test.probes', ['probe']]]);
@@ -87,11 +144,18 @@ test('cleanup reads back deletion and keeps failed cleanup state for recovery', 
 test('drive stage rejects a straight run or shell drift even if a clip exists', async () => {
   const handles = ['a', 'b', 'c', 'd', 'e'];
   const car = { handle: 'car', freeze: async () => {} };
-  const makeEnv = ({ turned = 30, drift = 0 } = {}) => {
+  const makeEnv = ({ turned = 30, drift = 0, parent = 'car', stale = false } = {}) => {
     let calls = 0;
     return {
       state: new Map([['test.car', 'car'], ['test.parts', handles]]),
-      entity: handle => handle === 'car' ? car : { handle, attachments: async () => ({ value: { attached: true, parent: 'car' } }) },
+      entity: handle => {
+        if (handle === 'car') return car;
+        if (handle === 'veh:2' || handle === 'alias') {
+          if (stale) throw Error('parent gone');
+          return { ...car, id: 'veh:2' };
+        }
+        return { handle, attachments: async () => ({ value: { attached: true, parent } }) };
+      },
       spawn: { bodyguard: async () => ({ handle: 'guard', drive: async () => {} }) },
       timeline: { start: async () => ({ stop: async () => {} }) },
       capture: { start: async () => ({ clip: 'trial' }), stop: async () => ({ file: { videoFrames: 100 } }) },
@@ -103,6 +167,10 @@ test('drive stage rejects a straight run or shell drift even if a clip exists', 
     };
   };
   assert.equal((await runStage(5, makeEnv())).pass, true);
+  assert.equal((await runStage(5, makeEnv({ parent: 'veh:2' }))).pass, true);
+  assert.equal((await runStage(5, makeEnv({ parent: 'veh:2', stale: true }))).pass, false);
+  assert.equal((await runStage(5, makeEnv({ parent: 'alias' }))).pass, false);
+  assert.equal((await runStage(5, makeEnv({ parent: 'veh:3' }))).pass, false);
   assert.equal((await runStage(5, makeEnv({ turned: 0 }))).pass, false);
   assert.equal((await runStage(5, makeEnv({ drift: 0.75 }))).pass, false);
 });
