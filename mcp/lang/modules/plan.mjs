@@ -3,6 +3,7 @@
 import { planFor } from '../../knowledge/intents.mjs';
 import { compoundObligations, obligationBlocker, withConstraintLeads } from '../constraint-leads.mjs';
 import { commandEntry, sceneRoutes } from '../scene-routes.mjs';
+import { productionProfiles } from '../production-leads.mjs';
 
 export const api = [{
   name: 'game.plan',
@@ -33,6 +34,7 @@ const trip = {
   proof: 'Require arrived, reached == total, ordered legs and final dwell. Report sampling gaps.',
 };
 const profiles = new Map(Object.entries({
+  ...productionProfiles,
   'workbench.find': offline('Search the closed offline vocabulary by keyword or exact method.',
     'Inspect upstream names, feeds and units; a text match is not a usable model or proof of coverage.'),
   'workbench.rehearse': offline('Supply a typed graph of 1–12 models. No extensions or callbacks; match source timebases and expected labels.',

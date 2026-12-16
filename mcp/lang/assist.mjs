@@ -3,6 +3,7 @@
 // natives database, the knowledge base. Each one that looks at the game does so by running a script of the language.
 import { API } from './api.mjs';
 import { commandEntry, sceneRoutes, routeLines } from './scene-routes.mjs';
+import { productionClauses } from './production-leads.mjs';
 import { MODULE_PROBLEMS } from './modules.mjs';
 import * as files from '../gamefiles.mjs';
 import { planFor } from '../knowledge/intents.mjs';
@@ -92,6 +93,14 @@ function nowLine(v, K) {
 }
 
 export async function orient(engine, goal) {
+  // Pure authored production requests neither need nor benefit from probing
+  // the current game. Exact method help retains its original path and evidence.
+  const production = productionClauses(goal);
+  if (production.length && production.every(p => p.specs.length) && !commandEntry(API, goal)) {
+    const leads = routeLines(sceneRoutes(goal, planFor(goal), API));
+    return 'Offline production leads (supplied input only; no game requests or execution):\n' +
+      leads.slice(0, 7).join('\n') + '\nUse help("method.name") for the exact input contract.';
+  }
   const down = await engine.hello().then(() => null, e => e);
   const K = await engine.know();
   const named = entry(goal, engine.evidence().verified);

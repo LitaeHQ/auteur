@@ -1,0 +1,111 @@
+// Some authored production briefs name a different evidence source than live
+// scene direction. Match those concepts before generic words such as "image",
+// "frames", "move" or "tracks" turn supplied material into a game operation.
+// The rules are high precision, and do not infer inputs or run the commands.
+const specs = [
+  {
+    topic: 'Fisheye extraction', use: 'fishLens.extract', before: ['fishLens.model'], verify: ['fishLens.preview'],
+    all: [/\bfish\s*eye\b/, /\b(?:rectilinear|perspective crop|rectif\w*|dewarp\w*|unwrap\w*|extract\w*|flatten\w*)\b/],
+    exclude: /\b(?:no |not an? |without (?:using )?(?:an? )?)fish\s*eye\b/,
+    need: 'Original authored or calibrated fisheye, virtual rotation, output field of view and normalized output samples.',
+    proof: 'Read supported sensor coordinates and explicit holes. This maps rays and can preview authored boxes; it does not dewarp real footage or move the game camera.',
+  },
+  {
+    topic: 'Scenic cue scheduling', use: 'cueWeave.plan', before: ['setLayout.plan'], verify: ['cueWeave.check', 'cueWeave.at'],
+    all: [/\b(?:scenic|scenery|stage flats?|set walls?|moving flats?|moving (?:set )?pieces?)\b/,
+      /\b(?:stagger\w*|delays?|overlap\w*|collid\w*|collisions?|conflict\w*|interfer\w*|past (?:one another|each other))\b/,
+      /\b(?:schedul\w*|tim\w*|cues?|starts?|slide\w*|stagger\w*|mov\w*)\b/],
+    need: 'Authored set, supplied swept box envelopes, cue keys and candidate start times.',
+    proof: 'Recheck the chosen draft including waits and final holds. This does not move scenery or verify actual collision, motors or interlocks.',
+  },
+  {
+    topic: 'Controlled reflectance plates', use: 'photometricPlate.solve', verify: ['photometricPlate.probe'],
+    all: [/\b(?:normals?|albedo|reflectance)\b/, /\b(?:photometric(?: stereo)?|directional|calibrated (?:lights?|lamps?)|known (?:lights?|lamps?))\b/,
+      /\b(?:plates?|exposures?|images?|pictures?|renders?|lamps?|lights?|luminance|light powers?)\b/],
+    need: 'Registered linear ambient, independent directional build and withheld plates, powers, and a known-normal control.',
+    proof: 'Require valid controls and distinguish supported pixels from holes. No arbitrary screenshot geometry or live evidence is inferred.',
+  },
+  {
+    topic: 'Virtual finger clearance', use: 'fingerWrap.plan', verify: ['fingerWrap.inspect'],
+    all: [/\b(?:thumbs?|fingers?|digits?|fingertips?)\b/, /\b(?:cylind\w*|round handles?|round grips?|tube|round bars?)\b/,
+      /\b(?:fit\w*|wrap\w*|clasp\w*|clearance|oppos\w*|grip\w*|touch\w*|joint\w*)\b/],
+    need: 'Declared cylinder frame, planar digit segments, offered contact sectors and optional thumb opposition.',
+    proof: 'Check the combined modeled capsule clearances and finite handle ends. Not game animation, wrist binding or physical grip.',
+  },
+  {
+    topic: 'Editorial timecode alignment', use: 'timecodeIngest.plan', verify: ['timecodeIngest.framesAt', 'timecodeIngest.label'],
+    all: [/\b(?:time\s*code|tmcd|smpte)\b/, /\b(?:movs?|quicktime|camera angles?|multicam\w*|angle tracks?|edit tracks?|editorial)\b/,
+      /\b(?:align\w*|line up|lining up|stack\w*|ingest\w*|map\w*|sync\w*|intersect\w*|overlap\w*|gap\w*)\b/],
+    exclude: /\b(?:ignore|without(?: using)?|do not use|never use) (?:the |embedded |any ){0,2}(?:time\s*code|tmcd|smpte)\b/,
+    need: 'Exact rate, explicit day/address for each angle, source frame spans and desired timeline range.',
+    proof: 'Check shared address span and real gaps. MCP plans supplied metadata only; the local ingest CLI checks MOV packets. Neither proves synchronized acquisition.',
+  },
+  {
+    topic: 'Authored framing along a rail', use: 'framingFollow.plan', verify: ['framingFollow.audit', 'framingFollow.at'],
+    all: [/\b(?:camera rail|camera track|authored rail|camera path)\b/, /\b(?:aim\w*|pan\w*|fram\w*|keep .{1,62} (?:inside|within))\b/,
+      /\b(?:proxy boxes?|safe (?:frame|region|area|box)|aim presets?|pan speed|beat windows?)\b/],
+    need: 'An authored eye rail, subject proxy bounds, aim presets, beats and permissible lens and pan limits.',
+    proof: 'Audit the exact draft between knots and keep unresolved bounds explicit. Does not move the camera or prove occlusion, optical focus or visible appearance.',
+  },
+  {
+    topic: 'Authored pelvis support', use: 'rootShift.plan', verify: ['rootShift.at', 'rootShift.track'],
+    all: [/\b(?:pelvis|body root|root track|cent(?:er|re) of mass)\b/, /\b(?:foot|feet|soles?|footstep\w*)\b/,
+      /\b(?:plant\w*|swing\w*|support phase\w*|weight shift\w*)\b/],
+    need: 'Authored foot-tip tracks and plant phases, two-link legs and an explicit support lattice.',
+    proof: 'Inspect modeled support margins and reachable spans. No force, physical balance, contacts or actual animation are inferred.',
+  },
+  {
+    topic: 'Depth-ordered refraction proxy', use: 'refractionStage.preview', before: ['refractionStage.plan'], verify: ['refractionStage.trace'],
+    all: [/\b(?:refrac\w*|snell|refractive index|total internal reflection)\b/,
+      /\b(?:preview\w*|proxy|opaque boxes?|ray\w*|occlu\w*|matte|mask\w*)\b/],
+    need: 'Original authored planar refraction model and supplied opaque near/far box geometry.',
+    proof: 'Check matched-index control and depth ownership separately. Pixels are modeled optical rays, not game capture or a physical pane test.',
+  },
+  {
+    topic: 'Diffuse lighting from radiance', use: 'diffuseRig.fit', verify: ['diffuseRig.check'],
+    all: [/\b(?:radiance|angular environment|light probe|environment map)\b/, /\b(?:diffuse|lambertian)\b/,
+      /\b(?:rig|lamps?|lights?|normal\w*|relight\w*)\b/],
+    need: 'Linear angular radiance, supplied lamp directions, fit and withheld face normals, and explicit unavailable-sample bounds.',
+    proof: 'Check withheld faces and unsupported angular coverage. Does not place or verify lights in-world.',
+  },
+  {
+    topic: 'Shared waveform clock fit', use: 'waveSync.fit', verify: ['waveSync.sample'],
+    all: [/\b(?:audio|waveform|scratch (?:track|recording)|microphone|pcm|wav)\b/,
+      /\b(?:drift\w*|align\w*|sync\w*|clock fit|sample offset)\b/,
+      /\b(?:shared|separate take|scratch|matching|reference|waveform|pcm|wav)\b/],
+    need: 'Known sample correspondences including fit and withheld windows, or local WAV files for separate CLI waveform measurement.',
+    proof: 'Check estimated offset/rate and withheld residuals. MCP does not read audio; no performance, external clock or game-speed proof.',
+  },
+  {
+    topic: 'Modeled grip orientation', use: 'graspFrame.plan', verify: ['graspFrame.at'],
+    all: [/\b(?:wrists?|forearm\w*)\b/, /\b(?:grip\w*|palm|handle|held prop)\b/,
+      /\b(?:twist\w*|swing\w*|facing|frame\w*|orient\w*|quaternions?)\b/],
+    need: 'Authored wrist/elbow paths, prop pose keys and candidate local grip frames.',
+    proof: 'Audit between-key position, swing and twist. This does not bind bones, articulate fingers or verify a live grip.',
+  },
+];
+
+// Preserve execution/negation scope in mixed prose. A sentence explicitly
+// joining live actions cannot be reclassified as an offline-only request.
+// The legacy classifier still handles such sentences, without any new alias.
+const inseparableLive = /\b(?:and|while|before|after)\s+(?:(?:also|then|you|i|we)\s+){0,2}(?:spawn\w*|teleport\w*|driv\w*|film\w*|record\w*|launch\w*|open (?:the )?game|move (?:the )?camera)\b/i;
+const explicitLive = /\b(?:in (?:the )?(?:running|live) game|in story mode|live in game|during gameplay)\b/i;
+const liveRuntimeVerb = /\b(?:apply|make|grip\w*|hold\w*|spawn\w*|move\w*|animat\w*|record\w*|film\w*|recolou?r\w*|aim\w*|chang\w*|drive)\b/i;
+
+export function productionClauses(goal) {
+  if (typeof goal !== 'string' || goal.length > 700) return [];
+  const parts = goal.split(/\s*(?:;|\b(?:and then|then)\b)\s*/i).filter(s => s.trim());
+  if (!parts.length || parts.length > 8) return [];
+  const classified = parts.map(text => {
+    const q = text.toLowerCase().replace(/[-_–—]/g, ' ').replace(/\s+/g, ' ');
+    const specsHere = inseparableLive.test(q) || explicitLive.test(q) && liveRuntimeVerb.test(q) ? [] :
+      specs.filter(({ all, exclude }) => !exclude?.test(q) && all.every(n => n.test(q)));
+    return { text, specs: specsHere };
+  });
+  return classified.some(x => x.specs.length) ? classified : [];
+}
+
+// Explicitly reviewed no-effect profiles, not inferred from missing metadata.
+// The named calls still need ordinary registry and argument validation.
+export const productionProfiles = Object.freeze(Object.fromEntries(specs.map(({ use, need, proof }) =>
+  [use, Object.freeze({ effect: 'offline', need, proof })])));

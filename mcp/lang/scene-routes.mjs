@@ -1,5 +1,7 @@
 // Read-only discovery. Keep the planner independent of api.mjs: modules are loaded while that registry is built.
 // These are complementary paths, not a script, a claim of support, or permission to change the scene.
+import { planFor } from "../knowledge/intents.mjs";
+import { productionClauses } from "./production-leads.mjs";
 const registry = new WeakMap();
 function commands(api) {
   if (registry.has(api)) return registry.get(api);
@@ -126,6 +128,30 @@ export function sceneRoutes(goal, plan, api) {
   // A native identifier isn't a sentence; e.g. GET_ENTITY_ROTATION should not suggest directing a camera.
   if (/^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(goal.trim()) || commandEntry(api, goal))
     return { paths, gaps, replaced };
+  // Recognized production clauses bind supplied models or media. Keep generic
+  // live heuristics for the separate remaining clauses, not for incidental
+  // words inside the production clause (e.g. "angle tracks" or "sliding").
+  const production = productionClauses(goal);
+  if (production.length) {
+    const remainder = production.filter(p => !p.specs.length).map(p => p.text).join('; ');
+    const restPlan = remainder ? planFor(remainder) : null;
+    const rest = restPlan && sceneRoutes(remainder, restPlan, api);
+    const used = new Set();
+    for (const { specs } of production) for (const { topic, use, before = [], verify, proof } of specs) {
+      if (used.has(use)) continue;
+      used.add(use);
+      const note = 'Supplied inputs only. ' + proof;
+      if (has(use)) paths.push({ topic, scope: 'offline', use, before: before.filter(has), verify: verify.filter(has), note });
+      else gaps.push(topic + ': exact offline command unavailable. No live substitute. ' + note);
+    }
+    for (const name of plan.tags) if (!restPlan?.tags.includes(name)) replaced.add(name);
+    if (rest) {
+      paths.push(...rest.paths);
+      gaps.push(...rest.gaps);
+      for (const name of rest.replaced) replaced.add(name);
+    }
+    return { paths, gaps, replaced, offlineOnly: !remainder };
+  }
   const q = goal.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
   const noRecording = /\b(?:without|never|avoid|do not|don['’]t|no) (?:film\w*|record\w*|video)\b/.test(q);
   const readOnly = /\b(?:read only|without (?:making )?changes|just (?:look|inspect|read|check)|only (?:inspect|read|check))\b/.test(q);
