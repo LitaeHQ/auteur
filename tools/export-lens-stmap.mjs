@@ -5,29 +5,11 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { install } from '../mcp/lang/modules/lens_warp.mjs';
+import { createFloat32Scanlines } from './float32-openexr.mjs';
 
 const must=(ok,why)=>{if(!ok)throw new Error('lens STMap: '+why);};
-const ASCII=s=>Buffer.from(s+'\0','ascii');
-function numbers(method,...xs) {
-  const b=Buffer.alloc(xs.length*4);
-  xs.forEach((v,i)=>b[method](v,i*4));return b;
-}
-const i32=(...a)=>numbers('writeInt32LE',...a),f32=(...a)=>numbers('writeFloatLE',...a);
-const attr=(name,type,data)=>Buffer.concat([ASCII(name),ASCII(type),i32(data.length),data]);
-const zero=Buffer.of(0);
 const format='auteur.lens-stmap/1';
 
-function header(w,h,mode) {
-  const ch=Buffer.concat(['B','G','R'].flatMap(n=>[ASCII(n),i32(2),Buffer.of(1,0,0,0),i32(1,1)]).concat(zero));
-  const box=i32(0,0,w-1,h-1);
-  return Buffer.concat([i32(20000630,2),
-    attr('channels','chlist',ch),attr('compression','compression',zero),
-    attr('dataWindow','box2i',box),attr('displayWindow','box2i',box),
-    attr('lineOrder','lineOrder',zero),attr('pixelAspectRatio','float',f32(1)),
-    attr('screenWindowCenter','v2f',f32(0,0)),attr('screenWindowWidth','float',f32(1)),
-    attr('comments','string',Buffer.from(format+' '+mode+'; R,G: lower-left edge UV; B: 0 invalid, .5 beyond witness, 1 within witness radius','ascii')),
-    zero]);
-}
 export function exportLensSTMap(spec,mode) {
   must(spec&&typeof spec==='object'&&!Array.isArray(spec)&&Object.keys(spec).every(k=>['format','calibration','viewId'].includes(k))
     &&spec.format===format,'need format '+format+' with calibration and viewId');
@@ -39,17 +21,13 @@ export function exportLensSTMap(spec,mode) {
   must(typeof viewId==='string'&&Object.hasOwn(views,viewId),'viewId must identify an original calibrated camera view');
   const sampler=h.pixelSampler(result,views[viewId],mode),[w,rows]=sampler.size;
   must(w<=4096&&rows<=4096&&w*rows<=8847360,'raster exceeds 4096 per side or 8,847,360 total texels');
-  const exr=header(w,rows,mode),stride=12*w+8,table=exr.length;
-  const start=table+rows*8,data=Buffer.alloc(start+rows*stride);
-  exr.copy(data);
+  const {data,scanlineStart}=createFloat32Scanlines(w,rows,['B','G','R'],{
+    comments:format+' '+mode+'; R,G: lower-left edge UV; B: 0 invalid, .5 beyond witness, 1 within witness radius'});
   const count={withinWitnessRadius:0,beyondWitnessRadius:0,outsideSampleCenters:0,outsideModel:0};
   for(let y=0;y<rows;y++) {
-    const off=start+stride*y;
-    data.writeBigUInt64LE(BigInt(off),table+8*y);
-    data.writeInt32LE(y,off);
-    data.writeInt32LE(stride-8,off+4);
+    const off=scanlineStart(y);
     for(let x=0;x<w;x++){
-      const m=sampler.at(x+.5,y+.5),i=off+8+4*x;
+      const m=sampler.at(x+.5,y+.5),i=off+4*x;
       data.writeFloatLE(m.b,i);data.writeFloatLE(m.v,i+4*w);data.writeFloatLE(m.u,i+8*w);
       if(m.b===1)count.withinWitnessRadius++;
       else if(m.b===.5)count.beyondWitnessRadius++;

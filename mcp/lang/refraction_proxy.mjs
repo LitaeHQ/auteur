@@ -51,7 +51,7 @@ function classifyFailure(r){
   if(r.reason==='backward_or_grazing_pixel_ray')return 'away';
   return 'unoccupied';
 }
-function png(w,h,rgb){
+function png(w,h,rgb,label){
   function chunk(type,bytes){
     const b=Buffer.alloc(bytes.length+12);
     b.writeUInt32BE(bytes.length);b.write(type,4);bytes.copy(b,8);
@@ -61,7 +61,7 @@ function png(w,h,rgb){
   header.writeUInt32BE(w);header.writeUInt32BE(h,4);header[8]=8;header[9]=2;
   for(let y=0;y<h;y++)rgb.copy(scan,y*(row+1)+1,y*row,(y+1)*row);
   return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('tEXt',
-    Buffer.from('Comment\x00AUTEUR OFFLINE REFRACTION PROXY ONLY; NOT GAME CAPTURE. Matched-index control first when present.')),
+    Buffer.from('Comment\x00'+label)),
     chunk('IDAT',deflateSync(scan)),chunk('IEND',Buffer.alloc(0))]);
 }
 const extend=(r,x,y)=>{
@@ -69,9 +69,11 @@ const extend=(r,x,y)=>{
   r[2]=Math.max(r[2],x+1);r[3]=Math.max(r[3],y+1);
 };
 
-export function renderRefractionProxy({camera,boxes,width,height,compareMatched,focus,ray,makeImage}){
+export function renderRefractionProxy({camera,boxes,width,height,compareMatched,focus,ray,makeImage,
+  labels=compareMatched?['matched-index control','refracted']:['refracted'],
+  imageLabel='AUTEUR OFFLINE REFRACTION PROXY ONLY; NOT GAME CAPTURE. Matched-index control first when present.'}){
   const model=boxes.map(build),near=model.filter(b=>b.medium==='near'),far=model.filter(b=>b.medium==='far');
-  const order=compareMatched?['matched-index control','refracted']:['refracted'],
+  const order=labels,
     totalW=width*order.length+DIVIDE*(order.length-1),
     pixels=makeImage?Buffer.alloc(totalW*height*3,14):null,
     focusMap=new Map(focus.map((id,k)=>[model.find(b=>b.id===id).i,k])),empty=()=>[Infinity,Infinity,-Infinity,-Infinity],
@@ -81,8 +83,8 @@ export function renderRefractionProxy({camera,boxes,width,height,compareMatched,
       counts=Object.fromEntries(classes.map(c=>[c,0])),
       opticalPaths=Object.fromEntries([...classes.slice(3).filter(k=>k!=='unoccupied'),'transmitted'].map(c=>[c,0]));
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-      const sample=ray([(x+.5)*camera.w/width,(y+.5)*camera.h/height],order[k]==='matched-index control'),
-        a=gather(camera.pos,sample.ray,near,Math.min(MAX_PATH,sample.preM),occlusion),
+      const sample=ray([(x+.5)*camera.w/width,(y+.5)*camera.h/height],compareMatched&&k===0),
+        a=gather(sample.eye??camera.pos,sample.ray,near,Math.min(MAX_PATH,sample.preM),occlusion),
         b=sample.dir?gather(sample.exit,sample.dir,far,MAX_PATH-sample.depthAtExit,occlusion):[];
       for(const row of a)if(focusMap.has(row.index))extend(projected[focusMap.get(row.index)],x,y);
       for(const row of b)if(focusMap.has(row.index))extend(projected[focusMap.get(row.index)],x,y);
@@ -121,5 +123,5 @@ export function renderRefractionProxy({camera,boxes,width,height,compareMatched,
     viewport:{width,height,sourceWidth:camera.w,sourceHeight:camera.h,
       preserveAspect:width*camera.h===height*camera.w,
       stats:['projected','visible','hiddenByNearMedium','hiddenInSameMedium','tied']},
-    sheet:{width:totalW,height},png:pixels&&png(totalW,height,pixels)};
+    sheet:{width:totalW,height},png:pixels&&png(totalW,height,pixels,imageLabel)};
 }
