@@ -4,6 +4,9 @@
 const scope = {
   'practicalLayout.plan': 'Supply the fixed view and actual capture size, two independent matte patches, bulb pivot bounds and keep-outs. Candidate regions and lamp marks are supplied geometry, not an illumination or exposure prediction.',
   'practical.plan': 'Validate a proposed mark, explicitly supplied camera ID, non-grey RGB and disjoint target/control crops for off, colour, off commands. Syntax only: no emitter readback, site check, camera lease, light measurement or take.',
+  'stage.motionPlan': 'Author named props, stage-local poses and beat times at a supplied origin and heading. Sweeps declared horizontal pivot circles only; no wall, floor, map, streamed model, playback or visibility verification.',
+  'setLayout.rehearse': 'Pin an offline candidate for one to three new modeled parts and its own anchor. Execution stays blocked: lost build receipts cannot be reconstructed per part and teardown may lose its retry record.',
+  'setLayout.auditTake': 'Use the original same-script rehearsal, complete prior ledger including gone IDs, exact build receipt, independent staged reads and later absence for root and every part. Supplied agreement is not a live verdict or cleanup authority.',
   'setLayout.plan': 'Author named anchors, props and keep-outs with supplied model-local boxes. Tests static world geometry, not support, stock asset availability, screen placement or rendered appearance.',
   'setLayout.rebase': 'Supply the existing layout spec, named anchor, new origin and yaw. Replace destination world-fixed keep-outs explicitly; the returned spec is proposed geometry, not an observed set or a move.',
   'setLayout.check': 'Compare the intended absolute marks against independently bound object rows and same-sample scale evidence. Unknown or displaced props remain unconfirmed or contradicted; supplied geometry is not live or visible proof.',
@@ -33,6 +36,9 @@ const reasons = {
   'practical-appearance': 'The intended appearance needs independent visual review of original media. Pixel change does not establish a light source, exact colour, locked exposure or shadow shape.',
   'practical-limits': 'The reviewed fixture cannot direct a beam, set power or falloff, prescribe shadows, read back emitter colour or satisfy a daylight lamp test. Keep that requirement separate.',
   'explicit-live-take': 'A disposable live take requires its own reviewed spec and clear-stage confirmation. A prose brief does not authorize or start it.',
+  'prop-motion-score': 'The staged prop motion is unbound. Specify an origin, heading, named models, stage-local poses and timing. A circle sweep is not map clearance, playback, visible motion or permission to move existing props.',
+  'owned-set-rehearsal': 'This owned set can be rehearsed as data only. Execution remains blocked because an interrupted build can lose per-part receipts and teardown can lose the retry record.',
+  'owned-set-receipts': 'The requested staged marks and cleanup need independent evidence. Preserve the complete prior ledger, exact build identities, staged readbacks and separate later absence of the root and every part; do not infer ownership or deletion from a name.',
   'set-transfer': 'The destination arrangement is unbound. Specify the source spec, destination anchor pose and world keep-outs. A rotated layout is supplied geometry, not a move or a clearance read.',
   'set-mark-evidence': 'The requested absolute destination marks are unverified. Compare independently bound props with the intended layout, not their opening poses or an export acknowledgement.',
   'framing-window': 'The time-qualified framing is unverified. Bind the target region and the event or interval on the take clock. Endpoints or an unrelated projection do not cover the window.',
@@ -178,6 +184,39 @@ function staticAuthoring(q, precedingSet = false) {
   return { arrange: exportSpec || design && !transfer, exportSpec, transfer, readback };
 }
 
+// The score is a separate, stage-local prop contract, not a way to move
+// the objects in a static layout or issue movement to the camera or cast.
+const propNoun = '(?:props?|scenery|panels?|signboards?|signs?|backdrops?|curtains?|partitions?|cutouts?|plinths?|pedestals?|displays?|screens?|set pieces?|puppets?)';
+const propVerb = '(?:slid(?:e[sd]?|ing)|swivell?(?:s|ed|ing)?|rotat(?:e[sd]?|ing)|turn(?:s|ed|ing)?|lift(?:s|ed|ing)?|rais(?:e[sd]?|ing)|lower(?:s|ed|ing)?|swing(?:s|ing)?|ris(?:e[sn]?|ing)|mov(?:e[sd]?|ing))';
+const propObject = new RegExp('\\b' + propVerb + ' (?:(?!(?:camera|lens|view|actor|cast|driver|player|vehicle)\\b)[a-z]+ ){0,3}' + propNoun + '\\b');
+const movingSubject = new RegExp('\\b' + propNoun + ' (?:(?:to|then|also|must|should|will|can) )?' + propVerb + '\\b');
+const propChoreography = new RegExp('\\b(?:animate|choreograph|keyframe|score) (?:[a-z]+ ){0,3}' + propNoun + '\\b');
+function stageScore(q) {
+  const shape = /\b(?:scores?|beats?|timed|keyframes?|choreograph\w*|stage local|temporary (?:stage|set)|move time|hold time|trajectory|sweep)\b/.test(q);
+  const localMove = /\b(?:slide|sliding|swivel\w*|lift\w*|rise|rises|rising|raise|raises|raising|lower\w*|swing\w*)\b/.test(q);
+  return /\bstage\.motionplan\b/.test(q) || !/\bstage\.motiontake\b/.test(q) &&
+    (propChoreography.test(q) || (shape || localMove) && (propObject.test(q) || movingSubject.test(q)));
+}
+
+function ownedSetReview(q, previous) {
+  const fromScope = previous?.unmet?.some(x => ['owned-set-rehearsal','owned-set-receipts'].includes(x));
+  const owned = /\b(?:owned|disposable|temporary|trial|isolated) (?:static )?(?:sets?|layouts?|props?|assembl(?:y|ies)|prefabs?|scenery)\b/.test(q);
+  const parts = /\b(?:assembly|prefab|static set|static props|root and (?:every |each )?part|owned scope|set builder|staged prop)\b/.test(q);
+  const draft = /\b(?:rehears\w*|dry run|preflight|draft\w*|plan\w*|inspect\w*|prepare\w*)\b/.test(q);
+  const audit = /\b(?:audit\w*|reconcil\w*|verif\w*|review\w*|check\w*|inspect\w*)\b/.test(q);
+  const creation = /\b(?:build receipts?|prior ledger|whole ledger|object identities|whole scope|creation receipts?)\b/.test(q);
+  const scope = creation || /\b(?:readbacks?|staged read|scope)\b/.test(q);
+  const cleanup = /\b(?:cleanup|teardown|after remov\w*|absence|absent|disappear\w*|gone|left behind)\b/.test(q);
+  const fullAudit = creation || cleanup ||
+    fromScope && /\b(?:audit\w*|reconcil\w*)\b/.test(q) && (scope || /\breceipts?\b/.test(q));
+  return {
+    rehearsal: /\bsetlayout\.rehearse\b/.test(q) ||
+      draft && (owned || parts && scope && cleanup) && (!stageScore(q) || parts),
+    receipts: /\bsetlayout\.audittake\b/.test(q) ||
+      audit && fullAudit && (owned || parts || fromScope || hasSetContext(previous)),
+  };
+}
+
 function qualifiedFraming(q, directional) {
   const event = /\b(?:while|during|when|as soon as|the moment|until)\b/.test(q) ||
     /\b(?:as|after|before|once) (?:[a-z']+ ){0,5}(?:pass\w*|cross\w*|enter\w*|exits?|arriv\w*|reaches?|depart\w*|turns?|rolls?|moves?|stops?|begins?|fires?|cut|cue|move|beat|take)\b/.test(q) ||
@@ -206,6 +245,10 @@ export function compoundObligations(text, previous = undefined) {
     if (lamp.appearance || lamp.saved) codes.push('practical-appearance');
     if (lamp.unsupported) codes.push('practical-limits');
   }
+  if (stageScore(q)) codes.push('prop-motion-score');
+  const owned = ownedSetReview(q, previous);
+  if (owned.rehearsal) codes.push('owned-set-rehearsal');
+  if (owned.receipts) codes.push('owned-set-receipts');
   const { arrange, transfer, readback } = staticAuthoring(q, hasSetContext(previous));
   if (arrange) codes.push('static-set-authoring');
   if (transfer) codes.push('set-transfer');
@@ -294,6 +337,10 @@ export function withConstraintLeads(plan, brief, listed, hasContracts) {
     const lamp = practicalIntent(q, hasPracticalContext(previous));
     if (unmet.includes('practical-layout')) primary.push('practicalLayout.plan');
     if (hasPracticalContext(row) && lamp.spec) primary.push('practical.plan');
+    if (unmet.includes('prop-motion-score')) primary.push('stage.motionPlan');
+    if (unmet.includes('owned-set-rehearsal') || unmet.includes('owned-set-receipts'))
+      primary.push('setLayout.rehearse');
+    if (unmet.includes('owned-set-receipts')) primary.push('setLayout.auditTake');
     const { directional, lensPlan } = sustained(q, fullInterval(q));
     const { exportSpec } = staticAuthoring(q, hasSetContext(previous));
     const transferred = unmet.includes('set-transfer');
@@ -318,14 +365,15 @@ export function withConstraintLeads(plan, brief, listed, hasContracts) {
     if (!saved && unmet.some(code => ['continuous-visibility','screen-hold','camera-hold','appearance-window'].includes(code)))
       primary.push('capture.observe');
     if (unmet.includes('pose-hold')) primary.push('continuity.analyse');
-    if (!unmet.includes('arrival-dependency') && unmet.includes('simultaneous-action') && /\b(?:cues?|choreograph\w*|in unison)\b/.test(q))
+    const propOnly = unmet.includes('prop-motion-score') && !/\b(?:actors?|cast|peds?|performers?|dancers?|singers?)\b/.test(q);
+    if (!propOnly && !unmet.includes('arrival-dependency') && unmet.includes('simultaneous-action') && /\b(?:cues?|choreograph\w*|in unison)\b/.test(q))
       primary.push('anim.rehearse');
     const secondary = related(clause).filter(name => {
       // Screen-left as a hold target is not automatically a continuity cut.
       if (directional && (unmet.includes('screen-hold') || timedView) && name.startsWith('coverage.') &&
           !/\b(?:cuts?|intercut|reverse angle|shot list|line of action|screen direction)\b/.test(q)) return false;
       // A scheduled cue cannot substitute for an event gate.
-      if (name === 'anim.rehearse' && unmet.includes('arrival-dependency')) return false;
+      if (name === 'anim.rehearse' && (propOnly || unmet.includes('arrival-dependency'))) return false;
       // A keep-out circle on a stage is not a camera travel check.
       return name !== 'blocking.plan' && name !== 'blocking.fit' ||
         !hasSetContext(row) && !unmet.includes('camera-path-clearance');

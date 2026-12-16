@@ -83,6 +83,15 @@ const profiles = new Map(Object.entries({
   'anim.rehearse': offline('Name roles and time the cues.', 'Inspect timing conflicts and warnings. No playback evidence.'),
   'dolly.plan': offline('Supply stationary boxes and authored keys. Choose the permitted projected height band and camera/lens rates.',
     'Inspect blocked time/segment and sampled bounds. Does not choose new paths, move the camera, prove a pixel lock or cover moving subjects.'),
+  'stage.motionPlan': offline('Supply a stage origin and yaw, one to three exact prop models with conservative pivot radii and one to six explicitly authored stage-local poses per beat.',
+    'Inspect ok, conflicts and duration. Swept pivot circles do not test walls, floor support, streamed bounds, settled playback or visibility. Does not move, stage or read any object.'),
+  'setLayout.rehearse': offline('Supply the intended static set spec for one to three modeled props plus its new anchor. Inspect the pinned draft and explicit scales.',
+    'Execution remains blocked: losing a build reply can lose per-part creation receipts, and teardown can discard the retry record before individual absence is verified.'),
+  'setLayout.auditTake': {
+    ...offline('Keep the original same-script rehearsal. Supply the complete prior ledger including gone IDs, exact build receipt, independent staged rows and a later check of root and every part.',
+      'Judge marks, supplied scope and individual absence separately. A sampled audit cannot authenticate runtime identities, infer visibility or authorize cleanup.'),
+    before: ['setLayout.rehearse'],
+  },
   'setLayout.plan': offline('Supply named anchors, unscaled model-local bounds, static props and keep-outs. Pick explicit clearances.',
     'Inspect every conflict count and provider limits. Geometry cannot confirm a model, actual collision, visual placement or physical support.'),
   'setLayout.rebase': offline('Retain the original layout spec. Choose the destination anchor, world origin and yaw. Explicitly replace any world-fixed keep-outs.',
@@ -215,6 +224,7 @@ const observations = new Map([
   ['scout.plan', ['scout.scan', 1]],
   ['coverage.edit', ['anim.rehearse', 1]],
   ['practical.plan', ['practicalLayout.plan', 1]],
+  ['setLayout.auditTake', ['setLayout.rehearse', 1]],
   ['composition.audit', ['composition.plan', 1]],
   ['blocking.walkCheck', ['blocking.walkPlan', 1]],
 ]);
@@ -241,7 +251,7 @@ function inputs(use, steps) {
     const shots = steps.filter(s => s.use === 'capture.observe');
     return shots.length >= 2 ? shots : [];
   }
-  if (['setLayout.rebase','setLayout.export','setLayout.check'].includes(use)) {
+  if (['setLayout.rebase','setLayout.export','setLayout.check','setLayout.rehearse'].includes(use)) {
     // An export is a prefab input, not a set-layout spec. A plain plan
     // produces marks, not a spec, and may refer to a different arrangement.
     const latest = steps.findLast(s => s.use === 'setLayout.rebase' || s.use === 'setLayout.plan');
@@ -268,7 +278,7 @@ function handoff(use, steps) {
     const source = steps.findLast(s => s.use === 'world.survey' || s.use === 'world.select');
     if (source) return ' For candidates from step ' + source.id + ', resolve and inspect current entities by handle, not survey rows.';
   }
-  if (['setLayout.rebase','setLayout.export','setLayout.check'].includes(use)) {
+  if (['setLayout.rebase','setLayout.export','setLayout.check','setLayout.rehearse'].includes(use)) {
     const source = inputs(use, steps)[0];
     if (source) return ' If step ' + source.id + ' is the intended destination, require its plan.ok and use its .spec, not its marks or a prefab export.';
   }
@@ -276,6 +286,12 @@ function handoff(use, steps) {
     const source = inputs(use, steps)[0];
     if (source) return ' If the same view and patches are intended and step ' + source.id +
       ' is planned, use only its recommendation.takeArguments and supply the camera ID separately. There is no live binding or Story Mode confirmation in that result.';
+  }
+  if (use === 'stage.motionPlan') {
+    const layout = steps.findLast(s => s.use === 'setLayout.rebase' || s.use === 'setLayout.plan');
+    if (layout) return ' If the same stage is intended, step ' + layout.id +
+      (layout.use === 'setLayout.rebase' ? '’s plan.anchors' : '’s anchors') +
+      ' can give origin and heading only. Author an independent score and world keep-out circles; layout boxes, prefab props and readbacks are not the motion input.';
   }
   if (use === 'coverage.edit') {
     const layout = steps.findLast(s => s.use === 'setLayout.rebase' || s.use === 'setLayout.plan');

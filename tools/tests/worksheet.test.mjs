@@ -175,3 +175,30 @@ test('real MCP stdio solves both worksheet revisions while the same brief stays 
     assert.deepEqual(JSON.parse(m[1]),{missed:run(spec(0)),adjusted:run(spec(2))});
   } finally { close(); }
 });
+
+test('references bind exact witness, original brief and policy; malformed or oversized reports fail closed', () => {
+  const obligation={id:'mark',span:[0,30],witness:{role:'plaque',spanMs:[0,250],channel:'mark'}};
+  const wants={obligations:[obligation]};
+  const a=run(wants);
+  const x=a.obligations[0].witness;
+  const r={ref:x.ref,source:'game',take:'fixture-labeled-one',role:x.role,channel:x.channel,
+    spanMs:x.spanMs,kind:x.kind,verdict:'supports'};
+  assert.deepEqual(run({...wants,receipts:[r,r]}).obligations[0].witness.reports,
+    [{source:'game',take:'fixture-labeled-one',verdicts:['supports']}]);
+  assert.equal(run({...wants,receipts:[r],requireUndo:true}).unlinked.reference,1);
+  assert.equal(run({...wants,receipts:[r]},brief+' ').unlinked.reference,1);
+  assert.equal(run({...wants,receipts:[r],obligations:[{...obligation,witness:{...obligation.witness,spanMs:[0,251]}}]}).unlinked.reference,1);
+  const sparse=API.filter(e=>e.name!=='setLayout.check');
+  assert.ok(!run(wants,brief,[...sparse,{name:'setLayout.check',dynamic:true}]).obligations[0].witness.consult.includes('setLayout.check'));
+  for (const bad of [{...r,source:'verified'},{...r,spanMs:[250,0]},{...r,channel:'spawn.model'},
+    {...r,take:'../untrusted'},{...r,token:'never export'},{...r,verdict:'verified'}, {ref:x.ref}])
+    assert.throws(()=>run({...wants,receipts:[bad]}),/game\.worksheet/);
+  assert.throws(()=>run({...wants,receipts:Array(17).fill(r)}),/at most 16 receipts/);
+  const ob=Array.from({length:12},(_,i)=>({...obligation,id:'rehearsal-obligation-'+i}));
+  const initially=run({obligations:ob});
+  const many=run({obligations:ob,receipts:Array.from({length:16},(_,i)=>({
+    ...r,take:'independent-attempt-label-'+i,ref:initially.obligations[i%12].witness.ref
+  }))});
+  assert.equal(many.obligations.flatMap(o=>o.witness.reports).length,16);
+  assert.ok(JSON.stringify(many,null,1).length<14000);
+});

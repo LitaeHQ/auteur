@@ -79,3 +79,68 @@ separate post-take workflow.
 Portable check: `node --test tools/tests/worksheet.test.mjs` uses invented
 layouts, camera guesses and incomplete tone fixtures through unit tests
 and real stdio on an absent pipe. No game or visual validation.
+
+## Keep evidence for one role and moment separate
+
+A driver task starting, a sampled move and a person seeing the subject
+in a clip answer different questions. Give an obligation a **witness**
+to state what it needs. It still stays open; a witness is a label for
+evidence you evaluate elsewhere.
+
+```js
+const brief = "Film the baggage tram rolling past while keeping the clock face visible";
+const start = brief.indexOf("tram rolling");
+const obligations = [{
+  id:"departure", span:[start,start+"tram rolling".length],
+  witness:{role:"tram",spanMs:[500,1500],channel:"travel"}
+}];
+const w = await game.worksheet(brief,{obligations});
+return w.obligations[0].witness;
+```
+
+Ask `game.contracts` about **only** the relevant `consult` names (1–8 per
+request). Travel could use a [journey watch](journey.md) for a vehicle, or
+[continuity](continuity.md) for a tracked prop. A route plan, a successful
+task dispatch and a continuity report aren't interchangeable. A
+[composition audit](composition.md) checks sampled timing and framing
+but can't see the scene. The supplied interval is the scope you intend
+to review, not certification that a sample covered it.
+
+After judging an independent result, copy the exact `ref`, `role`,
+`spanMs` and `channel` from the row. For example, an invented fixture
+contradiction would be:
+
+```js
+const w = await game.worksheet(brief,{obligations});
+const {ref,role,spanMs,channel} = w.obligations[0].witness;
+return await game.worksheet(brief,{obligations,receipts:[{
+  ref,role,spanMs,channel,source:"fixture",take:"rehearsal-a",
+  kind:"measurement",verdict:"contradicts"
+}]});
+```
+
+- **Witness:** a short role label, one half-open relative millisecond
+  interval within `0..60000`, and one channel: `travel`, `hold`,
+  `mark`, `framing`, `appearance` or `cleanup`. Numeric indices here are
+  **time**; the obligation's separately supplied `span` is brief text.
+- **Receipt:** 0–16 total; use short local pseudonyms for `take`. Label
+  provenance `provided`, `fixture`, `simulator`, or `game` and report
+  `supports`, `contradicts`, or `unknown`. Every label is unverified.
+  Keep original files and result objects with your operator.
+- **Comparison:** only `kind:"measurement"` qualifies for a mechanical
+  witness. Appearance needs `kind:"manual"`, an independent review of
+  the original media, not image metadata or inferred visibility.
+  `kind:"dispatch"` never qualifies. Incorrect scopes and references
+  are counted in `unlinked`; earlier references from a changed brief or
+  policy are not silently copied. Reports from different sources or
+  takes remain separate. Opposing labels for one take both appear.
+- **No upgrade:** matching references do not check the actual report,
+  timing, provenance, coverage, independence, authorization, subject or
+  restoration. `runtimeTrusted` is false and every obligation stays
+  open. At most 13,000 printed characters; narrow the question rather
+  than losing unresolved obligations to output truncation.
+
+`node --test tools/tests/worksheet-evolution.test.mjs` uses twelve
+separate disconnected MCP requests for one invented brief across
+discovery, typed lookups, disagreement and a late revision. It is a
+transport/workflow regression, not live verification or an agent benchmark.

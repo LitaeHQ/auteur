@@ -185,6 +185,39 @@ result is a different schema and is **never** the check's input. Choose the
 right spec and evidence yourself; the suggestion isn't an argument binding.
 There is no build, set search or camera move in this checklist.
 
+## Rehearse a prop score and the set separately
+
+“Rotate the kiosk layout into the courtyard, slide the paper screen on a
+beat while the lantern stays in frame, then reconcile the empty stage” is
+not one approved action. The review spans can point to distinct offline
+contracts:
+
+- [`stage.motionPlan`](stage-motion.md) compiles separately supplied models,
+  stage-local poses, timings and conservative pivot circles. If you mean
+  the rebased set, its chosen anchor can supply the score's origin and
+  heading. Its boxes, prefab props, and bindings do not become motion
+  inputs. A planned circle sweep is not a map, wall, floor, or actual
+  model clearance check. A blocked score has no tracks. Neither result
+  moves props or shows anything happened on camera.
+- [`setLayout.rehearse`](set-layout.md#rehearse-a-scoped-owned-set-without-running-a-take)
+  can pin an offline draft for up to three modeled parts plus one new
+  anchor. It keeps `execution:"blocked"`. A failed build can lose
+  individual creation receipts; teardown can drop the record before
+  each absence has been confirmed. Don't treat the draft as permission
+  to build or delete.
+- `setLayout.auditTake` takes that original rehearsal in the same **run**,
+  the complete prior ledger (including gone identities), the exact build
+  receipt, independent staged readbacks, and a later check of root and
+  every part. A missing receipt is not reconstructible from names.
+  Matching marks and clean-looking footage do not prove cleanup; a
+  supplied absence cannot authenticate live ownership.
+
+An [explicit offline checklist](#from-intent-to-a-reviewable-order) can
+order rebase, rehearsal, audit and score review. Any suggested input is
+only a candidate. The timing and screen hold still need their own
+common-clock evidence and manual visual checks. No prose lead approves
+`stage.motionTake` or a prefab build.
+
 ## Plan a practical lamp test without assuming it lights anything
 
 “Choose an off-frame practical bulb for a locked camera at night, then
