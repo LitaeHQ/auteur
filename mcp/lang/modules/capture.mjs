@@ -311,6 +311,13 @@ export function install(ctx, cap = captureHelper) {
     ensureRoom('another picture');
     const camInfo = focus !== undefined ? await aim(opts) : null;
     try {
+      // A scripted camera cut is followed by a dark, blurred transition of about 300 ms in the game (measured on build
+      // 1794606036): a warm helper grabs within ~100 ms, inside it. Wait it out by time, not frames (frame generation
+      // doubles the presented rate). cutSettleMs: 0 turns the wait off.
+      if (camInfo && camInfo.state === 'verified') {
+        const cutSettleMs = Number.isFinite(opts.cutSettleMs) ? Math.max(0, Math.min(3000, opts.cutSettleMs)) : 450;
+        if (cutSettleMs) await new Promise(res => setTimeout(res, cutSettleMs));
+      }
       let img, info;
       let fallbackBecause = null;
       if (s.h && !s.h.simulator && !s.offline && s.h.pid && cap.built()) {
@@ -347,7 +354,11 @@ export function install(ctx, cap = captureHelper) {
         info.saved = p;
       }
       if (camInfo) {
-        img.focusVerified = !!(camInfo.value && camInfo.value.focusVerified);
+        // Builds that never set focusVerified report the director's framing instead: take the flag when present,
+        // otherwise require a verified, rendering camera whose target projected on screen and a raycast found unoccluded.
+        const cv = camInfo.value || {}, fv = cv.framing || {};
+        img.focusVerified = typeof cv.focusVerified === 'boolean' ? cv.focusVerified
+          : camInfo.state === 'verified' && cv.rendering === true && fv.onScreen === true && fv.occlusionChecked === true && fv.occluded === false;
         info.focusVerified = img.focusVerified;
         info.camera = camInfo;
         // What the director found about the framing, said at the top where it is read.
