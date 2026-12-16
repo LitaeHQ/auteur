@@ -303,8 +303,11 @@ export function install({ Entity, GtaError, handleOf, globals, E }) {
     report.state = report.rollback.ok && !report.temporarySource ? 'failed' : 'partial';
     return report;
   }
+  // The MCP text limit can cut off a long shader list. Keep the token, rollback,
+  // temporary source and isolation verdict ahead of any unbounded detail.
+  const summaryFirst = ({ problems, controls, edits, ...summary }) => ({ ...summary, problems, controls, edits });
   return { into: { materials: {
-    palette: (edits, opts) => exclusive(() => palette(edits, opts)),
+    palette: (edits, opts) => exclusive(() => palette(edits, opts)).then(summaryFirst),
     undoPalette: result => exclusive(() => restore(typeof result === 'string' ? result : result?.undo)),
   } } };
 }

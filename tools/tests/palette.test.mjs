@@ -18,9 +18,13 @@ const initial = (entity, neon = false) => {
 
 // One worker, as in normal MCP use. Each scene swaps in a fresh synthetic world.
 const engine = new Engine();
-function scene() {
+function scene(panelCount) {
   const io = { shared: false, operations: [], writes: [], restores: [], spawns: [], removals: [] };
   const db = new Map([[panel, initial(panel)], [twin, initial(twin)], [sign, initial(sign, true)]]);
+  if (panelCount) for (const m of [db.get(panel), db.get(twin)]) {
+    m.shaderCount = panelCount;
+    m.shaders = Array.from({ length: panelCount }, (_, index) => ({ ...structuredClone(m.shaders[0]), index }));
+  }
   const originals = structuredClone(db);
   engine._helloKey = String(Number(engine._helloKey) + 1);
   engine.hello = async () => ({ simulator: true, player: 'stub', protocol: 4 });
@@ -153,6 +157,20 @@ test('a same-model control checks isolation, not visual colour; persisted token 
   assert.equal((await run(undo(r))).state, 'verified');
   assert.equal((await execute(undo(r))).ok, false);
   assert.deepEqual(io.restores, [panel]);
+});
+test('large palettes keep undo and isolation evidence ahead of MCP truncation', async () => {
+  const { run } = scene(40);
+  const r = await run(apply(pink, '[b]'));
+  assert.equal(r.state, 'verified');
+  assert.equal(r.edits.length, 40);
+  // MCP cuts pretty-printed results at 14,000 characters. Test without its optional array shortening.
+  const text = JSON.stringify(r, null, 1);
+  assert.ok(text.length > 14000);
+  const shown = text.slice(0, 14000);
+  assert.ok(shown.includes(r.undo));
+  assert.match(shown, /"isolationConfirmed": true/);
+  assert.match(shown, /"visualConfirmed": null/);
+  assert.equal((await run(undo(r))).state, 'verified');
 });
 test('a hidden emissive RGB is routed by hash; an unrelated edit blocks destructive undo', async () => {
   const { run, io, db } = scene();
