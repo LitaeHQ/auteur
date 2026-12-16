@@ -1,8 +1,22 @@
 # Testing
 
 There is no hosted CI: the checks need a Windows compiler and, for most of them, local data that cannot be
-published. Run what your change touches and say which ones you ran and against what (the simulator, or the game and
-its build number).
+published. Run what your change touches and say which ones you ran and against what (offline fixtures,
+the Windows simulator, or the game and its build number).
+
+## Portable checks
+
+From the repository root, an ordinary Node installation can run these without an addon, game files,
+or an agent account:
+
+```sh
+node --test tools/tests/*.test.mjs tools/bench/review.test.mjs
+node tools/bench/blind.mjs --dry
+node tools/acceptance/car-from-buildings.mjs --dry
+```
+
+These check the language registry, deterministic behavior and benchmark evidence rules. Mocked
+readback and syntax checks do not prove a feature behaves the same in ViceHook or in an actual shot.
 
 ## Always possible
 
