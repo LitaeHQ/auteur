@@ -9,6 +9,8 @@
 //   or { angle, tol } (degrees, wraps round 360). A verdict is true, { ok, why }, text (a failure reason), or any
 //   other value: truthy passes, falsy fails.
 
+import { randomUUID } from 'node:crypto';
+
 export const api = [
   {
     name: 'intent.expect',
@@ -20,18 +22,18 @@ export const api = [
   },
   {
     name: 'intent.correct',
-    sig: 'await intent.correct(spec, { budgetMs = 8000, maxAttempts = 3, picture = false, settleMs = 150 } = {})',
-    returns: '{ ok, passed: [name], failed: [{ name, want, got, why, attempts }], attempts, elapsedMs, pictures: [{ when, via, saved? }], undo: token, wrong: "plain words", log: [...] }',
-    tags: ['intent', 'correct', 'fix', 'adjust', 'retry', 'until right', 'verify and fix', 'self correct', 'what looks wrong', 'compare with picture'],
-    summary: 'The check-and-fix loop: read all expectations, call fix(actual, attempt, { journal, want, why }) for each failing one that has a fix, wait settleMs, read again, and repeat until all pass, maxAttempts rounds are done or budgetMs runs out (each read and fix is raced against what is left of the budget; pictures do not count against it). A round where every fix threw still counts and the loop goes on. Fixes should record what they change first (journal.entity(e), journal.vehicle(v), journal.add(name, restore)) so intent.undo(token) puts everything back; the answer\'s undo is that token, or null when nothing was recorded. Pass journal: j to collect into your own journal (it is never dropped by correct). picture: true takes one shot() before and one after. Expectations with look are judged on a picture taken before and after every round (so keep maxAttempts small: a script attaches at most 12 pictures). wrong is a sentence per failing part: what was wanted, what the game showed and why.',
-    example: 'const car = (await world.vehicles(30))[0]; const to = await me.pos(); const r = await intent.correct([{ name: "car beside me", read: intent.reads.pos(car), want: { near: [to[0] + 3, to[1], to[2]], tol: 1.5 }, fix: async (got, n, { journal }) => { await journal.entity(car); await intent.place(car, [to[0] + 3, to[1], to[2]]); } }], { budgetMs: 5000 }); await intent.undo(r.undo); return r;',
+    sig: 'await intent.correct(spec, { budgetMs = 8000, maxAttempts = 3, picture = false, settleMs = 150, keepBest = false } = {})',
+    returns: '{ ok, state, passed, failed, attempts, elapsedMs, pictures, undo: token | null, changes, wrong, log, rounds, bestAttempt? }',
+    tags: ['intent', 'correct', 'fix', 'adjust', 'retry', 'until right', 'verify and fix', 'self correct', 'what looks wrong', 'compare with picture', 'keep best', 'regression', 'rollback'],
+    summary: 'Read all expectations, call fix(actual, attempt, { journal, want, why }) on failing parts, settle, check all again. Pass keepBest: true to accept only rounds that improve a supplied check or reduce a near/range/angle error without worsening another check (read and look count separately). Record each change before making it, every round: await journal.entity(e), await journal.vehicle(v), or journal.add(name, restore) capturing the CURRENT value. Rejected rounds are rolled back newest first and checked again. rounds shows gains, losses and rollback problems; bestAttempt is the last accepted round (0 = original). Stop on missing baseline evidence or uncertain rollback. undo restores the original, not the last round. journal: j collects into your own journal. picture: true captures before/after; look requires a fresh picture per pass including rollback. Only the supplied checks are judged, not visual correctness in general. With keepBest, budgetMs includes pictures and reserves a quarter (up to 1500 ms) for rollback; a timed out fix cannot be cancelled, so check the partial report and retry undo after it settles. Without keepBest, retry up to maxAttempts and budgetMs, pictures outside that budget.',
+    example: 'const car = (await world.vehicles(30))[0]; const to = await me.pos(); const r = await intent.correct([{ name: "car beside me", read: intent.reads.pos(car), want: { near: [to[0] + 3, to[1], to[2]], tol: 1.5 }, fix: async (got, n, { journal }) => { await journal.entity(car); await intent.place(car, [to[0] + 3, to[1], to[2]]); } }], { budgetMs: 5000, keepBest: true }); if (r.undo) await intent.undo(r.undo); return r;',
   },
   {
     name: 'intent.journal',
     sig: 'intent.journal(label?) -> { token, entity(e), vehicle(v), add(name, restore), entries() }  |  await intent.undo(token | "all")  |  intent.journals()',
-    returns: 'journal: { token, entries() }; undo: { undone: [name], failed: [name: why], token }',
+    returns: 'journal: { token, entries() }; undo: { undone: [name], checked: [entity pose read back], failed: [name: why], token }',
     tags: ['undo', 'journal', 'rollback', 'put back', 'restore', 'revert a fix', 'intent'],
-    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and heading (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_HEADING), vehicle(v) its whole look (Vehicle.snapshot, put back with Vehicle.restore), add(name, restore) any other undo as a function. The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" undoes every journal still open in this language host. intent.journals() lists open journals with records.',
+    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and heading (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_HEADING, checked within 0.1 m and 1 degree), vehicle(v) its whole look (Vehicle.snapshot, put back with Vehicle.restore), add(name, restore) any other undo as a function (throw or return false / { ok: false } on failure). The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" undoes every journal still open in this language host. intent.journals() lists open journals with records.',
     example: 'const j = intent.journal("move"); await j.entity(me); const [x, y, z] = await me.pos(); await intent.place(me, [x + 2, y, z]); const u = await intent.undo(j.token); return u;',
   },
   {
@@ -77,6 +79,7 @@ const deepEq = (a, b) => {
   }
   return false;
 };
+const angleError = (a, b) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
 const SHAPES = ['angle', 'near', 'min', 'max'];
 const shapeOf = want => {
   if (!want || typeof want !== 'object' || Array.isArray(want)) return null;
@@ -108,7 +111,7 @@ export function judge(got, want) {
   if (shape?.kind === 'angle') {
     if (!finite(got)) return { ok: false, why: typeof got === 'number' ? 'not a number' : 'not an angle' };
     const tol = want.tol ?? 5;
-    const d = Math.abs((((got - want.angle) % 360) + 540) % 360 - 180);
+    const d = angleError(got, want.angle);
     return d <= tol ? { ok: true } : { ok: false, why: `${Math.round(d)}° off (allowed ${tol}°)` };
   }
   if (shape?.kind === 'near') {
@@ -142,12 +145,53 @@ const BOOKS = new WeakMap();
 const NO_ENGINE = {};
 const MAX_CLOSED = 200;
 
-// Runs p, or gives up after ms (the work itself cannot be stopped; it is only no longer waited for).
-const within = (p, ms, what) => {
-  let t;
-  const late = new Promise((_, no) => { t = setTimeout(() => no(Object.assign(new Error(`${what} took longer than the ${Math.round(ms)} ms left in the budget`), { late: true })), Math.max(0, ms)); });
-  return Promise.race([Promise.resolve(p), late]).finally(() => clearTimeout(t));
-};
+// Compare errors only within a single check, never add metres to degrees or count a gained
+// check against a lost one. Motion inside tolerance is still a pass. Handles are not distances.
+function errorOf(got, want) {
+  if (Array.isArray(want.near)) {
+    const n = want.near.length;
+    if (!Array.isArray(got) || (n === 2 ? got.length < n : got.length !== n) || !got.slice(0, n).every(finite)) return NaN;
+    return Math.hypot(...want.near.map((v, i) => got[i] - v));
+  }
+  if (!finite(got)) return NaN;
+  switch (shapeOf(want)?.kind) {
+    case 'angle': return angleError(got, want.angle);
+    case 'range': return Math.max(0, (want.min ?? -Infinity) - got, got - (want.max ?? Infinity));
+    case 'near': return Math.abs(got - want.near);
+  }
+}
+
+function compare(before, after) {
+  const gained = [], lost = [], missing = [];
+  for (const [i, a] of before.entries()) {
+    const b = after[i];
+    if (b.unavailable) missing.push(b.name);
+    if (a.readOK && !b.readOK || a.lookOK && !b.lookOK || b.error > a.error) lost.push(a.name);
+    if (b.readOK && !a.readOK || b.lookOK && !a.lookOK || b.error < a.error) gained.push(a.name);
+  }
+  return { gained, lost, missing };
+}
+
+// Do not start another action when time is up. Racing a promise does not cancel it:
+// keep a timed-out writer's journal locked until it has actually stopped.
+async function within(run, ms, what, writer) {
+  if (ms === Infinity) return run();
+  const late = () => Object.assign(new Error(`${what} took longer than the ${Math.max(0, Math.round(ms))} ms left in the budget`), { late: true });
+  if (ms <= 0) throw late();
+  let timer;
+  const work = Promise.resolve().then(run);
+  const timeout = new Promise((_, no) => {
+    timer = setTimeout(() => {
+      if (writer) {
+        writer.pending = true;
+        const unlock = () => { writer.pending = false; };
+        work.then(unlock, unlock);
+      }
+      no(late());
+    }, ms);
+  });
+  try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer); }
+}
 
 export function install({ globals, GtaError, handleOf, E }) {
   const g = () => globals;
@@ -172,35 +216,48 @@ export function install({ globals, GtaError, handleOf, E }) {
     const alive = what => {
       if (st.closed) throw new GtaError(`journal ${token} was undone already: ${what} would never be undone. Start a new intent.journal().`);
     };
-    const add = (name, restore, key = name) => {
-      alive(`"${name}"`);
-      if (typeof restore !== 'function') throw new GtaError('journal.add(name, restore): restore must be a function');
-      if (st.seen.has(key)) return false;
-      st.seen.add(key); st.list.push({ name, key, restore });
+    // A guarded round records its own baseline even if the outer journal already
+    // knows this entity. This also covers a caller using j directly inside fix().
+    const current = () => st.trial ?? st;
+    const seen = key => {
+      if (!current().seen.has(key)) return false;
+      if (st.trial) st.trial.records++;
       return true;
     };
-    return {
+    const add = (name, restore, key = name, verify) => {
+      alive(`"${name}"`);
+      if (typeof restore !== 'function') throw new GtaError('journal.add(name, restore): restore must be a function');
+      if (seen(key)) return false;
+      if (st.trial) st.trial.records++;
+      current().seen.add(key); current().list.push({ name, key, restore, verify });
+      return true;
+    };
+    st.journal = {
       token, label: st.label,
       add: (name, restore) => add(String(name), restore),
       async entity(e) {
         alive('this entity');
         const h = await asHandle(e);
         const key = 'entity:' + h;
-        if (st.seen.has(key)) return false;
+        if (seen(key)) return false;
         const [pos, heading] = await g().native.batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_HEADING', e]]);
         if (!Array.isArray(pos) || pos.length < 3 || !pos.slice(0, 3).every(finite) || !finite(heading))
           throw new GtaError(`journal.entity: could not read where ${h} is (got ${fmt(pos)}, heading ${fmt(heading)}); nothing recorded`);
         const at = pos.slice(0, 3);
-        return add(`place of ${h}`, async () => place(e, at, heading), key);
+        return add(`place of ${h}`, () => place(e, at, heading), key, async () => {
+          const [p, a] = await g().native.batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_HEADING', e]]);
+          if (!judge(p, { near: at, tol: 0.1 }).ok || !judge(a, { angle: heading, tol: 1 }).ok)
+            throw new GtaError(`restore not confirmed: expected ${fmt(at)} at ${fmt(heading)}°, read ${fmt(p)} at ${fmt(a)}°`);
+        });
       },
       async vehicle(v) {
         alive('this vehicle');
         if (!v || typeof v.snapshot !== 'function' || typeof v.restore !== 'function') throw new GtaError('journal.vehicle(v): v must be a Vehicle (snapshot and restore)');
         const hv = await asHandle(v), key = 'vehicle:' + hv;
-        if (st.seen.has(key)) return false;
+        if (seen(key)) return false;
         const snap = await v.snapshot();
         if (!snap || snap.ok === false) throw new GtaError(`journal.vehicle: the look of ${hv} could not be read${snap?.reason || snap?.error ? ` (${snap.reason || snap.error})` : ''}; nothing recorded`);
-        const look = snap.value ?? snap;
+        const look = snap.value?.snapshot ?? snap.value ?? snap;
         if (!look || typeof look !== 'object') throw new GtaError(`journal.vehicle: the snapshot of ${hv} is empty; nothing recorded`);
         return add(`look of vehicle ${hv}`, async () => {
           const r = await v.restore(look);
@@ -211,32 +268,70 @@ export function install({ globals, GtaError, handleOf, E }) {
       entries: () => st.list.map(x => x.name),
       get closed() { return st.closed; },
     };
+    return st.journal;
   }
 
-  // Replays one journal newest first. What fails to undo stays in the journal (it stays open), so it can be tried again.
-  async function replay(st, undone, failed) {
-    const keep = [];
-    for (const x of [...st.list].reverse()) {
-      try { await x.restore(); undone.push(x.name); } catch (e) { failed.push(`${x.name}: ${errText(e)}`); keep.unshift(x); }
+  // Merge only the first snapshot of each item. A rejected checkpoint that could
+  // not be proved restored is kept too, so the caller still has a path home.
+  function retain(st, trial) {
+    for (const entry of trial.list) {
+      if (st.seen.has(entry.key)) continue;
+      st.seen.add(entry.key);
+      st.list.push(entry);
     }
-    st.list = keep;
-    st.seen = new Set(keep.map(x => x.key));
-    if (!keep.length) st.closed = true;
+  }
+
+  // Check poses AFTER all writes. An earlier journal entry can move an entity again.
+  // Distinguish functions that ran successfully from transforms we actually read back.
+  async function restoreEntries(list, st, left = () => Infinity) {
+    const order = [...list].reverse(), failed = [], checked = [], retry = new Set();
+    const fail = (entry, e) => { failed.push(`${entry.name}: ${errText(e)}`); retry.add(entry); };
+    for (const entry of order) {
+      if (st.pending) { fail(entry, 'a previous restore is still running'); continue; }
+      try {
+        const answer = await within(entry.restore, left(), `restore of "${entry.name}"`, st);
+        if (answer === false || answer?.ok === false || ['failed', 'partial', 'refused', 'unsupported', 'timed_out'].includes(answer?.state))
+          throw new GtaError(answer?.reason || answer?.error || answer?.state || 'restore said no');
+      } catch (e) { fail(entry, e); }
+    }
+    for (const entry of order) {
+      if (!entry.verify || retry.has(entry)) continue;
+      if (st.pending) { fail(entry, 'cannot check while a restore is running'); continue; }
+      try {
+        await within(entry.verify, left(), `readback of "${entry.name}"`);
+        checked.push(entry.name);
+      } catch (e) { fail(entry, e); }
+    }
+    return { failed, checked, undone: order.filter(x => !retry.has(x)).map(x => x.name), keep: list.filter(x => retry.has(x)) };
+  }
+
+  async function replay(st, result) {
+    if (st.busy || st.pending) { result.failed.push(`${st.token}: a change is still running; retry undo after it settles`); return; }
+    st.busy = true;
+    try {
+      const { failed, checked, undone, keep } = await restoreEntries(st.list, st);
+      result.failed.push(...failed);
+      result.checked.push(...checked);
+      result.undone.push(...undone);
+      st.list = keep;
+      st.seen = new Set(keep.map(x => x.key));
+      if (!keep.length) st.closed = true;
+    } finally { st.busy = false; }
   }
 
   async function undo(token) {
     if (typeof token !== 'string') throw new GtaError(`intent.undo: pass a token from intent.correct/journal or the literal "all" (got ${fmt(token)}${token === null ? ': intent.correct recorded nothing, so there is nothing to undo' : ''})`);
-    const undone = [], failed = [];
+    const result = { token, undone: [], checked: [], failed: [] };
     if (token === 'all') {
-      for (const st of open().reverse()) await replay(st, undone, failed);
+      for (const st of open().reverse()) await replay(st, result);
     } else {
       const st = book.all.get(token);
       if (!st) throw new GtaError(`intent.undo: no journal ${JSON.stringify(token)}; pass a token from intent.correct/journal or the literal "all"`);
-      if (st.closed) failed.push(`${token}: undone already`);
-      else await replay(st, undone, failed);
+      if (st.closed) result.failed.push(`${token}: undone already`);
+      else await replay(st, result);
     }
     forget();
-    return { token, undone, failed, ok: !failed.length };
+    return { ...result, ok: !result.failed.length };
   }
 
   async function place(e, [x, y, z], heading) {
@@ -258,7 +353,10 @@ export function install({ globals, GtaError, handleOf, E }) {
       if (sp && typeof sp.inShot === 'function') {
         const r = await sp.inShot(e);
         const row = Array.isArray(r) ? r[0] : (r?.value?.[0] ?? r?.results?.[0] ?? r?.entities?.[0] ?? r);
-        return typeof row === 'object' && row !== null ? !!(row.onScreen ?? row.inShot ?? row.visible) : !!row;
+        const visible = typeof row === 'object' && row !== null ? (row.onScreen ?? row.inShot ?? row.visible) : row;
+        if (typeof visible !== 'boolean' && visible !== 0 && visible !== 1)
+          throw new GtaError('spatial.inShot supplied no on-screen verdict');
+        return !!visible;
       }
       return !!(await nat('IS_ENTITY_ON_SCREEN', e));
     },
@@ -284,28 +382,43 @@ export function install({ globals, GtaError, handleOf, E }) {
   };
 
   // One expectation: its read against want, and its look against the picture of this pass (both when both given).
-  async function readOne(x, { ms = Infinity, shot } = {}) {
-    const base = { name: x.name, want: 'want' in x ? x.want : 'the picture to pass its look' };
-    let got, ok = true, why;
+  async function readOne(x, { left = () => Infinity, shot, strict = false } = {}) {
+    const r = { name: x.name, want: 'want' in x ? x.want : 'the picture to pass its look', ok: true };
     if (typeof x.read === 'function') {
-      try { got = await (ms === Infinity ? x.read() : within(x.read(), ms, 'the read')); }
-      catch (e) { return { ...base, ok: false, got: undefined, why: 'read failed: ' + errText(e) }; }
-      if (typeof x.want === 'function') {
-        try { ({ ok, why } = verdict(await x.want(got))); } catch (e) { ok = false; why = 'test threw: ' + errText(e); }
-      } else ({ ok, why } = judge(got, x.want));
+      try { r.got = await within(() => x.read(), left(), 'the read'); }
+      catch (e) { return { ...r, ok: false, unavailable: true, why: 'read failed: ' + errText(e) }; }
+      if (strict && (r.got === undefined || typeof r.got === 'number' && !finite(r.got)))
+        return { ...r, ok: false, unavailable: true, why: 'read returned no usable value' };
+      try {
+        const test = typeof x.want === 'function'
+          ? verdict(await within(() => x.want(r.got), left(), 'the test')) : judge(r.got, x.want);
+        r.ok = r.readOK = test.ok;
+        if (!test.ok) r.why = test.why;
+        if (shapeOf(x.want)) {
+          r.error = test.ok ? 0 : errorOf(r.got, x.want);
+          if (!finite(r.error)) r.unavailable = true;
+        }
+      } catch (e) { return { ...r, ok: false, unavailable: true, why: 'test threw: ' + errText(e) }; }
     }
     if (x.look) {
       let lk;
-      if (!shot || shot.error) lk = { ok: false, why: 'no picture to look at' + (shot?.error ? ': ' + shot.error : '') };
-      else {
-        try { lk = verdict(await (ms === Infinity ? x.look(shot, lookCtx(x, got, shot)) : within(x.look(shot, lookCtx(x, got, shot)), ms, 'the look'))); }
-        catch (e) { lk = { ok: false, why: 'look threw: ' + errText(e) }; }
+      if (!shot?.data || shot.error) {
+        r.unavailable = true;
+        lk = { ok: false, why: 'no picture to look at' + (shot?.error ? ': ' + shot.error : '') };
+      } else {
+        try {
+          const answer = await within(() => x.look(shot, lookCtx(x, r.got, shot)), left(), 'the look');
+          if (strict && typeof answer !== 'boolean' && typeof answer?.ok !== 'boolean')
+            throw new GtaError('look must give a boolean or { ok: boolean, why }');
+          lk = verdict(answer);
+        } catch (e) { r.unavailable = true; lk = { ok: false, why: 'look threw: ' + errText(e) }; }
       }
-      if (!lk.ok) why = why ? `${why}; the picture: ${lk.why}` : `the picture: ${lk.why}`;
-      ok = ok && lk.ok;
-      if (typeof x.read !== 'function') got = lk.ok ? 'a picture that passes' : 'a picture that does not';
+      if (!lk.ok) r.why = r.why ? `${r.why}; the picture: ${lk.why}` : `the picture: ${lk.why}`;
+      r.lookOK = lk.ok;
+      r.ok = r.ok && lk.ok;
+      if (typeof x.read !== 'function') r.got = lk.ok ? 'a picture that passes' : 'a picture that does not';
     }
-    return { ...base, ok, got, ...(ok ? {} : { why }) };
+    return r;
   }
   // What a look gets besides the picture: the read value (if any), and the vision module when it is installed.
   const lookCtx = (x, got, shot) => {
@@ -330,89 +443,194 @@ export function install({ globals, GtaError, handleOf, E }) {
 
   // A picture of the game for the answer and for looks: { when, via, saved?, data?, mimeType?, width?, height? }.
   // data (base64) is read back from the saved copy; the answer's pictures list leaves it out.
-  let shots = 0;
-  async function takePicture(when, pictures) {
+  async function takePicture(when, pictures, left = () => Infinity, strict = false) {
     let rec;
     try {
       const os = await import('node:os'), path = await import('node:path'), fs = await import('node:fs');
       const dir = path.join(os.tmpdir(), 'auteur-intent');
       fs.mkdirSync(dir, { recursive: true });
-      const file = path.join(dir, `${process.pid}-${Date.now()}-${++shots}.jpg`);
-      const s = (await g().shot({ maxWidth: 960, quality: 75, save: file })) || {};
+      const file = path.join(dir, `${randomUUID()}.jpg`);
+      const s = (await within(() => g().shot({ maxWidth: 960, quality: 75, fresh: true, save: file }), left(), 'the picture')) || {};
       rec = { when, via: s.via, ...(s.width ? { width: s.width, height: s.height } : {}) };
       const saved = s.saved || (fs.existsSync(file) ? file : null);
       if (saved) { rec.saved = saved; rec.data = fs.readFileSync(saved).toString('base64'); rec.mimeType = 'image/jpeg'; }
+      if (finite(s.frame?.clockMs)) rec.frameMs = s.frame.clockMs;
+      if (!rec.data) rec.error = 'capture returned no image data';
+      else if (strict && s.window?.minimized) rec.error = 'the game window is minimized';
+      else if (strict && (s.freshNote || rec.frameMs <= pictures.at(-1)?.frameMs)) rec.error = 'no fresh frame arrived';
     } catch (e) { rec = { when, error: errText(e, 160) }; }
     pictures.push(Object.fromEntries(Object.entries(rec).filter(([k]) => k !== 'data')));
     return rec;
   }
 
-  async function correct(spec, { budgetMs = 8000, maxAttempts = 3, picture: pic = false, settleMs = 150, journal: jr } = {}) {
+  async function correct(spec, { budgetMs = 8000, maxAttempts = 3, picture: pic = false, settleMs = 150, journal: jr, keepBest = false } = {}) {
     validate(spec);
-    let st, j;
-    if (jr !== undefined) {
-      st = jr && book.all.get(jr.token);
-      if (!st) throw new GtaError('intent.correct: journal must be one from intent.journal()');
-      if (st.closed) throw new GtaError(`intent.correct: journal ${jr.token} was undone already; start a new intent.journal()`);
-      j = jr;
-    } else { j = journal('intent.correct'); st = book.all.get(j.token); }
-    const looks = spec.some(x => x.look);
-    const pictures = [], log = [], tries = spec.map(() => 0);
-    // Pictures: with looks, one per pass (the 'before' one, then one after each round's fixes); with picture: true
-    // and no looks, one before and one after. They are taken outside the budget.
-    let shot = pic || looks ? await takePicture('before', pictures) : null;
-    let spent = 0, t = Date.now();
-    const lap = () => { spent += Date.now() - t; t = Date.now(); };
-    const left = () => { lap(); return budgetMs - spent; };
-    const readAll = async () => {
-      const out = [];
-      for (const x of spec) out.push(await readOne(x, { ms: Math.max(1, left()), shot: looks ? shot : null }));
-      return out;
-    };
-    let results = await readAll();
-    let attempts = 0, why = '';
-    const fixable = () => results.some((r, i) => !r.ok && spec[i].fix);
-    while (fixable()) {
-      if (attempts >= maxAttempts) { why = `stopped after ${maxAttempts} round(s) (maxAttempts)`; break; }
-      if (left() <= 0) { why = `the budget of ${budgetMs} ms ran out`; break; }
-      attempts++;
-      let fixed = 0, threw = 0, outOfTime = false;
-      for (let i = 0; i < spec.length; i++) {
-        const r = results[i], x = spec[i];
-        if (r.ok || !x.fix) continue;
-        const ms = left();
-        if (ms <= 0) { log.push(`round ${attempts}: budget ran out before fixing "${r.name}"`); outOfTime = true; break; }
-        tries[i]++;
-        try { await within(x.fix(r.got, attempts, { journal: j, want: x.want, why: r.why }), ms, `the fix of "${r.name}"`); fixed++; log.push(`round ${attempts}: fixed "${r.name}" (${r.why})`); }
-        catch (e) { threw++; log.push(`round ${attempts}: fix of "${r.name}" ${e?.late ? 'ran out of budget' : 'threw'}: ${errText(e, 160)}`); }
-      }
-      if (!fixed && !outOfTime) log.push(`round ${attempts}: every fix threw (${threw}); trying again while rounds and budget last`);
-      if (fixed && settleMs > 0) { const ms = left(); if (ms > 0) await g().sleep(Math.min(settleMs, ms)); }
-      if (outOfTime && !fixed) { why = `the budget of ${budgetMs} ms ran out`; break; }
-      lap();
-      if (looks) shot = await takePicture(`after round ${attempts}`, pictures);
-      t = Date.now();
-      // Re-read everything: a fix can break another part.
-      results = await readAll();
+    if (!finite(budgetMs) || budgetMs < 0 || budgetMs > 2147483647 || !finite(settleMs) || settleMs < 0 ||
+        !Number.isSafeInteger(maxAttempts) || maxAttempts < 0 || typeof keepBest !== 'boolean')
+      throw new GtaError('intent.correct: use a finite nonnegative budgetMs and settleMs, a nonnegative integer maxAttempts and a boolean keepBest');
+    const j = jr === undefined ? journal('intent.correct') : jr;
+    const st = j && book.all.get(j.token);
+    if (!st || j !== st.journal) throw new GtaError('intent.correct: journal must be one from intent.journal()');
+    if (st.closed) throw new GtaError(`intent.correct: journal ${j.token} was undone already; start a new intent.journal()`);
+    if (st.pending || st.busy) throw new GtaError(`intent.correct: journal ${j.token} is still in use`);
+    st.busy = true;
+    try {
+      return await run();
+    } finally {
+      if (st.trial) { retain(st, st.trial); delete st.trial; }
+      st.busy = false;
+      if (jr === undefined && !st.list.length && !st.pending) { st.closed = true; book.all.delete(st.token); }
     }
-    lap();
-    if (why) log.push(why);
-    if (pic && !looks) await takePicture('after', pictures);
-    const s = summarise(spec, results, tries);
-    const byName = new Map(spec.map(x => [x.name, x]));
-    const wrong = s.failed.length
-      ? s.failed.map(f => `"${f.name}" still looks wrong: wanted ${f.want}, the game shows ${f.got} (${f.why})${byName.get(f.name).fix ? '' : ', and there is no fix for it'}.`).join(' ')
-      : 'Everything matches what was intended.';
-    // A journal correct() made and nothing went into is closed and dropped; a journal passed in stays the caller's.
-    if (jr === undefined && !st.list.length) { st.closed = true; book.all.delete(st.token); }
-    return { ok: s.ok, passed: s.passed, failed: s.failed, attempts, elapsedMs: spent, pictures, undo: st.list.length ? j.token : null, changes: j.entries(), wrong, log };
+
+    async function run() {
+      const looks = spec.some(x => x.look);
+      const pictures = [], log = [], rounds = [], tries = spec.map(() => 0);
+      const start = performance.now();
+      let excluded = 0, attempts = 0, bestAttempt = 0, stop = '', uncertain = '';
+      const elapsed = () => performance.now() - start - excluded;
+      const left = () => budgetMs - elapsed();
+      // Leave room to put a bad candidate back even if one of its tests never returns.
+      const working = () => left() - (keepBest ? Math.min(1500, budgetMs / 4) : 0);
+      const picture = async (when, remaining) => {
+        const before = performance.now();
+        const shot = await takePicture(when, pictures, keepBest ? remaining : undefined, keepBest);
+        if (!keepBest) excluded += performance.now() - before;
+        return shot;
+      };
+      const observe = async (when, remaining) => {
+        const shot = looks || (pic && when === 'before') ? await picture(when, remaining) : null;
+        const out = [];
+        for (const x of spec) out.push(await readOne(x, { left: remaining, shot, strict: keepBest }));
+        return out;
+      };
+      const settle = async remaining => {
+        if (settleMs > 0) await within(() => g().sleep(settleMs), remaining(), 'settling');
+      };
+      const evidence = rows => rows.map(({ name, ok, got, why, readOK, lookOK, error }) =>
+        ({ name, ok, got: fmt(got), why, readOK, lookOK, error }));
+      let results = await observe('before', left);
+      if (keepBest && (results.some(r => r.unavailable) || pictures[0]?.error))
+        uncertain = 'Baseline evidence unavailable; no fixes attempted.';
+
+      while (!uncertain && results.some((r, i) => !r.ok && spec[i].fix)) {
+        if (attempts >= maxAttempts) { stop = `stopped after ${maxAttempts} round(s) (maxAttempts)`; break; }
+        if (working() <= 0) { stop = `no more time for fixes in the budget of ${budgetMs} ms`; break; }
+        // Snapshot values, not aliases a fix might edit in place. Never use rounded report text for proof.
+        let prior;
+        if (keepBest) {
+          try { prior = structuredClone(results.map(r => r.got)); }
+          catch { uncertain = 'Cannot snapshot the readback; use plain values in read.'; break; }
+          st.trial = { seen: new Set(), list: [], records: 0 };
+        }
+        attempts++;
+        const round = { attempt: attempts, before: evidence(results), errors: [], unrecorded: [] };
+        rounds.push(round);
+        let fixed = 0;
+        for (const [i, x] of spec.entries()) {
+          const r = results[i];
+          if (r.ok || !x.fix) continue;
+          if (working() <= 0) { round.errors.push(`no time left for "${x.name}"`); break; }
+          tries[i]++;
+          const count = st.trial?.records;
+          try {
+            const answer = await within(() => x.fix(r.got, attempts, { journal: j, want: x.want, why: r.why }),
+              working(), `the fix of "${x.name}"`, st);
+            if (keepBest && (answer === false || answer?.ok === false))
+              throw new GtaError(answer?.reason || answer?.error || 'fix said no');
+            fixed++;
+            log.push(`round ${attempts}: tried "${x.name}" (${r.why})`);
+          } catch (e) { round.errors.push(`fix of "${x.name}" ${e?.late ? 'ran out of budget' : 'threw'}: ${errText(e, 160)}`); }
+          if (keepBest && st.trial.records === count) round.unrecorded.push(x.name);
+          if (st.pending || keepBest && (round.errors.length || round.unrecorded.length)) break;
+        }
+        if (!st.pending && (fixed || st.trial?.list.length)) {
+          try { await settle(working); } catch (e) { round.errors.push(errText(e)); }
+        }
+        for (const message of round.errors) log.push(`round ${attempts}: ${message}`);
+        if (st.pending) {
+          if (st.trial) { retain(st, st.trial); delete st.trial; }
+          uncertain = 'A timed-out fix may still write; check the scene and retry undo after it settles.';
+          results = results.map(r => ({ name: r.name, want: r.want, ok: false, why: uncertain }));
+          round.accepted = false;
+          break;
+        }
+        const candidate = await observe(`after round ${attempts}`, working);
+        Object.assign(round, compare(results, candidate), { after: evidence(candidate) });
+        if (!keepBest) { results = candidate; continue; }
+
+        const trial = st.trial;
+        round.accepted = !!round.gained.length && !round.lost.length && !round.missing.length &&
+          !round.errors.length && !round.unrecorded.length;
+        if (round.accepted) {
+          retain(st, trial);
+          delete st.trial;
+          results = candidate;
+          bestAttempt = attempts;
+          log.push(`round ${attempts}: kept progress on ${round.gained.join(', ')}`);
+          continue;
+        }
+
+        // Re-run the WHOLE spec on the restored scene. A resolved restore, or the same number
+        // of passing checks, does not establish that the earlier result was recovered.
+        log.push(`round ${attempts}: rejected (${round.lost.length ? 'lost ' + round.lost.join(', ') : 'no safe progress'})`);
+        const restored = await restoreEntries(trial.list, st, left);
+        const rollback = round.rollback = { ok: false, replayed: restored.undone, checked: restored.checked, failed: restored.failed };
+        if (round.unrecorded.length) rollback.failed.push(`no journal record for ${round.unrecorded.join(', ')}; record before changing it`);
+        if (!st.pending && trial.list.length) {
+          try { await settle(left); } catch (e) { rollback.failed.push(errText(e)); }
+        }
+        const actual = await observe(`after rollback ${attempts}`, left);
+        rollback.after = evidence(actual);
+        for (const [i, r] of actual.entries()) {
+          const initial = results[i];
+          if (r.unavailable || r.readOK !== initial.readOK || r.lookOK !== initial.lookOK || !deepEq(r.got, prior[i]))
+            rollback.failed.push(`"${r.name}" not restored: expected ${fmt(prior[i])}, got ${fmt(r.got)}${r.why ? ' (' + r.why + ')' : ''}`);
+        }
+        results = actual;
+        rollback.ok = !rollback.failed.length;
+        if (!rollback.ok) {
+          // Explicit failed entries stay retryable without repeating successful callbacks.
+          // If all callbacks claimed success but the scene differs, none is exonerated.
+          retain(st, restored.keep.length ? { list: restored.keep } : trial);
+          uncertain = 'Rollback not confirmed: ' + rollback.failed.join('; ') + '. Check the scene' +
+            (st.list.length ? ' and retry undo to restore the original.' : '.');
+        } else log.push(`round ${attempts}: rollback matched the supplied checks`);
+        delete st.trial;
+      }
+      if (pic && !looks) {
+        const shot = await picture('after', left);
+        if (keepBest && shot.error && !uncertain) uncertain = 'Final picture unavailable: ' + shot.error;
+      }
+      if (stop || uncertain) log.push(stop || uncertain);
+      const s = summarise(spec, results, tries);
+      const byName = new Map(spec.map(x => [x.name, x]));
+      const problems = s.failed.map(f => `"${f.name}" still looks wrong: wanted ${f.want}, the game shows ${f.got} (${f.why})${byName.get(f.name).fix ? '' : ', and there is no fix for it'}.`);
+      if (uncertain) problems.push(uncertain);
+      const ok = s.ok && !uncertain;
+      return { ok, state: ok ? 'verified' : 'partial', passed: s.passed, failed: s.failed, attempts,
+        elapsedMs: Math.round(elapsed()), pictures, undo: st.list.length || st.pending ? j.token : null,
+        changes: j.entries(), wrong: problems.join(' ') || 'Everything matches the supplied checks.', log, rounds,
+        ...(keepBest ? { bestAttempt } : {}) };
+    }
   }
 
-  const journals = () => open().filter(st => st.list.length).map(st => ({ token: st.token, label: st.label, changes: st.list.map(x => x.name) }));
+  const journals = () => open().filter(st => st.list.length || st.pending).map(st => ({ token: st.token, label: st.label, changes: st.list.map(x => x.name) }));
   return { globals: { intent: { expect, correct, journal, undo, journals, reads, place, judge } } };
 }
 
 export const checks = [
+  {
+    name: 'keep a better camera distance when a later fix loses the subject',
+    code: `let distance = 10;
+const r = await intent.correct([
+  { name: "closer", read: () => distance, want: { near: 2, tol: 0.1 },
+    fix: (got, n, { journal }) => { journal.add("distance", () => { distance = got }); distance = n === 1 ? 5 : 2 } },
+  { name: "subject in shot", read: () => distance >= 4, want: true }
+], { keepBest: true, maxAttempts: 2, settleMs: 0 });
+const kept = !r.ok && r.bestAttempt === 1 && distance === 5 && r.rounds[1].rollback.ok;
+const u = await intent.undo(r.undo);
+return kept && u.ok && distance === 10;`,
+  },
   {
     name: 'correct a fake readback within the budget, report what stays wrong, undo',
     code: `let x = 0, colour = "red"; const was = { x, colour };
