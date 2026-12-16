@@ -3,6 +3,20 @@
 Developed against one game build: GTA VI Xbox Series 1.0.2.1, build `1794606036`. Everything that touches engine
 internals checks the build and the first bytes of each routine before use and reports itself unavailable otherwise.
 
+## New directing tools: portable evidence only
+
+The table below retains evidence for the earlier game build. It does not certify these newly added
+paths. The portable [checks](testing.md#portable-checks) exercise the public language, MCP startup and
+synthetic game/capture replies, not the Windows helper, ViceHook or a live Story Mode session.
+
+| Tool | What its new check establishes | What it does not establish |
+|---|---|---|
+| [Scene routes](scene-routes.md), [part selection](parts.md), `anim.rehearse` and [cast plans](scene-cast.md) | Search results, constraints, ordered cues and expected roles can be checked without sending game commands | Indexed assets load or a specific cast visibly performs together |
+| `cam.inspect`, `spatial.inShot` and `capture.observe` | Frustum math, sample provenance, camera and crop mismatches, and measured pixel changes in fixtures | Occlusion across the whole mesh, semantic correctness or live capture reliability |
+| `intent.correct(..., { keepBest: true })` and `place.around` | Supplied checks, final placement readback and rollback handling | Unjournaled changes or anything not covered by the checks |
+| [Material palettes](material-palette.md), [lighting studies](scene-looks.md) and [driving journeys](journey.md) | Fixture readbacks for per-instance changes, restored settings, and timed stops | How colours render in-game or whether an NPC can complete a specific route |
+| Building-car acceptance and [blind trials](bench.md) | Results stay incomplete or pending until the required effects and evidence are recorded | A convincing live building car, a visual pass or blind-agent success |
+
 ## What is checked where
 
 "In the game" means the check passed in the last run against the live game recorded in
