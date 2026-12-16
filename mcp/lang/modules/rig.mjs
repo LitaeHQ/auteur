@@ -66,8 +66,8 @@ const limits=()=>[
   'This is a numerical rehearsal, not a timeline, executable attachment plan or a claim that the models load.',
 ];
 
-export function install({GtaError}) {
-  const rigs=new WeakMap();
+// Shared exact kinematic geometry for rig.plan and bounded inverse authoring.
+export function rigGeometry(GtaError) {
   const need=(ok,why)=>{if(!ok) throw new GtaError('rig: '+why);};
   const fields=(o,keys,where)=>need(obj(o)&&Object.keys(o).every(k=>keys.includes(k)),'unexpected '+where+' fields');
   function box(b,where) {
@@ -80,9 +80,9 @@ export function install({GtaError}) {
     need(xyz(pos,100000)&&xyz(rot,360),where+' needs finite XYZ and rotation degrees');
     return {pos:[...pos],...axesFromRotation(rot)};
   }
-  function make(input) {
+  function geometry(input) {
     fields(input,['anchor','parts','keys','keepOut','clearanceM','sweepHz'],'spec');
-    const {anchor,parts,keys,keepOut={},clearanceM=0,sweepHz=6}=input;
+    const {anchor,parts,keepOut={},clearanceM=0,sweepHz=6}=input;
     fields(anchor,['origin','headingDeg'],'anchor');
     const {origin,headingDeg=0}=anchor;
     const root=frame(origin,[0,0,headingDeg],'anchor');
@@ -121,35 +121,6 @@ export function install({GtaError}) {
     ids.forEach(visit);
     const moving=ids.filter(id=>defs[id].joint);
     need(moving.length>0,'author at least one moving joint');
-    need(Array.isArray(keys)&&keys.length>=2&&keys.length<=12,'need two to twelve keys');
-    let t=-1, changed=false;
-    const sheets=[...keys].map((k,i)=>{
-      fields(k,['at','values'],'key '+i);
-      need(number(k.at,0,20)&&(i ? k.at-t>=.05-1e-9 : k.at===0),'keys start at zero and advance by at least 0.05 s, up to 20 s');
-      fields(k.values,moving,'joint values');
-      need(moving.every(id=>{
-        const m=defs[id].joint.kind==='hinge'?360:5;
-        return Object.hasOwn(k.values,id)&&number(k.values[id],-m,m);
-      }),'each key needs bounded values for every joint (±360° hinge or ±5 m slider)');
-      t=k.at;
-      return {at:t,values:Object.fromEntries(moving.map(id=>[id,k.values[id]]))};
-    });
-    let count=1;
-    const steps=sheets.slice(1).map((b,i)=>{
-      const a=sheets[i];
-      let hingeTravel=0, slideTravel=0;
-      for(const id of moving) {
-        const d=Math.abs(b.values[id]-a.values[id]);
-        if(defs[id].joint.kind==='hinge') hingeTravel+=d;
-        else slideTravel+=d;
-        changed ||= d>1e-8;
-      }
-      const n=Math.max(2,Math.ceil((b.at-a.at)*sweepHz-1e-9),Math.ceil(hingeTravel/8-1e-9),Math.ceil(slideTravel/.1-1e-9));
-      count+=n;
-      return n;
-    });
-    need(changed,'key values do not move any joint');
-    need(count<=160,'the sweep needs more than 160 samples; shorten the move or split the rig into takes');
     need(obj(keepOut)&&Object.keys(keepOut).length<=8&&Object.keys(keepOut).every(label),'choose at most eight named keep-outs');
     const blockers=Object.keys(keepOut).sort().map(id=>{
       const o=keepOut[id];
@@ -159,17 +130,55 @@ export function install({GtaError}) {
       const f=o.space==='stage'?inFrame(root,local.pos,local):local, b=box(o.box,id);
       return {id,frame:f,...b,corners:obbCorners(f,b.min,b.max)};
     });
-    return {root,defs,order,sheets,steps,count,moving,blockers,clearanceM,durationS:t};
+    return {root,defs,order,moving,blockers,clearanceM,sweepHz};
   }
 
-  function poses(r,at) {
-    const i=Math.max(0,r.sheets.findIndex(k=>k.at>=at)-1), a=r.sheets[i], b=r.sheets[i+1];
-    const blend=(at-a.at)/(b.at-a.at), states={}, joints={}, conflicts=[];
+  function intervals(r,a,b) {
+    let hingeTravel=0, slideTravel=0;
+    for(const id of r.moving) {
+      const d=Math.abs(b.values[id]-a.values[id]);
+      if(r.defs[id].joint.kind==='hinge') hingeTravel+=d;
+      else slideTravel+=d;
+    }
+    return Math.max(2,Math.ceil((b.at-a.at)*r.sweepHz-1e-9),Math.ceil(hingeTravel/8-1e-9),Math.ceil(slideTravel/.1-1e-9));
+  }
+
+  function make(input) {
+    const r=geometry(input), {moving}=r, {keys}=input;
+    need(Array.isArray(keys)&&keys.length>=2&&keys.length<=12,'need two to twelve keys');
+    let t=-1, changed=false;
+    const sheets=[...keys].map((k,i)=>{
+      fields(k,['at','values'],'key '+i);
+      need(number(k.at,0,20)&&(i ? k.at-t>=.05-1e-9 : k.at===0),'keys start at zero and advance by at least 0.05 s, up to 20 s');
+      fields(k.values,moving,'joint values');
+      need(moving.every(id=>{
+        const m=r.defs[id].joint.kind==='hinge'?360:5;
+        return Object.hasOwn(k.values,id)&&number(k.values[id],-m,m);
+      }),'each key needs bounded values for every joint (±360° hinge or ±5 m slider)');
+      t=k.at;
+      return {at:t,values:Object.fromEntries(moving.map(id=>[id,k.values[id]]))};
+    });
+    let count=1;
+    const steps=sheets.slice(1).map((b,i)=>{
+      const a=sheets[i];
+      changed ||= moving.some(id=>Math.abs(b.values[id]-a.values[id])>1e-8);
+      const n=intervals(r,a,b);
+      count+=n;
+      return n;
+    });
+    need(changed,'key values do not move any joint');
+    need(count<=160,'the sweep needs more than 160 samples; shorten the move or split the rig into takes');
+    return {...r,sheets,steps,count,durationS:t};
+  }
+
+  const between=(r,a,b,u)=>Object.fromEntries(r.moving.map(id=>[id,a.values[id]+(b.values[id]-a.values[id])*u]));
+  function poses(r,values,at) {
+    const states={}, joints={}, conflicts=[];
     for(const id of r.order) {
       const p=r.defs[id], parent=p.parent===undefined?r.root:states[p.parent].frame;
       let pos=p.rest.pos, axes=p.rest;
       if(p.joint) {
-        const j=p.joint, value=a.values[id]+(b.values[id]-a.values[id])*blend;
+        const j=p.joint, value=values[id];
         joints[id]={kind:j.kind,value:round(value),axis:outVec(vectorIn(parent,j.axis))};
         if(j.kind==='hinge') {
           const rotate=rotateAbout(value*rad,j.axis);
@@ -190,6 +199,19 @@ export function install({GtaError}) {
       }
     }
     return {states,joints,conflicts};
+  }
+
+  return {geometry,make,intervals,between,poses};
+}
+
+export function install({GtaError}) {
+  const rigs=new WeakMap();
+  const need=(ok,why)=>{if(!ok) throw new GtaError('rig: '+why);};
+  const {make,between,poses:atValues}=rigGeometry(GtaError);
+  function poses(r,at) {
+    const i=Math.max(0,r.sheets.findIndex(k=>k.at>=at)-1), a=r.sheets[i], b=r.sheets[i+1];
+    const values=at===a.at?a.values:at===b.at?b.values:between(r,a,b,(at-a.at)/(b.at-a.at));
+    return atValues(r,values,at);
   }
 
   function plan(input) {
