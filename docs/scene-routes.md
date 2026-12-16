@@ -31,9 +31,49 @@ Discovery does not run candidates or change the scene. The MCP host can still
 check its connection, and natural-language help includes current surroundings
 when available. Test the actual outcome separately.
 
+## Choose evidence that answers the question
+
+Try a new goal in **help**, then compare the leads with a rehearsal plan in
+**run**. Neither of these calls directs a performance.
+
+```js
+const goal = 'Survey the concourse for pedestrians then track their spacing through the turn';
+const { paths, gaps } = await game.routes(goal, { mode: 'commands' });
+const { state, blockers } = await game.plan(goal, { readOnly: true });
+return { paths, gaps, state, blockers };
+```
+
+- **Find candidates.** A nearby search leads to `world.survey`. Check coverage
+  before using `world.select`; left and right use the anchor's heading.
+  A saved survey can be filtered offline. `world.changes` compares two complete,
+  same-session surveys, not the journey in between. An absent driver link is
+  not a seat check.
+- **Test a moving relationship.** Resolve fresh, distinct entities before
+  `continuity.watch`; do not pass survey rows as handles. Inspect gaps before
+  trusting distances, turns and drift. Require the lead to travel too.
+  Keep the original result in the same script for `continuity.frames` and
+  `continuity.at`. `continuity.analyse` on copied pose rows is replay only.
+  No pose sample establishes gaze, uninterrupted screen identity or contact.
+- **Check a site and a layout.** When installed, `scout.scan` samples a loaded
+  patch; `scout.plan` only works from supplied heights. `blocking.plan` and
+  `blocking.fit` work from declared footprints. Copy an existing arrangement
+  with `blocking.copy` or measure a cast against marks with `blocking.check`.
+  These do not place a prop, move an actor or certify a clear path.
+- **Keep the evidence.** For large plain JSON results, ask to “page the full
+  report”. Use `observations.open` before returning data. A next-page request
+  uses `observations.page`; filtering a frozen snapshot uses
+  `observations.read`. These preserve the input, including its limitations.
+  Never treat a JSON copy as a live receipt.
+
+A physical constraint can leave useful paths but block a heuristic plan.
+For example, “recolour only the trim” needs evidence of a separate binding;
+a palette edit may affect a shared surface. To resolve a gap, establish the
+missing condition or split the request into explicitly reviewed calls.
+An unsupported module is not silently replaced by a recipe with the same name.
+
 ## Check
 
-`node --test tools/tests/scene-routes.test.mjs` runs offline with an isolated
+`node --test tools/tests/scene-routes.test.mjs tools/tests/scene-discovery.test.mjs` runs offline with an isolated
 temporary recipe registry and a private absent pipe, including a real MCP worker.
 
 Small Windows check (not run): in offline Story Mode, ask `help` for exactly the

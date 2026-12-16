@@ -64,3 +64,61 @@ lookup when there is no timed capture.
 - With only saved observations, plan `["world.select","world.changes","continuity.analyse"]`.
   Supply full surveys and separate timed poses. Survey headings are not 3D
   rotations, and replayed poses count as provided data, not a live take.
+
+## Move a layout to a different set
+
+```js
+return await game.plan(
+  "Scout a level patch under the bandstand then copy the buskers’ layout then plan to restage the row around obstacles",
+  { readOnly: true }
+)
+```
+
+This drafts **scout.scan → blocking.copy → blocking.fit**. Scouting and copying
+would read the loaded scene; fitting is offline. The planner doesn't know the
+bandstand's location, who the buskers are or what obstacles are there.
+
+1. Pick a [sampled floor](scout.md) near the set. Convert its height to the
+   actors' origins. Check the floor and clearance at **each** destination.
+   Replaying the scan with `scout.plan` reuses heights, not obstacle rays.
+2. Resolve and inspect each named actor. Use the [copy's](blocking.md) `spec`
+   only if `ok`; review `plan.ok` separately. Choose a new origin, conservative
+   radii and world-space keep-outs. Step 3 suggests step 2, not the floor grid,
+   as its spec source. Require `fit.ok` before using `fit.spec`. A later
+   `blocking.plan` returns marks, not another spec: keep its **input**.
+3. To compare an **existing** cast to the marks, use `blocking.check`. The fit
+   didn't move anyone. Adding “give them perfect eye contact” blocks the brief:
+   a measured heading does not establish gaze. A draft for planning marks
+   likewise cannot promise to stage people or control their shadows.
+
+For a **temporary new cast**, review `await game.plan(["scout.scan",
+"blocking.fit","blocking.take"])` separately. Only an explicit call list or
+exact name selects the take. Inspect a fresh site and the actual models first.
+Use the cast only in the callback: recheck marks and obtain the picture
+**inside** it. Use a bounded read-only callback. Even with an outer recording,
+automatic removal runs before the next step, so the clip can include cleanup.
+Inspect `cleanup.ok` and `cleanup.uncertain`. The `finally` entry is a retry
+only for a remaining token on this worker and game session. Never delete
+uncertain identities by tag. Both `readOnly` and `requireUndo` reject a take:
+it spawns actors, and a lost receipt can prevent safe removal.
+
+## Keep a large report intact
+
+```js
+return await game.plan([
+  "scout.plan", "blocking.plan", "blocking.fit",
+  "observations.open", "observations.page", "observations.read"
+], { readOnly: true })
+```
+
+This whole checklist can use supplied data. [Freeze](observations.md) the
+full plain JSON before display, keeping source limits and failures. Finish
+same-script checks and cleanup before returning the first page alone. Later
+runs on that worker can follow `next` **if present**, or use `snapshot` to
+filter the original. Frozen JSON isn't a live watch receipt, a current cast or
+proof that the source was exhaustive.
+
+`node --test tools/tests/plan-staging.test.mjs` exercises both briefs and
+explicit lists over MCP. It rehearses a quartet on a supplied grid, detects a
+footprint conflict, shifts the layout and reads the frozen result. It never
+spawns the quartet or verifies a rendered scene.

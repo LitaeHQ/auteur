@@ -8,7 +8,7 @@ export const api = [{
   sig: 'await game.plan(goalOrCalls, { readOnly = false, requireUndo = false } = {})',
   returns: '{ state: "draft" | "blocked", executed: false, source, blockers, preflight, steps, recheck, finally, limits }',
   tags: ['planner', 'ordered', 'workflow', 'dependencies', 'preconditions', 'explain', 'recovery', 'read only'],
-  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior survey or watch results to reuse, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
+  summary: 'Offline. Turn a short scene brief or 1–8 exact call names in order into a rehearsal plan. Maps preconditions, evidence, scoped cleanup and missing dependencies; brackets a take and rechecks placement after motion. Optional inputSteps suggest prior surveys, watches, floor grids, mark specs or frozen reports, not bindings. Position capture.start just before the action to film. readOnly rules out scene changes and recording; requireUndo rules out actions without scoped recovery. No code generated or executed, no sign of live support. A draft still needs argument, subject, timing and permission checks. See game.routes for wider discovery.',
   example: 'return await game.plan(["capture.start", "place.fit", "cam.orbit", "journey.watch"])',
 }];
 
@@ -32,6 +32,32 @@ const trip = {
   proof: 'Require arrived, reached == total, ordered legs and final dwell. Report sampling gaps.',
 };
 const profiles = new Map(Object.entries({
+  'scout.scan': read('Choose a loaded world XYZ centre. Check layers without visit or load. Bound the grid and optional route probes.',
+    'Inspect coverage. For a path require route.state sampled, never an incomplete prefix. Patches are floor samples, not actor origins, walkability or sight lines.', ['world.surfaces']),
+  'scout.plan': offline('Use heights with origin, stepM and maxStepM. Path endpoints are [column,row] indices.',
+    'Supplied grid only. Check gaps and route state. A replay inherits no rays and can miss obstacles.'),
+  'blocking.copy': read('Recheck distinct named entities. Choose an anchor role and conservative footprint radii.',
+    'Require ok and spec; inspect plan.ok separately. One frame of offsets and yaw, not identity, gaze or movement.', ['Entity.inspect']),
+  'blocking.plan': offline('Supply a spec: world origin, named stage offsets, radii and world keep-outs. Keep the input spec.',
+    'Check ok, conflicts and minGapM. Returns computed marks, not a spec or evidence of terrain, placement or visibility.'),
+  'blocking.fit': offline('Use a spec and bounded local shifts and turns. Keep world obstacles fixed.',
+    'Require ok and spec. The least conflicting failed plan is not usable. A fit moves no actors and tests only declared footprints.'),
+  'blocking.check': read('Bind distinct existing entities to the spec by role. Choose position and heading tolerances.',
+    'Inspect roles, measured gaps and problems. One frame cannot establish a hold, gaze or visibility.', ['blocking.plan', 'Entity.inspect']),
+  'blocking.take': {
+    effect: 'temporary cast', before: ['blocking.plan'], verify: ['blocking.check', 'shot', 'intent.journals'],
+    need: 'New peds only. Confirm a clear loaded exterior, ped origins above ground and exact models. Use only a bounded, audited read callback.',
+    proof: 'Inside the callback recheck marks and take a fresh picture without focus or save. Inspect check, result and picture separately; completed is not visual proof.',
+    close: 'Do not reuse this cast after the callback. Check automatic cleanup.ok and cleanup.uncertain before proceeding. Reconcile untrusted receipts manually; never bulk delete.',
+    undo: 'intent.undo', restore: 'Only retry a remaining undo token for this take on the same worker and session. Verify absence; never use all.',
+    loss: 'Lost spawn receipts and arbitrary callback edits cannot be safely undone.',
+  },
+  'observations.open': offline('Before display, project the original result to plain JSON with counts, warnings and limits. Return one page alone.',
+    'Check snapshot and pages. Cannot recover already clipped data. worldComplete stays null; packaging time is not capture time.'),
+  'observations.page': offline('On the same worker follow next until null, or use snapshot for page one. Return one page alone.',
+    'Require contiguous pages from one snapshot. On expiry restart from a new read; do not splice pages.'),
+  'observations.read': offline('On the same worker pass snapshot, not next. Filter the detached copy before returning it.',
+    'Historical input only. Preserve source limits; recheck current identities before acting. Not a live receipt or undo token.'),
   'continuity.watch': read('Recheck identities and bind distinct entities, not survey rows. Set bounded spacing. Keep the original result in this script.', 'Check source, sample count and gaps. Does not cause motion. Motion between samples is unknown.', [], ['continuity.analyse']),
   'continuity.analyse': offline('Use an original same-script watch result or supplied pose intervals. Define tolerances and require motion separately from formation.', 'Check source and each witness. Provided rows are replay only; neither pose nor timing proves visibility.'),
   'continuity.frames': read('Use the original same-script watch result, not a JSON copy. Select a bounded sample window.', 'Inspect interval bounds and missing samples. Copies replay as provided data.', ['continuity.watch']),
@@ -141,12 +167,48 @@ const profiles = new Map(Object.entries({
 }));
 
 const limit = 8;
-// Suggest candidate receipts, not bindings. Saved surveys/frames can come from outside this plan.
+// Suggest candidate inputs, never bindings. A caller can also supply existing data.
 const observations = new Map([
   ['world.select', ['world.survey', 1]], ['world.changes', ['world.survey', 2]],
   ['continuity.analyse', ['continuity.watch', 1]], ['continuity.frames', ['continuity.watch', 1]],
   ['continuity.at', ['continuity.watch', 1]],
+  ['scout.plan', ['scout.scan', 1]],
 ]);
+const reports = new Set([
+  'scout.scan', 'scout.plan', 'world.survey', 'world.select', 'world.changes',
+  'continuity.frames', 'continuity.analyse', 'blocking.plan', 'blocking.fit', 'blocking.copy', 'blocking.check',
+]);
+function inputs(use, steps) {
+  if (use === 'observations.open') {
+    // Suggest projecting the immediately preceding report, never a live wrapper or handle.
+    const last = steps.at(-1);
+    return reports.has(last?.use) ? [last] : [];
+  }
+  if (use === 'observations.page' || use === 'observations.read')
+    return steps.filter(s => s.use === 'observations.open' || s.use === 'observations.page').slice(-1);
+  if (['blocking.plan', 'blocking.fit', 'blocking.check', 'blocking.take'].includes(use)) {
+    // Only copy and successful fit expose a spec. A new plan supersedes older
+    // layouts and a temporary cast cannot escape its callback.
+    const last = steps.findLast(s => s.use.startsWith('blocking.') && s.use !== 'blocking.check');
+    return last?.use === 'blocking.fit' || (last?.use === 'blocking.copy' && use !== 'blocking.take') ? [last] : [];
+  }
+  const [producer, count] = observations.get(use) ?? [];
+  if (!producer) return [];
+  const matches = steps.filter(s => s.use === producer).slice(-count);
+  return matches.length === count ? matches : [];
+}
+// A floor patch or a survey row is context, not an input of the right type.
+function handoff(use, steps) {
+  if (['blocking.plan', 'blocking.fit', 'blocking.take'].includes(use)) {
+    const site = steps.findLast(s => s.use === 'scout.scan' || s.use === 'scout.plan');
+    if (site) return ' If using step ' + site.id + ', convert floor Z to actor origins. Recheck every destination live before staging; a patch does not guarantee clearance.';
+  }
+  if (use === 'blocking.copy' || use === 'blocking.check') {
+    const source = steps.findLast(s => s.use === 'world.survey' || s.use === 'world.select');
+    if (source) return ' For candidates from step ' + source.id + ', resolve and inspect current entities by handle, not survey rows.';
+  }
+  return '';
+}
 const singleCall = /^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/;
 const negative = /\b(?:without|never|avoid|do not|don['’]t|not|no|read[- ]only)\b/i;
 
@@ -220,14 +282,14 @@ export function planScene(input, options, registry, ErrorType = Error) {
       cleanup.push(row);
     }
     // Frames and timestamps must refer to the same take, not a fresh watch for each query.
-    const [producer, count] = observations.get(use) ?? [];
-    const candidates = producer && steps.filter(s => s.use === producer).slice(-count).map(s => s.id);
-    const reuse = !!candidates && candidates.length === count;
+    const candidates = inputs(use, steps);
+    spec.need += handoff(use, steps);
     steps.push({ id, use, help: commandEntry(registry, use)?.name, ...spec,
-      ...(reuse && { inputSteps: candidates }), before: before.filter(n => !reuse || n !== producer), verify: [...verify] });
+      ...(candidates.length > 0 && { inputSteps: candidates.map(s => s.id) }),
+      before: before.filter(n => !candidates.some(s => s.use === n)), verify: [...verify] });
   }
   for (const n of preflight) if (!has(n)) blockers.push('Missing preflight: ' + n + '.');
-  // Close the take before changing the scene back. Remaining resource owners unwind LIFO.
+  // Stop recording before deferred recovery. Step-local cleanup already ran.
   cleanup.reverse();
   const clip = cleanup.findIndex(row => row.use === 'capture.stop');
   if (clip > 0) cleanup.unshift(...cleanup.splice(clip, 1));
@@ -241,6 +303,7 @@ export function planScene(input, options, registry, ErrorType = Error) {
       'Advisory only. Check full intent, subjects, permissions and help for each call. No live support or outcome inferred.',
       ...(explicit ? [] : ['Heuristic order and coverage only. Review omissions and reorder with an explicit list.']),
       ...(preflight.size ? ['Offline Story Mode only. One controller; verify build and subject identity. A survey is neither exhaustive nor visibility proof.'] : []),
+      ...(steps.some(s => s.use.startsWith('observations.')) ? ['Freeze data before returning. Finish same-script checks and cleanup before paging across runs. Only the last four snapshots survive, for ten minutes on one worker.'] : []),
       'Serial steps. Stop on missing evidence. Close local handles before advancing. In finally unwind only acquired resources by step ID, even on failure. Report every partial restoration.',
     ],
   };

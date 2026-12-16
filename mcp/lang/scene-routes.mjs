@@ -23,6 +23,101 @@ export function commandEntry(api, query) {
   return names.get(name) || lower.get(name.toLowerCase());
 }
 
+// Pick a source before a measurement. A pair of snapshots is not a continuous
+// track; checking existing poses is not an instruction to place or animate.
+function surveyLeads(q, { add, has, gaps, replaced }, saved) {
+  const survey = /\b(?:surveys?|surroundings|scene graph|what(?:'s| is) around|who(?:'s| is) around)\b/.test(q);
+  const nearby = /\b(?:nearby|nearest|closest|around me|near me|in the vicinity|within \d+ ?(?:m|metres?|meters?))\b/.test(q);
+  const ask = /\b(?:which|who|what|where|how many|find|pick|identify|report|list|scan|locate|search|filter|select|show me)\b/.test(q);
+  const delta = /\b(?:compare|diff|changed|moved|turned|disappeared|appeared|missing|newly seen)\b/.test(q);
+  const subjects = /\b(?:pedestrians?|peds?|people|drivers?|cars?|vehicles?|objects?|props?|actors?|entities|npcs?)\b/.test(q);
+  const relative = /\b(?:ahead of|in front of|beside|behind|left of|right of|driven|with (?:a )?drivers?)\b/.test(q);
+  const snapshot = (delta || /\bbefore and after\b/.test(q)) && (survey || nearby);
+  if (survey || nearby && (ask || delta || !/\b(?:spawn|create|place|build|put|move|remove)\b/.test(q)) || ask && relative && subjects) {
+    if (snapshot) {
+      add('Scene changes', 'world.changes', { before: saved ? [] : ['world.survey'],
+        note: 'Supply two full surveys in order from one session. Check ambiguous identities. Not resampled is not removal; endpoints do not prove a path.' });
+      if (!saved && !has('world.survey')) gaps.push('Need two compatible surveys; a scan is not a survey.');
+    } else if (saved && survey) {
+      add('Filter survey', 'world.select', { note: 'Use the full saved survey. Side follows the anchor, not the camera. Matches can be stale.' });
+    } else if (has('world.survey')) {
+      add('Surroundings', 'world.survey', { verify: ['world.select', 'Entity.inspect'],
+        note: 'Check coverage and links. Filter by anchor heading, not camera. Recheck identities; a shortlist cannot prove absence or visibility.' });
+      if (!has('world.select')) gaps.push('No survey filter installed. Inspect the returned links and shortlist directly.');
+    } else {
+      add('Nearby sample', 'world.scan', { note: 'Check truncation. No survey receipt: do not infer relationships or feed this into survey filters.' });
+      gaps.push('Survey unavailable. A scan is a weaker sample, not a relationship query.');
+    }
+    if (/\b(?:empty|vacant|unoccupied|passenger seats?)\b/.test(q))
+      gaps.push('A missing driver link does not establish an empty vehicle. Check the actual seats.');
+    replaced.add('everyone');
+  }
+  return snapshot;
+}
+
+function motionLeads(q, { add, has, gaps, replaced }, { saved, snapshot, trip, shell }) {
+  const crossing = /\b(?:cross(?:ing|es)? (?:paths|each other|in front)|pass(?:ing)? (?:one another|each other)|overtak\w*|pull(?:s|ing)? away|collid\w*|avoid (?:a )?collision)\b/.test(q);
+  const metric = /\b(?:track|follow)(?:ing|s)? (?:\w+ ){0,2}(?:distance|spacing|movement|drift|speed|heading|formation|gap|separation)\b/.test(q);
+  const follow = !metric && /\b(?:follow(?:ing|s)?|track(?:ing|s)?)\b/.test(q) &&
+    /\b(?:camera|past|through|behind|around|out of sight|reappear\w*|other side|pick up|without cut\w*|one take|continuous\w*|occlu\w*)\b/.test(q);
+  const stay = /\b(?:keep\w*|maintain\w*|stay\w*|remain\w*|hold\w*|lose|lost|break\w*) (?:in |the |their |a |its ){0,2}(?:formation|spacing|distance|gap|pace|offset|stationary|fixed|together)\b/.test(q);
+  const measure = /\b(?:measure|monitor|track|watch|analyse|analyze|sample|observe|compare|verify|check|make sure|did|does|how far|how much)\b/.test(q);
+  const motion = /\b(?:motion|movement|mov(?:e[ds]?|ing)|displacement|distance|drift\w*|twist\w*|turn\w*|separation|trajectory|travel\w*|spacing|formation|poses?|continuity)\b/.test(q);
+  const existing = /\b(?:continuity|(?:original|previous|saved|motion|recorded) take|pose (?:samples?|history|intervals?|rows?)|trajectory)\b/.test(q);
+  const align = existing && /\b(?:timestamp|clockms|host time|time stamp)\b/.test(q);
+  const window = existing && /\b(?:extract|retrieve|page|slice|show|list)\b/.test(q) && /\b(?:samples?|frames?|rows?)\b/.test(q);
+  if (!trip && !shell && (crossing || follow || stay || metric || measure && motion && !snapshot || existing && (saved || align || window))) {
+    if (align || window || saved && existing) {
+      const use = align ? 'continuity.at' : window ? 'continuity.frames' : 'continuity.analyse';
+      add('Review motion', use, { note: align ? 'Same-script watch receipt and host time only. Reject gaps and outside samples; alignment is not a rendered pose.' :
+        window ? 'Use the original same-script watch result. Exported samples only count as supplied data on replay.' :
+          'Supply pose intervals or the original watch result. Inspect gaps and source; replay is not a live observation.' });
+      if ((align || window) && saved) gaps.push('A saved copy cannot recover a watch receipt. Use the original in the same script.');
+    } else {
+      add('Motion evidence', 'continuity.watch', { before: ['Entity.inspect'], verify: ['continuity.analyse', 'continuity.frames', 'continuity.at'],
+        note: 'Bind distinct roles. Test travel separately from relative drift or distance. Inspect sample gaps; align fresh frames by host time. Poses do not prove appearance.' });
+      if (!has('continuity.analyse')) gaps.push('No continuity analyser. Pose sampling alone cannot verify a timed constraint.');
+    }
+    if (crossing) gaps.push('Pose samples cannot direct paths or guarantee collision-free movement. Design the action separately and review footage between samples.');
+    if (follow) gaps.push('Tracking needs a timed view and a continuous identity check. Match the same subject in fresh frames before and after; poses alone cannot prove it.');
+  }
+  const gaze = /\b(?:look back|turn to look|eye contact|eye line)\b/.test(q);
+  if (gaze) {
+    replaced.add('looks'); // not a wardrobe change
+    gaps.push('Heading does not establish gaze. Check the head and eyes in actual frames.');
+  }
+
+  return { crossing, follow, stay, gaze, review: align || window || saved && existing };
+}
+
+function stageLeads(q, { add, gaps }, shell, stay) {
+  const site = /\b(?:scout|staging (?:site|area|patch|location)|level (?:patch(?:es)?|ground|spots?)|flat (?:ground|areas?|spots?|patch(?:es)?)|floor (?:paths?|grid|routes?)|walkable|clear path|floor heights?)\b/.test(q);
+  if (site) {
+    const grid = /\b(?:grid|heights?|heightmap)\b/.test(q) && /\b(?:plan|supplied|offline|provided|saved|from|using)\b/.test(q);
+    add('Location', grid ? 'scout.plan' : 'scout.scan', { note: grid ?
+      'Use supplied world heights. A candidate floor path does not check obstacles, clearance or sight.' :
+      'Use a loaded XYZ centre. Check sampled coverage and route state. No movement or guarantee of passage.' });
+  }
+  const layout = /\b(?:blocking|marks|layout|formation|row|stagger\w*|depths|side by side|each other|spaced|line up|spacing)\b/.test(q);
+  const stage = /\b(?:arrange|stage|restage|lay out|position|place|line up|stagger|set up|build|plan|space out)\b/.test(q);
+  const position = /\b(?:arrange|restage|stage) (?:an?|the|two|three|four|five|some|several|both|my|our|these|those|\d+)\b/.test(q) ||
+    /\b(?:place|position|arrange|stage) (?:\w+ ){0,3}(?:cast|performers?|dancers?|actors?|peds?)\b/.test(q);
+  const copy = layout && /\b(?:copy|recreate|learn|capture|reproduce)\b/.test(q);
+  const check = layout && /\b(?:on (?:their |the )?marks|check (?:the )?blocking|verify (?:the )?layout)\b/.test(q);
+  const marks = !shell && !stay && (copy || check || stage && layout || position);
+  if (marks) {
+    const fit = /\b(?:avoid|fit|shift|clearance|keep out|obstacles?|restage)\b/.test(q);
+    const use = copy ? 'blocking.copy' : check ? 'blocking.check' : fit ? 'blocking.fit' : 'blocking.plan';
+    add('Stage marks', use, { verify: copy ? ['blocking.plan'] : check ? ['shot'] : ['blocking.check'],
+      replaces: ['formation'], note: copy ? 'Recover offsets and yaw from named entities, not models, tasks or movement. Check conflicts before reuse.' :
+        check ? 'Compare an existing cast with named marks. Heading is not gaze; one frame is not continuity.' :
+          'Plan named offsets and footprint radii offline. Check actual positions separately; planned marks do not place anything.' });
+    if (!copy && !check && !/\b(?:plan|preview|offline)\b/.test(q))
+      gaps.push('Layout is not staging. Resolve models and safe placements separately; declared footprints are not measured geometry.');
+  }
+  return { site, marks };
+}
+
 export function sceneRoutes(goal, plan, api) {
   const paths = [], gaps = [], replaced = new Set();
   const { names } = commands(api);
@@ -31,15 +126,16 @@ export function sceneRoutes(goal, plan, api) {
   // A native identifier isn't a sentence; e.g. GET_ENTITY_ROTATION should not suggest directing a camera.
   if (/^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(goal.trim()) || commandEntry(api, goal))
     return { paths, gaps, replaced };
-  const q = goal.toLowerCase().replace(/[-_]/g, ' ');
+  const q = goal.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
   const noRecording = /\b(?:without|never|avoid|do not|don['’]t|no) (?:film\w*|record\w*|video)\b/.test(q);
+  const readOnly = /\b(?:read only|without (?:making )?changes|just (?:look|inspect|read|check)|only (?:inspect|read|check))\b/.test(q);
   const noPaint = /\b(?:without|never|avoid|do not|don['’]t|no) (?:paint\w*|recolou?r\w*|tint\w*|chang\w* (?:the |any )?(?:colou?r|material|glass|window)\w*)\b/.test(q);
   if (noRecording) { replaced.add('record'); gaps.push('Recording excluded by the request.'); }
   if (noPaint) { replaced.add('paint'); gaps.push('Recolouring excluded by the request.'); }
   function add(topic, use, { before = [], verify = [], undo, note, replaces = [] }) {
     for (const t of replaces) replaced.add(t);
     if (!has(use)) {
-      gaps.push(topic + ': no matching command in this installation.');
+      gaps.push(topic + ': no matching command in this installation. ' + note);
       return;
     }
     const path = { topic, before: before.filter(has), use, verify: verify.filter(has), note };
@@ -49,6 +145,29 @@ export function sceneRoutes(goal, plan, api) {
     paths.push(path);
   }
 
+  // Read only the frozen source when the user asks for an existing page.
+  // Never turn a description like "material edits" into a fresh edit here.
+  const next = /\b(?:next page|page \d+|continue (?:the )?pagination)\b/.test(q);
+  const frozen = /\b(?:frozen|saved|stored|paged) (?:snapshot|observation|report|result)\b/.test(q);
+  if (next || frozen && /\b(?:query|read|filter|aggregate|inspect|search)\b/.test(q)) {
+    add('Saved evidence', next ? 'observations.page' : 'observations.read', { replaces: plan.tags,
+      note: next ? 'Use the previous cursor on the same worker. Check page numbers and snapshot ID; never splice snapshots.' :
+        'Use the snapshot ID in the same worker. Filter locally. This is historical input, not a fresh read or a recovery token.' });
+    if (/\b(?:then|and)\b|;/.test(q)) gaps.push('Only the saved evidence request was routed. Check other actions separately.');
+    return { paths, gaps, replaced };
+  }
+  // Do not mistake a later motion request for a comparison of surveys.
+  const leads = { add, has, gaps, replaced };
+  const clauses = q.split(/;|\b(?:and then|then)\b/, 8);
+  const historical = /\b(?:saved|provided|supplied|previous|recorded|stored|offline|replay|reanalyse|reanalyze|existing take)\b/;
+  const surveyScope = clauses.find(s => /\b(?:surveys?|surroundings|scene graph|nearby|nearest|closest|near me|around me)\b/.test(s)) || q;
+  const snapshot = surveyLeads(surveyScope, leads, historical.test(surveyScope));
+  const surveying = replaced.has('everyone');
+  if (clauses.length === 1 && (snapshot || surveying && historical.test(surveyScope))) {
+    for (const tag of plan.tags) replaced.add(tag);
+    return { paths, gaps, replaced };
+  }
+
   const shell = /\b(?:shell|clad(?:ding)?|wrap(?:ped|ping)?|enclos(?:e|ing)|surround)\b/.test(q) &&
       /\b(?:panels?|walls?|buildings?|props?|objects?|sides?|pieces?|facades?)\b/.test(q) ||
     /\b(?:made (?:out )?of|out of|built from|made from|using|from)\b/.test(q) &&
@@ -56,12 +175,21 @@ export function sceneRoutes(goal, plan, api) {
       /\b(?:buildings?|houses?|panels?|skyscrapers?|walls?|facades?|towers?|bricks?)\b/.test(q);
   const panes = /\b(?:windows?|glass|panes?)\b/.test(q);
   const materialWords = /\b(?:materials?|shaders?|emissive|textures?|swatches?|palette)\b/.test(q);
-  const material = materialWords || tag('paint') && (shell || /\b(?:facades?|kiosks?|props?|buildings?|walls?|panels?|houses?|instances?|copies|towers?)\b/.test(q) ||
+  const scoped = /\b(?:only|just|one half|part of|section|individually|untouched|unchanged|without affecting)\b/.test(q);
+  const explicitEdit = /\b(?:recolou?r|tint|paint|dye)\b/.test(q) || /\b(?:change|turn|make|set)\b/.test(q) &&
+    /\b(?:colou?r|yellow|orange|green|red|pink|blue|purple|violet|teal|cyan|magenta|black|white|gold|silver|grey|gray)\b/.test(q);
+  const isolate = scoped && explicitEdit && plan.constraints.subject !== 'vehicle';
+  const material = isolate || materialWords || tag('paint') && (shell || /\b(?:facades?|kiosks?|props?|buildings?|walls?|panels?|houses?|instances?|copies|towers?)\b/.test(q) ||
     panes && plan.constraints.subject !== 'vehicle');
-  const applyPaint = !noPaint && (tag('paint') || /\b(?:palette|chang\w*|swap\w*|replace|apply|set)\b/.test(q));
+  const inspectOnly = readOnly || surveying && clauses.length === 1 && !explicitEdit;
+  const applyPaint = !inspectOnly && !noPaint && (isolate || tag('paint') || /\b(?:palette|chang\w*|swap\w*|replace|apply|set)\b/.test(q));
   const angles = /\b(?:angles|multiple views|multi angle|turntable|storyboard|all sides|each side|shot list|several views)\b/.test(q);
-  const frame = angles || /\b(?:occlu\w+|obstruct\w*|visible|visibility|on screen|in (?:the )?(?:shot|frame|view)|framing|silhouette|coverage|clipping|line of sight)\b/.test(q);
-  const cast = /\b(?:rehears\w*|choreograph\w*|cues?|checkpoints?|dancers?|synchroni[sz]\w*)\b/.test(q) ||
+  const fixedView = inspectOnly || /\b(?:(?:fixed|locked|static|stationary) (?:camera|view)|(?:without|never|avoid|do not|don['’]t) mov(?:e|ing) (?:the )?camera)\b/.test(q);
+  const continuous = /\b(?:without cut\w*|no cuts|one continuous (?:shot|take)|single take|one take)\b/.test(q);
+  const frame = angles || /\b(?:frame (?:a|an|the|both)|of the frame|unobstructed|clear view|seen through|readable|legible)\b/.test(q) ||
+    /\b(?:occlu\w+|obstruct\w*|visible|visibility|on screen|in (?:the )?(?:shot|frame|view)|framing|silhouette|coverage|clipping|line of sight)\b/.test(q);
+  const cast = /\b(?:rehears\w*|choreograph\w*|cues?|checkpoints?|synchroni[sz]\w*)\b/.test(q) ||
+    /\bdancers?\b/.test(q) && /\b(?:dance|dancing|routine|beats?|gestures?|perform\w*|steps?)\b/.test(q) ||
     (tag('activity') && (tag('sequence') || /\b(?:cast|actors|together)\b/.test(q)));
   const engineScene = /\b(?:anim(?:ation)? ?scene|engine scene|scene roles?|role bindings?|cast bindings?)\b/.test(q) || tag('scene') && !cast;
   const film = /\b(?:film\w*|video|mp4|movie|footage|record(?:ing)? (?:the |a )?(?:clip|scene|sequence|action|it|result))\b/.test(q);
@@ -82,6 +210,23 @@ export function sceneRoutes(goal, plan, api) {
         note: (observe ? 'Read only; no driving orders.' : 'NPC already at the wheel. Replaces its task; no position or task undo.') +
           ' Check arrived, reached and the final dwell; speed alone is not arrival.' });
   }
+  const { crossing, follow, stay, gaze, review } = motionLeads(q, leads, {
+    saved: historical.test(q), snapshot: snapshot && clauses.length === 1, trip, shell,
+  });
+  if (review && !trip && !shell && clauses.length === 1) {
+    for (const tag of plan.tags) replaced.add(tag);
+    return { paths, gaps, replaced };
+  }
+  const { site, marks } = stageLeads(q, leads, shell, stay);
+  // A floor path for a dolly is not a request to operate the camera. A cast
+  // mark and a mount point on the side of another entity are different tasks.
+  if (site && clauses.length === 1) {
+    for (const tag of plan.tags) replaced.add(tag);
+    return { paths, gaps, replaced };
+  }
+  const directedLight = /\b(?:side lit|backlit|backlight|side light\w*|spotlight|light\w* (?:\w+ ){0,3}from (?:the )?(?:side|above|below|behind|left|right))\b/.test(q);
+  if (directedLight || /\bshadows?\b/.test(q) && /\b(?:shape|form|cast|overlap|join|merge|intersect|fall)\b/.test(q))
+    gaps.push('Time and weather cannot aim a lamp or prescribe shadow shapes. Compare fixed-view pictures; brightness alone is not shadow geometry.');
   const lighting = /\b(?:lighting|time of day|golden hour|dawn|sunrise|sunset|dusk|twilight|day and night|day vs night|neon rain)\b/.test(q);
   if (lighting) {
     const preview = /\b(?:plan|list|preview|offline|without changing|do not change|don['’]t change|read only)\b/.test(q);
@@ -96,15 +241,17 @@ export function sceneRoutes(goal, plan, api) {
     add('Shell', 'place.around', { before: ['spatial.box', has('prefab.parts') ? 'prefab.parts' : 'facts.query', 'spawn.model'],
       verify: ['spatial.relation', 'shot'], undo: 'place.undo', replaces: ['build', 'placement', 'spatial'],
       note: 'One entity per face. Recheck after moving and turning. Undo in the same script.' });
-  } else if (/\b(?:flush|align\w*|snap(?:s|ped|ping)?|scale to fit|fit against|fit onto)\b/.test(q) || tag('placement') && !/\b(?:camera|pan|orbit|film|circle)\b/.test(q)) {
+  } else if (!marks && (/\b(?:flush|align\w*|snap(?:s|ped|ping)?|scale to fit|fit against|fit onto)\b/.test(q) || tag('placement') && !surveying && !follow && !/\b(?:camera|pan|orbit|film|circle)\b/.test(q))) {
     const point = /\b(?:bones?|joints?|points?|coordinates?|anchors?)\b/.test(q);
     add('Placement', point ? 'place.snap' : 'place.fit', { before: [point ? 'spatial.points' : 'spatial.box'],
       verify: ['spatial.relation', 'shot'], undo: 'place.undo', replaces: ['placement', 'spatial'],
       note: point ? 'Snap to a point or a named parent bone. Check position error.' : 'Use face, not region. Check measured gap, overlap and rotation.' });
   }
-  if (parts && !shell && has('prefab.parts'))
+  if (parts && !shell && !surveying && has('prefab.parts'))
     add('Parts', 'prefab.parts', { verify: ['spatial.box', 'shot'],
       note: 'Match target metres and material first. Verify streamed parts; closest is not a match.' });
+  if (isolate && applyPaint)
+    gaps.push('A named part may share a shader. Require a distinct target binding and untouched controls before applying; inspect both regions after undo.');
   if (material && !applyPaint) {
     add('Inspect materials', 'Entity.materials', { verify: ['shot'], replaces: ['paint'],
       note: 'Inspect shader roles and instance scope. Parameters alone do not prove visible colour.' });
@@ -114,7 +261,7 @@ export function sceneRoutes(goal, plan, api) {
       verify: ['Entity.materials', 'capture.observe', 'shot'], undo: palette ? 'materials.undoPalette' : 'Entity.restoreMaterials', replaces: ['paint'],
       note: palette ? 'Preview first; compare an untouched instance. Inspect pixels for colour.' :
         'Require scope: "instance". Check another copy and inspect pixels for colour.' });
-  } else if (!noPaint && panes && tag('paint') && plan.constraints.subject === 'vehicle') {
+  } else if (!inspectOnly && !noPaint && panes && tag('paint') && plan.constraints.subject === 'vehicle') {
     add('Window tint', 'Vehicle.windowTint', { before: ['Vehicle.snapshot'], verify: ['Vehicle.customs', 'shot'],
       undo: 'Vehicle.restore', replaces: ['paint'], note: 'Catalogue tints only; inspect the actual colour.' });
   }
@@ -127,7 +274,7 @@ export function sceneRoutes(goal, plan, api) {
     add('Engine scene', 'anim.scene.play', { before: ['anim.scene.recipe', 'anim.scene.planCast'], verify: ['capture.sheet'],
       replaces: ['scene', 'activity'], note: checkCast ? 'Pass roles and checkCast: true. Read cast.state; bindings do not prove visible interaction.' :
         'Bind by roles, not cast. Inspect origin, warnings and playback; review the pictures.' });
-  } else if (cast) {
+  } else if (cast && !readOnly) {
     add('Choreography', 'anim.sequence', { before: ['anim.resolve', 'anim.rehearse'], verify: ['capture.sheet'],
       replaces: ['activity', 'sequence'], note: 'Use named actors and timed cues. Check playback at checkAt, then inspect cleanup.' });
   }
@@ -141,19 +288,24 @@ export function sceneRoutes(goal, plan, api) {
     /\b(?:fly ?(?:over|by|past)|aerial pass|crane shot)\b/.test(q) ? 'cam.flyover' :
     /\b(?:establishing shot|wide shot|skyline)\b/.test(q) ? 'cam.establish' :
     /\b(?:timeline|keyframes?|camera (?:move|path|sweep)|tracking shot|pan around|pan across)\b/.test(q) ? 'timeline.start' : null;
-  if (move)
+  if (move && !fixedView)
     add('Camera', move, { before: move === 'timeline.start' ? ['timeline.probe'] : [], verify: ['capture.sheet'],
       replaces: ['camera', 'sequence', 'placement'], note: 'Review the full path, not just its endpoints. Stop any running timeline in finally.' });
-  if (compareFrames && has('capture.observe'))
+  if (move && fixedView) gaps.push('Check the camera constraint before choosing a move; use an explicit list of permitted actions.');
+  if (follow && !move && !fixedView && (continuous || /\b(?:camera|tracking shot|film|movie)\b/.test(q)))
+    add('Camera follow', 'timeline.start', { before: ['timeline.probe'], verify: ['timeline.status', 'capture.sheet'], replaces: ['sequence', 'camera'],
+      note: 'Use a bounded camera-only track with follow and aim. Check effects during playback and stop the handle in finally.' });
+  const hasMetrics = paths.some(p => ['world.changes', 'continuity.watch', 'continuity.analyse', 'blocking.check'].includes(p.use));
+  if (directedLight || compareFrames && (!hasMetrics || /\b(?:pixels?|frames?|shadows?|brightness|exposure)\b/.test(q)))
     add('Pixels', 'capture.observe', { before: ['capture.status'], verify: ['shot'],
       note: 'Compare fresh frames with the same camera pose and region. A delta cannot identify its cause.' });
-  if (frame || shell || material) {
-    const inspect = has('cam.inspect') && (angles || shell || material);
-    add('Framing', inspect ? 'cam.inspect' : 'spatial.inShot', { verify: inspect ? ['spatial.inShot', 'shot'] : ['shot'],
+  if (frame || shell || material || crossing || follow || gaze) {
+    const inspect = !fixedView && !continuous && !crossing && !follow && has('cam.inspect') && (angles || shell || material);
+    add('Framing', inspect ? 'cam.inspect' : 'spatial.inShot', { verify: inspect ? ['spatial.inShot', 'shot'] : crossing || follow ? ['capture.sheet', 'shot'] : ['shot'],
       replaces: ['camera', 'spatial'], note: inspect ? 'For stationary subjects request pictures: true. Inspect every angle; projections are estimates.' :
-        'Check occlusion and inspect actual frames; bounds alone do not prove visibility.' });
+        'Check the centre ray and actual frames. Bounds cannot prove visibility, legibility or identity.' });
   }
-  if (film && !noRecording)
+  if (film && !noRecording && !readOnly)
     add('Recording', 'capture.start', { verify: ['capture.stop'], replaces: ['record', 'camera'],
       note: 'Start before the action; stop in finally. Review the saved clip and its contact sheet.' });
   const fix = /\b(?:correct\w*|retry|fix|try again|adjust\w*)\b/.test(q);
@@ -162,7 +314,8 @@ export function sceneRoutes(goal, plan, api) {
       undo: 'intent.undo', replaces: ['verify', 'undo'], note: names.get('intent.correct')?.sig.includes('keepBest') ?
         'Journal each change before making it. Use keepBest: true and inspect rollback failures.' :
         'Record before fixing. Bound retries, inspect remaining failures and verify restoration.' });
-  else if (tag('verify') || /\b(?:readback|before and after|confirm|compare)\b/.test(q))
+  else if (!hasMetrics &&
+      (tag('verify') || /\b(?:readback|before and after|confirm|compare)\b/.test(q)))
     add('Check', 'intent.expect', { verify: ['shot'], replaces: ['verify'],
       note: 'Supply readings and explicit expectations. Report unconfirmed effects separately.' });
   if (!fix && (tag('undo') || /\b(?:restore|rollback|clean ?up|reset the scene)\b/.test(q)))
@@ -171,6 +324,10 @@ export function sceneRoutes(goal, plan, api) {
   if (/\b(?:reus\w*|teach|macro|next time|save (?:a |the |this )?(?:recipe|routine|command|call))\b/.test(q) || !engineScene && /\brecipes?\b/.test(q))
     add('Reuse', 'ext.define', { before: ['ext.list', 'ext.source'], verify: ['ext.list'],
       note: 'Inspect trusted code before reuse. Save only with a check that exercises the call.' });
+  if (/\b(?:page|paginate|paging|untruncated|truncated|cut off|without truncation)\b/.test(q) &&
+      /\b(?:json|results?|report|output|observations?|rows|evidence|inventory)\b/.test(q))
+    add('Page results', 'observations.open', { verify: ['observations.page', 'observations.read'],
+      note: 'Open plain JSON before output is cut. Return one page at a time. Complete pages cover the supplied input, not the whole world.' });
   return { paths, gaps, replaced };
 }
 
