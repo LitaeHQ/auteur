@@ -153,3 +153,7 @@ camera match as proof that the subject appeared or the intended action happened.
 
 Run `node --test tools/tests/coverage.test.mjs` for offline checks, including
 the real MCP entry point. No live game or visual result is implied.
+
+For the handoff between two views, use [cut witnesses](cut-witness.md).
+A matching frame in each beat does not by itself establish what was
+sampled near their boundary.

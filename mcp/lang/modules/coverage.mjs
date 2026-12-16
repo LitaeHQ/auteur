@@ -23,6 +23,18 @@ export const api = [{
   required: ['state','source','beats','frames'],
   summary: 'Offline. Compare the original edit against supplied capture.observe reports and {playingMs,endedMs} on one host clock. One uninterrupted 1x take. For more than 12 required images, audit each original coverage.samplePlan pass independently. That yields pass_sampled for that subset, never whole-take sampled. Flag stale, mistimed or mismatched readings. No visual or clock continuity verdict.',
   example: example + 'return coverage.audit(e,{clock:{playingMs:1000,endedMs:3000},observation:{state:"partial",frames:[]}})',
+}, {
+  name: 'coverage.cutWindows', sig: 'coverage.cutWindows(edit, {windowMs = 250, beat?} = {})', tags,
+  returns: '{state:"planned"|"no_cuts", source:"provided", cuts, windowMs, semanticVerdict:null}',
+  required: ['state','source','cuts','windowMs'],
+  summary: 'Offline. Get before/after request and image windows around planned view changes, as milliseconds from playingMs. Optional beat is the zero-based beat a cut enters, to rehearse one cut on a dense edit. Use the original edit in this script. Does not drive the camera or promise a capture.',
+  example: example + 'return coverage.cutWindows(e)',
+}, {
+  name: 'coverage.auditCuts', sig: 'coverage.auditCuts(edit, {clock, observation, windowMs = 250, beat?})', tags,
+  returns: '{state:"sampled"|"inconclusive"|"no_cuts", source:"provided", scope:"whole"|"beat", cuts, windowMs, frames, semanticVerdict:null}',
+  required: ['state','source','cuts','frames','windowMs'],
+  summary: 'Offline. Check reported camera poses and fresh helper pictures just before and after each planned cut, or just the cut entering one beat. A matching picture within a beat is not enough. Each side must distinguish the two views and have different encoded image digests. One uninterrupted 1x take and at most 12 images, not stitched retakes. No claim of cut continuity, timing precision, visibility or cue execution.',
+  example: example + 'return coverage.auditCuts(e,{clock:{playingMs:1000,endedMs:3000},observation:{state:"partial",frames:[]}})',
 }];
 
 const deg = 180 / Math.PI;
@@ -245,13 +257,58 @@ export function install({ GtaError }) {
     return result;
   }
 
+  function transitionWindows(plan, {windowMs = 250, beat}) {
+    need(Number.isInteger(windowMs) && between(windowMs,20,2000),'windowMs needs an integer from 20 to 2000');
+    need(beat === undefined || (Number.isInteger(beat) && plan.beats[beat]?.cut === true),
+      'beat must be the zero-based beat a cut enters');
+    const cuts = plan.beats.flatMap((next,i) => {
+      if (!next.cut || beat !== undefined && i !== beat) return [];
+      const prev = plan.beats[i-1], atMs = next.at*1000;
+      return [{ beat:i, atMs, beforeView:prev.view, afterView:next.view,
+        before:{fromMs:Math.max(prev.at*1000,atMs-windowMs), beforeMs:atMs},
+        after:{fromMs:atMs, beforeMs:Math.min(next.end*1000,atMs+windowMs)},
+        distinguishable:!close(plan.cameras[prev.view],plan.cameras[next.view]) }];
+    });
+    return {windowMs,scope:beat === undefined ? 'whole' : 'beat',cuts,source:'provided',semanticVerdict:null};
+  }
+
+  function cutWindows(edit, input={}) {
+    options(input,['windowMs','beat']);
+    const plan = plans.get(edit);
+    need(plan,'use the original planned edit in this script');
+    const out = transitionWindows(plan,input);
+    return {...out,state:out.cuts.length ? 'planned' : 'no_cuts'};
+  }
+
+  function cutWitness(cut, plan, matchedFrames) {
+    if (!cut.distinguishable) return {...cut,state:'indistinguishable-views',old:null,new:null};
+    const candidates = (beat,window,other) => {
+      const inWindow = matchedFrames.filter(f=>f.beat === beat &&
+        f.requestMs >= window.fromMs && f.atMs < window.beforeMs);
+      const missingDigest = inWindow.filter(f=>!f.digest).map(f=>f.image);
+      const ambiguousPose = inWindow.filter(f=>close(plan.cameras[other],f.camera)).map(f=>f.image);
+      return {usable:inWindow.filter(f=>f.digest && !ambiguousPose.includes(f.image)),missingDigest,ambiguousPose};
+    };
+    // Try closest-to-cut pairs first; if their supplied image bytes match,
+    // a less close independent pair within the same windows is still useful.
+    const {usable:old,...beforeExcluded} = candidates(cut.beat-1,cut.before,cut.afterView);
+    old.reverse();
+    const {usable:next,...afterExcluded} = candidates(cut.beat,cut.after,cut.beforeView);
+    const copy = f => f ? {image:f.image,requestMs:round(f.requestMs),frameMs:round(f.atMs)} : null;
+    for (const a of old) for (const b of next) if (a.digest !== b.digest)
+      return {...cut,state:'sampled',old:copy(a),new:copy(b),frameGapMs:round(b.atMs-a.atMs)};
+    return {...cut,state:old.length && next.length ? 'reused-picture' : 'missing-witness',
+      old:copy(old[0]),new:copy(next[0]),excluded:{before:beforeExcluded,after:afterExcluded}};
+  }
+
   // Reports can be copied, edited or invented. Compare them to the *original*
   // plan and keep their origin explicit, regardless of how well they match.
-  function audit(edit, input) {
-    options(input,['clock','observation','cueWindowMs','pass']);
+  function auditCore(edit, input, checkCuts) {
+    options(input,checkCuts ? ['clock','observation','windowMs','beat'] : ['clock','observation','cueWindowMs','pass']);
     const plan = plans.get(edit);
     need(plan,'use the original planned edit in this script');
     const { clock,observation,pass } = input;
+    const cutPlan = checkCuts ? transitionWindows(plan,input) : null;
     const scoped = scopes.get(pass);
     need(pass === undefined || scoped?.edit === edit,'use an original samplePlan pass for this edit');
     need(!scoped || input.cueWindowMs === undefined || input.cueWindowMs === scoped.cueWindowMs,'use the cueWindowMs set by this pass');
@@ -262,7 +319,7 @@ export function install({ GtaError }) {
     need(between(start,0,1e12) && between(end,start,1e12) && end > start &&
       between(cueWindowMs,0,2000),'give playingMs, endedMs on one host clock and a cueWindowMs of 0..2000');
     const reports = Array.isArray(observation) ? list(observation,1,imageLimit,'observations') : [observation];
-    const frames = [], matched = new Map();
+    const frames = [], matched = new Map(), cutFrames = [];
     let last, reference, complete = end-start >= plan.duration*1000;
     for (const r of reports) {
       const rows = list(r?.frames,0,4,'capture.observe frames');
@@ -310,10 +367,23 @@ export function install({ GtaError }) {
             fovDeg:round(Math.abs(expected.fov-c.fov)) };
           continue;
         }
+        if (checkCuts) {
+          const digest = typeof f.sha256 === 'string' && /^[\da-f]{64}$/i.test(f.sha256) ? f.sha256.toLowerCase() : null;
+          cutFrames.push({beat:i,image,requestMs:requestedMs-start,atMs:clockMs-start,digest,camera:actual});
+          continue;
+        }
         const requirement = wanted.find(win => win.beat === i && inWindow(f,win,start,cueWindowMs));
         if (requirement && !matched.has(requirement)) matched.set(requirement,image);
         else if (!requirement && scoped) row.issue = 'outside this pass\'s evidence windows';
       }
+    }
+    if (checkCuts) {
+      const cuts = cutPlan.cuts.map(c=>cutWitness(c,plan,cutFrames));
+      const sampled = complete && frames.every(r=>!r.issue) && cuts.every(c=>c.state === 'sampled');
+      return {...cutPlan, cuts, frames, complete,
+        state:!cuts.length ? 'no_cuts' : sampled ? 'sampled' : 'inconclusive',
+        continuity:'not_assessed',
+        limits:'Supplied helper metadata only. Camera reads precede pixels. This does not time the actual cut, prove continuous coverage, execute cues or verify visible action.'};
     }
     const beats = plan.beats.flatMap((b,i) => {
       const target = wanted.filter(w => w.beat === i);
@@ -333,7 +403,9 @@ export function install({ GtaError }) {
       limits:'Assumes a shared host clock, uninterrupted 1x take and accurate reports. Camera reads precede pixels. Passes do not prove one continuous take. No proof of cue execution, cast positions or visible action.' };
   }
 
-  return { globals:{ coverage:{ edit,samplePlan,audit } } };
+  const audit = (edit,input) => auditCore(edit,input,false);
+  const auditCuts = (edit,input) => auditCore(edit,input,true);
+  return { globals:{ coverage:{ edit,samplePlan,audit,cutWindows,auditCuts } } };
 }
 
 export const checks = [{
