@@ -59,6 +59,8 @@ export function reviewedTrials(file, { taskId, verify = true } = {}) {
     const task = tasks.get(raw.task);
     // Older logs could label a proxy pass (or a camera that had stopped) as final.
     const visual = task ? task.requiresReview : raw.outcome === 'review' || raw.reviewMedia;
+    if (raw.cleanupError && ['pass', 'review'].includes(raw.outcome)) return { ...raw, outcome: 'cleanup-error', visual: null };
+    if (raw.agentEnded && raw.agentEnded !== 'success' && ['pass', 'review'].includes(raw.outcome)) return { ...raw, outcome: 'agent-error', visual: null };
     if (!visual || !['pass', 'fail', 'review'].includes(raw.outcome)) return { ...raw, visual: null };
     const proxy = trialOutcome({ requiresReview: true }, { value: raw.check }, raw.timedOut, raw.spawnError);
     if (proxy !== 'review') return { ...raw, outcome: proxy, visual: null };

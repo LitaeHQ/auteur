@@ -117,9 +117,11 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const git = c => { try { return execSync(c, { cwd: root, encoding: 'utf8' }).trim(); } catch { return null; } };
 
 // A proxy like an active camera cannot establish that an orbit was filmed.
-export function trialOutcome(task, check, timedOut, spawnError) {
+export function trialOutcome(task, check, timedOut, spawnError, { agentEnded, cleanupError } = {}) {
   if (spawnError) return 'launch-error';
   if (timedOut) return 'timeout';
+  if (agentEnded && agentEnded !== 'success') return 'agent-error';
+  if (cleanupError) return 'cleanup-error';
   if (check == null) return 'unchecked';
   if (check.ok === false || check.error || typeof check.value?.pass !== 'boolean') return 'check-error';
   if (task.requiresReview) return 'review';
@@ -184,10 +186,13 @@ if (import.meta.main) {
       cleanup = await gameRun(withBaseline(task.cleanup, baseline, prepared)).catch(e => ({ error: String(e) }));
     }
     const wallMs = Date.now() - t0;
-    const outcome = trialOutcome(task, check, timedOut, spawnError);
+    const cleanupError = cleanup?.error ?? (cleanup?.value == null || cleanup.value === false
+      ? 'No successful cleanup result' : cleanup.value?.ok === false || cleanup.value?.pass === false
+        || Number(cleanup.value?.failed) > 0 ? 'Cleanup reported failure' : null);
+    const outcome = trialOutcome(task, check, timedOut, spawnError, { agentEnded: metrics?.agentEnded, cleanupError });
     const row = { at: new Date().toISOString(), task: task.id, category: task.category, difficulty: task.difficulty, mode,
       build: arg('--build', build), auteurCommit: git('git rev-parse --short HEAD'), dirty: !!git('git status --porcelain'),
-      reviewMedia: task.reviewMedia, ...metrics, model: metrics.model ?? model, timedOut, wallMs, spawnError, outcome, check: check?.value ?? check?.error ?? null, cleanupError: cleanup?.error ?? null, stream: path.join(work, 'stream.jsonl') };
+      reviewMedia: task.reviewMedia, ...metrics, model: metrics.model ?? model, timedOut, wallMs, spawnError, outcome, check: check?.value ?? check?.error ?? null, cleanupError, cleanup: cleanup?.value ?? null, stream: path.join(work, 'stream.jsonl') };
     fs.mkdirSync(path.dirname(resultsFile), { recursive: true });
     fs.appendFileSync(resultsFile, JSON.stringify(row) + '\n');
     closeGame();
