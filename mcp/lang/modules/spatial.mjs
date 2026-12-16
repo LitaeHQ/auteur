@@ -75,26 +75,132 @@ export function relationOf(a, b, { touchM = 0.05 } = {}) {
     distanceM: Number(distance.toFixed(3)), frame: 'b' };
 }
 
-// The screen box [x0, y0, x1, y1] (0..1, clamped) of world corners seen from cam with a camera model { right, forward,
-// up, hfov, vfov } (degrees): the box's 12 edges are clipped against a near plane 5 cm ahead, so corners behind the
-// camera or off the frame still bound the part in view. null when no part of the box is in front of the camera.
-export function modelScreenBox(corners, cam, m, near = 0.05) {
+// In front of a pinhole camera the projection of a convex solid is the convex hull of its projected vertices.
+// Clamping just the hull's bounding rectangle can invent a visible patch beyond a corner of the viewport.
+const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+function hull(points) {
+  const sorted = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  function half(list) {
+    const h = [];
+    for (const p of list) {
+      while (h.length >= 2 && turn(h.at(-2), h.at(-1), p) <= 0) h.pop();
+      h.push(p);
+    }
+    h.pop(); // shared endpoint with the other half
+    return h;
+  }
+  return [...half(sorted), ...half(sorted.reverse())];
+}
+
+function screenFootprint(points) {
+  if (points.length < 3 || !points.every(p => p.every(Number.isFinite))) return null;
+  let polygon = hull(points);
+  // Clip the polygon, not the individual edges: it may surround the entire frame without a single corner inside.
+  for (const axis of [0, 1]) for (const edge of [0, 1]) {
+    const inside = p => edge ? p[axis] <= 1 : p[axis] >= 0;
+    const out = [];
+    let a = polygon.at(-1);
+    for (const b of polygon) {
+      if (inside(a) !== inside(b) && a[axis] !== edge && b[axis] !== edge) {
+        const t = (edge - a[axis]) / (b[axis] - a[axis]);
+        const other = a[1 - axis] + t * (b[1 - axis] - a[1 - axis]);
+        out.push(axis ? [other, edge] : [edge, other]);
+      }
+      if (inside(b)) out.push(b);
+      a = b;
+    }
+    if (out.length < 3) return null;
+    polygon = out;
+  }
+  let area = 0;
+  for (let i = 2; i < polygon.length; i++) area += turn(polygon[0], polygon[i - 1], polygon[i]) / 2;
+  if (!(area > 8 * Number.EPSILON)) return null; // edge or point contact
+  const xs = polygon.map(p => p[0]), ys = polygon.map(p => p[1]);
+  const screenBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const coverage = (screenBox[2] - screenBox[0]) * (screenBox[3] - screenBox[1]);
+  return { screenBox, coverage, silhouetteCoverage: Math.min(area, coverage), polygon };
+}
+
+const vec3 = v => Array.isArray(v) && v.length === 3 && [v[0], v[1], v[2]].every(Number.isFinite);
+const validFov = v => Number.isFinite(v) && v > 0 && v < 180;
+const project = ([x, y, z], tx, ty) => [0.5 + 0.5 * x / (y * tx), 0.5 - 0.5 * z / (y * ty)];
+export function modelScreenFootprint(corners, cam, m, near = 0.05) {
+  if (!Array.isArray(corners) || corners.length !== 8 || ![...corners].every(vec3) || !vec3(cam)
+      || !m || ![m.right, m.forward, m.up].every(vec3) || !validFov(m.hfov) || !validFov(m.vfov)
+      || !Number.isFinite(near) || near <= 0) return null;
+  const axes = [m.right, m.forward, m.up];
+  if (axes.some((a, i) => axes.some((b, j) => Math.abs(dot(a, b) - Number(i === j)) > 0.005))) return null;
   const tx = Math.tan(m.hfov * D2R / 2), ty = Math.tan(m.vfov * D2R / 2);
-  const rel = corners.map(c => { const d = sub(c, cam); return [dot(d, m.right), dot(d, m.forward), dot(d, m.up)]; });
-  const pts = [];
-  const proj = p => pts.push([0.5 + 0.5 * p[0] / (p[1] * tx), 0.5 - 0.5 * p[2] / (p[1] * ty)]);
+  const frame = { ...m, pos: cam };
+  const rel = corners.map(c => toLocal(frame, c));
+  const pts = rel.filter(p => p[1] >= near);
+  // A cut through a box adds vertices where its twelve edges meet the near plane. Never divide by a depth behind it.
   for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) {
     if (i & bit) continue;
     const a = rel[i], b = rel[i | bit];
-    if (a[1] < near && b[1] < near) continue;
-    if (a[1] >= near) proj(a);
-    if (b[1] >= near) proj(b);
-    if ((a[1] < near) !== (b[1] < near)) { const t = (near - a[1]) / (b[1] - a[1]); proj(a.map((v, k) => v + t * (b[k] - v))); }
+    if ((a[1] < near) === (b[1] < near)) continue;
+    const t = (near - a[1]) / (b[1] - a[1]);
+    pts.push([a[0] + t * (b[0] - a[0]), near, a[2] + t * (b[2] - a[2])]);
   }
-  if (!pts.length) return null;
-  const cl = v => Math.min(1, Math.max(0, v));
-  const box = [cl(Math.min(...pts.map(p => p[0]))), cl(Math.min(...pts.map(p => p[1]))), cl(Math.max(...pts.map(p => p[0]))), cl(Math.max(...pts.map(p => p[1])))];
-  return box[2] > box[0] && box[3] > box[1] ? box : null;
+  return screenFootprint(pts.map(p => project(p, tx, ty)));
+}
+
+export function modelScreenBox(corners, cam, m, near = 0.05) {
+  return modelScreenFootprint(corners, cam, m, near)?.screenBox ?? null;
+}
+
+// A failed projection can still write arbitrary coordinates (e.g. -1,-1 for a point behind the camera).
+function screenPoint(r) {
+  const xy = [r?.bufs?.[0]?.floats?.[0], r?.bufs?.[1]?.floats?.[0]];
+  return (r?.value === true || r?.value === 1) && xy.every(v => Number.isFinite(v) && v >= 0 && v <= 1) ? xy : null;
+}
+
+// A horizontal ring projects to a straight horizon, even with camera roll. Work in units of half the
+// screen height (positive up) so the direction of that line really is the roll, not stretched by aspect.
+function ringView(pos, projections) {
+  const aspect = 16 / 9, n = projections.length, step = 360 / n;
+  const points = projections.map(p => p && [(2 * p[0] - 1) * aspect, 1 - 2 * p[1]]);
+  const projected = points.filter(Boolean).length;
+  const base = { source: 'projected', pos: r3(pos), projected };
+  const failed = warning => ({ ...base, forward: null, fovEstimate: null, warning });
+  let dx = 0, dy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = points[i], b = points[(i + 1) % n];
+    if (a && b) { dx += a[0] - b[0]; dy += a[1] - b[1]; }
+  }
+  if (Math.hypot(dx, dy) < 1e-6) return failed(projected ? 'Too few distinct neighbouring projections' : 'No ring point projects on screen');
+  const roll = Math.atan2(dy, dx), c = Math.cos(roll), s = Math.sin(roll);
+  const level = points.map(p => p && [c * p[0] + s * p[1], -s * p[0] + c * p[1]]);
+  // For a heading offset d, unrolled x = -tan(d)/k and y = -sin(pitch)/k, where
+  // k = tan(vertical FOV/2) * cos(pitch). Solve the centre crossing and fit k to all samples.
+  let heading = null;
+  for (let i = 0; i < n; i++) {
+    const a = level[i], b = level[(i + 1) % n];
+    if (!a || !b || a[0] < 0 || b[0] > 0 || a[0] === b[0]) continue;
+    let lo = 0, hi = step;
+    for (let j = 0; j < 24; j++) {
+      const t = (lo + hi) / 2;
+      if (a[0] * Math.tan((step - t) * D2R) > -b[0] * Math.tan(t * D2R)) lo = t;
+      else hi = t;
+    }
+    heading = (i * step + (lo + hi) / 2) % 360;
+    break;
+  }
+  if (heading === null) return failed('No pair of ring points straddles the view heading');
+  const seen = level.flatMap((p, i) => p ? [{ x: p[0], y: p[1], d: ((i * step - heading + 540) % 360) - 180 }] : []);
+  if (seen.some(p => Math.abs(p.d) >= 90)) return failed('Inconsistent ring projections');
+  let xx = 0, xt = 0, y = 0;
+  for (const p of seen) { xx += p.x * p.x; xt -= p.x * Math.tan(p.d * D2R); y += p.y / projected; }
+  const k = xt / xx;
+  if (!(k > 0) || Math.abs(y * k) >= 1 ||
+      seen.some(p => Math.abs(p.y - y) > 0.01 || Math.abs(p.x + Math.tan(p.d * D2R) / k) > 0.01))
+    return failed('Ring projections do not fit a 16:9 camera');
+  const pitch = Math.asin(-y * k), ty = k / Math.cos(pitch);
+  const fov = t => Number((2 * Math.atan(t) / D2R).toFixed(1));
+  const forward = axesFromRotation([pitch / D2R, roll / D2R, heading]).forward;
+  return { ...base, heading: Number(heading.toFixed(2)) % 360, pitch: Number((pitch / D2R).toFixed(2)),
+    roll: Number((roll / D2R).toFixed(2)), forward: r3(forward),
+    fovEstimate: { horizontal: fov(ty * aspect), vertical: fov(ty), assumes: '16:9' } };
 }
 
 // Bone names worth asking for, per kind (the names the game's scripts look up).
@@ -131,15 +237,21 @@ export const api = [{
   example: 'return await spatial.regions(me)',
 }, {
   name: 'spatial.view', sig: 'await spatial.view({ camera }?)',
-  returns: '{ source: "projected"|"scripted", pos, forward, heading?, pitch?, rot?, fovEstimate: { horizontal?, vertical }, rendering? }',
+  returns: '{ source: "projected"|"scripted", pos, forward, heading?, pitch?, roll?, rot?, fovEstimate: { horizontal?, vertical }, rendering? }',
   tags: ['camera', 'view direction', 'where the camera looks', 'forward', 'fov', 'spatial'],
-  summary: 'Where the rendered camera really looks. GET_FINAL_RENDERED_CAM_ROT and GET_GAMEPLAY_CAM_ROT return the player\'s heading on this build, so the view is recovered by projecting a ring of 36 points 10 m around GET_FINAL_RENDERED_CAM_COORD (one batch) with GET_SCREEN_COORD_FROM_WORLD_COORD: the heading is where the projections cross x = 0.5, the pitch from the y there, the horizontal fov from how far off-centre the others land (assumes 16:9; overestimated by about 1/cos(pitch) when pitched). With camera (a scripted cam handle) it reads that camera instead: GET_CAM_COORD, GET_CAM_ROT, GET_CAM_FOV and IS_CAM_RENDERING.',
+  summary: 'Where the rendered camera really looks. GET_FINAL_RENDERED_CAM_ROT and GET_GAMEPLAY_CAM_ROT return the player\'s heading on this build, so the view is recovered by projecting a ring of 36 points 10 m around GET_FINAL_RENDERED_CAM_COORD (one batch) with GET_SCREEN_COORD_FROM_WORLD_COORD: the projected horizon gives roll; its centre crossing and spacing give heading, pitch and field of view (degrees, assumes 16:9). A missing or inconsistent horizon returns a warning and no model. With camera (a scripted cam handle) it reads that camera instead: GET_CAM_COORD, GET_CAM_ROT, GET_CAM_FOV and IS_CAM_RENDERING.',
   example: 'return await spatial.view()',
 }, {
+  name: 'spatial.modelScreenFootprint', sig: 'spatial.modelScreenFootprint(corners, camPos, { right, forward, up, hfov, vfov }, near = 0.05)  |  spatial.modelScreenBox(corners, camPos, model, near)',
+  returns: '{ screenBox: [x0,y0,x1,y1], coverage, silhouetteCoverage, polygon: [[x,y], ...] } or null; modelScreenBox returns only the rectangle or null',
+  tags: ['framing', 'screen box', 'field of view', 'silhouette', 'coverage', 'clipping', 'projection', 'spatial'],
+  summary: 'Project eight world corners in spatial.box order. Give orthonormal camera axes, both fields of view in degrees and near distance in metres. Clips the solid to the near plane, then its convex silhouette to the viewport. Screen coordinates run from 0 to 1 from the top left. coverage is the rectangle area; silhouetteCoverage is the polygon area. Null for no positive area or invalid projection inputs. Pure box geometry, not mesh pixels or occlusion.',
+  example: 'const b = await spatial.box(me); return spatial.modelScreenFootprint(b.corners, spatial.toWorld(b.frame, [0, -4, 0]), { ...b.frame, hfov: 90, vfov: 60 })',
+}, {
   name: 'spatial.inShot', sig: 'await spatial.inShot(entities, { occlusion = true, camera } = {})',
-  returns: '[{ entity, onScreen, centreOnScreen, cornersVisible (0..1), screenBox: [x0,y0,x1,y1] (0..1, clamped), coverage (fraction of the screen), occluded (true/false, null when the probe did not complete), occludedBy?, distanceM, partial?, screenBoxFrom?, coverageLowerBound?, cameraInside?, warning? }], camera: { pos } or spatial.view({ camera })',
+  returns: '[{ entity, onScreen, centreOnScreen, cornersVisible (0..1), screenBox: [x0,y0,x1,y1] or null, coverage, silhouetteCoverage, coverageConfidence, occluded (true/false/null), occludedBy?, distanceM, partial?, screenBoxFrom?, coverageLowerBound?, cameraInside?, cameraWarning?, warning? }], camera: { pos } or spatial.view({ camera })',
   tags: ['in shot', 'on screen', 'visible', 'framing', 'camera', 'occluded', 'line of sight', 'spatial'],
-  summary: 'Whether each entity is in shot from the rendered camera (scripted or gameplay: GET_FINAL_RENDERED_CAM_COORD): the box\'s 8 corners and centre projected with GET_SCREEN_COORD_FROM_WORLD_COORD, IS_ENTITY_ON_SCREEN, the screen box of the visible corners and the screen fraction it covers, and occluded: a line-of-sight probe from the camera to the box centre (world, vehicles, peds and objects, so props block) that hits something other than the target first; occludedBy is the handle it hit, or "world". When that first probe stops on the player (a third-person camera looking past the player) a second probe that excludes the player decides. A probe that did not start or whose result is not ready gives occluded: null (unknown), never a false clear. Two requests: the boxes and camera, then every projection and probe in one batch. GET_FINAL_RENDERED_CAM_ROT (and GET_GAMEPLAY_CAM_ROT) read the player\'s heading on this build, not where the camera looks, so do not build view directions from them (spatial.view() recovers the real one from projections); the projection native itself is right. With camera (a scripted cam handle) distance and occlusion are measured from it and camera is its spatial.view; corners outside the frame are clamped into the screen box where the native writes them, and partial marks a subject only partly framed. For a partly framed subject (close-ups, corners off the frame or behind the camera) the screen box and coverage come from a camera model instead (screenBoxFrom: "camera model"): the 12 edges of the box clipped against the near plane and projected with the camera axes and fov (spatial.view: one extra request for the gameplay camera, the fov estimate is approximate), so a subject filling the frame reads coverage near 1, not 0; where no camera model is available coverageLowerBound marks the coverage as a lower bound. spatial.modelScreenBox(corners, camPos, { right, forward, up, hfov, vfov }) is that maths on its own. With the camera inside an entity\'s box (the player under a head camera) no corner projects: cameraInside is set and onScreen is the answer.',
+  summary: 'onScreen is IS_ENTITY_ON_SCREEN, independent of geometry. coverage is the fraction of screen in the enclosing rectangle, silhouetteCoverage the fraction in the clipped convex projection of the unscaled model box, not visible mesh pixels. coverageConfidence: "projected" for eight valid GET_SCREEN_COORD_FROM_WORLD_COORD corners; "estimated" for a partial view rebuilt by modelScreenFootprint with a rendering camera model (16:9, near 5 cm, gameplay pose and FOV approximate); "lower bound" from only the valid projected samples when no consistent model is available; "unknown" for insufficient data (screenBox null, coverage 0 for compatibility, silhouetteCoverage null). cameraInside flags a camera in or within 5 cm of the box. A non-rendering scripted camera affects distance and occlusion, never projections. occluded tests only the line to the box centre (world, vehicles, peds, objects), skipping the player on a second probe if needed. Unknown or disabled probes give null. occludedBy is the handle hit or "world" when known.',
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.inShot([car, me])',
 }, {
   name: 'spatial.relation', sig: 'await spatial.relation(a, b, { touchM = 0.05 })  |  spatial.relationOf(boxA, boxB)',
@@ -149,7 +261,11 @@ export const api = [{
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.relation(me, car)',
 }];
 
-export function install({ globals, GtaError }) {
+export function install({ globals, GtaError, s }) {
+  // Same units as the timeline adapter: the game reports entity rotations in radians, w8.inc in degrees.
+  // Camera rotation is in radians on both; all public spatial angles are degrees.
+  const degrees = rot => rot.map(v => v / D2R);
+  const entityDegrees = rot => s?.h?.simulator ? rot : degrees(rot);
   const native = { batch: (...a) => globals.native.batch(...a) };
   const vec = b => [b.floats[0], b.floats[1], b.floats[2]];
   const asList = x => (Array.isArray(x) ? x : [x]);
@@ -158,11 +274,11 @@ export function install({ globals, GtaError }) {
   const boxCalls = (e, k) => [['GET_ENTITY_MODEL', e], { name: 'GET_MODEL_DIMENSIONS', args: [`$${k + 1}`, { buf: 32 }, { buf: 32 }] },
     ['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_ROTATION', e, 2], ['GET_ENTITY_TYPE', e], ['DOES_ENTITY_EXIST', e]];
   const boxOf = (e, r) => {
-    const [model, dim, pos, rot, type, exists] = r;
+    const [model, dim, pos, rawRot, type, exists] = r;
     if (!exists) throw new GtaError(`${e.handle} does not exist.`);
     if (!dim || !dim.bufs) throw new GtaError(`GET_MODEL_DIMENSIONS gave nothing for ${e.handle}.`);
     const min = vec(dim.bufs[0]), max = vec(dim.bufs[1]);
-    const frame = { pos, rot, ...axesFromRotation(rot) };
+    const rot = entityDegrees(rawRot), frame = { pos, rot, ...axesFromRotation(rot) };
     const mid = mul(add(min, max), 0.5);
     const corners = obbCorners(frame, min, max);
     return { entity: e, model: typeof model === 'number' ? '0x' + (model >>> 0).toString(16).toUpperCase() : model,
@@ -179,7 +295,8 @@ export function install({ globals, GtaError }) {
     box: async e => (await boxes([e]))[0],
     axes: async e => {
       need(e);
-      const [pos, rot] = await native.batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_ROTATION', e, 2]]);
+      const [pos, rawRot] = await native.batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_ROTATION', e, 2]]);
+      const rot = entityDegrees(rawRot);
       return withFns({ pos, rot, ...axesFromRotation(rot) });
     },
     points: async (e, names) => {
@@ -195,36 +312,15 @@ export function install({ globals, GtaError }) {
     view: async ({ camera } = {}) => {
       if (camera !== undefined && camera !== null) {
         const c = typeof camera === 'object' ? (camera.handle ?? camera.id) : camera;
-        const [on, pos, rot, fov] = await native.batch([['IS_CAM_RENDERING', c], ['GET_CAM_COORD', c], ['GET_CAM_ROT', c, 2], ['GET_CAM_FOV', c]]);
-        const fwd = axesFromRotation(rot).forward;
+        const [on, pos, rawRot, fov] = await native.batch([['IS_CAM_RENDERING', c], ['GET_CAM_COORD', c], ['GET_CAM_ROT', c, 2], ['GET_CAM_FOV', c]]);
+        const rot = degrees(rawRot), fwd = axesFromRotation(rot).forward;
         return { source: 'scripted', camera: c, rendering: !!on, pos: r3(pos), rot: r3(rot), forward: r3(fwd), fovEstimate: { vertical: Number(Number(fov).toFixed(2)) } };
       }
       const [pos] = await native.batch([['GET_FINAL_RENDERED_CAM_COORD']]);
       const N = 36, R = 10, hs = Array.from({ length: N }, (_, i) => i * 360 / N);
       const pts = hs.map(h => add(pos, [-Math.sin(h * D2R) * R, Math.cos(h * D2R) * R, 0]));
       const r = await native.batch(pts.map(p => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [p, { buf: 8 }, { buf: 8 }] })));
-      const ok = hs.map((h, i) => { const x = r[i]; return x && (x.value ?? x) && x.bufs ? { h, x: x.bufs[0].floats[0], y: x.bufs[1].floats[0] } : null; });
-      let heading = null, yAt = null;
-      for (let i = 0; i < N && heading === null; i++) {
-        const a = ok[i], b = ok[(i + 1) % N];
-        if (!a || !b || (a.x - 0.5) * (b.x - 0.5) > 0 || a.x === b.x) continue;
-        const t = (0.5 - a.x) / (b.x - a.x);
-        heading = (a.h + t * 360 / N) % 360; yAt = a.y + t * (b.y - a.y);
-      }
-      const seen = ok.filter(Boolean);
-      if (heading === null) return { source: 'projected', pos: r3(pos), forward: null, fovEstimate: null, projected: seen.length,
-        warning: seen.length ? 'No pair of ring points straddles the screen centre (camera pitched steeply?)' : 'No ring point projects on screen' };
-      // Horizontal fov from how far off-centre the ring points land: x - 0.5 = -0.5 tan(d) / tan(hfov/2).
-      const ests = seen.map(p => { let d = ((p.h - heading + 540) % 360) - 180; return { d, dx: p.x - 0.5 }; })
-        .filter(e => Math.abs(e.d) > 2 && Math.abs(e.d) < 70 && Math.abs(e.dx) > 0.03)
-        .map(e => Math.atan(-0.5 * Math.tan(e.d * D2R) / e.dx) * 2 / D2R).filter(f => f > 5 && f < 170);
-      const hfov = ests.length ? ests.reduce((s, x) => s + x, 0) / ests.length : null;
-      const vfov = hfov ? 2 * Math.atan(Math.tan(hfov * D2R / 2) * 9 / 16) / D2R : 50;
-      // The horizontal point straight ahead lands below centre when the camera pitches up: y - 0.5 = 0.5 tan(pitch) / tan(vfov/2).
-      const pitch = Math.atan((yAt - 0.5) * 2 * Math.tan(vfov * D2R / 2)) / D2R;
-      const forward = axesFromRotation([pitch, 0, heading]).forward;
-      return { source: 'projected', pos: r3(pos), heading: Number(heading.toFixed(2)), pitch: Number(pitch.toFixed(2)), forward: r3(forward),
-        fovEstimate: hfov ? { horizontal: Number(hfov.toFixed(1)), vertical: Number(vfov.toFixed(1)), assumes: '16:9' } : null, projected: seen.length };
+      return ringView(pos, r.map(screenPoint));
     },
     inShot: async (entities, { occlusion = true, camera } = {}) => {
       const list = asList(entities);
@@ -261,15 +357,13 @@ export function install({ globals, GtaError }) {
         const none = !ent || (ent[0] === 0n && ent[1] === 0n);
         return { hit, known: !!ent, entity: none ? null : ent, handle: none ? null : ec.slice(0, 2).join(':') };
       };
+      const projections = bx.map((_, i) => r.slice(1 + i * per, 1 + i * per + 9).map(screenPoint));
       const rows = bx.map((b, i) => {
         const s = r.slice(1 + i * per, 1 + i * per + per);
-        const proj = s.slice(0, 9).map(x => ({ ok: !!(x && (x.value ?? x)), xy: x && x.bufs ? [x.bufs[0].floats[0], x.bufs[1].floats[0]] : null }));
-        // Corners outside the frame: the native answers false but may still write their coordinates; clamp those into the box.
-        const vis = proj.slice(0, 8).filter(p => p.ok && p.xy);
-        const outside = proj.slice(0, 8).filter(p => !p.ok && p.xy && (p.xy[0] !== 0 || p.xy[1] !== 0) && Math.abs(p.xy[0]) < 1e3 && Math.abs(p.xy[1]) < 1e3);
-        const boxPts = vis.length ? [...vis, ...outside] : [];
-        const xs = boxPts.map(p => Math.min(1, Math.max(0, p.xy[0]))), ys = boxPts.map(p => Math.min(1, Math.max(0, p.xy[1])));
-        const screenBox = boxPts.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(x => Number(x.toFixed(3))) : null;
+        const samples = projections[i];
+        const visible = samples.slice(0, 8).filter(Boolean).length;
+        const partial = visible < 8 && (!!s[9] || visible > 0 || !!samples[8]);
+        const footprint = screenFootprint(visible === 8 ? samples.slice(0, 8) : samples.filter(Boolean));
         const cl = toLocal(b.frame, cam), camInside = cl.every((v, k) => v >= b.min[k] - 0.05 && v <= b.max[k] + 0.05);
         let occluded = null, occludedBy;
         if (occlusion) {
@@ -284,45 +378,63 @@ export function install({ globals, GtaError }) {
             } else { occluded = true; occludedBy = first.handle || (first.known ? 'world' : undefined); }
           }
         }
-        return { entity: b.entity, onScreen: !!s[9], centreOnScreen: proj[8].ok, cornersVisible: vis.length / 8, screenBox,
-          coverage: screenBox ? Number(((screenBox[2] - screenBox[0]) * (screenBox[3] - screenBox[1])).toFixed(4)) : 0,
+        return { entity: b.entity, onScreen: !!s[9], centreOnScreen: !!samples[8], cornersVisible: visible / 8,
+          screenBox: footprint?.screenBox ?? null, coverage: footprint?.coverage ?? 0,
+          silhouetteCoverage: footprint?.silhouetteCoverage ?? null,
+          coverageConfidence: footprint ? (partial ? 'lower bound' : 'projected') : 'unknown',
           occluded, ...(occludedBy ? { occludedBy } : {}), distanceM: Number(Math.hypot(...sub(b.centre, cam)).toFixed(2)),
           ...(camInside ? { cameraInside: true } : {}),
-          ...(s[9] && vis.length < 8 ? { partial: true } : {}),
+          ...(partial ? { partial: true, coverageLowerBound: true } : {}),
           ...(view && !view.rendering ? { cameraWarning: 'The camera passed is not rendering: projections and onScreen are from the rendered camera, distance and occlusion from the one passed' } : {}),
-          ...(!proj.some(p => p.ok) && s[9] ? { warning: camInside
-            ? 'The camera is inside this box (e.g. a first-person or head camera on the player), so no corner is in front of it and there is no screen box; onScreen comes from IS_ENTITY_ON_SCREEN'
-            : 'No corner or centre projects in front of the camera although IS_ENTITY_ON_SCREEN says on screen: trust onScreen, not the screen box' } : {}),
-          _b: b };
+          ...(!footprint && s[9] ? { warning: camInside
+            ? 'The camera is in or near the model box; too few points project to measure its area'
+            : 'IS_ENTITY_ON_SCREEN says on screen but too few points project to measure an area' } : {}) };
       });
-      // Close-ups: a subject on screen with corners off the frame (or behind the camera) gets its screen box from a camera
-      // model instead: the box's 12 edges clipped against the near plane, projected with the camera axes and fov, clamped.
-      const needModel = rows.filter(x => x.onScreen && x.partial && !x.cameraInside);
+      // Use one model for the batch, never the pose of an inactive scripted camera.
+      const needModel = rows.flatMap((x, i) => x.partial && !x.cameraInside && (!view || view.rendering) ? [i] : []);
       if (needModel.length) {
         let m = null;
-        try {
-          if (view && view.rot && view.fovEstimate && view.fovEstimate.vertical) {
-            const v = view.fovEstimate.vertical, ax = axesFromRotation(view.rot);
-            m = { ...ax, vfov: v, hfov: 2 * Math.atan(Math.tan(v * D2R / 2) * 16 / 9) / D2R };
-          } else if (!view) {
+        if (view && validFov(view.fovEstimate.vertical)) {
+          const v = view.fovEstimate.vertical;
+          m = { ...axesFromRotation(view.rot), vfov: v, hfov: 2 * Math.atan(Math.tan(v * D2R / 2) * 16 / 9) / D2R };
+        } else if (!view) {
+          try {
             const pv = await spatial.view();
-            if (pv.forward && pv.fovEstimate) m = { ...axesFromRotation([pv.pitch, 0, pv.heading]), vfov: pv.fovEstimate.vertical, hfov: pv.fovEstimate.horizontal };
+            if (pv.forward && pv.fovEstimate && Math.hypot(...sub(pv.pos, cam)) <= 0.05)
+              m = { ...axesFromRotation([pv.pitch, pv.roll, pv.heading]), vfov: pv.fovEstimate.vertical, hfov: pv.fovEstimate.horizontal };
+          } catch { /* No calibration: keep only the projected lower bound. */ }
+        }
+        if (m) {
+          const frame = { pos: cam, ...m };
+          const tx = Math.tan(m.hfov * D2R / 2), ty = Math.tan(m.vfov * D2R / 2);
+          for (const idx of needModel) {
+            const x = rows[idx], b = bx[idx];
+            const fp = modelScreenFootprint(b.corners, cam, m);
+            // A stale pose or a bad FOV can make a box look much larger. Do not let an estimate override
+            // direct observations if it misses a projected point by more than 1% of the frame.
+            const agrees = projections[idx].every((p, i) => {
+              if (!p) return true;
+              const local = toLocal(frame, i === 8 ? b.centre : b.corners[i]);
+              if (local[1] < 0.05) return false;
+              const [u, v] = project(local, tx, ty);
+              return Math.hypot(u - p[0], v - p[1]) <= 0.01;
+            });
+            if (!fp || !agrees || fp.coverage < x.coverage - 1e-8 || fp.silhouetteCoverage < (x.silhouetteCoverage ?? 0) - 1e-8) continue;
+            x.screenBox = fp.screenBox;
+            x.coverage = fp.coverage;
+            x.silhouetteCoverage = fp.silhouetteCoverage;
+            x.coverageConfidence = 'estimated';
+            x.screenBoxFrom = 'camera model';
+            delete x.coverageLowerBound;
+            delete x.warning;
           }
-        } catch { m = null; }
-        for (const x of needModel) {
-          const sb = m ? modelScreenBox(x._b.corners, cam, m) : null;
-          if (sb) {
-            const area = (sb[2] - sb[0]) * (sb[3] - sb[1]);
-            if (!x.screenBox || area >= x.coverage) { x.screenBox = sb.map(v => Number(v.toFixed(3))); x.coverage = Number(area.toFixed(4)); x.screenBoxFrom = 'camera model'; }
-          } else x.coverageLowerBound = true;
         }
       }
-      for (const x of rows) delete x._b;
       rows.camera = view || { pos: r3(cam) };
       return rows;
     },
     relation: async (a, b, opts) => { const [A, B] = await boxes([a, b]); return relationOf(A, B, opts); },
-    relationOf, modelScreenBox, toWorld, toLocal, obbCorners, axesFromRotation,
+    relationOf, modelScreenBox, modelScreenFootprint, toWorld, toLocal, obbCorners, axesFromRotation,
   };
   return { globals: { spatial } };
 }
@@ -341,6 +453,13 @@ export const checks = [{
   name: 'relationOf is a true oriented-box test: a box turned 45 degrees off a corner is apart, then touching, and a small box inside overlaps by its own size',
   code: 'const F = (pos, rz) => ({ pos, ...spatial.axesFromRotation([0, 0, rz]) }); const B = { frame: F([0, 0, 0], 0), min: [-1, -1, 0], max: [1, 1, 1] }; const box = (pos, rz) => ({ corners: spatial.obbCorners(F(pos, rz), [-1, -1, 0], [1, 1, 1]) }); const apart = spatial.relationOf(box([2.2, 2.2, 0], 45), B); const touch = spatial.relationOf(box([1 + Math.SQRT1_2, 1 + Math.SQRT1_2, 0], 45), B); const small = spatial.relationOf({ corners: spatial.obbCorners(F([0, 0, 0.4], 0), [-0.1, -0.1, 0], [0.1, 0.1, 0.2]) }, B); const turned = spatial.relationOf(box([0, 2.2, 0], 30), B); log(apart.separationM, apart.separatingAxis, touch.separationM, small.axes.x, small.penetrationM, turned.separationM); return apart.separated && !apart.contact && Math.abs(apart.separationM - 0.697) < 0.01 && apart.axes.x.gap < 0 && touch.contact && !touch.separated && !touch.overlapping && small.overlapping && small.inside && small.axes.x.overlap === 0.2 && small.axes.x.penetration === 1.1 && Math.abs(small.penetrationM - 0.6) < 1e-6 && turned.overlapping',
 }, {
+  name: 'modelScreenFootprint measures a diamond, not the area of its enclosing square',
+  code: `const axes = spatial.axesFromRotation([0, 0, 0]);
+    const f = { pos: [0, 2, 0], ...spatial.axesFromRotation([0, 45, 0]) };
+    const b = spatial.obbCorners(f, [-0.5, 0, -0.5], [0.5, 1, 0.5]);
+    const fp = spatial.modelScreenFootprint(b, [0, 0, 0], { ...axes, hfov: 90, vfov: 90 });
+    return fp.polygon.length === 4 && Math.abs(fp.coverage - 0.125) < 1e-8 && Math.abs(fp.silhouetteCoverage - 0.0625) < 1e-8;`,
+}, {
   name: 'modelScreenBox clips a close-up against the near plane: a box filling the frame covers it, a far one is small, one behind the camera is gone',
   code: 'const m = { ...spatial.axesFromRotation([0, 0, 0]), hfov: 60, vfov: 2 * Math.atan(Math.tan(Math.PI / 6) * 9 / 16) * 180 / Math.PI }; const F = p => ({ pos: p, ...spatial.axesFromRotation([0, 0, 0]) }); const close = spatial.modelScreenBox(spatial.obbCorners(F([0, 1.5, -1]), [-1, -1, 0], [1, 1, 2]), [0, 0, 0], m); const far = spatial.modelScreenBox(spatial.obbCorners(F([0, 20, -0.5]), [-0.5, -0.5, 0], [0.5, 0.5, 1]), [0, 0, 0], m); const straddle = spatial.modelScreenBox(spatial.obbCorners(F([0, 0, -1]), [-1, -1, 0], [1, 3, 0.5]), [0, 0, 0], m); const gone = spatial.modelScreenBox(spatial.obbCorners(F([0, -10, 0]), [-1, -1, 0], [1, 1, 1]), [0, 0, 0], m); log(close, far, straddle, gone); return close.join() === "0,0,1,1" && Math.abs(far[2] - far[0] - 0.0433) < 0.002 && straddle[1] > 0.5 && straddle[3] === 1 && gone === null',
 }, {
@@ -348,5 +467,5 @@ export const checks = [{
   code: 'const b = await spatial.box(me); const f = await spatial.axes(me); const p = await spatial.points(me); const rel = await spatial.relation(me, me); const [s] = await spatial.inShot([me]); log(b.size, Object.keys(p.points).length, rel.inside, s); return b.size[2] > 1 && b.size[2] < 2.5 && Math.abs(Math.hypot(...f.forward) - 1) < 1e-3 && "skel_head" in p.points && rel.inside && typeof s.onScreen === "boolean"',
 }, {
   name: 'a scripted camera 4 m in front of the player sees it, and its straight-ahead point projects at the centre', in: ['game'],
-  code: 'const f = await spatial.axes(me); const head = f.toWorld([0, 0, 0.6]), cp = f.toWorld([0, 4, 0.6]); const h = Math.atan2(-(head[0] - cp[0]), head[1] - cp[1]) * 180 / Math.PI; const [cam] = await native.batch([["CREATE_CAM_WITH_PARAMS", "DEFAULT_SCRIPTED_CAMERA", cp, [0, 0, h], 50, true, 2]]); let ok = false; try { await native.batch([["SET_CAM_ACTIVE", cam, true], ["RENDER_SCRIPT_CAMS", true, false, 0, true, false, 0]]); await sleep(400); const [s] = await spatial.inShot([me], { camera: cam }); const v = await spatial.view(); const vs = await spatial.view({ camera: cam }); const ahead = vs.forward.map((x, k) => cp[k] + x * 10); const [p] = await native.batch([{ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [ahead, { buf: 8 }, { buf: 8 }] }]); const xy = [p.bufs[0].floats[0], p.bufs[1].floats[0]]; log(s.onScreen, s.coverage, v.heading, h, xy); ok = s.onScreen && s.coverage > 0 && Math.abs(xy[0] - 0.5) < 0.05 && Math.abs(xy[1] - 0.5) < 0.05 && v.forward && Math.abs(((v.heading - h + 540) % 360) - 180) < 10 } finally { await native.batch([["RENDER_SCRIPT_CAMS", false, false, 0, true, false, 0], ["DESTROY_CAM", cam, false]]) } return ok',
+  code: 'const f = await spatial.axes(me); const head = f.toWorld([0, 0, 0.6]), cp = f.toWorld([0, 4, 0.6]); const h = Math.atan2(-(head[0] - cp[0]), head[1] - cp[1]) * 180 / Math.PI; const [cam] = await native.batch([["CREATE_CAM_WITH_PARAMS", "DEFAULT_SCRIPTED_CAMERA", cp, [0, 0, h * Math.PI / 180], 50, true, 2]]); let ok = false; try { await native.batch([["SET_CAM_ACTIVE", cam, true], ["RENDER_SCRIPT_CAMS", true, false, 0, true, false, 0]]); await sleep(400); const [s] = await spatial.inShot([me], { camera: cam }); const v = await spatial.view(); const vs = await spatial.view({ camera: cam }); const ahead = vs.forward.map((x, k) => cp[k] + x * 10); const [p] = await native.batch([{ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [ahead, { buf: 8 }, { buf: 8 }] }]); const xy = [p.bufs[0].floats[0], p.bufs[1].floats[0]]; log(s.onScreen, s.coverage, v.heading, h, xy); ok = s.onScreen && s.coverage > 0 && Math.abs(xy[0] - 0.5) < 0.05 && Math.abs(xy[1] - 0.5) < 0.05 && v.forward && Math.abs(((v.heading - h + 540) % 360) - 180) < 10 } finally { await native.batch([["RENDER_SCRIPT_CAMS", false, false, 0, true, false, 0], ["DESTROY_CAM", cam, false]]) } return ok',
 }];
