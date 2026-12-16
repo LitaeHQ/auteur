@@ -22,10 +22,10 @@ export const api = [
     summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. fresh: true waits (up to 250 ms) for a frame drawn after the call. focus points the camera director at an entity, group or [x, y, z] first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits a few frames for the new view, takes the picture and gives the camera back; focusVerified says whether the game reported the camera rendering. save: a file path to keep a copy. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one.',
     example: 'await game.hud(["Act 1"], { for: 3000 }); const s = await shot(); return [s.via, s.overlay.included, s.window.occluded]' },
   { name: 'capture.observe', sig: 'await capture.observe({ frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false, region = [0,0,1,1], threshold = 12, previous } = {})',
-    returns: '{ state: "captured" | "partial", semanticVerdict: null, requested, attached, frames: [{ image, clockMs, index, fresh, repeated, window, crop, camera, issues, delta? }], stopped? }',
+    returns: '{ state: "captured" | "partial", semanticVerdict: null, requested, attached, frames: [{ image, clockMs, index, fresh, repeated, window, crop, camera, issues, tones?, delta? }], stopped? }',
     tags: ['capture', 'observe', 'see', 'evidence', 'before and after', 'change', 'pixels', 'camera', 'verification'],
     changes: 'images', required: ['state', 'frames', 'attached', 'semanticVerdict'],
-    summary: 'Request 1-4 fresh PNGs from the helper without moving the camera. Or pass the original previous report from this script to compare its last frame with the next. Image numbers are 1-based across the script. Wait everyMs (0-2000) between samples. maxWidth 160-960 px, height at most 720. maxAgeMs (1-2000) bounds the time from the camera status reply to the game frame, and from frame to receipt. Partial means evidence is missing or suspect: see stopped, issues and delta.skipped. Camera status and optional overlay are not synchronized to the pixels. A covered window is still captured; a minimized, approximate, stale or repeated frame is not used for a delta. delta.changed counts pixels in normalized [left,top,right,bottom] whose largest RGB channel difference from the preceding image is at least threshold (1-255). Compare poseChanged too: images are not aligned or interpreted. Neither a pixel change nor captured proves what happened in the scene. Check game readbacks separately.',
+    summary: 'Request 1-4 fresh PNGs from the helper without moving the camera. Or pass the original previous report from this script to compare its last frame with the next. Image numbers are 1-based across the script. Wait everyMs (0-2000) between samples. maxWidth 160-960 px, height at most 720. maxAgeMs (1-2000) bounds the time from the camera status reply to the game frame, and from frame to receipt. Partial means evidence is missing or suspect: see stopped, issues and delta.skipped. Camera status and optional overlay are not synchronized to the pixels. A covered window is still captured; a minimized, approximate, stale or repeated frame is not used for a delta. delta.changed counts pixels in normalized [left,top,right,bottom] whose largest RGB channel difference from the preceding image is at least threshold (1-255). On reliable frames, tones reports regional 8-bit luma percentiles (p05, lower median, p95) and pixel counts near black (≤8) and white (≥247) after any tone mapping, not display brightness. Compare poseChanged too: images are not aligned or interpreted. Neither a pixel change nor captured proves what happened in the scene. Check game readbacks separately.',
     example: 'const before = await capture.observe({ frames: 1 }); await sleep(500); const after = await capture.observe({ frames: 1, previous: before, region: [0.25, 0.25, 0.75, 0.75] }); return { before, after }' },
   { name: 'capture.sheet', sig: 'capture.sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = "jpeg", save } = {})',
     returns: '{ path, width, height, columns, rows, frames: [{ i, clockMs, offsetMs, repeated }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attached }',
@@ -103,10 +103,36 @@ function decodeStill(r, maxWidth) {
   return { px, channels, sha256: createHash('sha256').update(png).digest('hex') };
 }
 
+const regionPixels = ({ width: w, height: h }, region) => [
+  Math.floor(region[0] * w), Math.floor(region[1] * h), Math.ceil(region[2] * w), Math.ceil(region[3] * h),
+];
+
+// Nearest-rank percentiles of encoded RGB luma. These are counts in the picture as
+// attached, not scene luminance, nits, or an inference about what the pixels depict.
+function tones({ frame, px, channels }, region) {
+  const regionPx = regionPixels(frame, region), [left, top, right, bottom] = regionPx;
+  const histogram = new Uint32Array(256), pixels = (right - left) * (bottom - top);
+  let nearBlack = 0, nearWhite = 0;
+  for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+    const i = (y * frame.width + x) * channels;
+    const value = Math.round((2126 * px[i] + 7152 * px[i + 1] + 722 * px[i + 2]) / 10000);
+    histogram[value]++;
+    if (value <= 8) nearBlack++;
+    if (value >= 247) nearWhite++;
+  }
+  const percentile = percent => {
+    let count = 0;
+    for (let i = 0; i < histogram.length; i++) {
+      count += histogram[i];
+      if (100 * count >= percent * pixels) return i;
+    }
+  };
+  return { regionPx, pixels, p05: percentile(5), median: percentile(50), p95: percentile(95), nearBlack, nearWhite };
+}
+
 function pixelDelta(before, after, region, threshold) {
-  const { width: w, height: h } = after.frame;
-  const left = Math.floor(region[0] * w), top = Math.floor(region[1] * h);
-  const right = Math.ceil(region[2] * w), bottom = Math.ceil(region[3] * h);
+  const w = after.frame.width;
+  const [left, top, right, bottom] = regionPixels(after.frame, region);
   let changed = 0, peak = 0;
   for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
     const i = (y * w + x) * before.channels, j = (y * w + x) * after.channels;
@@ -373,6 +399,7 @@ export function install(ctx, cap = captureHelper) {
       frame.image = s.images.length + 1;
       frame.sha256 = decoded.sha256;
       const current = { ...decoded, frame };
+      if (!frame.issues.length) frame.tones = tones(current, settings.region);
       if (before) frame.delta = compareStills(before, current, settings);
       else if (!i && base) frame.delta = { skipped: 'previous-capture-incomplete' };
       s.images.push({ data: r.data, mimeType: r.mimeType, via: 'helper', note: 'Observation ' + frame.image + ': ' + (frame.issues.join(', ') || 'captured') });

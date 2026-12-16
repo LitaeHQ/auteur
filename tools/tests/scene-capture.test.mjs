@@ -257,3 +257,18 @@ test('a clock mismatch stops sampling before requesting any images', async () =>
   assert.equal(f.requests.length, 0);
   assert.equal(f.s.images.length, 0);
 });
+
+test('region tones use only reliable pixels and the same bounds as the change count', async () => {
+  const swatches = [[0, 0, 0], [8, 8, 8], [255, 255, 255], [247, 247, 247],
+    [255, 0, 0], [0, 255, 0], [0, 0, 255], [100, 100, 100]];
+  const draw = control => r => Object.assign(r, picture({ control, change(pixels) {
+    swatches.forEach((rgb, i) => pixels.set(rgb, (4 + i) * (control ? 4 : 3)));
+  } }));
+  const r = await fixture([draw(false), draw(true), r => { r.window.minimized = true; }])
+    .observe({ frames: 3, region: [0, 0.21, 1, 0.59] });
+  const [rgb, rgba, stale] = r.frames;
+  assert.deepEqual(rgb.tones, { regionPx: [0, 1, 4, 3], pixels: 8, p05: 0, median: 54, p95: 255, nearBlack: 2, nearWhite: 2 });
+  assert.deepEqual(rgba.tones, rgb.tones);
+  assert.deepEqual(rgba.tones.regionPx, rgba.delta.regionPx);
+  assert.equal(stale.tones, undefined);
+});
