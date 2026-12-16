@@ -15,6 +15,12 @@ export const api=[{
   summary:'Offline direct-path stereo rehearsal. Specify a listener, up to 4 supplied emitter paths, timed peak/body envelopes, optional fictional screening loss, focus/pan/quiet bands and per-ear peak headroom. Search discrete per-source gain trims conservatively over the authored sample grid. No sound asset lookup, audio generation/playback, game calls, or audio verdict. See docs/foley.md.',
   example:ex+'\nreturn plan',
 },{
+  name:'foley.gains',tags,sig:'foley.gains(plan,atMs)',
+  returns:'{state:"modeled",source,executed:false,atMs,sources:[{id,left,right,screenUncertain}],audioVerified:null}',
+  required:['state','source','executed','sources','audioVerified'],
+  summary:'Offline. Read linear left/right multipliers for raw mono sample values from the original successful Foley plan. Uses upper direct-path gain at uncertain screen edges; body and peak envelopes are not gain multipliers. No audio read or playback.',
+  example:ex+'\nreturn foley.gains(plan,950)',
+},{
   name:'foley.at',tags,sig:'foley.at(plan,atMs)',
   returns:'{state:"modeled",source,executed:false,atMs,gains,earPeakDb,sounds,checks,audioVerified:null}',
   required:['state','source','executed','sounds','checks','audioVerified'],
@@ -181,7 +187,7 @@ export function install({GtaError}) {
       }
       const hi=Math.min(1,o.referenceM/Math.max(.00001,dist))*lin(-certain)*fade;
       const lo=hi*lin(-possible);
-      return {active:fade>0,pan,distanceM:dist,ears,loss:[certain,certain+possible],
+      return {active:fade>0,pan,distanceM:dist,ears,directGain:hi,loss:[certain,certain+possible],
         body:[lo*(cue?.body??0),hi*(cue?.body??0)],peak:[lo*(cue?.peak??0),hi*(cue?.peak??0)]};
     });
   }
@@ -280,5 +286,15 @@ export function install({GtaError}) {
       checks:{applicable:checks.length,violations:failures},
     };
   }
-  return {globals:{foley:{plan,at}}};
+  function gains(receipt,atMs) {
+    const p=plans.get(receipt);
+    need(p?.planned,'raw multipliers need the original successful Foley plan');
+    const {s,g}=p;
+    need(num(atMs,0,s.duration-eps),'scrub inside the half-open show duration');
+    return {...base(),state:'modeled',atMs,sources:geometry(s,atMs).map((x,i)=>({
+      id:s.sources[i].id,left:x.directGain*x.ears[0]*g[i],right:x.directGain*x.ears[1]*g[i],
+      screenUncertain:x.active&&x.loss[1]>x.loss[0],
+    }))};
+  }
+  return {globals:{foley:{plan,at,gains}}};
 }
