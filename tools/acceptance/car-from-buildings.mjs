@@ -181,7 +181,8 @@ return { pass: angles.length === 3 && angles.every(a => a.ok) && parts.every(p =
 ` },
 
   5: { name: 'drive and turn the car, filmed', timeoutS: 120, code: `
-const car = entity(await state.get(${JSON.stringify(K)} + 'car'));
+// Awaiting entity() resolves the typed Vehicle; ped.drive refuses a bare Entity.
+const car = await entity(await state.get(${JSON.stringify(K)} + 'car'));
 const guard = await spawn.bodyguard({});
 await state.set(${JSON.stringify(K)} + 'driver', guard.handle);
 const parts = (await state.get(${JSON.stringify(K)} + 'parts')).map(h => entity(h));
