@@ -9,12 +9,12 @@ const demo='const p=proxyGlb.plan({format:"auteur.proxy-scene/1",name:"Crate pre
 export const api=[{
   name:'proxyGlb.plan',tags,sig:'proxyGlb.plan({format:"auteur.proxy-scene/1",name,assets?,props?,cameras?})',
   returns:'{state:"planned",name,objects,cameras,meshes,motionTracks,durationS,bytes,visualConfirmed:null}',
-  summary:'Offline. Encode an editable glTF 2.0 proxy using supplied boxes, transform keyframes and perspective cameras, with metric Y-up conversion and normalized quaternions. No game assets or rendered capture. Run tools/export-proxy-glb.mjs to write the local artifact.',
+  summary:'Offline. Encode an editable glTF 2.0 proxy using supplied boxes, transform keyframes and perspective cameras, with metric Y-up conversion and normalized quaternions. A prop parent is another prop ID; its keys are parent-local. No game assets or rendered capture. Run tools/export-proxy-glb.mjs to write the local artifact.',
   example:demo+'return p',
 },{
   name:'proxyGlb.key',tags,sig:'proxyGlb.key(originalPlan, id, index)',
   returns:'{atS,translation,rotation,axes,source,visualConfirmed:null}',
-  summary:'Offline. Inspect one original key in glTF coordinates; the glTF camera looks along local minus Z. Does not sample an importer or run the game.',
+  summary:'Offline. Inspect one original key in glTF coordinates; parented prop keys are parent-local and the glTF camera looks along local minus Z. Does not sample an importer or run the game.',
   example:demo+'return proxyGlb.key(p,"wide",0)',
 }];
 
@@ -146,6 +146,15 @@ function assemble(data) {
     }});
     append(cam,{camera:index});
   }
+  if(props.some(p=>p.parent!==undefined)){
+    const index=new Map(props.map((p,i)=>[p.id,i])), childNodes=new Set();
+    props.forEach((p,i)=>{
+      if(p.parent===undefined)return;
+      const n=nodes[index.get(p.parent)];
+      (n.children??=[]).push(i);childNodes.add(i);
+    });
+    gltf.scenes[0].nodes=gltf.scenes[0].nodes.filter(i=>!childNodes.has(i));
+  }
   if(meshes.length) Object.assign(gltf,{meshes,materials});
   if(cameraData.length) gltf.cameras=cameraData;
   if(animation.channels.length) gltf.animations=[animation];
@@ -184,8 +193,8 @@ export function install({GtaError}) {
     const ids=new Set();
     let usedKeys=0;
     function compile(t,cam) {
-      fields(t,cam?['id','fov','aspect','near','far','keys','interpolation']:['id','asset','keys','interpolation'],cam?'camera':'prop');
-      const {id,asset,keys,interpolation='LINEAR'}=t;
+      fields(t,cam?['id','fov','aspect','near','far','keys','interpolation']:['id','asset','keys','interpolation','parent'],cam?'camera':'prop');
+      const {id,asset,keys,interpolation='LINEAR',parent}=t;
       need(ident(id)&&!ids.has(id)&&['STEP','LINEAR'].includes(interpolation)&&Array.isArray(keys)&&keys.length>0,'invalid track identity, key range or interpolation');
       ids.add(id);
       usedKeys+=keys.length;
@@ -214,27 +223,40 @@ export function install({GtaError}) {
         q=rounded(q);lastQ=q;
         return {atS:time,translation:rounded(coords(pos)),rotation:q,axes};
       });
-      if(!cam) {need(shapes.has(asset),'unknown proxy box '+asset);return {id,asset,keys:result,interpolation};}
+      if(!cam) {
+        need(shapes.has(asset),'unknown proxy box '+asset);
+        need(parent===undefined||ident(parent)&&parent!==id,'parent must name another exact prop ID');
+        return {id,asset,keys:result,interpolation,...parent===undefined?{}:{parent}};
+      }
       const {fov,aspect=16/9,near=.05,far=500}=t;
       need(range(fov,10,130)&&range(aspect,.1,10)&&range(near,.001,100)&&range(far,near+.01,10000),
         'camera requires fixed vertical fov, aspect and valid near/far clipping planes');
       return {id,fov,aspect,near,far,keys:result,interpolation};
     }
     const p=props.map(t=>compile(t,false)),c=cameras.map(t=>compile(t,true));
+    const graph=new Map(p.map(q=>[q.id,q.parent]));
+    for(const id of graph.keys()){
+      const seen=new Set([id]);let node=graph.get(id);
+      while(node!==undefined){
+        need(graph.has(node)&&!seen.has(node),'unknown prop parent or parent cycle');
+        seen.add(node);node=graph.get(node);
+      }
+    }
     const used=new Set(p.map(x=>x.asset)),box=[...shapes.values()].filter(x=>used.has(x.id));
     const glb=assemble({name,assets:box,props:p,cameras:c});
     const tracks=[...p,...c];
     const report={...meta,state:'planned',name,objects:p.length,cameras:c.length,meshes:box.length,
       motionTracks:tracks.filter(x=>x.keys.length>1).length,durationS:Math.max(...tracks.map(x=>x.keys.at(-1).atS)),
       bytes:glb.length,coordinates:'x-right, y-up, camera forward -z; metres',limits};
-    plans.set(report,{glb,tracks:new Map(tracks.map(x=>[x.id,x.keys]))});
+    plans.set(report,{glb,tracks:new Map(tracks.map(x=>[x.id,x.keys])),parents:new Map(p.map(q=>[q.id,q.parent]))});
     return report;
   }
   function stored(o) {const a=plans.get(o);need(a,'use the original proxy scene receipt');return a;}
   function key(o,id,index) {
-    const keys=stored(o).tracks.get(id);
+    const saved=stored(o),keys=saved.tracks.get(id);
     need(keys&&int(index,0,keys.length-1),'unknown proxy key');
-    return {...meta,...structuredClone(keys[index]),limits};
+    const parent=saved.parents.get(id);
+    return {...meta,...structuredClone(keys[index]),...parent===undefined?{}:{parent,coordinateSpace:'parent-local'},limits};
   }
   function binary(o) {return Buffer.from(stored(o).glb);}
   return {globals:{proxyGlb:{plan,key}},binary};

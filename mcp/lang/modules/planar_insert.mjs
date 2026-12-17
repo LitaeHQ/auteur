@@ -149,6 +149,16 @@ function solve(p) {
   return {...result,state:'fitted',witnesses,minPivot:round(q.minPivot),map:H.map(round),privateInverse:inv};
 }
 
+// Shared exact fit for other authored or decoded planar witnesses. Keeps
+// the existing four-corner solver and independent holdouts; does not
+// attach or access pixels.
+export function witnessedPlanarCoordinates(input,GtaError=Error) {
+  const need=(v,why)=>{if(!v)throw new GtaError('planar coordinates: '+why);},p=fitSpec(input,need),q=solve(p);
+  if(q.state!=='fitted')return q;
+  const {privateInverse,...report}=q;
+  return {...report,unproject:([x,y])=>apply(privateInverse,x/p.f[0],y/p.f[1])};
+}
+
 function parseB64(value,need,budget) {
   need(typeof value==='string'&&value.length&&value.length%4===0&&(budget.left-=value.length)>=0&&/^[A-Za-z0-9+/]+={0,2}$/.test(value),
     'invalid base64 or total image byte budget exceeded');

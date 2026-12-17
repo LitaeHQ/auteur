@@ -133,6 +133,15 @@ const specs = [
     proof: 'Check withheld faces and unsupported angular coverage. Does not place or verify lights in-world.',
   },
   {
+    topic: 'Match on action from independent marker plates', use: 'plateMatch.plan', verify: ['turnover.inspect'],
+    all: [/\b(?:independent|supplied|separate|repeat takes?)\b/,
+      /\b(?:camera plates?|rehearsal clips?|video plates?|fixed.view plates?)\b/,
+      /\b(?:match on action|motion match|phase match|find (?:the )?cut)\b/, /\b(?:markers?|controls?|coplanar|rehearsal plane)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Both native rates and authorized trim windows, identified planar corner/withheld controls, measured moving markers. The local match-action-plates CLI can derive these from explicitly supplied clips.',
+    proof: 'Separate ideal phase boundary from emitted source samples. Verify withheld fixed controls and projected/world motion; exact draft native trims and measured witnesses are not capture, 3D, global synchronization or release approval.',
+  },
+  {
     topic: 'Shared waveform clock fit', use: 'waveSync.fit', verify: ['waveSync.sample'],
     all: [/\b(?:audio|waveform|scratch (?:track|recording)|microphone|pcm|wav)\b/,
       /\b(?:drift\w*|align\w*|sync\w*|clock fit|sample offset)\b/,
@@ -172,6 +181,15 @@ const specs = [
       /\b(?:refresh|revoke\w*|stale|freshness|affected clips?|keep unrelated|keep cut addresses)\b/],
     need: 'Original First Look receipts, fixed native source windows and authored cut order. Keep editorial placeholders separate from real picture and sound.',
     proof: 'Recheck only related clips and adjacent cuts after scope changes. Preserve unbound frame addresses and offer explicitly scoped healthy islands; no footage binding or promotion.',
+  },
+  {
+    topic: 'Pixel-level caption proof on supplied SDR', use: 'captionDesk.plan', before: ['captionDesk.schema'],
+    verify: ['captionDesk.inspect','captionDesk.render','captionDesk.handoff','captionDesk.check'],
+    all: [/\b(?:captions?|subtitles?)\b/, /\b(?:supplied|provided|sdr|actual frames?|reference frames?)\b/,
+      /\b(?:legib\w*|contrast|glyph\w*|text sits|protected pixels?)\b/,
+      /\b(?:held out|withheld|proof|check\w*|test\w*|verify|audit\w*)\b/],
+    need: 'Original authored SubtitleLayout, actual opaque SDR PNG samples, matching supplied glyph alpha masks, and explicit fitting, withheld and blank frames.',
+    proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
   },
 ];
 
