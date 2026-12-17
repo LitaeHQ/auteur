@@ -4,6 +4,16 @@
 // The rules are high precision, and do not infer inputs or run the commands.
 const specs = [
   {
+    topic: 'Select coverage from actual aligned native source angles', use: 'coverageDesk.plan',
+    verify: ['coverageDesk.frame','coverageDesk.handoff'],
+    all: [/\b(?:multi camera coverage|multicam coverage|native angle coverage|actual angle coverage|coverage desk)\b/,
+      /\b(?:supplied|offline|original|native)\b/, /\b(?:cut\w*|witness\w*|picture cues?|angles?)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original consecutive pictures from named source angles, exact common output alignment/rate, per-picture authored role colors, allowed and held cut intervals, and separate actual cue witness photos.',
+    proof: 'Search native edit options from fitting observations only. Check direction on actual pre/post samples and independently re-observe each frozen shot before issuing a fully linked original-frame edit.',
+  },
+
+  {
     topic:'Check that a retake stayed inside recipient-approved changes',use:'editionGuard.plan',verify:[],
     all:[/\b(?:retake|candidate|replacement|new edition|revised cut)\b/, /\b(?:baseline|previous|earlier|original edition|old cut|original cut)\b/,
       /\b(?:review (?:archives?|bags?|packages?)|review press|recipient)\b/,
