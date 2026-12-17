@@ -4,6 +4,13 @@
 // The rules are high precision, and do not infer inputs or run the commands.
 const specs = [
   {
+    topic: 'Native cut from witnessed supplied footage', use: 'witnessedCut.plan', before: ['takeWitness.plan'], verify: [],
+    all: [/\b(?:take witness|witnessed (?:motion|source|cut)|decoded witness)\b/, /\b(?:native|unresampled|exact frame)\b/,
+      /\b(?:cut|trim|edit)\b/, /\b(?:pcm|wav|supplied audio|original movie|trusted audio)\b/],
+    need: 'Original Take Witness input and expected receipt SHA, supplied PCM WAV hash and native movie trim. Keep every witnessed frame.',
+    proof: 'Re-decode the source and verify the same frame owners and exact source PCM in a new editable review; reject retiming, physical cleanup claims or publishing authority.',
+  },
+  {
     topic: 'Supplied movie target and recovery witnesses', use: 'takeWitness.plan', verify: [],
     // These are all simultaneous constraints: provenance of existing bytes,
     // a stationary comparator, a target movement, and an intended clear/return
