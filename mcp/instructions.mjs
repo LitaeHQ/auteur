@@ -15,6 +15,8 @@ export function instructions() {
 
     `Working with it:`,
 
+    `For a review based on existing footage, provided stills or an authored scene, start with help({scope:"supplied",goal:"the requested result"}). Use the returned source catalog and declared sources to choose a reviewed contract. This mode does not contact the game, read the files, or run the plan; when a check is unavailable, do not substitute a capture, live native or different evidence source. A held-out or authored result remains scoped to its exact materials.`,
+
     `Start from the card. For most requests you can write the script straight away; ask help("name") for an entry you are about to use and have not seen in full. help with the goal in the user's words is for when you do not know how to go about something: it answers with where the player is, the calls and records that fit, the game's own scripts about it, and known limits.`,
 
     `A script's variables end with the script; the world does not. ${when('entity', 'Give a name to anything you will want again (await car.name("getaway")) and ask for it in any later script (await entity("getaway")); world.find() lists what Auteur created, newest first, and state.get / state.set keep plain values between scripts. ')}Never scan the neighbourhood for a handle you remember, and never spawn a replacement for something that still exists. When a script fails part-way, the error lists what the game had already been asked and answered (that has happened and stands) and what the script left in the world.`,

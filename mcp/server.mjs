@@ -10,6 +10,8 @@
 // language's own thread (lang/worker.mjs), so nothing a script does can hang the server.
 import { LanguageHost } from './lang/host.mjs';
 import { instructions } from './instructions.mjs';
+import { API } from './lang/api.mjs';
+import { suppliedReview, suppliedSourceKinds } from './lang/supplied-review.mjs';
 
 const VERSION = '1.0.0';
 const SERVER_NAME = 'auteur';  // what MCP clients have this server registered as
@@ -34,8 +36,13 @@ function compact(v) {
 const TOOLS = [
   {
     name: 'help',
-    description: 'Auteur (GTA VI Engine Cockpit). Two uses. (1) A name of the language ("prefab.build", "me.goto", "timeline", "until") prints that entry in full: options, units, what the answer holds, an example. Do this for a call you are about to use and have not read. (2) A goal in the user\'s words ("fastest motorcycle", "glass buildings taller than 50 m", "how does the game start a handshake") answers with where the player is and what is around, the records and figures the game\'s data holds about it, the calls that fit, the game\'s own scripts about it, and known limits. With no goal: the whole language reference. Works with the game closed for everything that is knowledge.',
-    inputSchema: { type: 'object', properties: { goal: { type: 'string', description: 'What the user wants, in plain words; or a name of the language.' } }, additionalProperties: false },
+    description: 'Auteur (GTA VI Engine Cockpit). Two uses. (1) A name of the language ("prefab.build", "me.goto", "timeline", "until") prints that entry in full: options, units, what the answer holds, an example. Do this for a call you are about to use and have not read. (2) A goal in the user\'s words ("fastest motorcycle", "glass buildings taller than 50 m", "how does the game start a handshake") answers with where the player is and what is around, the records and figures the game\'s data holds about it, the calls that fit, the game\'s own scripts about it, and known limits. With no goal: the whole language reference. Explicit scope "supplied" offers offline guidance for already supplied or authored sources, without inspecting the game or files. Works with the game closed for everything that is knowledge.',
+    inputSchema: { type: 'object', properties: {
+      goal: { type: 'string', description: 'What the user wants, in plain words; or a name of the language.' },
+      scope: { type: 'string', enum: ['supplied'], description: 'Use supplied for an offline review of already provided media or authored models. It never queries the game, opens files or executes a plan.' },
+      sources: { type: 'array', uniqueItems: true, maxItems: suppliedSourceKinds.length,
+        items: { type: 'string', enum: suppliedSourceKinds }, description: 'Only with scope supplied. Declared evidence types (not paths or evidence verification). Omit to receive contract requirements.' },
+    }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
   {
@@ -166,7 +173,13 @@ function runResult(r) {
 }
 
 const handlers = {
-  async help({ goal } = {}) {
+  async help({ goal, scope, sources } = {}) {
+    if (scope !== undefined && scope !== 'supplied') throw new ToolError('The only explicit help scope is "supplied"; omit scope for ordinary help.');
+    if (scope === 'supplied') {
+      try { return JSON.stringify(suppliedReview({ goal, sources }, API), null, 2); }
+      catch (e) { throw new ToolError(e.message); }
+    }
+    if (sources !== undefined) throw new ToolError('Source types require help scope "supplied".');
     if (!goal || !goal.trim()) return await lang.ask('reference');
     return await lang.ask('orient', { goal });
   },

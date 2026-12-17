@@ -219,6 +219,16 @@ const specs = [
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
   },
   {
+    topic: 'Native key art crop family from supplied plates', use: 'keyArt.plan', before: ['keyArt.schema'],
+    verify: ['keyArt.inspect','keyArt.render','keyArt.handoff','keyArt.check'],
+    all: [/\b(?:key art|cover art|press stills?|cover crops?|delivery stills?|promo stills?|thumbnail set)\b/,
+      /\b(?:supplied|provided|sdr|pngs?|actual stills?|source stills?)\b/,
+      /\b(?:portrait|landscape|square|multiple aspect|multi aspect|crop family)\b/,
+      /\b(?:masks?|protected\w*|exclude\w*|safe zones?|held out|withheld|exact crops?)\b/],
+    need: 'Original opaque SDR plates and exact named mask bytes; several native output aspects, safe zones, allowed crop origins and shared hero cells. Separate fitting and withheld images.',
+    proof: 'Lock one whole-family composition from fitting pixels; every withheld profile retains declared protected coverage and zero excluded alpha. Attach exact unscaled crops only after the whole family passes. No inferred recognition or clearance.',
+  },
+  {
     topic: 'Grade dailies against actual held-out plates', use: 'gradeDailies.plan', before: ['gradeDailies.schema'],
     verify: ['gradeDailies.inspect','gradeDailies.render','gradeDailies.handoff','gradeDailies.check'],
     all: [/\b(?:grade|grading|colour match|color match|colour continuity|color continuity)\b/,
