@@ -20,6 +20,16 @@ const specs = [
     proof:'Re-run original recovery and exact per-row ownership, preserve all original ranges without rounding, then verify actual native RGB, cut links and PCM independently. No game, optical, capture-sync or release claim.',
   },
   {
+    topic: 'Guarded native picture dissolve on independent supplied clips', use: 'dissolveDesk.plan',
+    verify: ['dissolveDesk.frame','dissolveDesk.handoff'],
+    all: [/\b(?:dissolve|picture crossfade)\b/, /\b(?:supplied|native|offline|original)\b/,
+      /\b(?:overlap|ghost\w*|withheld|picture cues?|protected cue)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original consecutive same-rate native pictures, bounded authorized overlap choices, distinct fit and held-out strips, and kept picture cue intervals.',
+    proof: 'Reject actual double-image contrast on fitting windows; fix the fit winner before independent cue checks. Deliver exact source/mix/source edit only for the checked selected overlap, with no audio, retime or game claim.',
+  },
+
+  {
     topic: 'Use native artwork on a moving supplied practical screen', use: 'screenPlayback.plan',
     verify: ['screenPlayback.frame','screenPlayback.handoff'],
     all: [/\b(?:moving practical screen|screen playback|moving display insert|timed screen insert)\b/,
@@ -68,6 +78,13 @@ const specs = [
     exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay|go (?:back )?into (?:the game|story mode)|load (?:the |my )?(?:game|save|story mode))\b/,
     need: 'Original local movie SHA and raster, visible target colour signature, protected fixed reference boxes and exact presentation-frame windows.',
     proof: 'Decode actual native-stamped samples independently; check target position, signed change, and absence before/after, with no identity, world cleanup, release or gameplay claim.',
+  },
+  {
+    topic:'Extract an output-only viewing window from a verified review',use:'screeningWindow.plan',verify:[],
+    all:[/\b(?:review (?:archive|package|bag)|review press|recipient review|editorial review)\b/, /\b(?:view only|screening|output only|no source (?:takes|media|files)|without source (?:takes|media|files))\b/,
+      /\b(?:excerpt|window|copy|extract|hand ?off|subset|clip|share)\w*\b/],
+    need:'Independently pinned original archive SHA and package key, exact original global review clock and half-open selection; audio and captions opt in separately.',
+    proof:'Reopen the original review and independently decode selected RGB. Keep editable assets/metadata out of the share folder; never leak cropped caption cues or off-grid sound. No external send, anonymization or approval.',
   },
   {
     topic:'Verify signed review attestations against the pinned recipient policy',use:'reviewSeal.plan',verify:[],

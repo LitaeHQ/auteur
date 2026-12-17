@@ -1,13 +1,11 @@
 #!/usr/bin/env node
 // Recompute an offline practical screen proof, then deliver exact uncompressed RGB through a lossless MOV.
-import {constants,openSync,fstatSync,readSync,closeSync,realpathSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {constants,openSync,fstatSync,readSync,closeSync,realpathSync,mkdirSync,writeFileSync} from 'node:fs';
 import {dirname,relative,isAbsolute,resolve,join,sep} from 'node:path';
-import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createScreenPlayback} from '../mcp/lang/modules/screen_playback.mjs';
-import {probeVideo} from './conform-edit-picture.mjs';
+import {encodeNativeRgbMov} from './lib/native-rgb-mov.mjs';
 
 const sum=a=>createHash('sha256').update(a).digest('hex');
 const usage='Usage: node tools/export-screen-playback.mjs --spec inputs.json --out NEW_DIR [--frame N]';
@@ -58,27 +56,7 @@ function parse(path){
   q.art.frames=q.art.frames.map(importRow);
   return q;
 }
-function media(buffers,handoff){
-  const temp=mkdtempSync(join(tmpdir(),'auteur-screen-review-'));
-  try{
-    const [w,h]=handoff.size,{num,den}=handoff.clock,file=join(temp,'insert.mov'),rgb=Buffer.concat(buffers);
-    const call=(cmd,opts,maxBuffer=2**20,input)=>spawnSync(cmd,opts,{maxBuffer,input,timeout:45000,windowsHide:true});
-    const encode=call('ffmpeg',['-hide_banner','-v','error','-nostdin','-protocol_whitelist','file,pipe',
-      '-f','rawvideo','-pixel_format','rgb24','-video_size',w+'x'+h,'-framerate',num+'/'+den,'-i','pipe:0',
-      '-map','0:v:0','-an','-sn','-dn','-c:v','png','-pix_fmt','rgb24','-threads','1',
-      '-video_track_timescale',String(num),'-f','mov',file],2**20,rgb);
-    if(encode.error||encode.status!==0)throw Error('cannot deliver source-rate RGB MOV: '+String(encode.error??encode.stderr).slice(0,320));
-    const v=probeVideo(file,num/den,buffers.length,true,28);
-    if(v.width!==w||v.height!==h||v.frames!==buffers.length||v.codec!=='png'||v.pixelFormat!=='rgb24'||
-      BigInt(v.frameRate[0])*BigInt(den)!==BigInt(v.frameRate[1])*BigInt(num)||v.firstTimestamp!=='0')
-      throw Error('MOV source raster, native clock, PNG/RGB encoding or count changed');
-    const decode=call('ffmpeg',['-hide_banner','-v','error','-nostdin','-protocol_whitelist','file,pipe','-f','mov','-enable_drefs','0',
-      '-use_absolute_path','0','-noautorotate','-i',file,'-map','0:v:0','-an','-sn','-dn','-fps_mode','passthrough',
-      '-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],rgb.length+8192);
-    if(decode.error||decode.status!==0||!decode.stdout.equals(rgb))throw Error('independent movie decode differs from checked composite bytes');
-    return {file:read(file,32*1024*1024),format:{...v,audio:false,retimed:false,exactDecodedRgbSha256:sum(rgb)}};
-  }finally{rmSync(temp,{force:true,recursive:true});}
-}
+
 function main(){
   const args=process.argv.slice(2);
   if(![4,6].includes(args.length)||args[0]!=='--spec'||args[2]!=='--out'||
@@ -95,7 +73,7 @@ function main(){
   }
   let info=null;
   if(handoff){
-    const out=media(tool.extract(p),handoff);
+    const out=encodeNativeRgbMov(tool.extract(p),handoff);
     info=out.format;files['screen-playback.mov']=out.file;files['native-frame-map.json']=pack(handoff);
   }
   const artifacts=Object.fromEntries(Object.entries(files).map(([k,b])=>[k,{sha256:sum(b),bytes:Buffer.byteLength(b)}])),

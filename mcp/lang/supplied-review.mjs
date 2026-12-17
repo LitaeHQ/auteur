@@ -20,6 +20,7 @@ const sourceNames = Object.freeze({
   'approved-edition-scope':'Explicit same-clock frame rectangles and signed per-channel PCM ranges, plus unchanged caption and owner policy.',
   'trusted-review-policy':'Independently expected recipient role/quorum policy digest and an explicit UTC evaluation time.',
   'detached-review-statements':'Detached Ed25519 envelopes on this exact archive, package, case, edition and policy.',
+  'approved-screening-window':'Explicit authorized original global frame window and separately chosen PCM/caption scope.',
   'archive-acceptance':'Original producer acceptance data plus the intended local destination or verify-only mode.',
 });
 export const suppliedSourceKinds = Object.freeze(Object.keys(sourceNames));
@@ -27,6 +28,7 @@ const goalIntro = /\b(?:use|audit|proof|prov(?:e|ing)|show|check|verify|measure|
 const visualIntent = /\b(?:motion|visib\w*|mov\w*|shifts?|distances?|slides?|lifts?|travels?|stops?|leaves?|disappears?|returns?|recovery)\b/;
 const movie = /\b(?:mov(?:ie|ies)?|mp4s?|footage|film|videos?|recordings?|clips?)\b/;
 const requestsReviewSeal=q=>/\b(?:attest\w*|detached sign\w*|ed25519)\b/.test(q)&&/\b(?:role\w*|quorum|policy|veto|review archive)\b/.test(q);
+const requestsScreening=q=>/\b(?:screening|view only|output only|without source (?:takes|files|media)|no source (?:takes|files|media))\b/.test(q)&&/\b(?:copy|excerpt|window|extract|share|handoff|clip|screening)\w*\b/.test(q);
 const cards = [
   { id:'verify-scoped-edition', method:'editionGuard.plan', methods:[],
     needs:['paired-review-archives','approved-edition-scope'],
@@ -90,9 +92,15 @@ const cards = [
     local:'node tools/review-seal.mjs --spec CASE.json --out NEW-result.json',
     result:'Reopen the exact review and verify the separately trusted policy, roles, dates and detached case/edition-bound attestations.',
     limit:'No private key access, human identity claim, publishing, key provisioning or live-world evidence.' },
+  { id:'output-only-screening-window', method:'screeningWindow.plan', methods:[],
+    needs:['review-archive','approved-screening-window'],
+    should:requestsScreening,
+    local:'node tools/export-screening-window.mjs --spec SCREENING.json --out NEW-directory',
+    result:'From the exact archived cut, rebuild only selected decoded picture and explicitly opted-in PCM or whole cue sidecar; no original source files or edit links in share.',
+    limit:'No external sharing or identity masking. No clips with split caption cues or rounded audio/caption endpoints. Inspect the actual selected content before sharing.' },
   { id:'reopen-review-archive', method:'reviewDesk.plan', methods:[],
     needs:['review-archive','archive-acceptance'],
-    should:q=>!requestsReviewSeal(q)&&/\b(?:reopen|accept|inspect|verify|audit|read|open|receive|recipient|hand ?off|check|test)\w*\b/.test(q)&&
+    should:q=>!requestsReviewSeal(q)&&!requestsScreening(q)&&/\b(?:reopen|accept|inspect|verify|audit|read|open|receive|recipient|hand ?off|check|test)\w*\b/.test(q)&&
       /\b(?:bag|archive|review package|review bundle|review tar|recipient handoff)\b/.test(q),
     local:'node tools/reopen-review-bag.mjs --spec ACCEPTANCE.json --in REVIEW.tar',
     result:'Reopen the independently pinned local review archive, validate linked original media and checked acceptance boundaries.',
