@@ -217,6 +217,16 @@ const specs = [
     need: 'Exact opaque SDR plates, authored same-sized chart and reference rectangles, protected controls and separate textured held-out pairs.',
     proof: 'Lock the existing chart grade and cube before held-out testing. Quantized pixel residuals and unchanged controls decide the proof; do not infer a camera match, game state or final appearance.',
   },
+  {
+    topic: 'Rack focus from real supplied dailies', use: 'rackDailies.plan', before: ['rackDailies.schema'],
+    verify: ['rackDailies.inspect','rackDailies.render','rackDailies.handoff','rackDailies.check'],
+    all: [/\b(?:rack focus|focus pull|selective focus|focus rack|focus transfer)\b/,
+      /\b(?:supplied|provided|sdr|pngs?|actual frames?|dailies)\b/,
+      /\b(?:sharp\w*|soft\w*|near and far|contrast transfer|slanted edge|stationary controls?)\b/,
+      /\b(?:proof|check\w*|test\w*|verify|audit\w*|confirmed?|evidence|dailies)\b/],
+    need: 'Original opaque SDR PNG samples, exact native frame numbers/clock, three separately marked slanted details, and frozen near, transfer and far checks.',
+    proof: 'Check the planned near-to-far detail change and unchanged stationary control. Attach exact unscaled source-pixel strips; block missing, reversed, repeated or confounded frames. No optical, between-frame or game confirmation.',
+  },
 ];
 
 // Preserve execution/negation scope in mixed prose. A sentence explicitly
