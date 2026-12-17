@@ -15,6 +15,8 @@ The command still needs explicit authored inputs, and output conditions
 must be tested separately. Locally ingesting movie metadata or matching
 shared sound requires the appropriate CLI, not an MCP plan.
 
+For a complete handoff, see [from an authored brief to an editable review](staged-review-workflow.md).
+
 Common routes:
 
 - [Fisheye](fish-lens.md), [moving composition](framing-follow.md), and

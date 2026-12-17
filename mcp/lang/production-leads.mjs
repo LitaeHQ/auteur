@@ -4,6 +4,19 @@
 // The rules are high precision, and do not infer inputs or run the commands.
 const specs = [
   {
+    topic: 'Supplied movie target and recovery witnesses', use: 'takeWitness.plan', verify: [],
+    // These are all simultaneous constraints: provenance of existing bytes,
+    // a stationary comparator, a target movement, and an intended clear/return
+    // state. Merely mentioning a movie or an action does not qualify.
+    all: [/\b(?:supplied|provided|saved|recorded|existing|original|offline|delivered|attached)\b/, /\b(?:clip|movie|footage|video|recording)\b/,
+      /\b(?:fixed (?:references?|cards?|markers?|patch(?:es)?)|protected (?:controls?|references?)|control regions?|stationary (?:references?|markers?|background)|unchanged (?:background|reference|marker)|background (?:stay|remain)\w* (?:fixed|still|unchanged))\b/,
+      /\b(?:mov\w*|motion|slide\w*|ris(?:e|es|ing)|shift\w*|lift\w*|translat\w*|travel\w*)\b/,
+      /\b(?:recovery|restor\w*|empty bookends?|before and after|disappear\w*|vanish\w*|leav\w* (?:the )?(?:frame|view)|clear(?:s|ed|ing)? (?:the )?(?:frame|view|region)|(?:return|go|come)\w* (?:back|clear|to (?:the |its )?(?:start|first mark|empty (?:frame|view)))|(?:frame|view|region) (?:is|goes|becomes|ends up) (?:clear|empty))\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay|go (?:back )?into (?:the game|story mode)|load (?:the |my )?(?:game|save|story mode))\b/,
+    need: 'Original local movie SHA and raster, visible target colour signature, protected fixed reference boxes and exact presentation-frame windows.',
+    proof: 'Decode actual native-stamped samples independently; check target position, signed change, and absence before/after, with no identity, world cleanup, release or gameplay claim.',
+  },
+  {
     topic: 'Offline first take and review archive', use: 'firstTake.rehearse', before: ['firstTake.schema'],
     verify: ['firstTake.inspect', 'firstTake.options', 'firstTake.repair', 'firstTake.archivePlan'],
     all: [/\b(?:first take|offline (?:proxy |camera )?review|proxy (?:rehearsal|review|first take)|authored (?:scene|take)|supplied (?:scene|camera views?)|given candidate camera views?)\b/,
