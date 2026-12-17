@@ -109,3 +109,18 @@ contract above. Changing the verification script changes its identity;
 do not reclassify older receipts under the new check. The new framing proof
 boundary has fixture coverage and requires a separately pinned live run
 before claiming it passed live.
+
+That pinned run came next, at `a5eff165aa15bf286b038ff3ef1ab1761f8df705`, in a
+fresh disposable offline session on the same build. The focused
+`--one game --expect <sha> --all --only "palette: game:"` receipt passed:
+
+- **Capture.** The three attachment hashes matched the saved stills.
+- **Pictures.** A reviewer saw only the target turn pink, an unchanged twin and
+  the target restored by undo.
+- **Cleanup.** A separate read-only pool watcher saw both panels appear and then
+  go. Jobs, overrides, camera state and panel handles returned to baseline.
+
+The capture preflight used the default 450 ms settle. A control aim with
+`cutSettleMs: 0` gave a near-black frame. Framing came from the director's
+projection and raycast at aim time, not from the pixels. Optical focus was not
+measured, and the installed add-on's source revision was again not established.

@@ -136,7 +136,8 @@ Hand back the terminal only after confirming cleanup or explicitly reporting a b
    blocks the next test.
 3. **Match the claim to the evidence.** A passing panel test covers that edit only. To claim
    the [building car](roadmap.md#a-test-that-ties-it-together) works, review all seven stages,
-   three distinct views and the filmed turn. The earlier capture lacked the shell. Keep the
+   three distinct views and the filmed turn. The earlier capture lacked the shell. The run at `0d1638d`
+   showed it, but as a cage of frames with an upright roof, so it is still pending visual review. Keep the
    rejected and corrected takes if claiming a successful correction. A scripted run does not
    measure a fresh agent's ability to solve a new request; use [blind trials](bench.md) for that.
 

@@ -32,8 +32,18 @@ to commands, native signatures and game code. Each of the four items below now h
 
 > Make a drivable car out of scaled-down buildings with pink windows.
 
-The current replay confirmed seating, material changes and cleanup. The captured view showed the seated
-player without a visible building shell. The visual test remains open.
+An earlier replay confirmed seating, material changes and cleanup, but its captured view showed no building
+shell. The acceptance script then passed all seven mechanical stages live at `0d1638d`:
+
+- **The shell.** It was visible from three angles, its windows turned pink, and it stayed with the car through
+  a 53 m drive and a 30° turn.
+- **The twin.** It kept its original glass.
+- **Cleanup.** Nothing was left behind.
+
+The result still does not look like a car made of buildings. The pieces read as a cage of shopfront
+frames, they cover only about 40% of each side, and the roof piece stands upright. That run is
+`pending_visual_review`, not a visual pass, and the visual test remains open. See the
+[release notes](release-notes.md#visually-pending-the-building-car).
 
 The [acceptance script](../tools/acceptance/car-from-buildings.mjs) exercises a fixed set of assets.
 Its mechanical checks cover placement, shell framing from three angles, attachment, movement and turning,
@@ -41,8 +51,7 @@ part drift relative to the car, material isolation and cleanup. A mechanically s
 `pending_visual_review`: open the report’s stills and driving clip to verify the shell and visible pink windows.
 Run `node tools/acceptance/car-from-buildings.mjs --dry` to validate all stages without the game.
 A live run exits 1 on failure and 3 when incomplete or waiting for visual review.
-The full live run and visual review are pending. The shorter blind trial asks for a building car and has
-a different scope.
+The visual review is pending. The shorter blind trial asks for a building car and has a different scope.
 
 Start with that sentence and a clean session. The agent should find suitable pieces, fit them around
 the vehicle, recolour the windows and inspect the result from several angles. Drive, turn and film it.

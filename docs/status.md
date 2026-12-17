@@ -3,6 +3,9 @@
 Developed against one game build: GTA VI Xbox Series 1.0.2.1, build `1794606036`. Everything that touches engine
 internals checks the build and the first bytes of each routine before use and reports itself unavailable otherwise.
 
+This is a developer preview. The [release notes](release-notes.md) say which checks passed live, which are offline
+only, which skip on Windows and what still needs a visual review.
+
 ## New directing tools: offline and simulator evidence
 
 The [historical checks](#what-is-checked-where) below do not certify these newly added paths.
@@ -17,7 +20,7 @@ The [preview guide](preview.md) records the focused Windows palette simulator pa
 | `cam.inspect`, `spatial.inShot` and `capture.observe` | Frustum math, sample provenance, camera and crop mismatches, and measured pixel changes in fixtures | Occlusion across the whole mesh, semantic correctness or live capture reliability |
 | `intent.correct(..., { keepBest: true })` and `place.around` | Supplied checks, final placement readback and rollback handling | Unjournaled changes or anything not covered by the checks |
 | [Material palettes](material-palette.md), [lighting studies](scene-looks.md) and [driving journeys](journey.md) | Fixture readbacks for per-instance changes, restored settings, and timed stops | How colours render in-game or whether an NPC can complete a specific route |
-| Building-car acceptance and [blind trials](bench.md) | Results stay incomplete or pending until the required effects and evidence are recorded | A convincing live building car, a visual pass or blind-agent success |
+| Building-car acceptance and [blind trials](bench.md) | Results stay incomplete or pending until the required effects and evidence are recorded. The acceptance script passed all seven mechanical stages live at `0d1638d` and ended `pending_visual_review` | A convincing building car: the shell reads as a cage of frames with an upright roof ([release notes](release-notes.md#visually-pending-the-building-car)). No visual pass and no blind-agent success |
 
 ### What counts for a new revision
 
@@ -53,7 +56,7 @@ on the machine and build in front of you.
 | Timeline cuts, cues, loops, restore, bounds, path avoidance (`timeline.probe` / `avoid`), per-frame controllers, scene state (weather/snapshot/restore) | Simulator (weather read-back by name & restore also verified in the game) |
 | Garage: customs, paint by colour, window tint, fitting and removing parts, presets, snapshot and restore | In the game |
 | Vehicle dirt | Dispatched only: the game has no getter |
-| Assemblies with a hidden vehicle, scaled building pieces and per-instance glass colour | Live checks confirmed seating, material changes and root deletion. The building shell was missing from the replay picture. The [visual acceptance test](roadmap.md#a-test-that-ties-it-together) remains open. |
+| Assemblies with a hidden vehicle, scaled building pieces and per-instance glass colour | Live checks confirmed seating, material changes and root deletion. In the later acceptance run at `0d1638d` the shell was visible from three angles, its windows turned pink and it stayed with the car while driving. It does not yet look like a car body. The [visual acceptance test](roadmap.md#a-test-that-ties-it-together) remains open. |
 | Entity controls (scale, alpha, tint) on a prop, a glass facade and a vehicle, and a lamp's light colour; attach rotation, offset frame, flags and a scaled parent | In the game; the light colour has no getter, so the check shows it in pictures rather than reading it |
 | Assembly part changes, clone, hide; refusal of a bad tree; bones | Simulator |
 | `ped.speak`: a line the voice has is spoken, one it lacks is declined | In the game |
@@ -78,7 +81,7 @@ on the machine and build in front of you.
 | `spatial.box`, `axes`, `points`, `relation` | In the game on 1794606036 |
 | `spatial.inShot` | Earlier live tests returned on-screen status but no screen box in some views. The projection fallback has simulator coverage only. |
 | `spatial.regions` | Whole-model fallback. The separate `materials.regions` operation uses unverified layout assumptions. |
-| `place.fit`, `align`, `snap`, `around`, `undo` | In the game on 1794606036: five wall panels shelled a car front, back, left, right and top, all verified (gap 0, overlap at most 0.001 m, rotation error at most 0.05 degrees), and undo restored all five |
+| `place.fit`, `align`, `snap`, `around`, `undo` | In the game on 1794606036: five wall panels shelled a car front, back, left, right and top, all verified (gap 0, overlap at most 0.001 m, rotation error at most 0.05 degrees), and undo restored all five. The fit is between model boxes: a uniform "fit" scale can leave much of a face uncovered, and a top piece stands upright unless `rot` is given |
 | `intent.expect`, `correct`, `journal`, `undo`, `place` | Earlier live test corrected a 2 m move, reported a remaining discrepancy and restored the original position. The simulator exercises a caller-supplied screenshot callback. Visual correctness remains untested. |
 | Blind-trial harness (`tools/bench/blind.mjs`, `compare.mjs`, [bench](bench.md)) | Dry run only (task validation and fixture parsing). Task checks not yet confirmed with `--check-only`; no real trials run. |
 
