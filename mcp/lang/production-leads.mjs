@@ -20,6 +20,16 @@ const specs = [
     proof:'Re-run original recovery and exact per-row ownership, preserve all original ranges without rounding, then verify actual native RGB, cut links and PCM independently. No game, optical, capture-sync or release claim.',
   },
   {
+    topic: 'Guarded J or L native edit from supplied picture and PCM', use: 'splitEdit.plan',
+    verify: ['splitEdit.inspect','splitEdit.handoff'],
+    all: [/\b(?:j cut|l cut|j\/l edit|split edit)\b/, /\b(?:supplied|native|offline|original)\b/,
+      /\b(?:pcm|stereo|room tone|sound seam|audio cue)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original consecutive fixed-rate picture and native 48 kHz stereo samples with explicit source origins, a fixed picture cut, authorized signed audio offsets and disjoint independent witnesses.',
+    proof: 'Keep exact picture and 48 kHz source phase, select only on close-seam and fit-cue constraints, then verify the frozen independent room, protected PCM and picture signals before any editable native J/L handoff.',
+  },
+
+  {
     topic: 'Guarded native picture dissolve on independent supplied clips', use: 'dissolveDesk.plan',
     verify: ['dissolveDesk.frame','dissolveDesk.handoff'],
     all: [/\b(?:dissolve|picture crossfade)\b/, /\b(?:supplied|native|offline|original)\b/,
