@@ -152,6 +152,8 @@ function grayWrite(w,h,bytes){
   }
   return Buffer.concat([PNG,chunk('IHDR',ih),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]);
 }
+// Shared, unchanged untinted grayscale8 PNG transport for supplied mask proof.
+export {grayRead as readCoveragePng,grayWrite as writeCoveragePng};
 function parse(raw,images,need){
   const q=fields(data(raw,need),['format','title','viewport','layer','maxRanks','clock','names','frames','witnesses'],
     ['format','title','viewport','layer','maxRanks','clock','names','frames','witnesses'],need,'matte brief');

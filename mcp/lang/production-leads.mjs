@@ -80,6 +80,13 @@ const specs = [
     proof: 'Decode actual native-stamped samples independently; check target position, signed change, and absence before/after, with no identity, world cleanup, release or gameplay claim.',
   },
   {
+    topic:'Identify viewing windows affected by an accepted retake',use:'editionImpact.plan',verify:[],
+    all:[/\b(?:retake|candidate edition|revised cut|new edition)\b/, /\b(?:screening (?:windows?|copies|folders?|outputs?)|view only (?:windows?|copies|folders?))\b/,
+      /\b(?:affected|impact|reuse|reusable|replacement|replace|unchanged|refresh)\w*\b/],
+    need:'Pinned accepted Edition Guard retake receipt and exact original viewing windows, prior local screening folders and their separately expected receipts.',
+    proof:'Replay the retake and each prior share, keep the same prior audio/caption permissions, and compare actual candidate decoded picture and exposed signed PCM. Mark only exact reusable bytes or replacement work. Do not copy, send or inherit approval.',
+  },
+  {
     topic:'Extract an output-only viewing window from a verified review',use:'screeningWindow.plan',verify:[],
     all:[/\b(?:review (?:archive|package|bag)|review press|recipient review|editorial review)\b/, /\b(?:view only|screening|output only|no source (?:takes|media|files)|without source (?:takes|media|files))\b/,
       /\b(?:excerpt|window|copy|extract|hand ?off|subset|clip|share)\w*\b/],
@@ -277,6 +284,16 @@ const specs = [
       /\b(?:held out|withheld|proof|check\w*|test\w*|verify|audit\w*)\b/],
     need: 'Original authored SubtitleLayout, actual opaque SDR PNG samples, matching supplied glyph alpha masks, and explicit fitting, withheld and blank frames.',
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
+  },
+  {
+    topic: 'Editable SVG contours with independently checked raster shape', use: 'contourProof.plan', before: ['contourProof.schema'],
+    verify: ['contourProof.inspect','contourProof.render','contourProof.svgPage','contourProof.check'],
+    all: [/\b(?:svg|editable paths?|vectori[sz]\w*|vector contours?)\b/,
+      /\b(?:supplied|provided|sdr|pngs?|actual coverage)\b/,
+      /\b(?:matte|mask\w*|silhouette\w*)\b/,
+      /\b(?:holes?|contour\w*|raster\w*|bridge\w*|withheld|topology)\b/],
+    need: 'Original untinted grayscale matte; native foreground/background constraints; allowed simplification; independently rendered coverage at multiple exact same-aperture scales.',
+    proof: 'Preserve valid signed rings, native connectivity and protected samples. Freeze the contour before separate raster evidence. Transfer SVG only if the held-out topology, edge coverage and marks pass; no subject inference or game.',
   },
   {
     topic: 'Named Cryptomatte EXR from supplied visible coverage masks', use: 'matteLedger.plan', before: ['matteLedger.schema'],
