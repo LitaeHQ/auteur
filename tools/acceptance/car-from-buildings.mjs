@@ -88,6 +88,13 @@ return { pass: ok, evidence: { state: r.state, problems: r.problems, faces } };
 
   3: { name: 'recolour the windows pink, per instance', timeoutS: 90, code: `
 const parts = (await state.get(${JSON.stringify(K)} + 'parts')).map(h => entity(h));
+// The unmodified glass texture while the fitted parts keep the model streamed in. The stage 1 probe's texture
+// object is not comparable: the model is released when that probe is deleted and gets new objects when reloaded.
+const glassTexOf = async e => { const m = await e.materials(); const g = (m.shaders || []).find(s => s.role === "glass"); return g && g.textures && g.textures[0] ? g.textures[0].texObj : null; };
+const before = [];
+for (const part of parts) before.push(await glassTexOf(part));
+const baseTex = before.every(t => t != null && t === before[0]) ? before[0] : null;
+await state.set(${JSON.stringify(K)} + 'baseTex', baseTex);
 const rows = [];
 for (const part of parts) {
   try { const s = await part.setMaterial({ shader: "glass", color: "pink", scope: "instance" }); rows.push({ handle: part.handle, state: s.state, scope: s.scope, route: s.route, confirmed: s.confirmed }); }
@@ -242,7 +249,8 @@ try { const m = await other.materials(); const g = (m.shaders || []).find(s => s
 finally { await other.delete().catch(() => {}); }
 const pinkedTex = [];
 for (const h of (await state.get(${JSON.stringify(K)} + 'pinked')) || []) { const m = await entity(h).materials(); const g = (m.shaders || []).find(s => s.role === "glass"); pinkedTex.push(g && g.textures && g.textures[0] ? g.textures[0].texObj : null); }
-return { pass: glassTex !== null && glassTex === chosen.glassTex && pinkedTex.length === 5 && pinkedTex.every(t => t != null && t !== chosen.glassTex), evidence: { original: chosen.glassTex, secondInstance: glassTex, pinked: pinkedTex } };
+const baseTex = await state.get(${JSON.stringify(K)} + 'baseTex');
+return { pass: baseTex != null && glassTex !== null && glassTex === baseTex && pinkedTex.length === 5 && pinkedTex.every(t => t != null && t !== baseTex), evidence: { original: baseTex, probeOriginal: chosen.glassTex, secondInstance: glassTex, pinked: pinkedTex } };
 ` },
 
   7: { name: 'remove trial entities and release the camera', timeoutS: 90, code: `
@@ -273,7 +281,7 @@ for (const h of probes) await step("probe " + h, () => remove(h));
 if (car) await step("car", () => remove(car));
 // These are disposable spawned objects, so delete them rather than replaying
 // a placement undo token from a different script or moving the player.
-if (!errors.length) for (const k of ['car', 'model', 'parts', 'scales', 'pinked', 'driver', 'probes']) await state.delete(K + k);
+if (!errors.length) for (const k of ['car', 'model', 'parts', 'scales', 'pinked', 'baseTex', 'driver', 'probes']) await state.delete(K + k);
 return { pass: errors.length === 0, evidence: { done, errors, remainingState: errors.length ? K : null } };
 ` },
   };

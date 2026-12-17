@@ -189,6 +189,7 @@ test('the colour stage requests the per-instance path before editing', async () 
     state, shot: async () => {},
     entity: handle => ({
       handle,
+      materials: async () => ({ shaders: [{ role: 'glass', textures: [{ texObj: '0xbase' }] }] }),
       setMaterial: async ({ scope }) => {
         requests++;
         if (scope !== 'instance') sharedEdits++;
@@ -201,4 +202,26 @@ test('the colour stage requests the per-instance path before editing', async () 
   assert.equal((await runStage(3, env)).pass, false);
   assert.equal(requests, 10);
   assert.equal(sharedEdits, 0);
+});
+
+test('the second-instance check compares against the texture the fitted parts had, not the deleted probe', async () => {
+  const glass = tex => async () => ({ shaders: [{ role: 'glass', textures: [{ texObj: tex }] }] });
+  const run = async ({ base, twin, pinked }) => {
+    const state = new Map([['test.model', { model: 'prop_am_shopfront_01b', glassTex: '0xstaleprobe' }],
+      ['test.pinked', ['a', 'b', 'c', 'd', 'e']], ['test.baseTex', base]]);
+    let deleted = 0;
+    const env = {
+      state, me: { pos: async () => [0, 0, 0] },
+      spawn: { model: async () => ({ handle: 'twin', freeze: async () => {}, materials: glass(twin), delete: async () => { deleted++; } }) },
+      entity: () => ({ materials: glass(pinked) }),
+    };
+    const r = await runStage(6, env);
+    assert.equal(deleted, 1);
+    return r;
+  };
+  // Reloading the model gives its texture a new object: the stale probe value must not decide the result.
+  assert.equal((await run({ base: '0xbase', twin: '0xbase', pinked: '0xpink' })).pass, true);
+  assert.equal((await run({ base: '0xbase', twin: '0xpink', pinked: '0xpink' })).pass, false);
+  assert.equal((await run({ base: '0xbase', twin: '0xbase', pinked: '0xbase' })).pass, false);
+  assert.equal((await run({ base: null, twin: '0xbase', pinked: '0xpink' })).pass, false);
 });
