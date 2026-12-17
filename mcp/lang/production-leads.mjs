@@ -20,6 +20,16 @@ const specs = [
     proof:'Re-run original recovery and exact per-row ownership, preserve all original ranges without rounding, then verify actual native RGB, cut links and PCM independently. No game, optical, capture-sync or release claim.',
   },
   {
+    topic: 'Checked native motion fill from a fixed-camera layer brief', use: 'motionFill.plan',
+    verify: ['motionFill.frame','motionFill.handoff'],
+    all: [/\b(?:motion fill|fill native gaps?|fixed camera interpolation)\b/, /\b(?:supplied|offline|original|withheld)\b/,
+      /\b(?:opaque layers?|opaque masks?|fiducials?|independent(?: intermediate)? (?:pictures?|frames?))\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original fixed-camera stage/endpoint/witness images, named binary layer silhouettes/visible masks, actual separated fiducial marks and exact dense native clock.',
+    proof: 'Raster each physically visible same-local-pixel observation and check independent withheld images; refuse visible double-hidden regions instead of recovering or inpainting them. Separate generated-unobserved frames from preserved originals.',
+  },
+
+  {
     topic: 'Guarded J or L native edit from supplied picture and PCM', use: 'splitEdit.plan',
     verify: ['splitEdit.inspect','splitEdit.handoff'],
     all: [/\b(?:j cut|l cut|j\/l edit|split edit)\b/, /\b(?:supplied|native|offline|original)\b/,
@@ -302,6 +312,16 @@ const specs = [
       /\b(?:held out|withheld|proof|check\w*|test\w*|verify|audit\w*)\b/],
     need: 'Original authored SubtitleLayout, actual opaque SDR PNG samples, matching supplied glyph alpha masks, and explicit fitting, withheld and blank frames.',
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
+  },
+  {
+    topic: 'Independently witnessed PBR swatch from an actual packed GLB', use: 'materialWitness.plan', before: ['materialWitness.schema'],
+    verify: ['materialWitness.inspect','materialWitness.render','materialWitness.linearPage','materialWitness.check'],
+    all: [/\b(?:material|pbr|swatch)\b/,
+      /\b(?:glb|gltf|texture pack|packed textures?)\b/,
+      /\b(?:brdf|normal map|orm|occlusion|roughness|metalness|material response|lighting response)\b/,
+      /\b(?:supplied|provided|withheld|verify|audit|proof|check\w*|witness\w*)\b/],
+    need: 'Original binary Texture Pack swatch, exact decoded channel witnesses, independent opaque RGB references from the agreed direct/ambient test kernel, and signed tangent-space lights.',
+    proof: 'Read actual bound texture bytes, not a planned map label. Check direct response and indirect AO under explicit conditions. Clip-aware sRGB diagnostics and exact linear software radiance, not engine appearance or material installation.',
   },
   {
     topic: 'Editable SVG contours with independently checked raster shape', use: 'contourProof.plan', before: ['contourProof.schema'],
