@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {crc32,deflateSync} from 'node:zlib';
-import {decodeStill} from './capture.mjs';
+import {decodeStill,decodeTransparentStill} from './capture.mjs';
 
 const tags=['caption','subtitle','pixel contrast','protected screen area','withheld frames','SDR compositing','offline'];
 export const api=[
@@ -53,12 +53,14 @@ function chunk(type,data) {
   b.writeUInt32BE(data.length);b.write(type,4,4,'ascii');data.copy(b,8);
   b.writeUInt32BE(crc32(b.subarray(4,-4)),b.length-4);return b;
 }
-function encode(w,h,rgb){
-  const ih=Buffer.alloc(13),row=3*w,inflated=Buffer.alloc((row+1)*h);
-  ih.writeUInt32BE(w);ih.writeUInt32BE(h,4);ih[8]=8;ih[9]=2;
+function pngRaster(w,h,rgb,channels){
+  const ih=Buffer.alloc(13),row=channels*w,inflated=Buffer.alloc((row+1)*h);
+  ih.writeUInt32BE(w);ih.writeUInt32BE(h,4);ih[8]=8;ih[9]=channels===4?6:2;
   for(let y=0;y<h;y++)rgb.copy(inflated,y*(row+1)+1,y*row,(y+1)*row);
   return Buffer.concat([PNG,chunk('IHDR',ih),chunk('sRGB',Buffer.from([0])),chunk('IDAT',deflateSync(inflated)),chunk('IEND',Buffer.alloc(0))]);
 }
+const encode=(w,h,rgb)=>pngRaster(w,h,rgb,3);
+export const encodeSdrProofRgba=(w,h,rgba)=>pngRaster(w,h,rgba,4);
 function rawData(x,need){
   let nodes=20000,chars=12*1024*1024;
   function one(q,d){
@@ -91,9 +93,9 @@ function decode(s,max,need,label){
   need(bytes.length<=max&&bytes.toString('base64')===s,'noncanonical or oversized '+label+' bytes');
   return bytes;
 }
-function picture(q,w,h,images,need){
+function pngInput(q,w,h,images,need,transparent){
   const data=q.png??images[q.image-1]?.data,mime=q.png?'image/png':images[q.image-1]?.mimeType;
-  need(mime==='image/png','only supplied opaque SDR/sRGB PNG is accepted');
+  need(mime==='image/png',transparent?'only supplied SDR/sRGB RGBA PNG is accepted':'only supplied opaque SDR/sRGB PNG is accepted');
   const b=decode(data,3*1024*1024,need,'SDR picture');
   need(b.subarray(0,8).equals(PNG),'missing PNG signature');
   let phase=0,srgb=false,count=0;
@@ -110,9 +112,13 @@ function picture(q,w,h,images,need){
   }
   need(phase===3,'incomplete supplied PNG');
   let raster;
-  try {raster=decodeStill({width:w,height:h,data,bytes:b.length,mimeType:'image/png'},1280);}
+  try {raster=(transparent?decodeTransparentStill:decodeStill)({width:w,height:h,data,bytes:b.length,mimeType:'image/png'},1280);}
   catch(e){need(false,/transparency/.test(e.message)?'supplied background PNG must be opaque':'cannot decode supplied SDR PNG: '+e.message);}
   const p=raster.px;
+  if(transparent){
+    need(raster.channels===4,'supplied alpha proof must have real RGBA PNG channels');
+    return {rgba:p,sourceSha256:sha(b)};
+  }
   if(raster.channels===3)return {rgb:p,sourceSha256:sha(b)};
   const tn=Buffer.alloc(w*h*3);
   for(let i=0,k=0;i<tn.length;i+=3,k+=4){
@@ -121,6 +127,8 @@ function picture(q,w,h,images,need){
   }
   return {rgb:tn,sourceSha256:sha(b)};
 }
+const picture=(q,w,h,images,need)=>pngInput(q,w,h,images,need,false);
+export const decodeSdrProofRgba=(q,w,h,images,need)=>pngInput(q,w,h,images,need,true);
 const pos=(a,w,h)=>Array.isArray(a)&&a.length===4&&a.every((v,i)=>int(v,0,i%2?h:w))&&a[0]<a[2]&&a[1]<a[3];
 const intersects=(x,y,b)=>x>=b[0]&&x<b[2]&&y>=b[1]&&y<b[3];
 

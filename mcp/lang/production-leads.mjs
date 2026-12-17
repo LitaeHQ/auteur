@@ -10,6 +10,15 @@ const specs = [
     need:'Original Pulldown Desk recipe and independently expected proof file digest, explicit old delivery sample ranges, fixed-reference motion brief, and trusted exact PCM with sample origin.',
     proof:'Re-run original recovery and exact per-row ownership, preserve all original ranges without rounding, then verify actual native RGB, cut links and PCM independently. No game, optical, capture-sync or release claim.',
   },
+  {
+    topic: 'Editable stage matchmove from supplied native marker stills', use: 'stageMatchmove.plan',
+    verify: ['stageMatchmove.frame','stageMatchmove.handoff'],
+    all: [/\b(?:matchmove|camera solve|fixed lens camera track|editable camera track)\b/,
+      /\b(?:stage marks?|stage markers?|fiducials?|surveyed xyz|3d markers?)\b/, /\b(?:supplied|offline|provided|withheld|held out)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original contiguous native marker stills and exact rational clock, fixed ideal pinhole lens, distinct measured XYZ fit, ambiguity guard and independently withheld colors.',
+    proof: 'Fit and freeze every native camera without held-out blobs. Verify actual independently observed pixel residuals and Float32 glTF track continuity before exporting camera animation and authored pins.',
+  },
 
   {
     topic: 'Moving camera clean stage from supplied RGB-D', use: 'movingClean.build',
@@ -225,6 +234,16 @@ const specs = [
       /\b(?:held out|withheld|proof|check\w*|test\w*|verify|audit\w*)\b/],
     need: 'Original authored SubtitleLayout, actual opaque SDR PNG samples, matching supplied glyph alpha masks, and explicit fitting, withheld and blank frames.',
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
+  },
+  {
+    topic: 'Verified straight-alpha interchange from supplied renders', use: 'alphaDesk.plan', before: ['alphaDesk.schema'],
+    verify: ['alphaDesk.inspect','alphaDesk.render','alphaDesk.handoff','alphaDesk.check'],
+    all: [/\b(?:alpha|premult\w*|rgba)\b/,
+      /\b(?:supplied|provided|sdr|pngs?|actual composites?)\b/,
+      /\b(?:straight\w*|premult\w*|associate\w*|interchange|fringes?|halo\w*)\b/,
+      /\b(?:backdrops?|composites?|withheld|proof|check\w*|validate|normalize)\b/],
+    need: 'Original RGBA PNG frames, actual independent opaque backdrop/composite pairs, separate withheld layer/plates and textured zero-alpha controls.',
+    proof: 'Resolve one candidate convention from fitting pixels only and check the rounded straight output on independent original pairs. No weakest-match fallback, alpha extraction, game state or editor compatibility claim.',
   },
   {
     topic: 'Native key art crop family from supplied plates', use: 'keyArt.plan', before: ['keyArt.schema'],

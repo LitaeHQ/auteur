@@ -64,6 +64,16 @@ export const api = [
 // Decode only the helper's non-interlaced RGB(A) PNGs, as in capture/test.mjs. Bound inflation by
 // the requested image size. A truncated picture or unknown filter is not a black, unchanged frame.
 export function decodeStill(r, maxWidth) {
+  return decodePngStill(r, maxWidth, false);
+}
+
+// Explicit offline authored-layer byte transport. The capture/helper API
+// above remains opaque-only and cannot opt into this path.
+export function decodeTransparentStill(r, maxWidth) {
+  return decodePngStill(r, maxWidth, true);
+}
+
+function decodePngStill(r, maxWidth, allowAlpha) {
   const { width: w, height: h } = r;
   if (!Number.isInteger(w) || w < 1 || w > maxWidth || !Number.isInteger(h) || h < 1 || h > OBSERVE_HEIGHT)
     throw Error('unexpected picture dimensions');
@@ -104,7 +114,7 @@ export function decodeStill(r, maxWidth) {
         n += da <= db && da <= dc ? a : db <= dc ? b : c;
       }
       px[j] = n;
-      if (channels === 4 && x % 4 === 3 && px[j] !== 255) throw Error('unexpected transparency in the game picture');
+      if (!allowAlpha && channels === 4 && x % 4 === 3 && px[j] !== 255) throw Error('unexpected transparency in the game picture');
     }
   }
   return { px, channels, sha256: createHash('sha256').update(png).digest('hex') };
