@@ -4,12 +4,31 @@
 // The rules are high precision, and do not infer inputs or run the commands.
 const specs = [
   {
+    topic:'Check that a retake stayed inside recipient-approved changes',use:'editionGuard.plan',verify:[],
+    all:[/\b(?:retake|candidate|replacement|new edition|revised cut)\b/, /\b(?:baseline|previous|earlier|original edition|old cut|original cut)\b/,
+      /\b(?:review (?:archives?|bags?|packages?)|review press|recipient)\b/,
+      /\b(?:unchanged|untouched|outside|approved (?:ranges?|patches?|regions?)|neighbor\w*|neighbour\w*)\b/],
+    need:'Two separately pinned accepted review archive SHA-256s and package keys, exact output clock/raster, permitted frame-pixel rectangles and per-channel PCM sample ranges.',
+    proof:'Reopen both sources, compare unchanged decoded pixels/PCM and caption bytes, and reject dropped requested changes or unauthorized original frame ownership. No recut, optical/game claims or publishing.',
+  },
+
+  {
     topic:'Review the recovered cut at original delivery addresses',use:'cadenceReview.plan',verify:[],
     all:[/\b(?:pulldown|3[: ]2|recovered cadence|restored cadence)\b/, /\b(?:original (?:delivery )?(?:sample|frame) (?:addresses|clock|ranges?)|delivery sample (?:addresses|clock|ranges?)|before cadence recovery)\b/,
       /\b(?:review|witness|native cut|editable cut|native trim)\w*\b/],
     need:'Original Pulldown Desk recipe and independently expected proof file digest, explicit old delivery sample ranges, fixed-reference motion brief, and trusted exact PCM with sample origin.',
     proof:'Re-run original recovery and exact per-row ownership, preserve all original ranges without rounding, then verify actual native RGB, cut links and PCM independently. No game, optical, capture-sync or release claim.',
   },
+  {
+    topic: 'Use native artwork on a moving supplied practical screen', use: 'screenPlayback.plan',
+    verify: ['screenPlayback.frame','screenPlayback.handoff'],
+    all: [/\b(?:moving practical screen|screen playback|moving display insert|timed screen insert)\b/,
+      /\b(?:supplied|offline|original|native)\b/, /\b(?:bezel|foreground mask|artwork)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Original consecutive native stills, independent physical corners and bezel marks, binary foreground masks, recognizable original screen/foreground labels and explicit art playback cues.',
+    proof: 'Reobserve every screen, protect supplied foreground, prove exact cue-to-art bindings and actual decoded insert pixels before delivering any lossless native frames.',
+  },
+
   {
     topic: 'Editable stage matchmove from supplied native marker stills', use: 'stageMatchmove.plan',
     verify: ['stageMatchmove.frame','stageMatchmove.handoff'],
@@ -234,6 +253,15 @@ const specs = [
       /\b(?:held out|withheld|proof|check\w*|test\w*|verify|audit\w*)\b/],
     need: 'Original authored SubtitleLayout, actual opaque SDR PNG samples, matching supplied glyph alpha masks, and explicit fitting, withheld and blank frames.',
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
+  },
+  {
+    topic: 'Supplied texture atlas with explicit filtered mipmaps', use: 'filteredAtlas.plan', before: ['filteredAtlas.schema'],
+    verify: ['filteredAtlas.inspect','filteredAtlas.sample','filteredAtlas.render','filteredAtlas.check'],
+    all: [/\b(?:texture atlas|texture tiles|atlas tiles|sprite atlas)\b/,
+      /\b(?:supplied|provided|sdr|pngs?|actual textures?)\b/,
+      /\b(?:mips?|mipmap\w*|trilinear|gutter\w*|seams?|tile bleed)\b/],
+    need: 'Original opaque sRGB texture tiles, maximum LOD, gutter width, ordered native layouts and separate authored sampler witnesses.',
+    proof: 'Generate native tile mips and re-extrude each level’s gutter before sealing. Check real outputs against independent interior, edge and blended-LOD probes. Supply the actual mip chain; don’t infer installed engine behavior.',
   },
   {
     topic: 'Verified straight-alpha interchange from supplied renders', use: 'alphaDesk.plan', before: ['alphaDesk.schema'],

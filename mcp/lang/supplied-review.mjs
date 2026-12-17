@@ -16,6 +16,8 @@ const sourceNames = Object.freeze({
   'authored-scene':'Supplied bounded modeled target and control geometry, with explicit temporal scope.',
   'offered-camera-views':'Approved authored views, exact rehearsal addresses and expressly allowed corrections.',
   'review-archive':'A local review archive whose bytes have a separately supplied expected hash.',
+  'paired-review-archives':'Accepted baseline and candidate original Review Press archives with independently known hashes and package IDs.',
+  'approved-edition-scope':'Explicit same-clock frame rectangles and signed per-channel PCM ranges, plus unchanged caption and owner policy.',
   'archive-acceptance':'Original producer acceptance data plus the intended local destination or verify-only mode.',
 });
 export const suppliedSourceKinds = Object.freeze(Object.keys(sourceNames));
@@ -23,6 +25,14 @@ const goalIntro = /\b(?:use|audit|proof|prov(?:e|ing)|show|check|verify|measure|
 const visualIntent = /\b(?:motion|visib\w*|mov\w*|shifts?|distances?|slides?|lifts?|travels?|stops?|leaves?|disappears?|returns?|recovery)\b/;
 const movie = /\b(?:mov(?:ie|ies)?|mp4s?|footage|film|videos?|recordings?|clips?)\b/;
 const cards = [
+  { id:'verify-scoped-edition', method:'editionGuard.plan', methods:[],
+    needs:['paired-review-archives','approved-edition-scope'],
+    should:(q,h)=>/\b(?:retake|candidate|replacement|revision|new edition|revised cut)\b/.test(q)&&/\b(?:baseline|previous|earlier|original edition|old cut|original cut|unchanged|outside)\b/.test(q)&&
+      (h('paired-review-archives')||/\b(?:review (?:archives?|bags?|packages?)|review press|recipient)\b/.test(q)),
+    local:'node tools/check-edition-guard.mjs --spec EDITION-SCOPE.json --out NEW-proof.json',
+    result:'Independently reopen both archived cuts. Require the exact intended pixel and signed PCM changes, and unchanged neighbors, captions and optionally picture owners.',
+    limit:'Same original output clock/raster/transfer only. No recut, creative signoff, visual-semantic authentication, physical sync, gameplay or release.' },
+
   { id:'review-recovered-cadence', method:'cadenceReview.plan', methods:[],
     needs:['hard-cadence-movie','trusted-pulldown-recipe','fixed-reference-regions','native-stereo-wav'],
     should:(q,h)=>/\b(?:pulldown|3[: ]2|recovered cadence|restored cadence)\b/.test(q)&&/\b(?:cut|reopen|edit|trim|review|verify|witness)\w*\b/.test(q)&&
@@ -127,7 +137,9 @@ export function suppliedReview({goal,sources}={},registry=[]){
     const matches=cards.filter(p=>(!p.method||available.has(p.method))&&p.should(q,k=>inventory.includes(k)));
     // A native cut explicitly based on a verified visual witness is a client
     // of motion review, not a second choice for that same requested deliverable.
-    const options=(matches.some(p=>p.id==='review-recovered-cadence')?
+    const options=(matches.some(p=>p.id==='verify-scoped-edition')?
+      matches.filter(p=>p.id!=='reopen-review-archive'):
+      matches.some(p=>p.id==='review-recovered-cadence')?
       matches.filter(p=>!['review-motion','finish-witnessed-cut'].includes(p.id)):
       matches.some(p=>p.id==='finish-witnessed-cut')?matches.filter(p=>p.id!=='review-motion'):matches)
       .map(p=>availableDescription(p,available,inventory));

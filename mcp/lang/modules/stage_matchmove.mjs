@@ -1,7 +1,7 @@
 // Source-derived virtual stage camera. No acquisition, original-footage claims, or game access.
 import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
-import {decodeStill} from './capture.mjs';
+import {decodeSuppliedRGB,opaqueRGBA} from '../supplied-raster.mjs';
 import {install as calibration} from './camera_calibration.mjs';
 import {markerComponents} from '../marker-components.mjs';
 import {axesFromRotation} from './spatial.mjs';
@@ -31,7 +31,6 @@ const limit=4*1024*1024,outLimit=8*1024*1024,rad=Math.PI/180,
   num=(x,a,b)=>Number.isFinite(x)&&x>=a&&x<=b,int=(x,a,b)=>Number.isSafeInteger(x)&&num(x,a,b);
 const id=x=>typeof x==='string'&&/^[a-z][a-z0-9_-]{0,20}$/.test(x)&&!(x in Object.prototype)&&x!=='then';
 const hash=x=>createHash('sha256').update(x).digest('hex'),isHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-const PNG=Buffer.from('89504e470d0a1a0a','hex'),types=new Set(['IHDR','IDAT','IEND','sRGB','pHYs','tEXt','zTXt','iTXt','tIME']);
 const scope=()=>({format:FORMAT,source:'supplied-native-stage-marker-stills',executed:false,visualConfirmed:null,
   acquisitionVerified:null,worldGeometryConfirmed:null,worldClearance:null});
 const R=(x,d=5)=>+x.toFixed(d)||0,F=Math.fround;
@@ -59,39 +58,6 @@ function tuple(v,k,lo,hi,need,label,integers=false){
   const a=list(v,k,k,need,label);
   need(a.every(i=>(integers?int:num)(i,lo,hi)),'invalid '+label+' range');
   return a;
-}
-function rgba(px,n){
-  const out=Buffer.alloc(4*n);
-  for(let i=0;i<n;i++){px.copy(out,4*i,3*i,3*i+3);out[4*i+3]=255;}
-  return out;
-}
-function decode(f,w,h,budget,need){
-  need((f.png===undefined)!==(f.rgb8===undefined),'supply exactly one opaque PNG or RGB8 for a native frame');
-  const raster=f.png??f.rgb8;
-  need(typeof raster==='string'&&raster.length>0&&raster.length%4===0&&raster.length<=budget.left&&
-    /^[A-Za-z0-9+/]+={0,2}$/.test(raster),'bad base64 or decoded footage request budget');
-  budget.left-=raster.length;
-  const source=Buffer.from(raster,'base64');
-  need(source.toString('base64')===raster,'noncanonical input encoding');
-  if(f.rgb8!==undefined){
-    need(source.length===w*h*3,'raw RGB does not match the declared native raster');
-    return {rgb:source,sourceSha256:hash(source)};
-  }
-  need(source.subarray(0,8).equals(PNG),'missing PNG signature');
-  let i=8,count=0,srgb=false;
-  while(i+12<=source.length){
-    const l=source.readUInt32BE(i),stop=i+12+l,t=source.toString('ascii',i+4,i+8);
-    need(++count<=2048&&stop<=source.length&&types.has(t),'unsupported PNG mode, color profile or chunk count');
-    if(t==='sRGB'){need(!srgb&&l===1&&source[i+8]<=3,'invalid PNG sRGB chunk');srgb=true;}
-    i=stop;
-  }
-  need(i===source.length,'trailing PNG bytes');
-  let img;
-  try {img=decodeStill({width:w,height:h,data:raster,bytes:source.length,mimeType:'image/png'},480);}
-  catch(e){need(false,'cannot decode native opaque still: '+e.message);}
-  const rgb=img.channels===3?img.px:Buffer.alloc(w*h*3);
-  if(img.channels!==3)for(let k=0;k<w*h;k++)img.px.copy(rgb,3*k,4*k,4*k+3);
-  return {rgb,sourceSha256:hash(source)};
 }
 function read(raw,need){
   const s=record(raw,['format','imageSize','rate','frames','markers','prior','bounds','detector','limits','pins','expectedKey'],need,'matchmove brief');
@@ -147,7 +113,7 @@ function read(raw,need){
   const frames=list(s.frames,2,32,need,'native frames').map((x,i)=>{
     const a=record(x,['sourceFrame','png','rgb8'],need,'native frame');
     need(int(a.sourceFrame,0,100000000),'need an exact integer native frame');
-    const f=decode(a,w,h,budget,need),rgbSha256=hash(f.rgb);
+    const f=decodeSuppliedRGB(a,w,h,budget,need),rgbSha256=hash(f.rgb);
     need(!seen.has(rgbSha256),'identical decoded stills cannot establish a second native camera observation');
     seen.add(rgbSha256);
     return {sourceFrame:a.sourceFrame,i,...f,rgbSha256};
@@ -236,7 +202,7 @@ function compact(x){return {sourceFrame:x.sourceFrame,state:x.state,reason:x.rea
   fitPx:x.fit?.worstPx??x.solveFitPx??null,guardPx:x.guard?.worstPx??x.solveGuardPx??null,witnessPx:x.witness?.worstPx??null,
   ...(x.motion&&{motion:{...x.motion}})};}
 function outputFrame(s,p,row,need){
-  const {w,h}=p,base=rgba(row.rgb,w*h),over=Buffer.from(base),focal=h/(2*Math.tan(p.prior.fov*rad/2));
+  const {w,h}=p,base=opaqueRGBA(row.rgb,w*h),over=Buffer.from(base),focal=h/(2*Math.tan(p.prior.fov*rad/2));
   function mark(x,y,color,filled=false){
     if(!x||!y)return;
     const px=Math.floor(x),py=Math.floor(y);

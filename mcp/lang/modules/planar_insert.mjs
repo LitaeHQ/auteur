@@ -146,7 +146,7 @@ function solve(p) {
     return {id:w.id,ok:error<=p.tolerancePx+eps,errorPx:round(error),projected:at.map(round)};
   });
   if(witnesses.some(w=>!w.ok)) return {...result,reason:'witness_mismatch',witnesses};
-  return {...result,state:'fitted',witnesses,minPivot:round(q.minPivot),map:H.map(round),privateInverse:inv};
+  return {...result,state:'fitted',witnesses,minPivot:round(q.minPivot),map:H.map(round),privateInverse:inv,privateMap:H};
 }
 
 // Shared exact fit for other authored or decoded planar witnesses. Keeps
@@ -155,7 +155,7 @@ function solve(p) {
 export function witnessedPlanarCoordinates(input,GtaError=Error) {
   const need=(v,why)=>{if(!v)throw new GtaError('planar coordinates: '+why);},p=fitSpec(input,need),q=solve(p);
   if(q.state!=='fitted')return q;
-  const {privateInverse,...report}=q;
+  const {privateInverse,privateMap,...report}=q;
   return {...report,unproject:([x,y])=>apply(privateInverse,x/p.f[0],y/p.f[1])};
 }
 
@@ -230,6 +230,10 @@ function draw(p,m,src,need,s) {
     need(alpha.length===w*h&&num(slack,.003,.035),'invalid soft alpha size or linear slack');
     soft={alpha,slack,bg:raster(rule.clean,w,h,false,s,need,budget)};
   }
+  return drawDecoded(p,m,base,tex,protect,soft,k);
+}
+function drawDecoded(p,m,base,tex,protect,soft,k) {
+  const [w,h]=p.f,[tw,th]=p.t,statuses=new Uint8Array(w*h);
   const out=Buffer.alloc(w*h*3),diag=Buffer.alloc(w*h*3),counts=Object.fromEntries(classes.map(c=>[c,0])),
     factor=1/(k*k),
     rect=[Math.min(...p.corners.map(q=>q[0])),Math.min(...p.corners.map(q=>q[1])),
@@ -264,10 +268,28 @@ function draw(p,m,src,need,s) {
         }
       }
     }
-    counts[classes[status]]++;
+    counts[classes[status]]++;statuses[n]=status;
     for(let c=0;c<3;c++) diag[at+c]=palette[status][c];
   }
-  return {w,h,out,diag,counts};
+  return {w,h,out,diag,counts,statuses};
+}
+
+// Internal adapter: witness the entire physical surface, then rasterize only
+// its explicitly authorized interior. Public planarInsert keeps its old API.
+export function prepareScreenInset(input,inset,GtaError=Error) {
+  const need=(v,why)=>{if(!v)throw new GtaError('screen inset: '+why);},p=fitSpec(input,need),q=solve(p);
+  if(q.state!=='fitted')return q;
+  const out=list(inset,4,4,need,'screen inset'),[l,t,r,b]=out;
+  need(out.every(x=>num(x,.03,.97))&&r-l>=.08&&b-t>=.08,'invalid inset UV bounds');
+  const {privateInverse:M,privateMap:H,...report}=q;
+  const corners=cornerUV.map(([u,v])=>apply(H,l+(r-l)*u,t+(b-t)*v).map((x,i)=>x*p.f[i]));
+  const m=[...M.slice(0,3).map((x,i)=>(x-l*M[i+6])/(r-l)),
+    ...M.slice(3,6).map((x,i)=>(x-t*M[i+6])/(b-t)),...M.slice(6)];
+  const projection=(u,v)=>apply(H,l+(r-l)*u,t+(b-t)*v)?.map((x,i)=>x*p.f[i]);
+  const unproject=(x,y)=>apply(m,x/p.f[0],y/p.f[1]);
+  const shape={...p,corners};
+  return {...report,corners,projection,unproject,
+    raster:(base,texture,protect,k)=>drawDecoded(shape,m,{raw:base,c:3},{raw:texture,c:3},protect,null,k)};
 }
 
 export function install({GtaError,E,s}) {
@@ -275,7 +297,7 @@ export function install({GtaError,E,s}) {
   const need=(ok,why)=>{if(!ok) throw new GtaError('planarInsert: '+why);};
   const session=()=>E?.als?.getStore()??fallback;
   function fit(input) {
-    const p=fitSpec(input,need), {privateInverse:m,...result}=solve(p);
+    const p=fitSpec(input,need), {privateInverse:m,privateMap,...result}=solve(p);
     if(m) keep.set(result,{p,m,session:session()});
     return result;
   }
