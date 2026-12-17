@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname,join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/delivery_bag.mjs';
 import { packDeliveryBag } from '../pack-delivery-bag.mjs';
@@ -162,7 +163,7 @@ test('real CLI writes deterministic BagIt USTAR; independent Python verifies bot
   assert.equal(sha(got),report.sha256);
   assert.equal(run(source).status,1);assert.deepEqual(readFileSync(source),got);
   writeFileSync(py,verify);
-  const x=spawnSync('python3',[py,source],{encoding:'utf8',timeout:15000});
+  const x=spawnSync(python(),[py,source],{encoding:'utf8',timeout:15000});
   if(x.error?.code==='ENOENT') return t.diagnostic('Python not installed; exact deterministic TAR bytes, local checks and CLI exercised');
   assert.equal(x.status,0,x.stdout+'\n'+x.stderr);assert.match(x.stdout,/verified tags, 6 payload files, 1 timeline link/);
 });

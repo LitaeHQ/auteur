@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,7 +82,7 @@ test('fresh recipient opens exact Review Press package and reuses portable edit 
   for(const cmd of ['ffmpeg','ffprobe'])if(!may(cmd))return t.skip(cmd+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-review-desk-positive-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const delivery=input(dir),want=may('python3',['-c','import opentimelineio']);
+  const delivery=input(dir),want=may(python(),['-c','import opentimelineio']);
   const check=run(dir,delivery.data,{otio:want});
   assert.equal(check.status,0,check.stderr);
   assert.equal(JSON.parse(check.stdout).materialized,false);

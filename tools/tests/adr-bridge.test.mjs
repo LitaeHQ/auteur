@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,7 +89,7 @@ test('actual ADR alternate retains original pitch through a changed span, lands 
   if(!optional('ffmpeg'))return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-adr-bridge-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const otio=optional('python3',['-c','import opentimelineio']);
+  const otio=optional(python(),['-c','import opentimelineio']);
   const spec=input(dir,otio),r=run(dir,spec,'dub');
   assert.equal(r.status,0,r.stdout+r.stderr);
   const p=JSON.parse(r.stdout),out=join(dir,'dub');

@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'no
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { python as pythonCommand } from '../python.mjs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { install as makeTurnover } from '../../mcp/lang/modules/turnover.mjs';
@@ -187,7 +188,7 @@ test('real CLI reports then writes once; official OTIO reader confirms mixed clo
   const over=go('--out',out);assert.equal(over.status,1);assert.match(over.stderr,/EEXIST/);
   assert.deepEqual(readFileSync(out),before);
   assert.equal(JSON.parse(before).tracks.children.length,2);
-  const python=process.platform==='win32'?'python':'python3';
+  const python=pythonCommand();
   const base=spawnSync(python,['-c','import opentimelineio'],{encoding:'utf8'});
   if(base.error?.code==='ENOENT'||base.status!==0&&/No module named 'opentimelineio'/.test(base.stderr))
     return t.diagnostic('Official OpenTimelineIO reader not installed; raw JSON checks still passed');

@@ -107,7 +107,7 @@ function mux(cfg,raw,p){
   const [w,h]=cfg.deliverableRaster,[n]=cfg.clock.rate.split('/');
   cmd('ffmpeg',[...headers,'-f','rawvideo','-pixel_format','rgb24','-video_size',w+'x'+h,'-framerate',cfg.clock.rate,
     '-i',raw,'-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-fps_mode','passthrough',
-    '-fflags','+bitexact','-flags:v','+bitexact','-c:v','png','-pix_fmt','rgb24','-threads:v','1','-color_range','pc',
+    '-fflags','+bitexact','-flags:v','+bitexact','-vf','setparams=range=pc:color_primaries=bt709:colorspace=gbr:color_trc='+tags[cfg.transfer],'-c:v','png','-pix_fmt','rgb24','-threads:v','1','-color_range','pc',
     '-color_primaries','bt709','-colorspace','rgb','-color_trc',tags[cfg.transfer],'-movflags','+write_colr',
     '-video_track_timescale',n,'-movie_timescale',n,'-fs',String(outputLimit),'-f','mov',p],'native opaque traced dailies MOV');
   return movColor(p,cfg.transfer);

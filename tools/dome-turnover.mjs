@@ -81,7 +81,9 @@ function header(b,dims,role,output=false){
 }
 function floatDecode(p,dims,role){
   const [w,h]=dims,size=w*h;
-  const b=command('ffmpeg',['-hide_banner','-v','error','-nostdin',...input,'-apply_trc','linear','-gamma','1','-i',p,
+  // The EXR decoder already returns linear float. Older FFmpeg also accepted -apply_trc linear / -gamma 1 (identity
+  // either way); FFmpeg 9 removed both options and refuses the command, so they are left out.
+  const b=command('ffmpeg',['-hide_banner','-v','error','-nostdin',...input,'-i',p,
     '-map','0:v:0','-frames:v','1','-pix_fmt','gbrpf32le','-threads:v','1','-f','rawvideo','pipe:1'],'linear RGB decode for '+role,12*size+1048576);
   gate(b.length===size*12,'decoded-rgb-raster-mismatch',{role,expectedBytes:size*12,actualBytes:b.length});
   const rgb=[new Float32Array(size),new Float32Array(size),new Float32Array(size)];

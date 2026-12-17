@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,mkdtempSync,rmSync,readdirSync,existsSync} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import { python } from '../python.mjs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -164,7 +165,7 @@ test('local immutable archive writes actual bound images and removes only its ow
         const [h,path]=row.split('  ');assert.equal(sha(files.get(path)),h);
       }
     }
-    const reader=spawnSync('python3',['-c',
+    const reader=spawnSync(python(),['-c',
       'import tarfile,sys,json\nwith tarfile.open(sys.argv[1]) as t:\n assert all(a.isreg() and a.mtime==0 for a in t.getmembers())\n assert json.load(t.extractfile("data/first-take-review.json"))["humanReview"] is None\n',
       out],{encoding:'utf8',timeout:10000});
     if(reader.error?.code!=='ENOENT')assert.equal(reader.status,0,reader.stdout+reader.stderr);

@@ -4,6 +4,7 @@ import { readFileSync,writeFileSync,mkdirSync,mkdtempSync,statSync,rmSync,realpa
 import { join,resolve,dirname,basename,relative,isAbsolute,sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { python } from './python.mjs';
 import { tmpdir } from 'node:os';
 import { install as makeADR } from '../mcp/lang/modules/adr_bridge.mjs';
 import { parseMonoPCM16,encodeStereoPCM16 } from './render-foley.mjs';
@@ -241,7 +242,7 @@ export function renderADR(config,load){
     const otio=stage('dialogue.otio',json(editorial(cfg,takePaths)),'editable-dialogue-timeline');
     let editor=null;
     if(cfg.requireOtio){
-      const o=spawnSync('python3',['-c',official,otio],{timeout:30000,maxBuffer:512*1024,windowsHide:true});
+      const o=spawnSync(python(),['-c',official,otio],{timeout:30000,maxBuffer:512*1024,windowsHide:true});
       need(!o.error&&o.status===0,'actual OpenTimelineIO did not reopen the audio edit: '+String(o.error??o.stderr??'').trim().slice(0,480));
       editor=JSON.parse(o.stdout.toString('utf8'));
       need(editor.samples===b.frames&&same(editor.links,[['m-and-e.wav',0,b.frames],...reports.map(p=>

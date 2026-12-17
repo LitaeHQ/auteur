@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/timecode_ingest.mjs';
 import { ingestTimecode } from '../ingest-timecode.mjs';
@@ -119,7 +120,7 @@ test('real FFmpeg timecoded MOVs cross midnight into an actual editable OpenTime
   assert.throws(()=>ingestTimecode({...q,clips:[q.clips[0],{...q.clips[1],file:'vfr.mov'}]},s=>join(dir,s)),/rates disagree|PTS not contiguous/);
   assert.throws(()=>ingestTimecode({...q,clips:[q.clips[0],{...q.clips[1],expectedCode:'00:00:00;01'}]},s=>join(dir,s)),/differs from expected/);
   writeFileSync(py,inspect);
-  const x=spawnSync('python3',[py,out],{encoding:'utf8',timeout:12000});
+  const x=spawnSync(python(),[py,out],{encoding:'utf8',timeout:12000});
   if(x.error?.code==='ENOENT'||x.status===42)return t.diagnostic('Official OpenTimelineIO not installed; real MOV metadata and structural OTIO checks passed');
   assert.equal(x.status,0,x.stderr+'\n'+x.stdout);assert.match(x.stdout,/verified both angle lanes/);
 });

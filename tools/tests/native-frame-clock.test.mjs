@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
@@ -32,7 +33,7 @@ test('exact affine clock uses native integer source positions without snapping a
 
 test('native 24000/1001 source trim retains every actual expected picture frame after Review Press mux',
   {timeout:80000},t=>{
-  for(const [bin,args] of [['ffmpeg',['-version']],['ffprobe',['-version']],['python3',['--version']]])
+  for(const [bin,args] of [['ffmpeg',['-version']],['ffprobe',['-version']],[python(),['--version']]])
     if(spawnSync(bin,args,{timeout:5000}).status!==0)return t.skip(bin+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-native-clock-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const root=key=>join(dir,key),w=64,h=40,n=w*h*3;
@@ -47,7 +48,7 @@ test('native 24000/1001 source trim retains every actual expected picture frame 
       sound:{file:'source.wav',sha256:hash(readFileSync(root('source.wav')))}}}};
   writeFileSync(root('press.json'),JSON.stringify(spec));
   command(process.execPath,[cli,'--spec',root('press.json'),'--out',root('out.tar')]);
-  const archiveMovie=command('python3',['-c',
+  const archiveMovie=command(python(),['-c',
     'import sys,tarfile\nwith tarfile.open(sys.argv[1],"r:") as t: sys.stdout.buffer.write(t.extractfile("data/review.mov").read())',root('out.tar')]);
   writeFileSync(root('review.mov'),archiveMovie);
   const bytes=command('ffmpeg',['-v','error','-i',root('review.mov'),'-map','0:v:0','-fps_mode','passthrough',

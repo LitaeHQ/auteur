@@ -189,7 +189,7 @@ export function restorePulldown(spec,load){
     const media='restored.mov',p=file(media);
     proc('ffmpeg',[...headers,'-f','rawvideo','-pixel_format','rgb24','-video_size',w+'x'+h,'-framerate',hz,
       '-i',file('frames.rgb'),'-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-fps_mode','passthrough',
-      '-c:v','png','-pix_fmt','rgb24','-threads:v','1','-color_range','pc','-color_primaries','bt709','-colorspace','rgb',
+      '-vf','setparams=range=pc:color_primaries=bt709:colorspace=gbr:color_trc='+terms[cfg.source.transfer],'-c:v','png','-pix_fmt','rgb24','-threads:v','1','-color_range','pc','-color_primaries','bt709','-colorspace','rgb',
       '-color_trc',terms[cfg.source.transfer],'-movflags','+write_colr','-video_track_timescale','24000',
       '-fs',String(outputLimit),'-f','mov',p],'restored PNG-in-MOV encode');
     movColor(p,cfg.source.transfer);

@@ -4,6 +4,7 @@ import { readFileSync,writeFileSync,mkdirSync,mkdtempSync,statSync,rmSync,realpa
 import { join,resolve,dirname,basename,relative,isAbsolute,sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { python } from './python.mjs';
 import { tmpdir } from 'node:os';
 import { install as makeReels } from '../mcp/lang/modules/reel_stitch.mjs';
 import { stableReviewJSON } from '../mcp/lang/modules/review_press.mjs';
@@ -99,7 +100,7 @@ print(json.dumps(dict(version=otio.__version__,frames=t.duration().rescaled_to(r
     beats=[m.marked_range.start_time.rescaled_to(rate).value for m in v[0].markers])))
 `;
 function official(path,clock,tracks){
-  const q=JSON.parse(exec('python3',['-c',officialScript,path,String(clock.fps)],'official programme OTIO open').toString('utf8'));
+  const q=JSON.parse(exec(python(),['-c',officialScript,path,String(clock.fps)],'official programme OTIO open').toString('utf8'));
   function match(rows,track){
     let out=0;
     return rows?.length===track.children.length&&rows.every((r,i)=>{

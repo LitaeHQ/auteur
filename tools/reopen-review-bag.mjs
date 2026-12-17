@@ -5,6 +5,7 @@ import { join,resolve,dirname,basename } from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { python } from './python.mjs';
 import { install as policy } from '../mcp/lang/modules/review_desk.mjs';
 import { install as editEngine } from '../mcp/lang/modules/edit_time.mjs';
 import { stableReviewJSON } from '../mcp/lang/modules/review_press.mjs';
@@ -161,7 +162,7 @@ print(json.dumps({
 }))
 `;
 function officialOTIO(file,clock,links){
-  const q=JSON.parse(proc('python3',['-c',otioChecker,file,String(clock.fps)],'official OpenTimelineIO reopen').toString('utf8'));
+  const q=JSON.parse(proc(python(),['-c',otioChecker,file,String(clock.fps)],'official OpenTimelineIO reopen').toString('utf8'));
   need(equal(q.targets,links.map(x=>x.target))&&q.audio==='edit-mix.wav'&&near(q.frames,clock.frames),
     'official OTIO reopen observed different relative links or duration');
   return {version:q.version,openedTracks:2,relinkedClips:q.targets.length+1};

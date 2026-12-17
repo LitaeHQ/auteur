@@ -36,7 +36,7 @@ const clipRange=(ntsc)=>ntsc?{s0:5,s1:25,before:5,rest:8,shift:13,recovery:22}:
 async function fixture(dir,{ntsc=false,encoded=false,irregular=false}={}){
   const time=clipRange(ntsc),r=ntsc?'30000/1001':'24/1',clock=ntsc?30000:24000,rateNum=ntsc?30000:24,scale=ntsc?1001:1,profile=encoded?'bt709-limited':'full-rgb';
   const movie=(irregular?'irregular':'original')+'.'+(encoded?'mp4':'mov'),frames=Array.from({length:N},(_,i)=>pixels(i,time));
-  const filter=[...(irregular?['setpts=PTS+floor(N/10)*4']:[]),...(encoded?['scale=out_color_matrix=bt709:in_range=pc:out_range=tv','format=yuv420p']:[])];
+  const filter=[...(irregular?['setpts=PTS+floor(N/10)*4']:[]),...(encoded?['scale=out_color_matrix=bt709:in_range=pc:out_range=tv','format=yuv420p','setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709']:[])];
   const f=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-f','rawvideo','-pixel_format','rgb24',
     '-video_size',`${W}x${H}`,'-framerate',r,'-i','pipe:0',...(filter.length?['-vf',filter.join(',')]:[]),
     '-fps_mode',irregular?'vfr':'passthrough','-c:v',encoded?'libx264':'png','-threads:v','1',

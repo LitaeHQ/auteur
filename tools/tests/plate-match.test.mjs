@@ -47,7 +47,7 @@ function tile(p,x,y,w,h){
 }
 function decoded(path,w,h){
   const r=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-noautorotate','-i',path,'-map','0:v:0','-an',
-    '-vsync','passthrough','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{timeout:30000,maxBuffer:160*w*h*3});
+    '-fps_mode','passthrough','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{timeout:30000,maxBuffer:160*w*h*3});
   assert.equal(r.status,0,String(r.stderr));return i=>r.stdout.subarray(i*w*h*3,(i+1)*w*h*3);
 }
 test('surface registration selects independently sampled coplanar phase, with no manufactured decoder/identity claim',()=>{

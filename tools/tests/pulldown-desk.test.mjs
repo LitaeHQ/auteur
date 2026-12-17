@@ -71,7 +71,7 @@ function receipt(out){
   const f=join(out,'pulldown-proof.json');
   return JSON.parse(readFileSync(f,'utf8'));
 }
-function reopened(p){return exec('ffmpeg',[...args,'-i',p,'-vsync','0','-pix_fmt','rgb24','-threads:v','1','-f','rawvideo','pipe:1']);}
+function reopened(p){return exec('ffmpeg',[...args,'-i',p,'-fps_mode','passthrough','-pix_fmt','rgb24','-threads:v','1','-f','rawvideo','pipe:1']);}
 function assertOriginal(out,expected,frames){
   const p=join(out,'restored.mov'),opened=reopened(p);
   assert.equal(opened.length,frames*sz);assert.equal(hash(opened),hash(expected),'external decoder must recover every authored original byte');

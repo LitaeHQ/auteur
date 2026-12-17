@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,7 +62,7 @@ test('assemble two independently accepted archives into a real >7s programme; pr
   if(!ready())return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-reel-stitch-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const otio=optional('python3',['-c','import opentimelineio']);
+  const otio=optional(python(),['-c','import opentimelineio']);
   const a=chapter(dir,'one',27,5300,false),b=chapter(dir,'two',125,-4100,true);
   const plan={format:'auteur.reel-stitch/1',title:'A night in two reels',revision:'assembly-01',rate,transfer:'srgb',
     requireOtio:otio,requireSubtitles:true,chapters:[a,b]};

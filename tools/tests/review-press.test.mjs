@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,7 +45,7 @@ function makeSource(dst,name,rate,{vfr=false,yuv=false,raster=[W,H]}={}){
   const [num]=rate.split('/');
   ff(['-f','rawvideo','-pixel_format','rgb24','-video_size',raster.join('x'),'-framerate',rate,'-i','pipe:0',
     ...(vfr?['-vf',"setpts=PTS+if(eq(N\\,3)\\,0.25\\,0)/TB",'-fps_mode','vfr','-enc_time_base','1/'+num]:[]),
-    ...(yuv?['-vf','scale=out_color_matrix=bt709:in_range=pc:out_range=tv,format=yuv420p',
+    ...(yuv?['-vf','scale=out_color_matrix=bt709:in_range=pc:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
       '-c:v','libx264','-preset','ultrafast','-crf','0','-x264-params','colorprim=bt709:transfer=bt709:colormatrix=bt709','-movflags','+write_colr','-color_range','tv','-colorspace','bt709',
       '-color_primaries','bt709','-color_trc','bt709']:['-c:v','png','-pix_fmt','rgb24']),
     '-threads:v','1','-video_track_timescale',num,'-f','mov',dst],{input:data});
@@ -132,7 +133,7 @@ test('portable plan links authored native/retimed/held owners and exact rational
 
 test('one CLI creates a playable frame/sample-proven MOV, native/retimed OTIO and independently checked BagIt',
   {timeout:100000},t=>{
-  for(const name of ['ffmpeg','ffprobe','python3'])if(!maybe(name,name==='python3'?'--version':'-version'))return t.skip(name+' unavailable');
+  for(const name of ['ffmpeg','ffprobe',python()])if(!maybe(name,name===python()?'--version':'-version'))return t.skip(name+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-review-press-test-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const m=assets(dir),r=run(dir,m);
@@ -141,7 +142,7 @@ test('one CLI creates a playable frame/sample-proven MOV, native/retimed OTIO an
   assert.equal(result.state,'packed-verified-media');
   assert.equal(result.mediaVerified,true);assert.equal(result.sourceSyncVerified,null);assert.equal(result.gameVerified,null);
   assert.equal(result.sha256,sha(readFileSync(archive)));
-  const contents=JSON.parse(bytes(['python3','-c',verifyTar,archive,opened]).toString('utf8'));
+  const contents=JSON.parse(bytes([python(),'-c',verifyTar,archive,opened]).toString('utf8'));
   assert.ok(contents.includes('data/edit.otio')&&contents.includes('data/review.mov')&&contents.includes('data/technical-proof.json'));
   for(const a of result.artifactRefs){
     const file=a.role==='delivery-bag'?archive:join(opened,a.path);
@@ -182,7 +183,7 @@ test('one CLI creates a playable frame/sample-proven MOV, native/retimed OTIO an
   assert.equal(ot.tracks.children[0].children[0].source_range.start_time.value,2);
   assert.equal(ot.tracks.children[0].children[1].source_range.start_time.value,0);
   assert.equal(ot.tracks.children[0].children[1].metadata.auteur.preconformedDeclared,true);
-  const reader=spawnSync('python3',['-c',verifyOtio,join(opened,'edit.otio')],{encoding:'utf8',timeout:20000});
+  const reader=spawnSync(python(),['-c',verifyOtio,join(opened,'edit.otio')],{encoding:'utf8',timeout:20000});
   if(reader.status!==0)assert.match(reader.stderr,/No module named 'opentimelineio'/);
   else assert.deepEqual(JSON.parse(reader.stdout),{durations:[4,5,3],first:2,globalStart:100,
     refs:['takes/picture-01.mov','prepared/segment-01.mov','prepared/segment-02.mov','edit-mix.wav'],audioFrames:12});
@@ -277,7 +278,7 @@ async function cameraHandoff(raster){
 }
 
 test('camera-native shot aliases share one BT.709 delivery plate, with separately verified copyable captions',{timeout:100000},async t=>{
-  for(const name of ['ffmpeg','ffprobe','python3'])if(!maybe(name,name==='python3'?'--version':'-version'))return t.skip(name+' unavailable');
+  for(const name of ['ffmpeg','ffprobe',python()])if(!maybe(name,name===python()?'--version':'-version'))return t.skip(name+' unavailable');
   const enc=ff(['-encoders']).toString('utf8');
   if(!/\blibx264\b/.test(enc))return t.skip('FFmpeg libx264 unavailable for independent source fixture');
   const raster=[160,120],dir=mkdtempSync(join(tmpdir(),'auteur-review-camera-'));
@@ -304,7 +305,7 @@ test('camera-native shot aliases share one BT.709 delivery plate, with separatel
   const r=run(dir,spec,'camera-review.tar');
   assert.equal(r.status,0,r.stderr);
   const out=JSON.parse(r.stdout),archive=join(dir,'camera-review.tar'),opened=join(dir,'opened');
-  const files=JSON.parse(bytes(['python3','-c',verifyTar,archive,opened]).toString('utf8'));
+  const files=JSON.parse(bytes([python(),'-c',verifyTar,archive,opened]).toString('utf8'));
   assert.equal(files.filter(k=>/takes\/picture-/.test(k)).length,1);
   assert.equal(files.filter(k=>/takes\/sound-/.test(k)).length,1);
   assert.ok(files.includes('data/captions.vtt'));assert.ok(files.includes('data/camera-handoff.json'));

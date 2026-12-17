@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { python } from '../python.mjs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,7 +76,7 @@ test('propose, approve exact key and reopen media relinks while a lossless handl
   if(!ready())return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-relink-clip-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const otio=optional('python3',['-c','import opentimelineio']);
+  const otio=optional(python(),['-c','import opentimelineio']);
   const f=input(dir,Array.from({length:N},(_,i)=>i),otio);
   const b=mov(dir,'trimmed-handles.mov',f.labels.slice(2,14));
   f.approval.bindings.push({clip:'enter',mode:'native-handles',file:'trimmed-handles.mov',sha256:sha(b)});

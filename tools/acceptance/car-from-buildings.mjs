@@ -14,7 +14,11 @@ import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Building pieces with glass, tried in order; the first whose live materials show a glass shader is used.
-const CANDIDATES = ['td_resi_wall_windows_a_3', 'ds_13_bglass02'];
+// The shell's scale can only be confirmed for a piece standing on its origin (top at least 0.2 m up, see
+// measureScale in addon/src/engine/prefab.cpp), so framed building fronts come first. On build 1794606036
+// td_resi_wall_windows_a_3 shows no glass shader, and ds_13_bglass02 is a bare pane hanging below its origin
+// (scale unconfirmable, and uniform scaling leaves a 0.3 m strip per face): both stay only as last resorts.
+const CANDIDATES = ['prop_am_shopfront_01b', 'mint_wall_glass_01a_4m2_2m6', 'td_resi_wall_windows_a_3', 'ds_13_bglass02'];
 const SHELL_FACES = ['front', 'back', 'left', 'right', 'top'];
 // entity.attachments reports a ledger ID for a tracked parent, a raw handle otherwise.
 // Await entity(...) in the stage so stale references and name aliases cannot count as a match.

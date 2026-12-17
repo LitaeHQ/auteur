@@ -4,6 +4,7 @@ import { readFileSync,writeFileSync,mkdirSync,mkdtempSync,statSync,rmSync,realpa
 import { join,resolve,dirname,basename,relative,isAbsolute,sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { python } from './python.mjs';
 import { tmpdir } from 'node:os';
 import { install as makeClinic } from '../mcp/lang/modules/relink_clinic.mjs';
 import { stableReviewJSON } from '../mcp/lang/modules/review_press.mjs';
@@ -94,7 +95,7 @@ function writeInside(root,rel,b){
   mkdirSync(dirname(p),{recursive:true,mode:0o700});writeFileSync(p,b,{flag:'wx',mode:0o600});return p;
 }
 function official(file,doc,expectedDuration,fps){
-  const proc=spawnSync('python3',['-c',otioChecker,file,String(fps)],{timeout:30000,maxBuffer:512*1024,windowsHide:true});
+  const proc=spawnSync(python(),['-c',otioChecker,file,String(fps)],{timeout:30000,maxBuffer:512*1024,windowsHide:true});
   need(!proc.error&&proc.status===0,'official OpenTimelineIO did not reopen the repaired links: '+
     String(proc.error??proc.stderr??'').trim().slice(0,480));
   const q=JSON.parse(proc.stdout.toString('utf8')),clips=clipRefs(doc);

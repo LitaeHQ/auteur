@@ -66,7 +66,7 @@ function run(c,a,maxBuffer=10<<20){
   assert.equal(q.status,0,String(q.error??q.stderr));return q.stdout;
 }
 function ffRead(p){
-  return run('ffmpeg',['-hide_banner','-v','error','-nostdin','-f','exr_pipe','-apply_trc','linear',
+  return run('ffmpeg',['-hide_banner','-v','error','-nostdin','-f','exr_pipe',
     '-i',p,'-frames:v','1','-pix_fmt','gbrpf32le','-threads:v','1','-f','rawvideo','pipe:1']);
 }
 function decode(b,w,h,x,y){

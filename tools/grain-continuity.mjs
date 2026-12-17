@@ -239,7 +239,7 @@ export function grainContinuity(spec,load){
       [w,h]=cfg.raster,[n]=cfg.clock.rate.split('/'),outName='grained.mov',p=file(outName);
     proc('ffmpeg',[...headers,'-f','rawvideo','-pixel_format','rgb24','-video_size',w+'x'+h,'-framerate',cfg.clock.rate,
       '-i',file('rendered.rgb'),'-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-fps_mode','passthrough',
-      '-c:v','png','-pix_fmt','rgb24','-threads:v','1','-color_range','pc','-color_primaries','bt709','-colorspace','rgb',
+      '-vf','setparams=range=pc:color_primaries=bt709:colorspace=gbr:color_trc='+tags[cfg.transfer],'-c:v','png','-pix_fmt','rgb24','-threads:v','1','-color_range','pc','-color_primaries','bt709','-colorspace','rgb',
       '-color_trc',tags[cfg.transfer],'-movflags','+write_colr','-video_track_timescale',n,
       '-fs',String(outputLimit),'-f','mov',p],'lossless grained MOV');
     movColor(p,cfg.transfer);
