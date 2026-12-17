@@ -121,6 +121,13 @@ const specs = [
     proof:'Reopen the actual review archive, validate detached signatures and current-as-declared role thresholds without hiding holds or replayed signatures. This does not sign, publish, or verify human identity.',
   },
   {
+    topic:'Turn measured marker batches into editable rigid proxy poses',use:'bodySolve.plan',before:['bodySolve.schema'],verify:[],
+    all:[/\b(?:supplied|provided|offline|local|existing|replay)\b/, /\b(?:rigid bod(?:y|ies)|rigid (?:rigs?|poses?|props?|constellation)|6 ?(?:dof|deg(?:ree)?s))\b/,
+      /\b(?:markers?|constellations?|tracks?|translation|rotation|pose)\b/, /\b(?:export|editable|blender|turnover|handoff|recover|solve)\w*\b/],
+    need:'Read bodySolve.schema(). Pin each exact Motion Witness input/receipt pair, the shared source clock and body-local marker coordinates with a disjoint out-of-plane witness.',
+    proof:'Replay the original images before fitting rigid translation and proper rotation, test withheld marks after Float32 and refuse contradictory bodies. The Blender-ready parent and child anchors are sampled proxy geometry, not game or physics evidence.',
+  },
+  {
     topic:'Recover witnessed sampled marker motion from fixed supplied views',use:'motionWitness.plan',verify:[],
     all:[/\b(?:supplied|provided|offline|local|existing|native png)\b/, /\b(?:multiview|multi view|fixed (?:calibrated )?(?:cameras?|views?)|several (?:cameras?|views?)|two fit views)\b/,
       /\b(?:markers?|color signatures?|colour signatures?)\b/, /\b(?:3d|world track|world coordinates?|triangulat\w*|motion track)\b/,
@@ -322,6 +329,16 @@ const specs = [
       /\b(?:supplied|provided|withheld|verify|audit|proof|check\w*|witness\w*)\b/],
     need: 'Original binary Texture Pack swatch, exact decoded channel witnesses, independent opaque RGB references from the agreed direct/ambient test kernel, and signed tangent-space lights.',
     proof: 'Read actual bound texture bytes, not a planned map label. Check direct response and indirect AO under explicit conditions. Clip-aware sRGB diagnostics and exact linear software radiance, not engine appearance or material installation.',
+  },
+  {
+    topic: 'Local luminance oscillation in supplied consecutive frames', use: 'framePulse.plan', before: ['framePulse.schema'],
+    verify: ['framePulse.inspect','framePulse.trace','framePulse.render','framePulse.check'],
+    all: [/\b(?:flicker\w*|oscillat\w*|luminance alternation|puls\w*)\b/,
+      /\b(?:supplied|provided|sdr|pngs?|actual frames?|source frames?)\b/,
+      /\b(?:consecutive|native|same pixels|local regions?|author trigger|alternat\w*|in one second)\b/],
+    exclude: /\b(?:wcag|broadcast compliance|photosensit\w*|seizure\w*|medical|safety certif\w*)\b/,
+    need: 'Original consecutive opaque SDR PNG frames, exact native rational clock, promised frame range and fixed screen regions.',
+    proof: 'Count opposing transitions on the same sampled pixels and emit static evidence. Missing samples cannot pass a below-threshold result; no accessibility, medical or display certification.',
   },
   {
     topic: 'Editable SVG contours with independently checked raster shape', use: 'contourProof.plan', before: ['contourProof.schema'],

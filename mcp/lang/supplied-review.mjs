@@ -25,6 +25,8 @@ const sourceNames = Object.freeze({
   'approved-screening-window':'Explicit authorized original global frame window and separately chosen PCM/caption scope.',
   'pinned-marker-view-stills':'Actual native opaque PNG marker frames at declared correspondence labels, with exact separately expected hashes.',
   'fixed-multiview-calibration':'Distinct fixed camera poses/intrinsics, shared surveyed controls and a separate withheld camera.',
+  'pinned-motion-batches':'Exact original Motion Witness recipe/receipt byte digests and their reproducible artifact folders tied to the same native photos and camera/calibration.',
+  'rigid-marker-constellation':'Short named markers with authored body-local metre positions, disjoint fit and off-plane withheld roles, exact native clock and declared physical tolerances.',
   'archive-acceptance':'Original producer acceptance data plus the intended local destination or verify-only mode.',
 });
 export const suppliedSourceKinds = Object.freeze(Object.keys(sourceNames));
@@ -109,6 +111,14 @@ const cards = [
     local:'node tools/export-screening-window.mjs --spec SCREENING.json --out NEW-directory',
     result:'From the exact archived cut, rebuild only selected decoded picture and explicitly opted-in PCM or whole cue sidecar; no original source files or edit links in share.',
     limit:'No external sharing or identity masking. No clips with split caption cues or rounded audio/caption endpoints. Inspect the actual selected content before sharing.' },
+  { id:'solve-sampled-rigid-poses', method:'bodySolve.plan', methods:['bodySolve.schema'],
+    needs:['pinned-motion-batches','rigid-marker-constellation'],
+    should:(q,h)=>/\b(?:rigid bod(?:y|ies)|rigid (?:rigs?|poses?|props?|constellation)|6 ?(?:dof|deg(?:ree)?s))\b/.test(q)&&
+      /\b(?:markers?|constellations?|tracks?|translation|rotation|pose)\b/.test(q)&&
+      (h('pinned-motion-batches')||h('rigid-marker-constellation')||/\b(?:export|editable|blender|turnover|handoff|recover|solve)\w*\b/.test(q)),
+    local:'node tools/export-body-solve.mjs --spec RIG.json --out NEW-directory',
+    result:'Replay the original native calibrated pictures and independently held-out cameras, fit proper rigid body translation and rotation, check separate out-of-plane body witnesses from exported coordinates and deliver native Blender-ready poses.',
+    limit:'Sampled rigid proxies only. Does not fit scale, certify physical identity, synchronize acquisition, observe motion between keys, or contact the game.' },
   { id:'witness-sampled-world-motion', method:'motionWitness.plan', methods:[],
     needs:['pinned-marker-view-stills','fixed-multiview-calibration'],
     should:q=>/\b(?:multiview|multi view|fixed (?:calibrated )?(?:cameras?|views?)|third (?:view|camera))\b/.test(q)&&/\b(?:3d|triangulat\w*|world track|world coordinates?)\b/.test(q)&&/\b(?:markers?|color signatures?|colour signatures?)\b/.test(q),
