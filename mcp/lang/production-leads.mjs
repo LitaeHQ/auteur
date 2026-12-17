@@ -155,6 +155,14 @@ const specs = [
     proof: 'Diagnose the first failed proxy witness, compare allowed options, and ask firstTake.archivePlan for the sealed local draft command only after a sampled candidate passes. No game query, live approval or generic capture fallback.',
   },
   {
+    topic:'Rectify real surveyed lens plates with an independently witnessed optical map',use:'lensTurnover.plan',before:['lensTurnover.schema'],verify:[],
+    all:[/\b(?:supplied|provided|offline|local|existing|actual)\b/, /\b(?:lens|optical|radial)\b/,
+      /\b(?:plates?|charts?|pngs?|photographs?)\b/, /\b(?:rectify|rectified|rectification|undistort|distortion|stmap|exr)\w*\b/],
+    exclude: /\b(?:fish ?eye|anamorph\w*)\b/,
+    need:'Read lensTurnover.schema() for exact actual PNG byte digests, known surveying/FOV/center, independent camera positions and held-back marks that cover all four image quadrants.',
+    proof:'Fit only surveyed calibration plate mark centers, test an entirely withheld photo, then decode the rectified pixels and verify the corresponding physical marks. Deliver reciprocal float EXR with measured versus modeled radius, not camera capture or game proof.',
+  },
+  {
     topic: 'Fisheye extraction', use: 'fishLens.extract', before: ['fishLens.model'], verify: ['fishLens.preview'],
     all: [/\bfish\s*eye\b/, /\b(?:rectilinear|perspective crop|rectif\w*|dewarp\w*|unwrap\w*|extract\w*|flatten\w*)\b/],
     exclude: /\b(?:no |not an? |without (?:using )?(?:an? )?)fish\s*eye\b/,
@@ -329,6 +337,16 @@ const specs = [
       /\b(?:held out|withheld|proof|check\w*|test\w*|verify|audit\w*)\b/],
     need: 'Original authored SubtitleLayout, actual opaque SDR PNG samples, matching supplied glyph alpha masks, and explicit fitting, withheld and blank frames.',
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
+  },
+  {
+    topic: 'Witness a supplied proxy picture match back to native source', use: 'pictureMatchback.plan', before: ['pictureMatchback.schema'],
+    verify: ['pictureMatchback.inspect','pictureMatchback.resolve','pictureMatchback.render','pictureMatchback.check'],
+    all: [/\b(?:proxies|proxy|review stills?|review pictures?)\b/,
+      /\b(?:match.?back|match\w*|source kinship|source identity)\b/,
+      /\b(?:native frame\w*|original source\w*|candidate source\w*|original clips?)\b/,
+      /\b(?:supplied|provided|withheld|pngs?|actual)\b/],
+    need: 'Original opaque proxy/native PNGs, a shared native rate and finite offered source/crop/offsets. Separate fitting images, untouched held-out pictures and protected visual witnesses.',
+    proof: 'Require a uniquely supported candidate with repeated signature discrimination. Freeze it before withheld replay and report only exact witnessed frame addresses. No filename guessing, continuous relink, actual edit or game state.',
   },
   {
     topic: 'Independently witnessed PBR swatch from an actual packed GLB', use: 'materialWitness.plan', before: ['materialWitness.schema'],

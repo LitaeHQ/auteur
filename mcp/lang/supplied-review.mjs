@@ -27,6 +27,8 @@ const sourceNames = Object.freeze({
   'fixed-multiview-calibration':'Distinct fixed camera poses/intrinsics, shared surveyed controls and a separate withheld camera.',
   'pinned-motion-batches':'Exact original Motion Witness recipe/receipt byte digests and their reproducible artifact folders tied to the same native photos and camera/calibration.',
   'rigid-marker-constellation':'Short named markers with authored body-local metre positions, disjoint fit and off-plane withheld roles, exact native clock and declared physical tolerances.',
+  'pinned-distorted-lens-plates':'Actual opaque SDR lens chart photographs, independently pinned original bytes covering known fit and physically separate withheld viewpoints.',
+  'surveyed-lens-controls':'Known fixed focal angle and optical center, surveyed view poses and distinct color control coordinates, reserved optical test marks across image quadrants.',
   'archive-acceptance':'Original producer acceptance data plus the intended local destination or verify-only mode.',
 });
 export const suppliedSourceKinds = Object.freeze(Object.keys(sourceNames));
@@ -119,6 +121,13 @@ const cards = [
     local:'node tools/export-body-solve.mjs --spec RIG.json --out NEW-directory',
     result:'Replay the original native calibrated pictures and independently held-out cameras, fit proper rigid body translation and rotation, check separate out-of-plane body witnesses from exported coordinates and deliver native Blender-ready poses.',
     limit:'Sampled rigid proxies only. Does not fit scale, certify physical identity, synchronize acquisition, observe motion between keys, or contact the game.' },
+  { id:'turn-over-measured-lens', method:'lensTurnover.plan', methods:['lensTurnover.schema'],
+    needs:['pinned-distorted-lens-plates','surveyed-lens-controls'],
+    should:(q,h)=>!(/\b(?:fish ?eye|anamorph\w*)\b/.test(q))&&/\b(?:lens|optical|radial)\b/.test(q)&&/\b(?:rectify|rectified|rectification|undistort|distortion|stmap|exr)\w*\b/.test(q)&&
+      (h('pinned-distorted-lens-plates')||h('surveyed-lens-controls')||/\b(?:plates?|charts?|pngs?|photographs?)\b/.test(q)),
+    local:'node tools/export-lens-turnover.mjs --spec LENS.json --out NEW-directory',
+    result:'From exact supplied photographs, check reserved markers and an entirely withheld viewpoint, then verify the actual rectified exported PNGs and reciprocal Float32 STMaps with explicit evidence coverage.',
+    limit:'Radial-only at the supplied FOV and optical center, strictly local. No physical world/game contact, arbitrary camera settings, tangential optics, or confirmed evidence outside the measured radius.' },
   { id:'witness-sampled-world-motion', method:'motionWitness.plan', methods:[],
     needs:['pinned-marker-view-stills','fixed-multiview-calibration'],
     should:q=>/\b(?:multiview|multi view|fixed (?:calibrated )?(?:cameras?|views?)|third (?:view|camera))\b/.test(q)&&/\b(?:3d|triangulat\w*|world track|world coordinates?)\b/.test(q)&&/\b(?:markers?|color signatures?|colour signatures?)\b/.test(q),
