@@ -262,6 +262,15 @@ const specs = [
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
   },
   {
+    topic: 'Named Cryptomatte EXR from supplied visible coverage masks', use: 'matteLedger.plan', before: ['matteLedger.schema'],
+    verify: ['matteLedger.inspect','matteLedger.pick','matteLedger.mask','matteLedger.check'],
+    all: [/\b(?:cryptomatte|object ids?|named mattes?|id mattes?)\b/,
+      /\b(?:supplied|provided|sdr|pngs?|actual coverage)\b/,
+      /\b(?:coverage|rank\w*|masks?|overlap\w*|exr|matte proof)\b/],
+    need: 'Original post-occlusion per-object grayscale coverage PNGs, exact native frames/names and separate pixel probes including overlaps and untouched background.',
+    proof: 'Preserve every source coverage code and finite 32-bit ID, admit no overflow or truncation, and replay actual EXR ranks. Exact sealed offline export; no segmentation, beauty registration or live confirmation.',
+  },
+  {
     topic: 'Supplied texture atlas with explicit filtered mipmaps', use: 'filteredAtlas.plan', before: ['filteredAtlas.schema'],
     verify: ['filteredAtlas.inspect','filteredAtlas.sample','filteredAtlas.render','filteredAtlas.check'],
     all: [/\b(?:texture atlas|texture tiles|atlas tiles|sprite atlas)\b/,
