@@ -4,6 +4,16 @@
 // The rules are high precision, and do not infer inputs or run the commands.
 const specs = [
   {
+    topic: 'Moving camera clean stage from supplied RGB-D', use: 'movingClean.build',
+    verify: ['movingClean.trace', 'movingClean.deliver'],
+    all: [/\b(?:moving clean (?:plate|stage)|clean (?:plate|background)|background restoration)\b/,
+      /\b(?:rgb d|rgb depth|axial depth|depth plates?)\b/, /\b(?:supplied|offline|provided|withheld|held out)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Actual opaque source rasters, calibrated camera views, optical-axis depth, shared surface IDs, masks, separate baselines and textured unchanged controls.',
+    proof: 'Independently reproject each view; withhold nearer or conflicting candidates. Trace a needed pixel and require the exact destination guard and full untouched seam before replacing any authorized pixels.',
+  },
+
+  {
     topic: 'Native cut from witnessed supplied footage', use: 'witnessedCut.plan', before: ['takeWitness.plan'], verify: [],
     all: [/\b(?:take witness|witnessed (?:motion|source|cut)|decoded witness)\b/, /\b(?:native|unresampled|exact frame)\b/,
       /\b(?:cut|trim|edit)\b/, /\b(?:pcm|wav|supplied audio|original movie|trusted audio)\b/],

@@ -37,7 +37,7 @@ function project(c,[x,d,z]){
   return {x:c.cx+c.fx*x/d,y:c.cy-c.fy*z/d,z:d,inv:1/d};
 }
 function cross(a,b,x,y){return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);}
-function encode(w,h,rgba){
+export function encodeDepthRGBA(w,h,rgba,label='AUTEUR OFFLINE DEPTH-PLATE SYNTHESIS FROM SUPPLIED PIXELS; NOT GAME CAPTURE.'){
   function chunk(type,bytes){
     const b=Buffer.alloc(bytes.length+12);
     b.writeUInt32BE(bytes.length);b.write(type,4);bytes.copy(b,8);
@@ -47,12 +47,12 @@ function encode(w,h,rgba){
   header.writeUInt32BE(w);header.writeUInt32BE(h,4);header[8]=8;header[9]=6;
   for(let y=0;y<h;y++)rgba.copy(scan,y*(row+1)+1,y*row,(y+1)*row);
   return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('sRGB',Buffer.from([0])),chunk('tEXt',
-    Buffer.from('Comment\x00AUTEUR OFFLINE DEPTH-PLATE SYNTHESIS FROM SUPPLIED PIXELS; NOT GAME CAPTURE.')),
+    Buffer.from('Comment\x00'+label)),
     chunk('IDAT',deflateSync(scan)),chunk('IEND',Buffer.alloc(0))]);
 }
-function renderSource(s,target,config,work){
+export function rasterizeDepthSource(s,target,config,work){
   const count=target.w*target.h,depth=new Float64Array(count).fill(Infinity),
-    rgb=new Uint8Array(count*3),sampleUV=new Float64Array(count*2),points=[];
+    rgb=new Uint8Array(count*3),sampleUV=new Float64Array(count*2),surface=new Uint8Array(count),points=[];
   const stats={validVertices:0,triangles:0,depthOrSurfaceRejectedCells:0,degenerateOrStretched:0,backfaceRejected:0,targetClipped:0,
     sampleCandidates:0,uniqueSamples:0};
   for(let y=0;y<s.view.h;y++)for(let x=0;x<s.view.w;x++){
@@ -89,7 +89,7 @@ function renderSource(s,target,config,work){
       const l=q*a.inv,m=r*b.inv,n=u*c.inv,Z=1/(l+m+n),j=y*target.w+x;
       if(Z>depth[j]-eps)continue;
       if(!Number.isFinite(depth[j]))stats.uniqueSamples++;
-      depth[j]=Z;
+      depth[j]=Z;surface[j]=rows[0].id;
       for(let d=0;d<3;d++)rgb[j*3+d]=srgb(Z*(l*colors[0][d]+m*colors[1][d]+n*colors[2][d]));
       sampleUV[j*2]=Z*(l*rows[0].X+m*rows[1].X+n*rows[2].X);
       sampleUV[j*2+1]=Z*(l*rows[0].Y+m*rows[1].Y+n*rows[2].Y);
@@ -104,7 +104,7 @@ function renderSource(s,target,config,work){
     if(choices[d].length<2)stats.depthOrSurfaceRejectedCells++;
     for(const a of choices[d]){draw(a);if(work.exceeded)break;}
   }
-  return {name:s.name,depth,rgb,sampleUV,stats};
+  return {name:s.name,depth,rgb,sampleUV,surface,stats};
 }
 function combine(plates,target,config){
   const n=target.w*target.h,RGBA=Buffer.alloc(n*4),owner=new Int8Array(n).fill(-1),
@@ -139,34 +139,35 @@ function combine(plates,target,config){
   return {RGBA,owner,z,coords,counts,sourceOwners};
 }
 
+function fields(x,allowed,label,need) {
+  need(x!==null&&typeof x==='object'&&!isProxy(x)&&!Array.isArray(x),label+' needs a plain record');
+  const p=Object.getPrototypeOf(x),keys=Reflect.ownKeys(x);
+  need((p===null||!isProxy(p)&&Object.getPrototypeOf(p)===null)&&keys.every(k=>
+    typeof k==='string'&&(!allowed||allowed.includes(k))&&data(own(x,k))),label+' needs own data fields and no unexpected keys');
+  return Object.fromEntries(keys.map(k=>[k,own(x,k).value]));
+}
+function vec(v,n,lo,hi,label,need){
+  need(tuple(v,n,lo,hi),label+' needs '+n+' bounded numbers');return copy(v);
+}
+export function parseDepthCamera(input,need){
+  const x=fields(input,['pos','rotDeg','imageSize','fov','intrinsics','clipDepthM'],'camera',need),
+    pos=vec(x.pos,3,-10000,10000,'camera position',need),rot=vec(x.rotDeg,3,-360,360,'camera rotation',need),
+    [w,h]=vec(x.imageSize,2,8,320,'imageSize',need),[near,far]=vec(x.clipDepthM??[.05,500],2,.01,1000,'clipDepthM',need);
+  need(Number.isInteger(w)&&Number.isInteger(h)&&w*h<=76800&&near<far&&
+    (x.fov!==undefined)!==(x.intrinsics!==undefined),'invalid raster, clipping or use of both fov and intrinsics');
+  let fx,fy,cx,cy;
+  if(x.intrinsics!==undefined){
+    [fx,fy,cx,cy]=vec(x.intrinsics,4,-640,2000,'intrinsics',need);
+    need(num(fx,5,2000)&&num(fy,5,2000)&&num(cx,-w,2*w)&&num(cy,-h,2*h),'invalid pinhole intrinsics');
+  }else{
+    need(num(x.fov,8,130),'vertical fov outside 8..130°');
+    fx=fy=h/(2*Math.tan(x.fov*rad/2));cx=w/2;cy=h/2;
+  }
+  return {pos,...axesFromRotation(rot),w,h,fx,fy,cx,cy,near,far};
+}
+
 export function install({GtaError,s}) {
   const saved=new WeakMap(),need=(ok,why)=>{if(!ok)throw new GtaError('depthPlate: '+why);};
-  function fields(x,allowed,label) {
-    need(x!==null&&typeof x==='object'&&!isProxy(x)&&!Array.isArray(x),label+' needs a plain record');
-    const p=Object.getPrototypeOf(x),keys=Reflect.ownKeys(x);
-    need((p===null||!isProxy(p)&&Object.getPrototypeOf(p)===null)&&keys.every(k=>
-      typeof k==='string'&&(!allowed||allowed.includes(k))&&data(own(x,k))),label+' needs own data fields and no unexpected keys');
-    return Object.fromEntries(keys.map(k=>[k,own(x,k).value]));
-  }
-  function vec(v,n,lo,hi,label){
-    need(tuple(v,n,lo,hi),label+' needs '+n+' bounded numbers');return copy(v);
-  }
-  function camera(input){
-    const x=fields(input,['pos','rotDeg','imageSize','fov','intrinsics','clipDepthM'],'camera'),
-      pos=vec(x.pos,3,-10000,10000,'camera position'),rot=vec(x.rotDeg,3,-360,360,'camera rotation'),
-      [w,h]=vec(x.imageSize,2,8,320,'imageSize'),[near,far]=vec(x.clipDepthM??[.05,500],2,.01,1000,'clipDepthM');
-    need(Number.isInteger(w)&&Number.isInteger(h)&&w*h<=76800&&near<far&&
-      (x.fov!==undefined)!==(x.intrinsics!==undefined),'invalid raster, clipping or use of both fov and intrinsics');
-    let fx,fy,cx,cy;
-    if(x.intrinsics!==undefined){
-      [fx,fy,cx,cy]=vec(x.intrinsics,4,-640,2000,'intrinsics');
-      need(num(fx,5,2000)&&num(fy,5,2000)&&num(cx,-w,2*w)&&num(cy,-h,2*h),'invalid pinhole intrinsics');
-    }else{
-      need(num(x.fov,8,130),'vertical fov outside 8..130°');
-      fx=fy=h/(2*Math.tan(x.fov*rad/2));cx=w/2;cy=h/2;
-    }
-    return {pos,...axesFromRotation(rot),w,h,fx,fy,cx,cy,near,far};
-  }
   function bytes(input,n,label){
     need(typeof input==='string'&&input.length===4*Math.ceil(n/3)&&/^[A-Za-z0-9+/]+={0,2}$/.test(input),
       label+' needs canonical base64 for the complete declared raster');
@@ -174,8 +175,8 @@ export function install({GtaError,s}) {
     need(b.length===n&&b.toString('base64')===input,label+' byte count or encoding mismatch');return b;
   }
   function render(input){
-    const q=fields(input,['sources','target','maxJumpM','maxJumpFrac','maxEdgePx','depthTieM','maxColorDiff','attach'],'render'),
-      target=camera(q.target),raw=fields(q.sources,null,'sources'),names=Object.keys(raw);
+    const q=fields(input,['sources','target','maxJumpM','maxJumpFrac','maxEdgePx','depthTieM','maxColorDiff','attach'],'render',need),
+      target=parseDepthCamera(q.target,need),raw=fields(q.sources,null,'sources',need),names=Object.keys(raw);
     need(num(names.length,1,3)&&names.every(nm)&&new Set(names.map(x=>x.toLowerCase())).size===names.length,'use 1..3 distinct source IDs');
     const {maxJumpM:jump=.12,maxJumpFrac:frac=.035,maxEdgePx:edge=12,depthTieM:tie=.025,maxColorDiff:colour=20,attach=true}=q;
     need(num(jump,0,10)&&num(frac,0,.4)&&num(edge,1,64)&&num(tie,0,.5)&&Number.isInteger(colour)&&num(colour,0,255)&&typeof attach==='boolean',
@@ -183,7 +184,7 @@ export function install({GtaError,s}) {
     const cfg={jump,frac,edge,tie,colour};
     let all=0;
     const sources=names.map(name=>{
-      const x=fields(raw[name],['view','rgb8','depth16le','unitM','surface8'],name+' source'),view=camera(x.view),n=view.w*view.h;
+      const x=fields(raw[name],['view','rgb8','depth16le','unitM','surface8'],name+' source',need),view=parseDepthCamera(x.view,need),n=view.w*view.h;
       all+=n;need(all<=130000,'too many supplied source samples');
       const unitM=x.unitM??.001;
       need(num(unitM,.0001,.05),'depth unitM must be .0001..05 m');
@@ -192,7 +193,7 @@ export function install({GtaError,s}) {
     });
     const plates=[],work={used:0,exceeded:false};
     for(const src of sources){
-      const o=renderSource(src,target,cfg,work);
+      const o=rasterizeDepthSource(src,target,cfg,work);
       if(work.exceeded)return {...flags,state:'blocked',reason:'raster-work-budget',testedSamples:work.used};
       plates.push(o);
     }
@@ -200,7 +201,7 @@ export function install({GtaError,s}) {
     let image=null,issue=null;
     if(attach){
       need(Array.isArray(s?.images),'image attachment unavailable');
-      const data=encode(target.w,target.h,a.RGBA).toString('base64');
+      const data=encodeDepthRGBA(target.w,target.h,a.RGBA).toString('base64');
       if(s.images.length>=12)issue='attachment_count_budget';
       else if(s.images.reduce((n,x)=>n+(x.data?.length??0),0)+data.length>8*1024*1024)issue='attachment_bytes_budget';
       else{
@@ -217,7 +218,7 @@ export function install({GtaError,s}) {
   function pick(p,input){
     const a=saved.get(p);
     need(a,'expected original depth plate result');
-    const [x,y]=vec(input,2,0,320,'pixel index');
+    const [x,y]=vec(input,2,0,320,'pixel index',need);
     need(Number.isInteger(x)&&Number.isInteger(y)&&x<a.target.w&&y<a.target.h,'pixel index outside target viewport');
     const i=y*a.target.w+x,j=a.owner[i],pixel=[x+.5,y+.5];
     if(j<0)return {...flags,state:j===-1?'uncovered':'conflict',pixel};
