@@ -4,6 +4,14 @@
 // The rules are high precision, and do not infer inputs or run the commands.
 const specs = [
   {
+    topic:'Review the recovered cut at original delivery addresses',use:'cadenceReview.plan',verify:[],
+    all:[/\b(?:pulldown|3[: ]2|recovered cadence|restored cadence)\b/, /\b(?:original (?:delivery )?(?:sample|frame) (?:addresses|clock|ranges?)|delivery sample (?:addresses|clock|ranges?)|before cadence recovery)\b/,
+      /\b(?:review|witness|native cut|editable cut|native trim)\w*\b/],
+    need:'Original Pulldown Desk recipe and independently expected proof file digest, explicit old delivery sample ranges, fixed-reference motion brief, and trusted exact PCM with sample origin.',
+    proof:'Re-run original recovery and exact per-row ownership, preserve all original ranges without rounding, then verify actual native RGB, cut links and PCM independently. No game, optical, capture-sync or release claim.',
+  },
+
+  {
     topic: 'Moving camera clean stage from supplied RGB-D', use: 'movingClean.build',
     verify: ['movingClean.trace', 'movingClean.deliver'],
     all: [/\b(?:moving clean (?:plate|stage)|clean (?:plate|background)|background restoration)\b/,

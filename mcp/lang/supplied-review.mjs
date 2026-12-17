@@ -6,6 +6,8 @@ const sourceNames = Object.freeze({
   'marker-plates':'Two independent fixed-camera sources, separately measured or supplied as original local clips.',
   'planar-control-map':'Explicit planar corner, withheld controls, moving marks and acceptable native trims.',
   'approved-take-witness':'A separate expected digest for an accepted Take Witness receipt and its original recipe.',
+  'hard-cadence-movie':'Original silent held-picture or hard-woven 3:2 source, with an independent exact digest.',
+  'trusted-pulldown-recipe':'Original Pulldown Desk recipe, expected receipt hash, and independent recovered RGB anchors in retained runs.',
   'native-stereo-wav':'An independent exact-origin stereo PCM WAV with a trusted source digest.',
   'sdr-stills':'Actual already-supplied opaque SDR picture samples at named frame addresses.',
   'caption-layout':'The original text, locked cue clock, guard regions, and allowed style/slot variants.',
@@ -21,6 +23,14 @@ const goalIntro = /\b(?:use|audit|proof|prov(?:e|ing)|show|check|verify|measure|
 const visualIntent = /\b(?:motion|visib\w*|mov\w*|shifts?|distances?|slides?|lifts?|travels?|stops?|leaves?|disappears?|returns?|recovery)\b/;
 const movie = /\b(?:mov(?:ie|ies)?|mp4s?|footage|film|videos?|recordings?|clips?)\b/;
 const cards = [
+  { id:'review-recovered-cadence', method:'cadenceReview.plan', methods:[],
+    needs:['hard-cadence-movie','trusted-pulldown-recipe','fixed-reference-regions','native-stereo-wav'],
+    should:(q,h)=>/\b(?:pulldown|3[: ]2|recovered cadence|restored cadence)\b/.test(q)&&/\b(?:cut|reopen|edit|trim|review|verify|witness)\w*\b/.test(q)&&
+      (h('trusted-pulldown-recipe')||/\b(?:delivery (?:sample|frame)|original (?:delivery )?addresses|original sample clock|before cadence recovery)\b/.test(q)),
+    local:'node tools/export-cadence-review.mjs --spec CADENCE-REVIEW.json --out NEW-review',
+    result:'Rerun the exact original cadence, preserve delivered sample ranges, then link the fully owned original native frames and independently verified PCM.',
+    limit:'Only coincident source/native boundaries and separately pinned held-out pictures. No invented timing, capture sync or visual/live/game approval.' },
+
   { id:'review-motion', method:'takeWitness.plan', methods:[],
     needs:['original-video','fixed-reference-regions'],
     should:(q,h)=>((movie.test(q)||h('original-video'))&&visualIntent.test(q)&&(h('original-video')||goalIntro.test(q)||q.endsWith('?'))),
@@ -117,8 +127,10 @@ export function suppliedReview({goal,sources}={},registry=[]){
     const matches=cards.filter(p=>(!p.method||available.has(p.method))&&p.should(q,k=>inventory.includes(k)));
     // A native cut explicitly based on a verified visual witness is a client
     // of motion review, not a second choice for that same requested deliverable.
-    const options=(matches.some(p=>p.id==='finish-witnessed-cut')?
-      matches.filter(p=>p.id!=='review-motion'):matches).map(p=>availableDescription(p,available,inventory));
+    const options=(matches.some(p=>p.id==='review-recovered-cadence')?
+      matches.filter(p=>!['review-motion','finish-witnessed-cut'].includes(p.id)):
+      matches.some(p=>p.id==='finish-witnessed-cut')?matches.filter(p=>p.id!=='review-motion'):matches)
+      .map(p=>availableDescription(p,available,inventory));
     if(!options.length)return {clause:count,state:'need-a-supplied-evidence-goal',next:'Name the desired review result and the source kind. Review the source catalog before selecting a tool; there is no live fallback.'};
     if(options.length>1)return {clause:count,state:'choose-one-reviewed-result',options,
       next:'These checks have different authority. Name the one output wanted for this clause, or separate them. No option was chosen or run.'};

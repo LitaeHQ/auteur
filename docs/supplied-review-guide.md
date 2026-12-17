@@ -43,7 +43,8 @@ own rules.
 
 The initial catalog covers single-clip motion proof, matched planar action
 between independent sources, lossless editing of a bound witnessed cut,
-caption checks on actual SDR stills, guarded SDR grade comparisons, authored
+strict native review at original 3:2 delivery sample addresses, caption checks
+on actual SDR stills, guarded SDR grade comparisons, authored
 proxy rehearsals and recipient-side archive acceptance. Untested or
 application-specific cases remain unlisted. It does not write an approval
 decision or certify any live, optical, editorial, or creative result.

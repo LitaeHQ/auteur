@@ -11,7 +11,8 @@ const first=(goal,sources)=>u(goal,sources).stages[0];
 test('source catalog and exact offline help list only registered reviewed calls; no files or effects',()=>{
   const q=u();
   assert.equal(q.state,'source-catalog');
-  assert.equal(q.lanes.length,7);
+  assert.ok(q.lanes.length>=8);
+  assert.ok(q.lanes.some(p=>p.method==='cadenceReview.plan'));
   assert.deepEqual(Object.keys(q.sourceKinds),suppliedSourceKinds);
   assert.ok(q.lanes.every(p=>!p.method||API.some(e=>e.name===p.method)));
   assert.deepEqual([q.filesRead,q.gameContacted,q.executed,q.approval],[false,false,false,null]);
