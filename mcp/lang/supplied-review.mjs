@@ -18,12 +18,15 @@ const sourceNames = Object.freeze({
   'review-archive':'A local review archive whose bytes have a separately supplied expected hash.',
   'paired-review-archives':'Accepted baseline and candidate original Review Press archives with independently known hashes and package IDs.',
   'approved-edition-scope':'Explicit same-clock frame rectangles and signed per-channel PCM ranges, plus unchanged caption and owner policy.',
+  'trusted-review-policy':'Independently expected recipient role/quorum policy digest and an explicit UTC evaluation time.',
+  'detached-review-statements':'Detached Ed25519 envelopes on this exact archive, package, case, edition and policy.',
   'archive-acceptance':'Original producer acceptance data plus the intended local destination or verify-only mode.',
 });
 export const suppliedSourceKinds = Object.freeze(Object.keys(sourceNames));
 const goalIntro = /\b(?:use|audit|proof|prov(?:e|ing)|show|check|verify|measure|compare|choose|find|diagnose|review|rehearse|repair|confirm|create|make|export|finish|open|reopen|deliver|hand off|package|seal|match)\w*\b/;
 const visualIntent = /\b(?:motion|visib\w*|mov\w*|shifts?|distances?|slides?|lifts?|travels?|stops?|leaves?|disappears?|returns?|recovery)\b/;
 const movie = /\b(?:mov(?:ie|ies)?|mp4s?|footage|film|videos?|recordings?|clips?)\b/;
+const requestsReviewSeal=q=>/\b(?:attest\w*|detached sign\w*|ed25519)\b/.test(q)&&/\b(?:role\w*|quorum|policy|veto|review archive)\b/.test(q);
 const cards = [
   { id:'verify-scoped-edition', method:'editionGuard.plan', methods:[],
     needs:['paired-review-archives','approved-edition-scope'],
@@ -81,9 +84,15 @@ const cards = [
     local:'node tools/archive-first-take.mjs --spec TAKE.json --choose APPROVED-VIEW --expect ATTEMPT_SHA256 --out NEW-review.tar',
     result:'Diagnose a named target/control failure and use only offered corrections before sealing a sampled proxy review.',
     limit:'Synthetic image/scene only. This is not a recorded game frame, lens-focus proof, verified gameplay or a release.' },
+  { id:'verify-review-attestations', method:'reviewSeal.plan', methods:[],
+    needs:['review-archive','trusted-review-policy','detached-review-statements'],
+    should:requestsReviewSeal,
+    local:'node tools/review-seal.mjs --spec CASE.json --out NEW-result.json',
+    result:'Reopen the exact review and verify the separately trusted policy, roles, dates and detached case/edition-bound attestations.',
+    limit:'No private key access, human identity claim, publishing, key provisioning or live-world evidence.' },
   { id:'reopen-review-archive', method:'reviewDesk.plan', methods:[],
     needs:['review-archive','archive-acceptance'],
-    should:q=>/\b(?:reopen|accept|inspect|verify|audit|read|open|receive|recipient|hand ?off|check|test)\w*\b/.test(q)&&
+    should:q=>!requestsReviewSeal(q)&&/\b(?:reopen|accept|inspect|verify|audit|read|open|receive|recipient|hand ?off|check|test)\w*\b/.test(q)&&
       /\b(?:bag|archive|review package|review bundle|review tar|recipient handoff)\b/.test(q),
     local:'node tools/reopen-review-bag.mjs --spec ACCEPTANCE.json --in REVIEW.tar',
     result:'Reopen the independently pinned local review archive, validate linked original media and checked acceptance boundaries.',

@@ -70,6 +70,13 @@ const specs = [
     proof: 'Decode actual native-stamped samples independently; check target position, signed change, and absence before/after, with no identity, world cleanup, release or gameplay claim.',
   },
   {
+    topic:'Verify signed review attestations against the pinned recipient policy',use:'reviewSeal.plan',verify:[],
+    all:[/\b(?:review (?:archive|package|bag)|review press|recipient review|editorial review)\b/, /\b(?:attest\w*|detached signatures?|ed25519)\b/,
+      /\b(?:role\w*|quorum|pinned policy|recipient policy|veto)\b/],
+    need:'Independently pinned archive SHA-256, native package key and policy digest, exact edition/case, one declared UTC evaluation instant and detached signed envelopes.',
+    proof:'Reopen the actual review archive, validate detached signatures and current-as-declared role thresholds without hiding holds or replayed signatures. This does not sign, publish, or verify human identity.',
+  },
+  {
     topic: 'Offline first take and review archive', use: 'firstTake.rehearse', before: ['firstTake.schema'],
     verify: ['firstTake.inspect', 'firstTake.options', 'firstTake.repair', 'firstTake.archivePlan'],
     all: [/\b(?:first take|offline (?:proxy |camera )?review|proxy (?:rehearsal|review|first take)|authored (?:scene|take)|supplied (?:scene|camera views?)|given candidate camera views?)\b/,
