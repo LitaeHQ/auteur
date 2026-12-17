@@ -111,6 +111,14 @@ const specs = [
     proof:'Reopen the actual review archive, validate detached signatures and current-as-declared role thresholds without hiding holds or replayed signatures. This does not sign, publish, or verify human identity.',
   },
   {
+    topic:'Recover witnessed sampled marker motion from fixed supplied views',use:'motionWitness.plan',verify:[],
+    all:[/\b(?:supplied|provided|offline|local|existing|native png)\b/, /\b(?:multiview|multi view|fixed (?:calibrated )?(?:cameras?|views?)|several (?:cameras?|views?)|two fit views)\b/,
+      /\b(?:markers?|color signatures?|colour signatures?)\b/, /\b(?:3d|world track|world coordinates?|triangulat\w*|motion track)\b/,
+      /\b(?:withheld|held out|independent (?:third )?(?:view|camera)|third (?:view|camera))\b/],
+    need:'Pinned actual opaque native PNGs for preserved frame labels, fixed calibrated camera poses and FOV, distinct named color signatures and shared surveyed static controls.',
+    proof:'Fit only the declared fit rays, validate exact Float32 output with independent held-out views, refuse incomplete or contradictory samples, and export STEP world marker channels without promoting synchrony, clearance or gameplay.',
+  },
+  {
     topic: 'Offline first take and review archive', use: 'firstTake.rehearse', before: ['firstTake.schema'],
     verify: ['firstTake.inspect', 'firstTake.options', 'firstTake.repair', 'firstTake.archivePlan'],
     all: [/\b(?:first take|offline (?:proxy |camera )?review|proxy (?:rehearsal|review|first take)|authored (?:scene|take)|supplied (?:scene|camera views?)|given candidate camera views?)\b/,

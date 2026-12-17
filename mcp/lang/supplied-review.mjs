@@ -23,6 +23,8 @@ const sourceNames = Object.freeze({
   'accepted-edition-guard-proof':'Accepted original paired retake guard recipe and independently expected exact receipt digest.',
   'pinned-prior-screening-folders':'Original local viewing-only folders and expected private receipts, with unchanged disclosure modes and exact prior frame windows.',
   'approved-screening-window':'Explicit authorized original global frame window and separately chosen PCM/caption scope.',
+  'pinned-marker-view-stills':'Actual native opaque PNG marker frames at declared correspondence labels, with exact separately expected hashes.',
+  'fixed-multiview-calibration':'Distinct fixed camera poses/intrinsics, shared surveyed controls and a separate withheld camera.',
   'archive-acceptance':'Original producer acceptance data plus the intended local destination or verify-only mode.',
 });
 export const suppliedSourceKinds = Object.freeze(Object.keys(sourceNames));
@@ -107,6 +109,12 @@ const cards = [
     local:'node tools/export-screening-window.mjs --spec SCREENING.json --out NEW-directory',
     result:'From the exact archived cut, rebuild only selected decoded picture and explicitly opted-in PCM or whole cue sidecar; no original source files or edit links in share.',
     limit:'No external sharing or identity masking. No clips with split caption cues or rounded audio/caption endpoints. Inspect the actual selected content before sharing.' },
+  { id:'witness-sampled-world-motion', method:'motionWitness.plan', methods:[],
+    needs:['pinned-marker-view-stills','fixed-multiview-calibration'],
+    should:q=>/\b(?:multiview|multi view|fixed (?:calibrated )?(?:cameras?|views?)|third (?:view|camera))\b/.test(q)&&/\b(?:3d|triangulat\w*|world track|world coordinates?)\b/.test(q)&&/\b(?:markers?|color signatures?|colour signatures?)\b/.test(q),
+    local:'node tools/export-motion-witness.mjs --spec MOTION.json --out NEW-directory',
+    result:'Recover bounded sampled 3D marker positions only from declared fit cameras, check precise editable outputs against separately held-out views, and export native STEP keys.',
+    limit:'Not a camera solve, arbitrary footage tracking, acquisition synchrony, continuous interpolation, world clearance, or actual game evidence.' },
   { id:'reopen-review-archive', method:'reviewDesk.plan', methods:[],
     needs:['review-archive','archive-acceptance'],
     should:q=>!requestsReviewSeal(q)&&!requestsScreening(q)&&!requestsEditionImpact(q)&&/\b(?:reopen|accept|inspect|verify|audit|read|open|receive|recipient|hand ?off|check|test)\w*\b/.test(q)&&
