@@ -124,6 +124,9 @@ function picture(q,w,h,images,need){
 const pos=(a,w,h)=>Array.isArray(a)&&a.length===4&&a.every((v,i)=>int(v,0,i%2?h:w))&&a[0]<a[2]&&a[1]<a[3];
 const intersects=(x,y,b)=>x>=b[0]&&x<b[2]&&y>=b[1]&&y<b[3];
 
+// Shared, unchanged offline SDR PNG transport for raster proof modules.
+export {picture as decodeSdrProofPicture,encode as encodeSdrProofRgb};
+
 function brief(raw,images,need){
   const q=fields(rawData(raw,need),['format','transfer','layout','clock','masks','frames','variants','limits'],
     ['format','transfer','layout','clock','masks','frames','variants'],need,'proof');

@@ -56,6 +56,16 @@ const specs = [
     proof: 'Require valid controls and distinguish supported pixels from holes. No arbitrary screenshot geometry or live evidence is inferred.',
   },
   {
+    topic: 'Timed camera chase through a moving authored set', use: 'chaseRoute.plan',
+    verify: ['chaseRoute.edge', 'chaseRoute.check', 'chaseRoute.preview', 'chaseRoute.handoff'],
+    all: [/\b(?:authored|supplied|proxy|offline|previs)\b/, /\b(?:camera chase|chase route|moving camera route|timed dolly|traveling camera|travelling camera)\b/,
+      /\b(?:moving (?:set|screen|proxy|blocker|scenery|obstacle)|moving set pieces|translating (?:box|blocker)|motion gates)\b/,
+      /\b(?:sight\w*|clearance|view\w*|framing|occlu\w*|block\w*)\b/],
+    exclude: /\b(?:in (?:story mode|the (?:running|live) game)|during gameplay)\b/,
+    need: 'Exact native gate frames and explicit allowed camera marks, authored moving bounds, named watched roles and sight points, lens and relative speed constraints.',
+    proof: 'Continuous moving-box eye/ray and per-aspect framing checks; rerender every native frame. Use checked portable route and proxy preview, not world clearance or a real camera command.',
+  },
+  {
     topic: 'Virtual finger clearance', use: 'fingerWrap.plan', verify: ['fingerWrap.inspect'],
     all: [/\b(?:thumbs?|fingers?|digits?|fingertips?)\b/, /\b(?:cylind\w*|round handles?|round grips?|tube|round bars?)\b/,
       /\b(?:fit\w*|wrap\w*|clasp\w*|clearance|oppos\w*|grip\w*|touch\w*|joint\w*)\b/],
@@ -190,6 +200,15 @@ const specs = [
       /\b(?:held out|withheld|proof|check\w*|test\w*|verify|audit\w*)\b/],
     need: 'Original authored SubtitleLayout, actual opaque SDR PNG samples, matching supplied glyph alpha masks, and explicit fitting, withheld and blank frames.',
     proof: 'Choose only from author-offered styles on fitting frames, then lock the choice and check supplied withheld samples. Actual composite PNG and exact local proof are not player or game approval.',
+  },
+  {
+    topic: 'Grade dailies against actual held-out plates', use: 'gradeDailies.plan', before: ['gradeDailies.schema'],
+    verify: ['gradeDailies.inspect','gradeDailies.render','gradeDailies.handoff','gradeDailies.check'],
+    all: [/\b(?:grade|grading|colour match|color match|colour continuity|color continuity)\b/,
+      /\b(?:sdr|provided plates?|supplied (?:plates?|stills?|pictures?)|reference plates?)\b/,
+      /\b(?:held out|withheld|dailies|pixel proof|protected controls?)\b/],
+    need: 'Exact opaque SDR plates, authored same-sized chart and reference rectangles, protected controls and separate textured held-out pairs.',
+    proof: 'Lock the existing chart grade and cube before held-out testing. Quantized pixel residuals and unchanged controls decide the proof; do not infer a camera match, game state or final appearance.',
   },
 ];
 

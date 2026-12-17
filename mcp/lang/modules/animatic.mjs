@@ -129,12 +129,12 @@ export function install({globals,s,GtaError}) {
       need((d.view!==undefined)!==(d.camera!==undefined),id+' needs either a static view or original camera plan');
       if(d.camera!==undefined) {
         fields(d.camera,['kind','plan'],id+' camera');
-        need(['tracking','rigShot','procession','cameraEditorial'].includes(d.camera.kind),id+' camera can be tracking, rigShot, procession or cameraEditorial');
-        need(typeof globals[d.camera.kind]?.frame==='function',id+' camera planner unavailable');
+        need(['tracking','rigShot','procession','cameraEditorial','chaseRoute'].includes(d.camera.kind),id+' camera can be tracking, rigShot, procession, cameraEditorial or chaseRoute');
+        need(typeof globals[d.camera.kind]?.[d.camera.kind==='chaseRoute'?'sourceFrame':'frame']==='function',id+' camera planner unavailable');
       }
       need(d.motion===undefined||d.rig===undefined,id+' uses a rig or a motion score, not both');
-      if(d.camera?.kind==='cameraEditorial')
-        need(d.motion===undefined&&d.rig===undefined,id+' cameraEditorial source owns its authored static-box motion');
+      if(['cameraEditorial','chaseRoute'].includes(d.camera?.kind))
+        need(d.motion===undefined&&d.rig===undefined,id+' moving camera source owns its authored static-box motion');
       need(d.motionOffsetS===undefined||d.motion!==undefined&&inRange(d.motionOffsetS,-60,60),id+' motionOffsetS needs a motion score and bounded seconds');
       need(d.rigColours===undefined||d.rig!==undefined,id+' rigColours requires a rig spec');
       const boxes=structuredClone(d.boxes===undefined?{}:d.boxes);
@@ -188,9 +188,9 @@ export function install({globals,s,GtaError}) {
       need(inRange(atS,0,600),'proxy source sample must be within its first 600 seconds: '+row.source);
       let view=d.staticView, poses={};
       if(d.camera!==undefined) {
-        const f=globals[d.camera.kind].frame(d.camera.plan,atS);
+        const f=globals[d.camera.kind][d.camera.kind==='chaseRoute'?'sourceFrame':'frame'](d.camera.plan,atS);
         view=f.view;
-        if(d.camera.kind==='cameraEditorial')poses=f.poses;
+        if(['cameraEditorial','chaseRoute'].includes(d.camera.kind))poses=f.poses;
       }
       if(d.motion!==undefined) poses=globals.motionScore.at(d.motion,1000*(atS+(d.motionOffsetS??0))).poses;
       if(d.rig) poses=Object.fromEntries(Object.entries(globals.rig.at(d.rig,atS).parts).map(([id,q])=>[id,{pos:q.pos,rotDeg:q.rotDeg}]));

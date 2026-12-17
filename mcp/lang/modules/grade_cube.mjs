@@ -25,7 +25,7 @@ function plain(o,fields,where,need) {
 }
 
 // Sample exactly the stored rounded node data, not a higher precision version.
-function readGrid(data,n,x,mode) {
+export function readGrid(data,n,x,mode) {
   const N=n-1,u=x.map(v=>clamp(v)*N),k=u.map(v=>Math.min(N-1,Math.floor(v)));
   const f=u.map((v,i)=>v-k[i]),base=k[0]+n*(k[1]+n*k[2]);
   const stride=[1,n,n*n],out=[0,0,0];
