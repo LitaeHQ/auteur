@@ -30,9 +30,14 @@ ignored folders. `--facts` rebuilds the records only, `--wiki` the wiki mirror o
 asset files (interiors, entrances, floors, model materials) with vicerpf and then rebuilds the records: it is not part
 of `--all` because its first run takes about 45 minutes.
 
-## Connect Claude Code, Codex or Gemini CLI
+## Connect an AI agent
 
-From the clone root in PowerShell, run the line for your client. PowerShell expands
+Auteur works with any agent that supports local MCP servers over stdio. In your
+client’s MCP settings, name the server `auteur`, set the command to `node` and pass
+the absolute path to `mcp\server.mjs` as its only argument.
+
+For Codex, Claude Code or Gemini CLI, you can register the server from the clone root
+with one of these PowerShell commands. PowerShell expands
 `$PWD` to an absolute path, so the server can start from another directory.
 
 ```powershell

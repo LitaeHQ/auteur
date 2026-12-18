@@ -1,9 +1,9 @@
 <p align="center"><img src="branding/auteur.png#gh-dark-mode-only" alt="Auteur" width="420"></p>
 
-# Auteur — GTA 6 MCP server for offline Story Mode
+# Auteur | GTA 6 MCP server for offline Story Mode
 
-Auteur connects **Claude Code, Codex and Gemini CLI** to Grand Theft Auto VI (GTA 6) through
-the Model Context Protocol (MCP). Direct actors, drive vehicles, move the camera and record
+Auteur connects **Codex, Claude Code and other AI agents** to Grand Theft Auto VI (GTA 6)
+through the Model Context Protocol (MCP). Direct actors, drive vehicles, move the camera and record
 a take with game audio. You can also [write JavaScript from the terminal](docs/language.md).
 
 > **Try asking** “Film my character for three seconds. Start six metres behind me, swing
@@ -67,7 +67,8 @@ node mcp\knowledge\build.mjs --all
 node tools\mcp-call.mjs --init
 ```
 
-Register **one** client from the checkout in PowerShell, then start a fresh agent session.
+Use any [MCP client that supports local stdio servers](docs/install.md#connect-an-ai-agent).
+Here are three PowerShell examples. Run the line for your client, then start a fresh session.
 
 ```powershell
 claude mcp add auteur -- node "$PWD\mcp\server.mjs"

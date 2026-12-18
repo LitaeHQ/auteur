@@ -1,4 +1,4 @@
-# GTA 6 MCP examples for Claude Code, Codex and Gemini CLI
+# GTA 6 MCP prompts and examples for AI agents
 
 [Auteur](../README.md) is a local MCP server for GTA VI offline Story Mode. Start with a
 question the agent can answer without a game connection. Then try a shot in free roam.
@@ -21,7 +21,7 @@ should report zero requests to the game. This only plans the shot.
 
 ## How do I check that an agent can control GTA VI?
 
-After [connecting your client](install.md#connect-claude-code-codex-or-gemini-cli),
+After [connecting your client](install.md#connect-an-ai-agent),
 start offline Story Mode and ask the agent:
 
 > Use Auteur’s status and capabilities tools. Report the game build, whether the
