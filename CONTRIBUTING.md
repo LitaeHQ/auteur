@@ -85,7 +85,7 @@ ones you ran and against what (simulator, or the game and its build number).
   protocol number are what installed addons and MCP configurations depend on. Changing one is a protocol change:
   raise the protocol number and keep the old one answering.
 - **No dependencies.** The addon links only ViceHook and the Windows SDK. The server and tools are plain Node.
-- **Story mode, offline.** Nothing here is for multiplayer or for getting around another party's protections.
+- **Respect protections.** Do not bypass another party's protections.
 - Line endings are set by `.gitattributes` (LF; CRLF for `.bat`). Comments say why, in plain sentences.
 
 ## Adding capability

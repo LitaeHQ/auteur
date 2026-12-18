@@ -1,6 +1,6 @@
 # Install Auteur, the GTA 6 MCP server for Windows
 
-Auteur uses a local Node.js process over MCP stdio. Live control is for GTA VI offline Story Mode.
+Auteur uses a local Node.js process over MCP stdio.
 Check the [tested game build](status.md) before building the ViceHook add-on.
 
 ## Requirements

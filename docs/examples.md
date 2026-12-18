@@ -1,6 +1,6 @@
 # GTA 6 MCP prompts and examples for AI agents
 
-[Auteur](../README.md) is a local MCP server for GTA VI offline Story Mode. Start with a
+[Auteur](../README.md) is a local MCP server for GTA VI. Start with a
 question the agent can answer without a game connection. Then try a shot in free roam.
 
 ## Can I try Auteur without running GTA VI?
@@ -22,7 +22,7 @@ should report zero requests to the game. This only plans the shot.
 ## How do I check that an agent can control GTA VI?
 
 After [connecting your client](install.md#connect-an-ai-agent),
-start offline Story Mode and ask the agent:
+start GTA VI and ask the agent:
 
 > Use Auteur’s status and capabilities tools. Report the game build, whether the
 > add-on is connected and which camera functions are available. Leave the game unchanged.

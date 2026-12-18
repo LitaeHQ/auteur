@@ -1,6 +1,6 @@
 <p align="center"><img src="branding/auteur.png#gh-dark-mode-only" alt="Auteur" width="420"></p>
 
-# Auteur | GTA 6 MCP server for offline Story Mode
+# Auteur | GTA 6 MCP server
 
 Auteur connects **Codex, Claude Code and other AI agents** to Grand Theft Auto VI (GTA 6)
 through the Model Context Protocol (MCP). Direct actors, drive vehicles, move the camera and record
@@ -13,7 +13,7 @@ a take with game audio. You can also [write JavaScript from the terminal](docs/l
 
 **Developer preview.** Live control requires your own game and [ViceHook](https://github.com/0x000NULL/vicehook)
 on Windows. Developed against the GTA VI Xbox Series 1.0.2.1 build (`1794606036`) running under larp.
-Offline Story Mode only. Auteur is an independent, non-commercial project.
+Auteur is an independent, non-commercial project.
 
 ## What can an AI agent do in GTA VI?
 
@@ -93,7 +93,7 @@ configuration and removal. You can also [try command discovery without the game]
 | [docs/testing.md](docs/testing.md) | The simulator, the checks, the capture helper's test and the benchmarks. |
 | [docs/bench.md](docs/bench.md) | Blind trials: fresh agents on unfamiliar requests, what each run records and how runs are compared. |
 | [docs/status.md](docs/status.md) | What is checked in the game, what only in the simulator, and the known limits. |
-| [docs/release-notes.md](docs/release-notes.md) | What the current developer preview adds, what passed live, offline only, skipped or visually pending. |
+| [docs/release-notes.md](docs/release-notes.md) | New features, live and simulator test results, skipped checks and pending visual reviews. |
 | [docs/roadmap.md](docs/roadmap.md) | The vision for agent control, next steps and how we measure progress. |
 | [docs/protocol.md](docs/protocol.md) | The pipe protocol between the MCP server and the addon, and the addon's files beside ViceHook. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on it: layout, adding capability, checks, conventions, what never goes into a commit. |

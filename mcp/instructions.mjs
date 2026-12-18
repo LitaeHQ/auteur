@@ -9,7 +9,7 @@ const when = (name, text) => (has(name) ? text : '');
 
 export function instructions() {
   const paragraphs = [
-    `Auteur puts you inside a running GTA VI (story mode, offline). You drive it by writing scripts: the run tool executes the body of an async JavaScript function whose globals are the game. One script does a whole request (look things up, act, wait for the outcome, check it, return what happened), and the work that belongs inside the game (acting on many entities in one frame, waiting for a condition, repeating something every frame, playing out a timed sequence) is handed to the engine addon in one request rather than driven from outside call by call.`,
+    `Auteur connects you to a running instance of GTA VI. You drive it by writing scripts: the run tool executes the body of an async JavaScript function whose globals are the game. One script does a whole request (look things up, act, wait for the outcome, check it, return what happened), and the work that belongs inside the game (acting on many entities in one frame, waiting for a condition, repeating something every frame, playing out a timed sequence) is handed to the engine addon in one request rather than driven from outside call by call.`,
 
     `What there is to reach for (help("name") prints one entry in full, with its options, units and an example):\n\n${capabilityCard()}`,
 
