@@ -64,7 +64,10 @@ test('missing ray, occluded or off-screen target, and failed aim cannot earn exp
     assert.equal(r.framingVerified, expected);
     assert.equal(r.focusVerified, true); // wire compatibility for the historical camera hint
     assert.equal(r.opticalFocusVerified, null);
-    assert.deepEqual(f.events, [['camera.lookAt'], ['still', 'still', false], ['camera.release']]);
+    // A target reported off screen right after the cut is asked about once more: the first answer can be for the
+    // frame before the new view rendered. Every other answer is taken as given.
+    const asked = reply.ok !== false && reply.value.framing.onScreen === false ? [['camera.lookAt'], ['camera.lookAt']] : [['camera.lookAt']];
+    assert.deepEqual(f.events, [...asked, ['still', 'still', false], ['camera.release']]);
     if (reply.ok === false || reply.state !== 'verified') assert.equal(r.cutSettle, undefined);
   }
   const legacyOnly = context({ state: 'verified', value: { focusVerified: true } });
@@ -106,5 +109,7 @@ test('warnings attribute negatives to verified aim, not pixels in the attached i
   const unknown = await context(rendering({ occlusionChecked: false, occluded: true })).shot({ cutSettleMs: 0 });
   assert.equal(unknown.warning, undefined);
   const failed = await context({ ...rendering({ onScreen: false }), ok: false }).shot({ cutSettleMs: 0 });
-  assert.equal(failed.warning, undefined);
+  // A failed aim is said, as a fact about the camera, still not about the pixels.
+  assert.match(failed.warning, /^the camera director did not aim at the focus \(/);
+  assert.doesNotMatch(failed.warning, /(?:this picture|captured pixels)/i);
 });

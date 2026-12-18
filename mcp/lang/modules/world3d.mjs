@@ -6,6 +6,11 @@
 // collision (and an interior) to load, then watches for a fall. Discovery (world.scan, world.pools) reports every
 // default, clamp and cap it applied, and an invalid argument is an error, never a different query.
 export const api = [
+  { name: 'world.street', sig: 'world.street(where = me, { lineM }?)',
+    returns: '{ pos, id, named, crossingId?, onRoad, node: { pos, headingDeg, distanceM } | null, lateralM, line?: [[x, y, z], ...] }',
+    tags: ['street', 'road', 'on this street', 'this street', 'this road', 'traffic', 'cars on the street', 'carriageway', 'road node', 'street name'],
+    summary: 'The road a place is on, from the game\'s road data. id is the street\'s name as the game gives it (a hash, not text: there is no readable street name on this build); two places are on the same street when their ids are equal, and named is false where there is no street (a field, a track infield). onRoad says the point is on the carriageway; node is the nearest road node with the road\'s direction there, lateralM how far the point lies from the road line through it. With lineM the street is followed that far both ways through its road nodes and returned as line (bends included; it ends where the street does). world.vehicles(radius, { street: true }) keeps the vehicles within marginM of that line (on the carriageway or parked at the kerb; a lot beside the street does not count, raise marginM to take those in; a car on a crossing street counts only at the junction). It throws where the player is on no street. Cars come and go: a result is the street at that moment.',
+    example: 'const st = await world.street(); const cars = await world.vehicles(150, { street: true }); for (const c of cars) await c.paint("hot pink"); return { street: st.id, painted: cars.length }' },
   { name: 'me.teleport', sig: 'me.teleport([x, y, z?], { layer = "auto", near, exact = false, air = false, watchMs = 2000, holdMs = 3000, rollback = true } = {})',
     returns: '{ pos, surface: { z, kind, material, interior, headroomM }, chosenBy, surfaces: { count, layers: [{ z, kind }] }, collision, watch: { ms, droppedM }, outcome: "landed", timings: { tookMs, findMs, interiorMs, holdMs, watchMs }, streetZ?, interior?, water? } | air: { pos, air: true, outcome: "placed in the air" | "placed", aboveSurfaceM, surfaceBelow: { z, water }, collision, rolledBack: false }',
     tags: ['player', 'teleport', 'coordinates', 'roof', 'floor', 'street', 'inside', 'interior', 'fall', 'height'],
@@ -52,6 +57,24 @@ export const api = [
 // collision streaming in 700 ms after it is asked for), Transport Security (interior 7002 floor 4.7 under a roof at
 // 12.5), and a deck at (3500, 3500) z 20 that a ped falls through 0.6 s after standing on it.
 export const checks = [
+  { name: 'game: world.street: no street on a track infield, a named street with its road node in a town, and the street filter keeps the cars along it', in: ['game'], changes: true,
+    code: `const home = await me.pos(); const out = {}; let made = null;
+try {
+  await me.goto("Boone Speedway"); await sleep(3000);
+  out.infield = await world.street(); let refused = ""; try { await world.vehicles(60, { street: true }); } catch (e) { refused = e.message; } out.refused = refused.slice(0, 120);
+  await me.teleport([-2548.4, -3213.3]); await sleep(6000);
+  out.here = await world.street(); const lined = await world.street(undefined, { lineM: 120 }); out.line = lined.line.length; out.lineLat = lined.lateralM;
+  const at = await me.pos(); made = await spawn.vehicle("sultan", { inside: false, keepPrevious: true, at: [-2538.3, -3206.1, at[2] + 0.3], heading: 265.3 }); await sleep(1500);
+  const all = await world.vehicles(150), cars = await world.vehicles(150, { street: true });
+  out.n = [cars.length, all.length]; out.far = Math.max(...cars.map(c => c.seen.street.lateralM)); out.same = cars.every(c => c.seen.street.id === out.here.id);
+  out.onRoadKept = cars.some(c => c.handle === made.handle);
+} finally { if (made) await made.delete().catch(() => {}); for (let i = 0; i < 4; i++) { try { await me.teleport(home); break; } catch (e) { await sleep(3000); } } }
+log(out);
+return out.infield.named === false && out.infield.node === null && /not on or beside a named street/.test(out.refused)
+  && out.here.named === true && /^0x[0-9A-F]{8}$/.test(out.here.id) && out.here.node && out.here.node.distanceM < 15 && out.here.lateralM < 12
+  && out.here.node.headingDeg > 250 && out.here.node.headingDeg < 285
+  && out.line >= 6 && out.lineLat < 12 && out.onRoadKept
+  && out.n[0] >= 3 && out.n[0] < out.n[1] && out.far <= 12 && out.same;` },
   { name: 'the street under a roof is the street, the roof the roof', in: ['sim'], changes: true,
     code: 'const start = await me.pos(); const st = await me.teleport([-2337.4, -763.5], { layer: "street" }); const bare = await me.teleport([-2337.4, -763.5]); const roof = await me.teleport([-2337.4, -763.5], { layer: "roof" }); await me.teleport(start, { exact: true }); log(st.surface.kind, st.pos[2], st.chosenBy, bare.surface.kind, roof.surface.kind, roof.pos[2], st.surfaces.count); return /street height/.test(st.chosenBy) && Math.abs(st.streetZ - 5) < 0.5 && Math.abs(st.pos[2] - 6) < 1.5 && Math.abs(bare.pos[2] - 6) < 1.5 && roof.surface.kind === "roof" && Math.abs(roof.pos[2] - 32) < 1.5 && st.surfaces.count >= 2' },
   { name: 'a height hint picks the floor nearest it', in: ['sim'], changes: true,
@@ -406,6 +429,100 @@ export function install(ctx) {
   }
   void origPools;
 
+  // The road a place is on, from the game's road data. The game gives a street's name as a hash, not as text: two
+  // places are on the same street when the hashes are equal. Three natives per point, any number of points in one
+  // request.
+  const f32 = (hex, at) => Buffer.from(hex.slice(at * 2, at * 2 + 8), 'hex').readFloatLE(0);
+  const u32 = (hex, at) => '0x' + Buffer.from(hex.slice(at * 2, at * 2 + 8), 'hex').readUInt32LE(0).toString(16).toUpperCase().padStart(8, '0');
+  async function streetsAt(points) {
+    const r = await ctx.globals.native.batch(points.flatMap(q => [
+      { name: 'GET_STREET_NAME_AT_COORD', args: [q, { buf: 8 }, { buf: 8 }] },
+      { name: 'IS_POINT_ON_ROAD', args: [q, 'none'] },
+      { name: 'GET_CLOSEST_VEHICLE_NODE_WITH_HEADING', args: [q, { buf: 24 }, { buf: 8 }, 1, 3.0, false] },
+    ]));
+    return points.map((q, i) => {
+      const name = r[3 * i], node = r[3 * i + 2];
+      const id = name && name.bufs ? u32(name.bufs[0].hex, 0) : '0x00000000', crossing = name && name.bufs ? u32(name.bufs[1].hex, 0) : '0x00000000';
+      const found = !!(node && (node.value === true || node.result === true || node.value === 1) && node.bufs);
+      let nodeOut = null, lateralM = null;
+      if (found) {
+        // The node comes back as three packed floats, its heading in radians (0 = north, counter-clockwise).
+        const n = [f32(node.bufs[0].hex, 0), f32(node.bufs[0].hex, 4), f32(node.bufs[0].hex, 8)], h = f32(node.bufs[1].hex, 0) * 180 / Math.PI;
+        const fx = -Math.sin(h * Math.PI / 180), fy = Math.cos(h * Math.PI / 180);
+        lateralM = round(Math.abs((q[0] - n[0]) * fy - (q[1] - n[1]) * fx), 1);
+        nodeOut = { pos: n.map(v => round(v, 2)), headingDeg: round(((h % 360) + 360) % 360, 1), distanceM: round(Math.hypot(q[0] - n[0], q[1] - n[1]), 1) };
+      }
+      return { pos: q.map(v => round(v, 2)), id, named: id !== '0x00000000', ...(crossing !== '0x00000000' ? { crossingId: crossing } : {}),
+        onRoad: r[3 * i + 1] === true || r[3 * i + 1] === 1, node: nodeOut, lateralM };
+    });
+  }
+  // The street as a line: from the node nearest the place, the road is followed both ways through its own nodes
+  // (six probes 15 m apart per arm and request, re-aimed at the last node's direction, so bends are followed), for
+  // as long as the probes are still on the same street. Where a car is relative to that line does not depend on
+  // which node happens to be nearest the car: at a junction that is often a node of the crossing street.
+  async function streetLine(start, lengthM) {
+    const fwd = h => [-Math.sin(h * Math.PI / 180), Math.cos(h * Math.PI / 180)];
+    const f0 = fwd(start.node.headingDeg);
+    const arms = [1, -1].map(sign => ({ at: start.node.pos, dir: [f0[0] * sign, f0[1] * sign], pts: [], len: 0, done: false }));
+    for (let round = 0; round < 8 && arms.some(a => !a.done); round++) {
+      const live = arms.filter(a => !a.done);
+      const ask = live.flatMap(a => [1, 2, 3, 4, 5, 6].map(k => [a.at[0] + a.dir[0] * 15 * k, a.at[1] + a.dir[1] * 15 * k, a.at[2]]));
+      const rows = await streetsAt(ask);
+      live.forEach((a, n) => {
+        let advanced = false, lastHeading = null;
+        for (let k = 0; k < 6; k++) {
+          const r = rows[n * 6 + k];
+          if (!r.node || (r.id !== start.id && r.crossingId !== start.id) || r.node.distanceM > 12) break;
+          const prev = a.pts.length ? a.pts[a.pts.length - 1] : start.node.pos, step = Math.hypot(r.node.pos[0] - prev[0], r.node.pos[1] - prev[1]);
+          if (step < 3) continue; // the same node again
+          a.pts.push(r.node.pos); a.len += step; advanced = true; lastHeading = r.node.headingDeg;
+          if (a.len >= lengthM) break;
+        }
+        if (!advanced || a.len >= lengthM) { a.done = true; return; }
+        const f = fwd(lastHeading), same = f[0] * a.dir[0] + f[1] * a.dir[1] >= 0 ? 1 : -1;
+        a.dir = [f[0] * same, f[1] * same]; a.at = a.pts[a.pts.length - 1];
+      });
+    }
+    return [...arms[1].pts.slice().reverse(), start.node.pos, ...arms[0].pts];
+  }
+  const offLine = (q, line, headingDeg) => {
+    if (line.length < 2) { const fx = -Math.sin(headingDeg * Math.PI / 180), fy = Math.cos(headingDeg * Math.PI / 180); return Math.abs((q[0] - line[0][0]) * fy - (q[1] - line[0][1]) * fx); }
+    let best = Infinity;
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, ay] = line[i], [bx, by] = line[i + 1], dx = bx - ax, dy = by - ay;
+      const t = Math.max(0, Math.min(1, ((q[0] - ax) * dx + (q[1] - ay) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(q[0] - ax - t * dx, q[1] - ay - t * dy));
+    }
+    return best;
+  };
+  async function street(where, opts = {}) {
+    const q = where === undefined ? await me.pos() : await posArg(where, 'world.street');
+    if (q.length === 2) throw new GtaError('world.street: give a height too ([x, y, z]): roads are looked up near that height.');
+    const row = (await streetsAt([q]))[0];
+    const { lineM } = opts || {};
+    if (lineM === undefined) return row;
+    if (!(lineM > 0 && lineM <= 600)) throw new GtaError('world.street: lineM is how far to follow the street each way, up to 600 metres.');
+    if (!row.named || !row.node) return { ...row, line: null };
+    const line = await streetLine(row, lineM);
+    return { ...row, line, lateralM: round(offLine(q, line, row.node.headingDeg), 1) };
+  }
+  // world.vehicles(r, { street: true }): the vehicles on the street the player is on (or { street: { of, marginM } }).
+  async function vehiclesNear(radius = 100, o = {}) {
+    const { street: st, ...rest } = o || {};
+    const list = (await scan({ radius, kinds: 'vehicles', ...rest })).vehicles;
+    if (!st) return list;
+    const opt = st === true ? {} : st;
+    const marginM = opt.marginM ?? 12;
+    if (!(marginM > 0 && marginM <= 100)) throw new GtaError('world.vehicles: street.marginM is metres from the road line, 0 to 100.');
+    const what = opt.of === undefined ? 'the player is' : 'that place is';
+    const mine = await street(opt.of);
+    if (!mine.named) throw new GtaError(`world.vehicles: ${what} not on or beside a named street (world.street() gives id 0x00000000 here), so "on this street" has no answer. Use world.vehicles(radius) for the vehicles around, or go to a street first.`);
+    if (!mine.node) throw new GtaError(`world.vehicles: ${what} on street ${mine.id}, but the game gives no road node near it to follow the street from. Use world.vehicles(radius).`);
+    if (!list.length) return list;
+    const line = await streetLine(mine, Math.min(600, radius + 30));
+    return list.filter(v => { const d = offLine(v.seen.pos, line, mine.node.headingDeg); v.seen.street = { id: mine.id, lateralM: round(d, 1) }; return d <= marginM; });
+  }
+
   // Player methods use `this` (me); goto and teleport are installed on Player so me.goto / me.teleport are these.
   return {
     into: {
@@ -413,7 +530,7 @@ export function install(ctx) {
         async teleport(p, opts) { return await teleport(p, opts); },
         async goto(place, opts) { return await goto(place, opts); },
       },
-      world: { scan, pools: poolsCall, ground, surfaces, raycast, interior, listBlips },
+      world: { scan, pools: poolsCall, ground, surfaces, raycast, interior, listBlips, street, vehicles: vehiclesNear },
     },
   };
 }

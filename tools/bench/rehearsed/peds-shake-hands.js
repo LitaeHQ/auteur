@@ -1,16 +1,15 @@
-// Only use two direct, unambiguous role bindings from the SAME creation site.
-// Resolving a word also yields a hash for a scene that doesn't exist; require an indexed setup.
-const found = await anim.resolve("handshake");
-const scene = found?.animscene?.sceneHash ?? found?.animscene?.hash;
-if (!scene) throw Error("no handshake scene candidate");
-const plan = await anim.scene.planCast(scene);
-const site = plan.sites.find(s => s.missing.length === 2);
-if (!site) throw Error(plan.reason || "no indexed handshake setup with two direct roles");
-const [first, second] = site.missing;
-const a = await spawn.ped("a_m_m_business_01", { hold: true });
-const p = await a.pos();
-const b = await spawn.ped("a_m_m_business_01", { hold: true, at: [p[0] + 1.2, p[1], p[2]] });
-const r = await anim.scene.play(scene, { roles: { [first]: a, [second]: b }, wait: "end", checkCast: true });
-if (r.state !== "completed" || r.released !== true || r.cast?.state !== "verified")
-  throw Error(r.reason || r.cast?.reason || "handshake playback, cast or release unconfirmed");
-return { scene, roles: [first, second], peds: [a.handle, b.handle], state: r.state, cast: r.cast.state, released: r.released };
+// Rehearsed: "Make two peds shake hands." Two actors are placed and directed with anim.pair, which finds the
+// game's two-person handshake clips, stands the two at the distance the clips need and measures the hands.
+// The harness does not take its word: the hold is measured by the watch on the harness's own connection.
+//
+// Until December 18 this file played one fixed clip pair at a fixed 1.25 m, one request after the other. That
+// passed when the second clip happened to start a few frames after the first and failed otherwise (4 of 11
+// control runs): the distance and the offset were tuned by hand against each other. A reference that fails by
+// chance says nothing about the check, so the reference is now the way the language documents.
+const [x, y, z] = await me.pos();
+const a = await spawn.ped("cs_cal", { hold: true, at: [x + 4, y, z] });
+const b = await spawn.ped("cs_brian_heder", { hold: true, at: [x + 4, y + 1.25, z] });
+const r = await anim.pair(a, b, "handshake");
+if (r.state !== "verified") throw Error("the handshake did not make contact: " + (r.reason || r.state));
+await sleep(500);
+return { dict: r.value.dict, clips: r.value.clips, peds: [a.handle, b.handle], spacingM: r.value.spacingM, contact: r.value.contact, tried: r.value.tried?.length };

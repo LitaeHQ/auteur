@@ -2,7 +2,7 @@
 
 # Auteur
 
-Auteur is an independent, non-commercial MCP server and [ViceHook](https://github.com/ACDevkit/vicehook) add-on for GTA VI's offline Story Mode.
+Auteur is an independent, non-commercial MCP server and [ViceHook](https://github.com/0x000NULL/vicehook) add-on for GTA VI's offline Story Mode.
 
 Use Claude, Codex, or Gemini to query game data, control characters and vehicles, and direct the camera.
 You can also [run scripts from the terminal](docs/language.md) without an agent.
@@ -82,7 +82,7 @@ it here, and other rights are reserved. Third-party material keeps its own terms
 
 ## Credits
 
-Auteur runs on ViceHook by 0x000NULL, using ACDevkit's `larp-support` branch.
+Auteur runs on ViceHook by 0x000NULL (0.11.0 or newer runs under larp without a fork; the SDK pin is v0.14.2).
 See [third-party credits](THIRD_PARTY_NOTICES.md) for engine adapters, NativeDB and data sources.
 
 Auteur is an unofficial project. It is not affiliated with, endorsed by, or sponsored by Rockstar Games or Take-Two Interactive.

@@ -54,7 +54,8 @@ export class Bridge {
           s.once('error', e => { clearTimeout(timer); reject(e); });
         });
         this.#attach(sock);
-        this.hello = await this.request('hello', {}, { timeout: 5000, noConnect: true });
+        // AUTEUR_CLIENT names this process to the game: what it creates is recorded under that name (spawn.recent({ client })).
+        this.hello = await this.request('hello', process.env.AUTEUR_CLIENT ? { client: String(process.env.AUTEUR_CLIENT) } : {}, { timeout: 5000, noConnect: true });
         const h = this.hello || {};
         this.last = { pid: h.pid, instance: h.instance, mods_dir: h.mods_dir, game_build: h.game_build, at: Date.now() };
         return;

@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cctype>
+#include <iterator>
 #include <list>
+#include <map>
 #include <unordered_map>
 
 namespace ks {
@@ -612,7 +615,7 @@ bool isRuntimeOp(const std::string& op) {
         "entity.resolve", "entity.inspect", "entity.inspectMany", "entity.track", "entity.release",
         "entity.delete", "entity.move", "entity.face", "entity.freeze", "entity.heal",
         "entity.attach", "entity.detach", "entity.attachments",
-        "ledger.list", "ledger.delta", "ledger.prune",
+        "ledger.list", "ledger.delta", "ledger.prune", "client.addressed",
         "spawn.create", "spawn.many", "spawn.list",
         "world.discover", "world.ground", "world.teleport", "world.scenarios", "world.pools", "pools.walk",
         "metaped.inspect", "metaped.components", "metaped.probe", "metaped.equip",
@@ -692,6 +695,7 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (op == "ledger.list") { res = opLedgerList(req); return true; }
     if (op == "ledger.delta") { res = opLedgerDelta(req); return true; }
     if (op == "ledger.prune") { res = opLedgerPrune(); return true; }
+    if (op == "client.addressed") { res = opClientAddressed(req, err); return true; }
     if (op == "spawn.create") { res = opSpawnCreate(req, connId, connGen, err); return true; }
     if (op == "spawn.many") { res = opSpawnMany(req, connId, connGen, err); return true; }
     if (op == "spawn.list") { res = opSpawnList(req); return true; }
@@ -820,7 +824,172 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     return false;
 }
 
+namespace {
+std::map<std::pair<int, uint64_t>, std::string> g_connClients;
+std::string g_requestClient;
+}  // namespace
+
+bool runtimeNameConn(int connId, uint64_t connGen, const std::string& label) {
+    if (connId < 0) return false;
+    const auto key = std::make_pair(connId, connGen);
+    if (g_connClients.count(key)) return false;
+    // A slot's earlier generations are gone for good: forget them.
+    for (auto it = g_connClients.begin(); it != g_connClients.end();)
+        it = (it->first.first == connId) ? g_connClients.erase(it) : std::next(it);
+    std::string clean;
+    for (char ch : label)
+        if (clean.size() < 64 && (std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_' || ch == '.' || ch == ':'))
+            clean += ch;
+    g_connClients[key] = clean;
+    return true;
+}
+
+std::string runtimeConnClient(int connId, uint64_t connGen) {
+    const auto it = g_connClients.find(std::make_pair(connId, connGen));
+    return it == g_connClients.end() ? std::string() : it->second;
+}
+
+const std::string& runtimeRequestClient() { return g_requestClient; }
+
+namespace {
+struct Addressed {
+    std::vector<std::string> order;
+    std::set<std::string> seen;
+    // Per handle, what addressed it: the id of each native ("0x...") and the name of each operation (with its
+    // action, "anim.play:status") it appeared in, newest 24 kinds. Reading a thing and directing it are not the
+    // same, and whoever asks can tell them apart by these.
+    std::map<std::string, std::vector<std::string>> by;
+    uint64_t dropped = 0;
+};
+std::map<std::string, Addressed> g_addressed;
+bool hexDigit(char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }
+}  // namespace
+
+namespace {
+void noteHandles(Addressed& a, const std::string& text, const std::vector<std::string>& labels) {
+    // A handle in a request is the text 0x<8..16 hex>:0x<1..16 hex> (an operation's own fields), or the two cells of
+    // a native call's entity argument, "0x<16 hex>","0x<1..16 hex>". What is not an entity is dropped when the list
+    // is read (opClientAddressed keeps the handles that exist).
+    for (size_t i = 0; i + 5 < text.size(); ++i) {
+        if (text[i] != '0' || (text[i + 1] != 'x' && text[i + 1] != 'X')) continue;
+        if (i > 0 && std::isalnum(static_cast<unsigned char>(text[i - 1]))) continue;
+        size_t j = i + 2;
+        while (j < text.size() && hexDigit(text[j])) ++j;
+        const size_t n1 = j - (i + 2);
+        // Where the second half starts: after ":0x", or after "," between two quoted cells.
+        size_t second = 0;
+        if (n1 >= 8 && n1 <= 16 && j + 3 < text.size() && text[j] == ':' && text[j + 1] == '0' && (text[j + 2] == 'x' || text[j + 2] == 'X')) second = j + 3;
+        else if (n1 == 16 && j < text.size() && text[j] == '"') {
+            size_t q = j + 1;
+            while (q < text.size() && (text[q] == ' ' || text[q] == ',')) ++q;
+            if (q + 3 < text.size() && text[q] == '"' && text[q + 1] == '0' && (text[q + 2] == 'x' || text[q + 2] == 'X')) second = q + 3;
+        }
+        if (!second) { i = j; continue; }
+        size_t k = second;
+        while (k < text.size() && hexDigit(text[k])) ++k;
+        const size_t n2 = k - second;
+        if (n2 < 1 || n2 > 16) { i = k; continue; }
+        std::string h = "0x";
+        for (size_t q = i + 2; q < j; ++q) h += static_cast<char>(std::toupper(static_cast<unsigned char>(text[q])));
+        h += ":0x";
+        for (size_t q = second; q < k; ++q) h += static_cast<char>(std::toupper(static_cast<unsigned char>(text[q])));
+        if (a.seen.insert(h).second) {
+            a.order.push_back(h);
+            if (a.order.size() > 512) { a.seen.erase(a.order.front()); a.by.erase(a.order.front()); a.order.erase(a.order.begin()); ++a.dropped; }
+        }
+        std::vector<std::string>& by = a.by[h];
+        for (const std::string& l : labels) {
+            if (l.empty() || std::find(by.begin(), by.end(), l) != by.end()) continue;
+            by.push_back(l);
+            if (by.size() > 24) by.erase(by.begin());
+        }
+        i = k;
+    }
+}
+// What a request is, for the record: a native's id, or the operation with its action.
+std::string labelOf(const Json& n) {
+    const std::string op = n.str("op"), id = n.str("id"), action = n.str("action");
+    if ((op.empty() || op == "call") && id.size() > 2 && id[0] == '0' && (id[1] == 'x' || id[1] == 'X')) return id;
+    if (op == "call") { const std::string m = n.str("method"); return m.empty() ? std::string("call") : "method:" + m; }
+    if (op.empty()) return {};
+    return action.empty() ? op : op + ":" + action;
+}
+void collectLabels(const Json& n, std::vector<std::string>& out, int depth) {
+    if (depth > 6 || out.size() >= 24) return;
+    if (n.isObj()) {
+        const std::string l = labelOf(n);
+        if (!l.empty() && std::find(out.begin(), out.end(), l) == out.end()) out.push_back(l);
+        for (const auto& kv : n.o) collectLabels(kv.second, out, depth + 1);
+    } else if (n.isArr()) for (const Json& c : n.a) collectLabels(c, out, depth + 1);
+}
+// One request and the requests inside it. A container (batch, multi) passes each step on by itself, so a handle
+// carries the name of the step it stands in. Anything else that holds steps of its own (each, until, a job) is one
+// unit: its entities are named in one place and its calls in another, so every handle in it carries every label.
+void noteRequest(Addressed& a, const Json& n, int depth) {
+    if (!n.isObj() || depth > 4) return;
+    const std::string op = n.str("op");
+    if (op == "batch" || op == "multi") {
+        const Json* steps = n.get(op == "batch" ? "steps" : "items");
+        if (steps && steps->isArr()) for (const Json& s : steps->a) noteRequest(a, s, depth + 1);
+        return;
+    }
+    // Being shown a list is not addressing what is on it.
+    static const std::set<std::string> kListings = {
+        "hello", "ping", "capabilities", "describe", "ledger.list", "ledger.delta", "ledger.prune", "spawn.list",
+        "client.addressed", "world.discover", "world.pools", "pools.walk", "nearby", "runtime.stats", "evidence.list"};
+    if (kListings.count(op)) return;
+    std::vector<std::string> labels;
+    collectLabels(n, labels, 0);
+    noteHandles(a, n.dump(), labels);
+}
+} // namespace
+
+void runtimeNoteAddressed(int connId, uint64_t connGen, const Json& req) {
+    if (connId < 0) return;
+    const std::string client = runtimeConnClient(connId, connGen);
+    if (client.empty()) return;
+    if (!g_addressed.count(client) && g_addressed.size() >= 128) g_addressed.erase(g_addressed.begin());
+    noteRequest(g_addressed[client], req, 0);
+}
+
+Json opClientAddressed(const Json& req, std::string& err) {
+    const std::string client = req.str("client");
+    if (client.empty()) { err = "client.addressed: \"client\" is the name a client gave the game"; return {}; }
+    Json handles = Json::array(), by = Json::object();
+    uint64_t dropped = 0;
+    const auto it = g_addressed.find(client);
+    int gone = 0;
+    if (it != g_addressed.end()) {
+        for (const std::string& h : it->second.order) {
+            // Only what is an entity now: a pair of cells that only looked like a handle, or an entity since deleted, is left out.
+            Ent e{};
+            std::string why;
+            if (parseReqEnt(Json::object().set("entity", h), "entity", e, why) && entityExists(e)) {
+                handles.push(entStr(e));
+                Json kinds = Json::array();
+                const auto b = it->second.by.find(h);
+                if (b != it->second.by.end()) for (const std::string& l : b->second) kinds.push(l);
+                by.set(entStr(e).c_str(), std::move(kinds));
+            } else ++gone;
+        }
+        dropped = it->second.dropped;
+    }
+    return Json::object().set("client", client).set("handles", std::move(handles)).set("by", std::move(by)).set("dropped", double(dropped)).set("gone", gone);
+}
+
+RequestClientScope::RequestClientScope(int connId, uint64_t connGen) {
+    if (connId < 0) return;
+    prev_ = g_requestClient;
+    g_requestClient = runtimeConnClient(connId, connGen);
+    set_ = true;
+}
+RequestClientScope::RequestClientScope(const std::string& label) : prev_(g_requestClient), set_(true) { g_requestClient = label; }
+RequestClientScope::~RequestClientScope() {
+    if (set_) g_requestClient = prev_;
+}
+
 Json dispatchRuntimeOp(const std::string& op, const Json& req, int connId, uint64_t connGen, std::string& err) {
+    RequestClientScope client(connId, connGen);
     ++g_totalOps;
     setMarkerContext(op.c_str(), "dispatch", "");
     Json res;

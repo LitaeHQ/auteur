@@ -529,6 +529,7 @@ struct Assembly {
     Vec3 at{};
     float headingDeg = 0;
     bool placed = false;  // "at" was given (otherwise in front of the player)
+    std::string client;     // the label of the client that asked for it: its parts are recorded as that client's
     bool restored = false;  // rebuilt from the ledger's tags after a reload of the plugins (no request: no clone)
 };
 
@@ -636,6 +637,7 @@ bool parseAssembly(const Json& req, Assembly& a, std::vector<std::string>& warni
 }
 
 bool spawnPart(const Assembly& a, Part& p, Vec3 pos, float headingDeg, std::string& err) {
+    RequestClientScope client(a.client);
     Vector3 vp{};
     vp.x = pos.x; vp.y = pos.y; vp.z = pos.z;
     Entity raw{};
@@ -1002,6 +1004,7 @@ Json startBuild(std::shared_ptr<Assembly> a, const Json& req, int connId, uint64
     a->id = "asm" + std::to_string(g_nextAssembly++);
     if (a->name.empty()) a->name = a->id;
     a->createdMs = nowMs();
+    a->client = runtimeRequestClient();
     a->request = req;
     // Where the root goes: "at", or 6 m in front of the player.
     if (!a->placed) {

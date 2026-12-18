@@ -32,6 +32,18 @@ export async function startSim({profile} = {}) {
     AUTEUR_PIPE: '\\\\.\\pipe\\auteur-sim' + (slot ? '-' + slot : ''),
     AUTEUR_DATA: path.join(dir, 'data'),
   });
+  // Tests end the simulator on purpose, as a crash would (verify-regressions kills it inside a wait). The addon of
+  // the next one would read that death as "the native it was in stops the game" and refuse the native from then on
+  // (it was DOES_ENTITY_EXIST once: every wait in every later session failed). A simulator starts with no such past.
+  for (const f of ['Auteur.now', 'Auteur.refused']) fs.rmSync(path.join(dir, f), { force: true });
+  // The language keeps its own copy of the same conclusion (learned-<build>.json, "stopped").
+  const data = path.join(dir, 'data');
+  for (const f of fs.existsSync(data) ? fs.readdirSync(data).filter(f => /^learned-\d+\.json$/.test(f)) : []) {
+    try {
+      const learned = JSON.parse(fs.readFileSync(path.join(data, f), 'utf8'));
+      if (learned.stopped && Object.keys(learned.stopped).length) { learned.stopped = {}; fs.writeFileSync(path.join(data, f), JSON.stringify(learned)); }
+    } catch { /* unreadable: the language starts it afresh */ }
+  }
   const child = spawn(exe, args, { cwd: dir, windowsHide: true, stdio: profile ? ['ignore','pipe','inherit'] : 'ignore' });
   let banner = '', childError;
   if (child.stdout) {

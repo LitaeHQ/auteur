@@ -17,10 +17,10 @@ The [preview guide](preview.md) records the focused Windows palette simulator pa
 | Tool | What its new check establishes | What it does not establish |
 |---|---|---|
 | [Scene routes](scene-routes.md), [part selection](parts.md), `anim.rehearse` and [cast plans](scene-cast.md) | Search results, constraints, ordered cues and expected roles can be checked without sending game commands | Indexed assets load or a specific cast visibly performs together |
-| `cam.inspect`, `spatial.inShot` and `capture.observe` | Frustum math, sample provenance, camera and crop mismatches, and measured pixel changes in fixtures | Occlusion across the whole mesh, semantic correctness or live capture reliability |
-| `intent.correct(..., { keepBest: true })` and `place.around` | Supplied checks, final placement readback and rollback handling | Unjournaled changes or anything not covered by the checks |
+| `cam.inspect`, `spatial.inShot`, `spatial.inPicture` and `capture.observe` | Frustum math, sample provenance, camera and crop mismatches in fixtures. In the game on 1794606036 (December 18): `inShot` gives a screen box in every view tried (level, steep, straight down, partly out of frame, from inside the box), and `inPicture` shows the projected box agreeing with the pixels that change when the thing is hidden, from outside, close up and inside, and disagreeing with the box of something else | Occlusion across the whole mesh or semantic correctness. From inside a model the box is the whole frame by geometry; how much of the picture the mesh covers is measured only by `inPicture` |
+| `intent.correct(..., { keepBest: true })` and `place.around` | Supplied checks, final placement readback and rollback handling. In the game on 1794606036 (December 18): a car and three panels were corrected with `keepBest`; a round that knocked one part away was rolled back, the next was kept, a check that measures the captured picture drove one of the fixes, and undo restored every part and the picture | Unjournaled changes or anything not covered by the checks |
 | [Material palettes](material-palette.md), [lighting studies](scene-looks.md) and [driving journeys](journey.md) | Fixture readbacks for per-instance changes, restored settings, and timed stops | How colours render in-game or whether an NPC can complete a specific route |
-| Building-car acceptance and [blind trials](bench.md) | Results stay incomplete or pending until the required effects and evidence are recorded. The acceptance script passed all seven mechanical stages live at `0d1638d` and ended `pending_visual_review` | A convincing building car: the shell reads as a cage of frames with an upright roof ([release notes](release-notes.md#visually-pending-the-building-car)). No visual pass and no blind-agent success |
+| Building-car acceptance and [blind trials](bench.md) | The acceptance script passed all seven mechanical stages live at `0d1638d` and ended `pending_visual_review`. Blind trials: see the harness row below | A convincing building car: the shell reads as a cage of frames with an upright roof ([release notes](release-notes.md#visually-pending-the-building-car)). No visual pass, and no blind run of the acceptance sentence |
 
 ### What counts for a new revision
 
@@ -46,7 +46,9 @@ on the machine and build in front of you.
 | Pipe protocol 4, status, clock, notify, game log, conditions, parallel waits, jobs and the HUD | In the game |
 | Reload through the Auteur pipe | Three successive reloads returned new instances in the same game process. External reloads have a different cleanup path. |
 | Natives by name, as entity methods, in batches; refusals visible before dispatch | In the game |
-| Spawning vehicles, peds and props; seats; handing a driver the wheel; per-frame holds | In the game |
+| Spawning vehicles, peds and props; seats; handing a driver the wheel; per-frame holds; an option a spawn call does not have is refused before anything is made | In the game |
+| `anim.pair`: two people do one thing together (handshake, hug, …), placed at the distance the clips need, with hand contact measured while it plays | In the game on 1794606036 (December 18), and in three blind trials where the harness measured the hold on its own connection |
+| `game.addressed`: which entities a named client's requests have addressed | In the game |
 | Teleport and `me.goto` by layer: inside the VCIA terminal, on a floor that holds, the street under its roof, a fall after landing reported, `air` | In the game |
 | `world.surfaces`, `world.raycast` (material and entity), `world.interior` | In the game |
 | `world.pools` over a whole pool; `world.scan` | In the game |
@@ -64,7 +66,7 @@ on the machine and build in front of you.
 | Inventory grants, ammo readback, drawing on foot, seated refusal, three consecutive grants and swaps with all body slots full | In the game on build 1794606036 |
 | `ped.hold`, `ped.calm`, `ped.behavior`, `ped.stop` with read-back | Simulator |
 | Names, tags, `world.find`, `state` across scripts | In the game |
-| `ext.define` kept for later scripts | Simulator |
+| `ext.define` kept for later scripts | In the game on 1794606036 (December 18): a call that changes the game was saved after its own check ran in the game, and a later script found it by that check and used it. A second server process on the same data folder listed and ran the call the first one saved. |
 | `world.clear`, `entity.delete` with what stayed | In the game |
 | Runtime materials: inspecting shaders, emissive recolour, per-instance glass recolour (`setMaterial`) and restore | In the game |
 | Knowledge index: 1,972,337 map placements (`placement`), 1,117 features (runways, cranes, piers), interior rooms, 327/327 vehicle & 5,106 object skeletons | Built from game files |
@@ -75,15 +77,15 @@ on the machine and build in front of you.
 | Protagonist switch, suspicion inspector and stealth level | Earlier live runs |
 | Scripted ped clips by name, hash or search, playback checks and targeted stop | In the game on 1794606036. Missing dictionary and missing clip tested separately. |
 | Authored sequences | Two actors playing at the 0.55 s checkpoint, camera timeline stopped and both actors stopped. A deliberate interruption failed its checkpoint and ran cleanup. Dictionary release can remain unconfirmed. |
-| Game anim scenes and engine methods | Earlier live tests exercised binding, origin, playback, state and release on build 1794606036. The current example is recipe-tested only. The stricter method checks need a live rerun. |
-| `hooks.methods` | Experimental. The invoker hook compiles. The simulator checks an empty window. Live recording and removal remain unverified. |
-| `anim.layer` and `anim.layers` | Earlier full-body playback on male and female NPCs. Layer flags, rate and phase controls still need live confirmation. |
+| Game anim scenes and engine methods (`scripts.call`, `anim.scene.play`, scene recipes) | In the game on 1794606036 (December 18): a game anim scene played with a bound cast, its state was read through engine methods and it was released; the roles a scene recipe names were compared with the roles bound during playback. Other scenes can need props or mission state this one does not. |
+| `hooks.methods` | In the game on 1794606036 (December 18): engine method calls of the running game scripts were counted exactly over a window, matched the calls in their decompiled source, and the watch was removed afterwards. |
+| `anim.layer` and `anim.layers` | In the game on 1794606036 (December 18): whole-body, upper-body and arms layers were confirmed by measured bone motion on a male, a female and the player rig, and a halved rate and a start phase of 0.5 were read back through the clip's phase; a human clip asked of an animal rig is answered as unconfirmed with the reason (when an animal is near). Facial layers are not covered. |
 | `spatial.box`, `axes`, `points`, `relation` | In the game on 1794606036 |
-| `spatial.inShot` | Earlier live tests returned on-screen status but no screen box in some views. The projection fallback has simulator coverage only. |
-| `spatial.regions` | Whole-model fallback. The separate `materials.regions` operation uses unverified layout assumptions. |
+| `spatial.inShot`, `spatial.inPicture` | In the game on 1794606036 (December 18): a screen box in every view tried, and agreement between projected boxes and pictures (see the first table). |
+| `spatial.regions` | In the game on 1794606036 (December 18): the material regions of a car are consistent with its model box, and its glass region is confirmed in the picture (the pixels that change with the window tint lie in the projected region and not in another material's); a building piece's glass pane is confirmed from the side it faces and unconfirmed from the side that does not show it. Regions are boxes per material, not outlines. |
 | `place.fit`, `align`, `snap`, `around`, `undo` | In the game on 1794606036: five wall panels shelled a car front, back, left, right and top, all verified (gap 0, overlap at most 0.001 m, rotation error at most 0.05 degrees), and undo restored all five. The fit is between model boxes: a uniform "fit" scale can leave much of a face uncovered, and a top piece stands upright unless `rot` is given |
-| `intent.expect`, `correct`, `journal`, `undo`, `place` | Earlier live test corrected a 2 m move, reported a remaining discrepancy and restored the original position. The simulator exercises a caller-supplied screenshot callback. Visual correctness remains untested. |
-| Blind-trial harness (`tools/bench/blind.mjs`, `compare.mjs`, [bench](bench.md)) | Dry run only (task validation and fixture parsing). Task checks not yet confirmed with `--check-only`; no real trials run. |
+| `intent.expect`, `correct`, `journal`, `undo`, `place`; `vision.colourIn`, `diff`, `tones` | In the game on 1794606036 (December 18): a panel moved 2 m into place, a turn that fell short reported with what remained, and undo put it back; a check that measures the captured picture failed before the fix, passed after it, and the picture was the same again after undo; a multi-part scene corrected with `keepBest`. Picture checks measure colour and change in a box: sunlit tinted glass renders about 30 degrees of hue warmer than the named colour, so a hue tolerance is part of such a check. They do not judge whether a scene looks right. |
+| Blind-trial harness (`tools/bench/blind.mjs`, `compare.mjs`, [bench](bench.md)) | In the game on 1794606036 (December 18, working tree on `fe26dbe`). Every trial runs under its own client name, and checks count only what that client made. Controls for all four tasks: nothing done fails, the reference solution passes, and nothing after cleanup fails again. Fresh-agent trials were run for the street paint, the orbit and the handshake; the results, with calls and time, are in the [benchmark guide](bench.md#results-so-far). The building-car sentence has not been run blind. |
 
 ## Limits
 

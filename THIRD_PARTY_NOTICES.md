@@ -4,8 +4,8 @@ Auteur's own code has no license yet (see the README). The material below is oth
 
 ## ViceHook (MIT)
 
-[ViceHook](https://github.com/ACDevkit/vicehook), `larp-support` branch: `upstream/vicehook` is a git submodule
-pinned to a commit, with its own `LICENSE` and `NOTICE.md`. None of its files are copied here. The addon builds
+[ViceHook](https://github.com/0x000NULL/vicehook) by 0x000NULL and contributors: `upstream/vicehook` is a git submodule
+pinned to a release (v0.14.2), with its own `LICENSE` and `NOTICE.md`. None of its files are copied here. The addon builds
 against its SDK headers (`upstream/vicehook/sdk/inc`); `addon/ViceHook.def` lists the function names that header
 declares, and `tools/sim/` implements the same interface as a stand-in for testing.
 
@@ -22,7 +22,7 @@ Auteur builds and runs independently of that project.
 | `addon/src/auteur.cpp`, `addon/src/engine/spawn.cpp` | Two facts read in Kerosene's `game.cpp`: the layout of the game's nearby-entity lists, and that a ped created directly starts invisible. |
 | `mcp/lang/engine.mjs` | The flag sets of the driving styles, as Kerosene's `autodrive.cpp` sets them. |
 | `addon/src/engine/garage.h`, `addon/src/engine/vehiclemods.cpp`, `tools/sim/ext/w10.inc` | Vehicle customisation in the game: the routine addresses and layouts (mod component, slot reader, slot and part lists, fitted parts, kit, the game's add, the mod item catalogue walk), the natives and their argument layouts, the mod shop's fit order with its 0.4 s check and add fallback, the paint catalogue and nearest-colour match, the bodyless-preset body list, and snapshot restore order, from Kerosene's `vehmods.cpp`, `vehcustom.cpp`, `vehshop.cpp`, `vehpresets.cpp`, `vehsaved.cpp` and `research/paint`, `research/vehicles` notes (which credit letilav0/VISE, menyoo-dx12, Marek-Codex, Gamen0ut and fraustiz). |
-| `mcp/knowledge/garage_names.mjs` | Copies the slot, part, kit and preset names of Kerosene 0.11.1's `data/vehicle_parts.txt` and `data/vehicles.txt` from a local clone into `mcp/knowledge/data/garage-names.txt` (game data: kept local, not in git). |
+| `mcp/knowledge/garage_names.mjs` | Copies the slot, part, kit and preset names of Kerosene 0.13.1's `data/vehicle_parts.txt` and `data/vehicles.txt` from a local clone into `mcp/knowledge/data/garage-names.txt` (game data: kept local, not in git). |
 | `mcp/lang/modules/garage.mjs` | Names slots, parts, kits and presets from that local file. |
 | `mcp/knowledge/native_meta.mjs` | Reads the argument names in the native calls of a local clone's `src/` as one weighted source of parameter names for `native.info`; the result is written to a local file (`mcp/knowledge/data/native-meta-<build>.json`, not in git). |
 

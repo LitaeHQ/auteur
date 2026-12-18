@@ -30,6 +30,28 @@ void runtimeTick(double deadlineMs);
 std::string runtimeInstanceId();
 void runtimeRecordStats(double frameMs, size_t activeRuns, size_t runningJobs);
 
+// Which client a request came from. A connection may name itself once, in its first hello ("client"); what it
+// creates afterwards carries that label in the ledger, so two clients of one game can tell their work apart.
+// The label belongs to the connection, not to a request: a script cannot give itself another one.
+bool runtimeNameConn(int connId, uint64_t connGen, const std::string& label);  // false: this connection said hello before
+std::string runtimeConnClient(int connId, uint64_t connGen);
+const std::string& runtimeRequestClient();  // the label of the client whose request is being answered now ("" for none)
+// The entities a named client's requests addressed by handle. What a client created is in the ledger; this is what
+// it acted on that it did not create (a passer-by it moved and animated). A handle counts when a request that
+// is not a plain listing carries it as text; the newest 512 per client are kept.
+void runtimeNoteAddressed(int connId, uint64_t connGen, const Json& request);
+Json opClientAddressed(const Json& req, std::string& err);  // { client } -> { client, handles, dropped }
+struct RequestClientScope {
+    RequestClientScope(int connId, uint64_t connGen);  // a negative connId leaves the current label as it is
+    explicit RequestClientScope(const std::string& label);
+    ~RequestClientScope();
+    RequestClientScope(const RequestClientScope&) = delete;
+    RequestClientScope& operator=(const RequestClientScope&) = delete;
+  private:
+    std::string prev_;
+    bool set_ = false;
+};
+
 // Called when the addon creates an entity or a native returns one.
 void ledgerRecordSpawn(Ent e, const std::string& kind, uint64_t model, const std::string& source,
                        const std::string& owner, const std::vector<std::string>& tags = {});

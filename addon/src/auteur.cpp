@@ -1276,9 +1276,14 @@ double g_frameMs = 16.7;
 size_t parkedCount();
 size_t runningJobs();
 
-Json opHello() {
+Json opHello(const Json& req, int conn, uint64_t connGen) {
     static const std::string kModsDir = folderOfModule(L"ViceHook.dll");
     Json out = Json::object();
+    // A connection names itself in its first hello and keeps that name: what it creates is recorded under it.
+    if (conn >= 0) {
+        ks::runtimeNameConn(conn, connGen, req.str("client", ""));
+        out.set("client", ks::runtimeConnClient(conn, connGen)).set("conn", conn);
+    }
     out.set("auteur", kVersion).set("protocol", kProtocol).set("multi", true);
     out.set("instance", ks::runtimeInstanceId()).set("capability_rev", ks::kCapabilityRevision);
     out.set("scheduler", Json::object().set("frame_budget_ms", kFrameBudgetMs).set("max_conns", kConns));
@@ -1303,8 +1308,9 @@ Json dispatch(const Json& req, Batch* batch, StepCells* cellsOut, std::string& e
     static const std::string kEmpty;
     const Json* opv = req.get("op");
     const std::string& op = (opv && opv->isStr()) ? opv->s : kEmpty;
+    ks::RequestClientScope client(conn, connGen);
     if (op == "call") return opCall(req, batch, cellsOut, err);
-    if (op == "hello") return opHello();
+    if (op == "hello") return opHello(req, conn, connGen);
     if (op == "ping") return Json::object().set("ticks", double(g_ticks)).set("frame_ms", std::floor(g_frameMs * 10) / 10);
     if (op == "native.refusals") return nativeRefusals(req, err);
     if (ks::isRuntimeOp(op)) return ks::dispatchRuntimeOp(op, req, conn, connGen, err);
@@ -1570,6 +1576,8 @@ void serveJson(Json&& req, const std::string* rawLine, int conn) {
                   op == "nearby" || op == "read" || op == "job.start" || ks::isRuntimeOp(op);
     r.seq = ++g_runSeq;
     if (r.journaled) journal(">", r.seq, rawLine ? *rawLine : req.dump());
+    // What a named client addresses by handle is remembered (the harness asks which entities a trial acted on).
+    if (!ks::runtimeConnClient(conn, r.connGen).empty()) ks::runtimeNoteAddressed(conn, r.connGen, req);
     r.req = std::move(req);
     if (!step(r)) g_runs.push_back(std::move(r));
 }
@@ -1623,6 +1631,7 @@ struct Job {
     int badTicks = 0, fired = -1;
     double value = 0;
     Json last;                 // the last tick's results
+    std::string client;        // the label of the client that started it: what its steps create is that client's
     std::deque<Json> history;  // the last `keep` ticks, when asked for
     size_t keep = 0;
 };
@@ -1659,6 +1668,7 @@ void endJob(Job& j, const char* state) {
     j.state = state;
     j.ended = nowMs();
     if (j.onStop.isArr() && !j.onStop.a.empty()) {
+        ks::RequestClientScope client(j.client);
         Batch batch;
         Json results;
         std::string e;
@@ -1679,6 +1689,7 @@ void tickJob(Job& j) {
     if (now < j.nextAt) return;
     j.nextAt = now + j.every;
     ++j.ticks;
+    ks::RequestClientScope client(j.client);
     Batch batch;
     Json results;
     std::string e;
@@ -1731,6 +1742,7 @@ Json jobJson(const Job& j, bool full) {
     if (j.state == "running") o.set("left_ms", std::floor(std::max(0.0, j.endAt - now)));
     if (j.fired >= 0) o.set("fired", j.fired).set("value", j.value);
     if (!j.lastError.empty()) o.set("error", j.lastError);
+    if (!j.client.empty()) o.set("client", j.client);
     if (full) {
         o.set("last", j.last);
         if (j.keep) {
@@ -1768,6 +1780,7 @@ Json opJobStart(const Json& req, std::string& err) {
     }
     Job j;
     j.name = name;
+    j.client = ks::runtimeRequestClient();
     j.steps = *steps;
     if (const Json* s = req.get("on_stop")) j.onStop = *s;
     if (req.get("conds")) { j.conds = Json::object().set("conds", *req.get("conds")); j.hasConds = true; }

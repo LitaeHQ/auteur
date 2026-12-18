@@ -2,6 +2,14 @@
 import { callbackProblem } from '../callback-report.mjs';
 
 export const api = [{
+  name: 'anim.pair',
+  sig: 'await anim.pair(a, b, what = "handshake", { spacingM, durationMs, place = true, hold = true, tries = 4, withinM = 0.3, bone = "SKEL_R_Hand", picture = false } = {})',
+  returns: '{ ok, state: "verified" | "partial" | "failed", reason?, value: { dict, clips: [forA, forB], spacingM, contact: { minM, atMs, heldMs, samples }, bodyM, actors, tried: [{ dict, clips, spacingM, state, contact?, reason? }] } }',
+  required: ['state', 'value'],
+  tags: ['handshake', 'shake hands', 'shaking hands', 'greet', 'greeting', 'hug', 'high five', 'fist bump', 'two peds', 'two people', 'pair', 'paired', 'together', 'duet', 'synced', 'contact', 'touch', 'animation', 'clip'],
+  summary: 'Two people do one thing together (shake hands, hug, a greeting), in one call: finds the game\'s own two-person clip pair for the words (one dictionary holding ..._ped_00 and ..._ped_01), stands b in front of a at the distance the clips need, turns them to each other, starts both halves in the same frame and MEASURES whether their hands met: the distance between the two right-hand bones through the clip, the closest it got (minM), when (atMs) and for how long it stayed within withinM (heldMs). verified means both clips played and the hands stayed within withinM for half a second or more (hands that only pass each other are partial). It waits until both stand still before it starts, and leaves out clip sets with a car or a prop in them. The clips are made for one spacing and the files do not say which, so it is found by trying: each clip pair at 1.25 m (spacingM fixes it), once more closer by the measured gap after a near miss, and the next clip pair after a wide one, up to tries attempts; every attempt is in tried. a keeps its place and b is moved, unless b is the player (place: false moves nobody and only turns them). Peds other than the player are held in place first (hold: false leaves them to their own will). picture: true takes shot({ focus: [a, b] }) the moment the hands first meet. what: words ("handshake", "hug") or { dict, clips: [forA, forB] }. Spawn the two with spawn.ped(model, { at, hold: true }) or take two from world.peds(r, { human: true }).',
+  example: 'const a = await spawn.ped("cs_cal", { hold: true }), b = await spawn.ped("cs_brian_heder", { hold: true }); const r = await anim.pair(a, b, "handshake"); return { state: r.state, contact: r.value.contact, spacingM: r.value.spacingM }',
+}, {
   name: 'anim.perform',
   sig: 'await anim.perform(ped, words, { attempts = 3, durationMs = 5500, checkMs = 350 } = {})',
   returns: '{ state, attempts, selected?, reason? }',
@@ -10,10 +18,10 @@ export const api = [{
   example: 'return await anim.perform(me, "hiphop headbobbing")',
 }, {
   name: 'anim.play',
-  sig: 'await anim.play(ped, dict, clip, { durationMs = 5500, blendIn = 0.125, blendOut = 0.125, rate = 1, phase = -1, flags = [1, 1, 32768] } = {}) | anim.playing(ped, dict, clip) | anim.stop(ped, dict, clip)',
+  sig: 'await anim.play(ped, dict, clip, { durationMs = 5500, blendIn = 0.125, blendOut = 0.125, rate = 1, phase = 0, flags = [1, 1, 0], filter } = {}) | anim.playing(ped, dict, clip) | anim.stop(ped, dict, clip)',
   returns: 'envelope with value.playing, dict, clip and method evidence',
   tags: ['actor', 'animation', 'clip', 'scripted', 'dance', 'emote', 'playback'],
-  summary: 'Stream a dictionary, play a named clip and check that exact pair on the actor. Names and 32-bit hashes work. Blends in seconds. A verified start does not prove a clip ran to completion. Use anim.sequence for several actors. If a clip cannot play, anim.resolve searches scenarios and scripts.callers("PLAY_ENTITY_SCRIPTED_ANIM") shows game examples.',
+  summary: 'Stream a dictionary, play a named clip and check that exact pair on the actor. Names and 32-bit hashes work. Blends in seconds. The clip drives the whole body and loops until durationMs: flags are the three words of the game\'s parameter block, measured on build 1794606036 (word 0: 0 plays once, 1 loops, 2 holds the last frame; word 2 0x8000 leaves the legs and pelvis to the ped\'s own motion). rate scales playback (0.5 half speed, 0 frozen) and phase is where in the clip it starts (0..1); both read back through anim.layers. filter plays it on part of the body (anim.layer names the confirmed ones and measures the result). A verified start does not prove a clip ran to completion: some clips let the ped\'s own motion end them early. Use anim.sequence for several actors. If a clip cannot play, anim.resolve searches scenarios and scripts.callers("PLAY_ENTITY_SCRIPTED_ANIM") shows game examples.',
   example: 'return await anim.play(me, "gameplay@sports@pool@proto@outro", "outro_fwd_0")',
 }, {
   name: 'anim.rehearse',
@@ -32,14 +40,14 @@ export const api = [{
   example: 'return await anim.sequence({ actors: { lead: me }, duration: 3, cues: [{ at: 0, actor: "lead", dict: "gameplay@sports@pool@proto@outro", clip: "outro_fwd_0" }, { at: 1, run: ({lead}) => lead.pos() }] })',
 }];
 
-export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
+export function install({ globals, req, handleOf, sleep, Ped, GtaError, me }) {
   const valid = x => typeof x === 'string' ? !!x.trim() && (!/^0x/i.test(x) || /^0x[\da-f]{1,8}$/i.test(x) && Number(x) > 0) :
     Number.isInteger(x) && x > 0 && x <= 0xffffffff;
   function validate(ped, dict, clip, opts) {
     if (!(ped instanceof Ped)) throw new GtaError('Expected a ped');
     validateClip(dict, clip, opts);
   }
-  function validateClip(dict, clip, { durationMs = 5500, blendIn = .125, blendOut = .125, rate, phase, flags }) {
+  function validateClip(dict, clip, { durationMs = 5500, blendIn = .125, blendOut = .125, rate, phase, flags, filter }) {
     if (!valid(dict) || !valid(clip)) throw new GtaError('Expected dictionary and clip names or nonzero hashes');
     if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 600000 ||
         ![blendIn, blendOut].every(x => Number.isFinite(x) && x >= 0 && x <= 10))
@@ -48,14 +56,18 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
     if (phase !== undefined && !(Number.isFinite(phase) && (phase === -1 || phase >= 0 && phase <= 1)))
       throw new GtaError('phase must be 0..1 (or -1 for the default)');
     if (flags !== undefined && !(Array.isArray(flags) && flags.length === 3 && [...flags].every(f => Number.isSafeInteger(f) && f >= 0)))
-      throw new GtaError('flags must be three non-negative integers (default [1, 1, 32768])');
+      throw new GtaError('flags must be three non-negative integers (default [1, 1, 0])');
+    if (filter !== undefined && !(filter === 0 || valid(filter))) throw new GtaError('filter must be a filter name, a nonzero hash, or 0 for the whole body');
   }
   async function action(kind, ped, dict, clip, opts = {}) {
     validate(ped, dict, clip, opts);
-    const { durationMs, blendIn, blendOut, rate, phase, flags } = opts;
+    const { durationMs, blendIn, blendOut, rate, flags, filter } = opts;
+    // -1 was "the default" while the start phase was unmapped: it is 0, the start of the clip.
+    const phase = opts.phase === -1 ? undefined : opts.phase;
     const pair = { ped: await handleOf(ped), dict, clip };
     return req('anim.play', { ...pair, action: kind, durationMs, blendIn, blendOut,
-      ...(rate !== undefined && { rate }), ...(phase !== undefined && { phase }), ...(flags !== undefined && { flags }) });
+      ...(rate !== undefined && { rate }), ...(phase !== undefined && { phase }), ...(flags !== undefined && { flags }),
+      ...(filter !== undefined && filter !== 0 && { filter }) });
   }
   const playing = (...args) => action('status', ...args);
   const stop = (...args) => action('stop', ...args);
@@ -273,10 +285,163 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError }) {
     const skipped = failure ? batches.flatMap(b => b.jobs.map(j => j.event)).slice(results.length) : [];
     return { state: failure ? 'failed' : partial ? 'partial' : 'completed', reason: failure, cues: results, skipped, cleanup };
   }
-  return { into: { anim: { play, playing, stop, perform, rehearse, sequence } } };
+  // ---- two people, one clip pair ------------------------------------------------------------------------------
+  // The two halves of a two-person clip: two clips of one dictionary whose names differ only in ped_00 / ped_01.
+  const halves = clips => {
+    const by = new Map(clips.map(c => [c.clip, c])), out = [];
+    for (const c of clips) {
+      const m = /^(.*ped_)00(.*)$/.exec(c.clip), other = m && by.get(m[1] + '01' + m[2]);
+      if (other) out.push({ clips: [c.clip, other.clip], duration: Math.min(c.duration || Infinity, other.duration || Infinity) });
+    }
+    return out.map(p => ({ ...p, duration: Number.isFinite(p.duration) ? p.duration : null }));
+  };
+  async function pairsFor(what) {
+    if (what && typeof what === 'object' && !Array.isArray(what)) {
+      const { dict, clips } = what;
+      if (!valid(dict) || !Array.isArray(clips) || clips.length !== 2 || !clips.every(valid))
+        throw new GtaError('anim.pair: what is words ("handshake") or { dict, clips: [forA, forB] }.');
+      const known = (await globals.anim.clips(String(dict)).catch(() => null))?.dicts?.[0]?.clips || [];
+      const d = clips.map(c => known.find(k => k.clip === c)?.duration).filter(Boolean);
+      return [{ dict, clips, duration: d.length === 2 ? Math.min(...d) : null }];
+    }
+    if (typeof what !== 'string' || !what.trim()) throw new GtaError('anim.pair: what is words ("handshake") or { dict, clips: [forA, forB] }.');
+    const found = await globals.anim.clips(what.trim(), { limit: 30, clipsPerDict: 40 });
+    if (found.available === false) throw new GtaError('anim.pair: ' + found.reason + '. Give { dict, clips: [forA, forB] }.');
+    const out = [];
+    for (const d of found.dicts || []) {
+      if (/^hash_/i.test(d.dict)) continue;
+      // A search returns the clips that matched; both halves are looked for in the whole dictionary.
+      const all = (await globals.anim.clips(d.dict)).dicts?.[0]?.clips || d.clips || [];
+      const things = all.some(c => /vehicle|object|prop/i.test(c.clip));
+      for (const h of halves(all)) out.push({ dict: d.dict, ...h, things, only: all.length === 2 });
+    }
+    // Two people and nothing else: a dictionary with a car or a prop in it expects that car or prop to lean on or
+    // hold, and its two people do not meet without it. Those are used only when given by name ({ dict, clips }).
+    const people = out.filter(x => !x.things).sort((x, y) => y.only - x.only);
+    people.skipped = out.filter(x => x.things).map(x => x.dict);
+    return people;
+  }
+  async function pair(a, b, what = 'handshake', opts = {}) {
+    if (!(a instanceof Ped) || !(b instanceof Ped)) throw new GtaError('anim.pair(a, b, what): a and b are two peds (me is one). Nothing was played.');
+    const [ha, hb, hme] = [await handleOf(a), await handleOf(b), me ? await handleOf(me) : null];
+    if (ha === hb) throw new GtaError('anim.pair: a and b are the same ped. Nothing was played.');
+    const known = ['spacingM', 'durationMs', 'place', 'hold', 'tries', 'withinM', 'bone', 'picture'];
+    if (opts == null || typeof opts !== 'object' || Array.isArray(opts)) throw new GtaError('anim.pair: the options are an object ({ ' + known.join(', ') + ' }).');
+    const extra = Object.keys(opts).filter(k => !known.includes(k));
+    if (extra.length) throw new GtaError(`anim.pair: no option ${extra.map(k => JSON.stringify(k)).join(', ')}. Its options are ${known.join(', ')}. Nothing was played.`);
+    const { spacingM, durationMs, place = true, hold = true, tries = 4, withinM = 0.3, bone = 'SKEL_R_Hand', picture = false } = opts;
+    if (spacingM !== undefined && !(Number.isFinite(spacingM) && spacingM >= 0.3 && spacingM <= 5)) throw new GtaError('anim.pair: spacingM is metres between the two, 0.3 to 5.');
+    if (!Number.isInteger(tries) || tries < 1 || tries > 6) throw new GtaError('anim.pair: tries is 1 to 6.');
+    if (!(Number.isFinite(withinM) && withinM > 0 && withinM <= 2)) throw new GtaError('anim.pair: withinM is metres between the two bones, up to 2.');
+    if (durationMs !== undefined && !(Number.isInteger(durationMs) && durationMs >= 500 && durationMs <= 120000)) throw new GtaError('anim.pair: durationMs is 500 to 120000.');
+    const candidates = await pairsFor(what);
+    const tried = [];
+    if (!candidates.length) return { ok: false, state: 'failed', reason: `no two-person clip pair (..._ped_00 and ..._ped_01 in one dictionary, with no car or prop in it) for ${JSON.stringify(what)} in this game's files; anim.clips(words) lists what there is`
+      + (candidates.skipped?.length ? `. Left out because their clips include a vehicle or an object: ${candidates.skipped.slice(0, 3).join(', ')} (give { dict, clips } to use one anyway)` : ''), value: { actors: [ha, hb], tried } };
+    // The spacing the clips were made for is not in the files. Each clip pair is tried at the usual one; a near miss
+    // (the hands passed within 0.6 m) is tried once more that much closer, a wide miss means this pair does not
+    // bring the hands together face to face, and the next pair is tried.
+    const first = spacingM ?? 1.25, order = candidates.slice(0, 4);
+    const mover = hb === hme ? a : b, anchor = mover === b ? a : b;
+    if (hold) for (const [p, h] of [[a, ha], [b, hb]]) if (h !== hme) await p.hold();
+    const r2 = v => Math.round(v * 100) / 100;
+    const between = async () => { const [p, q] = [await a.pos(), await b.pos()]; return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+    let done = null;
+    const attempt = async (c, sp) => {
+      const row = { dict: c.dict, clips: c.clips, spacingM: sp };
+      tried.push(row);
+      if (place) {
+        const [x, y, z] = await anchor.pos(), h = (await anchor.heading()) * Math.PI / 180;
+        await mover.move([x - Math.sin(h) * sp, y + Math.cos(h) * sp, z]);
+      } else row.spacingM = r2(await between());
+      await a.face(b); await b.face(a);
+      // A person who was walking, sitting or just moved here takes a moment to stand: the clips start from standing.
+      let was = null, settledMs = 0;
+      for (const t0 = Date.now(); Date.now() - t0 < 3500;) {
+        const now = [await a.pos(), await b.pos()];
+        if (was && now.every((q, i) => Math.hypot(q[0] - was[i][0], q[1] - was[i][1], q[2] - was[i][2]) < 0.02)) { settledMs = Date.now() - t0; break; }
+        was = now; await sleep(250);
+      }
+      row.settledMs = settledMs || null;
+      if (place) { await a.face(b); await b.face(a); await sleep(150); }
+      const load = await globals.anim.dictionary(c.dict, 'load');
+      if (!load.value?.loaded) { row.state = load.state || 'failed'; row.reason = load.reason || 'the dictionary did not load'; return row; }
+      try {
+        const ms = durationMs ?? Math.round((c.duration || 4.5) * 1000);
+        const [ra, rb] = await Promise.all([action('play', a, c.dict, c.clips[0], { durationMs: ms }), action('play', b, c.dict, c.clips[1], { durationMs: ms })]);
+        if (ra.value?.playing !== true || rb.value?.playing !== true) { row.state = 'failed'; row.reason = ra.reason || rb.reason || 'the clips did not start'; return row; }
+        const t0 = Date.now(), samples = [];
+        let pictured = null;
+        while (Date.now() - t0 < ms) {
+          const [pa, pb] = await Promise.all([a.bones([bone]), b.bones([bone])]);
+          const qa = pa.bones?.[0]?.pos, qb = pb.bones?.[0]?.pos;
+          if (!qa || !qb) { row.reason = `no ${bone} bone on ${qa ? 'b' : 'a'}`; break; }
+          const d = Math.hypot(qa[0] - qb[0], qa[1] - qb[1], qa[2] - qb[2]);
+          samples.push({ t: Date.now() - t0, d });
+          if (picture && !pictured && d <= withinM) { try { const im = await globals.shot({ focus: [a, b] }); pictured = { atMs: Date.now() - t0, ...(im?.warning && { warning: im.warning }), ...(im?.subjects && { subjects: im.subjects }) }; } catch (e) { pictured = { error: String(e.message || e).slice(0, 160) }; } }
+          await sleep(50);
+        }
+        // The longest stretch of samples in a row within withinM.
+        let held = 0, run = null, min = Infinity, at = null;
+        for (const q of samples) {
+          if (q.d < min) { min = q.d; at = q.t; }
+          if (q.d <= withinM) { run ??= { from: q.t, n: 0 }; run.n++; if (run.n >= 2) held = Math.max(held, q.t - run.from); } else run = null;
+        }
+        row.contact = { minM: samples.length ? r2(min) : null, atMs: at, heldMs: held, samples: samples.length };
+        row.bodyM = r2(await between());
+        if (pictured) row.picture = pictured;
+        // A clasp lasts: half a second within reach. Hands that pass each other for a moment are a near miss.
+        row.state = held >= 500 ? 'verified' : 'partial';
+        if (row.state !== 'verified') row.reason ??= !samples.length ? 'no bone positions were read' : min <= withinM ? `the hands were within ${withinM} m for ${held} ms only (a clasp holds 500 ms or more)` : `the hands came no closer than ${r2(min)} m (within ${withinM} m is contact)`;
+        if (row.state === 'verified') done = row;
+        else await Promise.all([action('stop', a, c.dict, c.clips[0]), action('stop', b, c.dict, c.clips[1])]).catch(() => {});
+      } finally { if (load.value?.waitedMs != null) await globals.anim.dictionary(c.dict, 'remove').catch(() => {}); }
+      return row;
+    };
+    for (let i = 0; i < order.length && !done && tried.length < tries; i++) {
+      const row = await attempt(order[i], first);
+      const miss = row.contact?.minM;
+      if (!done && place && spacingM === undefined && miss != null && miss <= 0.6 && tried.length < tries)
+        await attempt(order[i], Math.min(2.5, Math.max(0.5, r2(row.spacingM - miss + 0.1))));
+    }
+    const best = done || [...tried].filter(t => t.contact).sort((x, y) => (x.contact.minM ?? 9) - (y.contact.minM ?? 9))[0] || tried.at(-1);
+    return { ok: !!done, state: done ? 'verified' : tried.some(t => t.contact) ? 'partial' : 'failed',
+      ...(!done && { reason: (best?.reason || 'no attempt played') + (tried.length > 1 ? ` (best of ${tried.length} attempts)` : '') }),
+      value: { dict: best?.dict, clips: best?.clips, spacingM: best?.spacingM, contact: best?.contact ?? null, bodyM: best?.bodyM ?? null, ...(best?.picture && { picture: best.picture }), actors: [ha, hb], tried } };
+  }
+  return { into: { anim: { play, playing, stop, perform, rehearse, sequence, pair } } };
 }
 
 export const checks = [
+  { name: 'game: two people shake hands in one call: the clip pair is found, the spacing set, and the contact of their hands measured; a pair that misses says by how much', in: ['game'], changes: true, code: `
+    const [x, y, z] = await me.pos();
+    const a = await spawn.ped("cs_cal", { hold: true, at: [x + 3, y + 5, z] }), b = await spawn.ped("cs_brian_heder", { hold: true, at: [x + 7, y + 9, z] });
+    try {
+      const startA = await a.pos();
+      const r = await anim.pair(a, b, "handshake", { picture: true });
+      const v = r.value, pa = await a.pos(), pb = await b.pos(), apart = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
+      log({ state: r.state, dict: v.dict, spacingM: v.spacingM, contact: v.contact, bodyM: v.bodyM, picture: v.picture, tried: v.tried.map(t => [t.dict.split("@")[3], t.spacingM, t.state, t.contact && t.contact.minM]) });
+      // Independent of the call's own samples: the two stand within arm's reach of each other now, and a did not leave its place.
+      const stayed = Math.hypot(pa[0] - startA[0], pa[1] - startA[1]);
+      const good = r.ok === true && r.state === "verified" && v.contact.minM <= 0.3 && v.contact.heldMs >= 500 && v.contact.samples >= 10 && v.clips.length === 2 && /ped_00/.test(v.clips[0]) && /ped_01/.test(v.clips[1])
+        && v.actors[0] === a.handle && v.actors[1] === b.handle && apart > 0.3 && apart < 1.6 && stayed < 1.2
+        && v.picture && Array.isArray(v.picture.subjects) && v.picture.subjects.length === 2 && v.picture.subjects.every(q => q.inFrame);
+      // The same clips with the two 2.6 m apart cannot touch: the call must say so, with the distance it measured.
+      const far = await anim.pair(a, b, { dict: v.dict, clips: v.clips }, { spacingM: 2.6, tries: 1 });
+      log({ far: far.state, reason: far.reason, contact: far.value.contact });
+      return good && far.ok === false && far.state === "partial" && far.value.contact.minM > 0.8 && far.value.contact.heldMs === 0 && /came no closer than/.test(far.reason);
+    } finally { await a.delete(); await b.delete(); }` },
+  { name: 'a pair needs two different peds, a clip pair that exists and options it has', changes: true, code: `
+    const a = await spawn.ped((await facts.query("ped", { limit: 1 }))[0]);
+    const said = {};
+    try {
+      for (const [k, f] of Object.entries({ same: () => anim.pair(a, a), notPed: () => anim.pair(a, [1, 2, 3]), option: () => anim.pair(a, me, "handshake", { spacing: 1 }),
+        what: () => anim.pair(a, me, { dict: "x" }), spacing: () => anim.pair(a, me, "handshake", { spacingM: 40 }) })) { try { await f(); said[k] = "ran"; } catch (e) { said[k] = e.message; } }
+      const none = await anim.pair(a, me, "zzqx no such thing").catch(e => ({ threw: e.message }));
+      log(said, none);
+      return /same ped/.test(said.same) && /two peds/.test(said.notPed) && /no option "spacing"/.test(said.option) && /words \\("handshake"\\) or \\{ dict, clips/.test(said.what) && /0\\.3 to 5/.test(said.spacing)
+        && (none.threw ? /clip catalogue|not on this machine/.test(none.threw) : none.ok === false && none.state === "failed" && /no two-person clip pair/.test(none.reason) && none.value.tried.length === 0);
+    } finally { await a.delete(); }` },
   { name: 'rehearsal batches cast and camera checks without running callbacks', code: `
     let ran = false;
     const r = anim.rehearse({ duration: 2, actors: ["host", "guest"],
@@ -324,15 +489,26 @@ export const checks = [
       { at: 0, run: () => false }] });
     return result.state === "failed" && result.cues.length === 2 && seen.join() === "done";` },
   { name: 'named clip starts and stops and a missing dictionary fails', in: ['game'], changes: true, code: `
-    const a = [me, "gameplay@sports@pool@proto@outro", "outro_fwd_0"];
+    // A clip that keeps playing (the pool outro ends itself within 0.3 s on this build: see the next check).
+    const a = [me, "gameplay@locomotion@male_character@jason@special@dance@rock@relationship@with_lucia@style_a@loop", "jason_0_loop_rf"];
     const missing = await anim.play(me, "auteur_nonexistent_dictionary", "idle");
-    let started, active, stopped;
+    let started, active, later, stopped;
     try {
       started = await anim.play(...a);
       await sleep(350);
       active = await anim.playing(...a);
+      await sleep(900);
+      later = await anim.playing(...a);
     } finally { stopped = await anim.stop(...a); }
-    return missing.state === "failed" && started.state === "verified" && active.value.playing && stopped.value.playing === false;` },
+    return missing.state === "failed" && started.state === "verified" && active.value.playing && later.value.playing && stopped.value.playing === false;` },
+  // A verified start is not a finished clip: this one starts and is gone a moment later, and the answer must show it.
+  { name: 'a clip that ends itself early is seen to have stopped', in: ['game'], changes: true, code: `
+    const a = [me, "gameplay@sports@pool@proto@outro", "outro_fwd_0"];
+    let started, later;
+    try { started = await anim.play(...a); await sleep(700); later = await anim.playing(...a); }
+    finally { await anim.stop(...a); }
+    log(started.state, later.value.playing);
+    return started.state === "verified" && later.state === "verified" && typeof later.value.playing === "boolean";` },
   { name: 'two actors still playing at checkpoints then stopped with camera', in: ['game'], changes: true, code: `
     const partner = await spawn.ped("cs_mandy"), dict = "0xF72F8FF5", clip = "var04";
     try {

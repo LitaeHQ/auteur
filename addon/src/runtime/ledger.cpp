@@ -21,6 +21,7 @@ struct LedgerEntry {
     uint32_t generation = 1;
     std::string source;   // direct_spawn | native | discovery | adopted | scenario
     std::string owner;    // auteur | ambient | user
+    std::string client;   // the label of the client that made it (its connection's hello), "" when it gave none
     double createdAt = 0;
     double lastSeenAt = 0;
     uint64_t seq = 0;
@@ -61,6 +62,7 @@ Json entryJson(const LedgerEntry& e) {
                  .set("seq", double(e.seq))
                  .set("tags", std::move(tags));
     if (!e.name.empty()) j.set("name", e.name);
+    if (!e.client.empty()) j.set("client", e.client);
     if (!e.expiredReason.empty()) j.set("expiredReason", e.expiredReason);
     return j;
 }
@@ -92,7 +94,7 @@ void ledgerSave() {
         for (const auto& t : e.tags) tags.push(t);
         entries.push(Json::object().set("id", e.id).set("a", hex(e.ent.a)).set("b", hex(e.ent.b)).set("kind", e.kind)
                          .set("model", hex(e.model)).set("source", e.source).set("owner", e.owner).set("name", e.name)
-                         .set("tags", std::move(tags)));
+                         .set("client", e.client).set("tags", std::move(tags)));
     }
     const std::string text = Json::object().set("pid", double(GetCurrentProcessId())).set("nextId", double(g_nextId))
                                  .set("entries", std::move(entries)).dump();
@@ -135,7 +137,11 @@ void ledgerRecordSpawn(Ent e, const std::string& kind, uint64_t model, const std
         it->second.expiredReason.clear();
         if (model) it->second.model = model;
         if (!kind.empty() && it->second.kind == "entity") it->second.kind = kind;
-        if (owner == "auteur") it->second.owner = owner;
+        if (owner == "auteur") {
+            // A handle the game gave out again: what is made now is this client's, whatever stood here before.
+            if (it->second.owner != "auteur") it->second.client = runtimeRequestClient();
+            it->second.owner = owner;
+        }
         for (const auto& tg : tags)
             if (std::find(it->second.tags.begin(), it->second.tags.end(), tg) == it->second.tags.end())
                 it->second.tags.push_back(tg);
@@ -152,6 +158,7 @@ void ledgerRecordSpawn(Ent e, const std::string& kind, uint64_t model, const std
     entry.generation = 1;
     entry.source = source;
     entry.owner = owner;
+    if (owner == "auteur") entry.client = runtimeRequestClient();
     entry.createdAt = t;
     entry.lastSeenAt = t;
     entry.seq = ++g_deltaSeq;
@@ -255,6 +262,7 @@ void ledgerRestore() {
         e.source = j.str("source");
         e.owner = j.str("owner", "auteur");
         e.name = j.str("name");
+        e.client = j.str("client");
         if (const Json* tags = j.get("tags"); tags && tags->isArr())
             for (const Json& tg : tags->a) if (tg.isStr()) e.tags.push_back(tg.s);
         e.createdAt = e.lastSeenAt = t;
@@ -371,6 +379,7 @@ Json inspectEntityData(Ent e) {
                  .set("heightAboveGroundM", std::round(double(height) * 10.0) / 10.0);
     if (it != g_byEnt.end()) {
         j.set("owner", it->second.owner).set("source", it->second.source);
+        if (!it->second.client.empty()) j.set("client", it->second.client);
         if (!it->second.name.empty()) j.set("name", it->second.name);
         Json tags = Json::array();
         for (const auto& t : it->second.tags) tags.push(t);
@@ -788,6 +797,7 @@ Json opLedgerList(const Json& req) {
     const std::string kind = req.str("kind", "all");
     const std::string owner = req.str("owner", "");
     const std::string tag = req.str("tag", "");
+    const Json* clientv = req.get("client");  // "" asks for what no named client made
     const bool includeGone = req.boolean("includeGone", false);
     Json items = Json::array();
     for (auto& kv : g_byEnt) {
@@ -799,6 +809,7 @@ Json opLedgerList(const Json& req) {
         if (!includeGone && !kv.second.alive) continue;
         if (kind != "all" && kv.second.kind != kind) continue;
         if (!owner.empty() && kv.second.owner != owner) continue;
+        if (clientv && clientv->isStr() && kv.second.client != clientv->s) continue;
         if (!tag.empty() && std::find(kv.second.tags.begin(), kv.second.tags.end(), tag) == kv.second.tags.end()) continue;
         items.push(entryJson(kv.second));
     }

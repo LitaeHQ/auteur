@@ -138,6 +138,20 @@ node tools\verify-live.mjs                # capability probes and reversible liv
 node tools\check-help.mjs                 # what help shows against what running its query returns
 ```
 
+A run with `--all` in the game looks after its own scene, and says so in `note` lines:
+
+- The player's wanted level is held at zero for the run (the limit the game had is read first and put back when the run ends). Some stages are
+  closed places where standing still brings the police.
+- The weather is set to sunny and kept there for the run, and the weather the game had is put back when the run ends.
+  The checks that measure a picture set the clock themselves; the weather used to be whatever the game's cycle
+  had, and under a hard sky a car's shadow is long and dark enough to be counted as the car.
+- Before each check, a vehicle the suite did not make that stands in the strip ahead of the player (where checks
+  spawn and place things) is parked behind the player. The game re-parks the player's own saved car nearby on its own.
+- After each check, what the check made and left is removed and the player is put back where the run began, facing
+  the same way. `note  left behind by: <check>` names the check; it is not a failure, but it is a leak to fix.
+- `note  the game window is covered` means the check that reads HUD text from the picture will fail: ViceHook hides
+  its overlay while the game window is covered. Bring the game to the front.
+
 `--all` and `verify-live.mjs` move the player and spawn things, so use a save you do not mind. `check-help.mjs`
 needs the game or the simulator running. Outside `--one`, `verify.mjs` writes what passed to `mcp/data/verified-<build>.json` (local):
 a run with `--only`, or without `--all`, updates the checks it ran and keeps the others; `--all` starts the

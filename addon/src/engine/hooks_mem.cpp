@@ -762,6 +762,56 @@ struct MethodEvent {
 };
 MethodEvent g_methodRing[kMethodRingCap];
 std::atomic<uint64_t> g_methodSeq{0};
+// The census: every call of the window counted by (calling script, method token), so a busy window that laps the
+// ring (the game makes tens of thousands of method calls a second) still reports exact totals. Open addressing,
+// lock-free: a slot's key is claimed once with a compare-exchange and never changes until the next watch clears it.
+constexpr uint64_t kMethodCensusCap = 4096;
+struct MethodCount {
+    std::atomic<uint64_t> key{0};  // (scriptHash << 32 | token) + 1; 0 = free
+    std::atomic<uint64_t> count{0};
+    std::atomic<uint32_t> nameHash{0}, ownerType{0};
+    std::atomic<int32_t> argc{-1}, retc{-1};
+};
+MethodCount g_methodCensus[kMethodCensusCap];
+std::atomic<uint64_t> g_methodCalls{0}, g_methodCensusOverflow{0}, g_methodRingSkipped{0};
+// What the ring keeps (the census counts everything): a calling script and/or a method name hash, 0 = any.
+std::atomic<uint32_t> g_methodRingScript{0}, g_methodRingName{0};
+
+void resetMethodCensus() {
+    for (auto& c : g_methodCensus) {
+        c.key.store(0, std::memory_order_relaxed);
+        c.count.store(0, std::memory_order_relaxed);
+        c.nameHash.store(0, std::memory_order_relaxed);
+        c.ownerType.store(0, std::memory_order_relaxed);
+        c.argc.store(-1, std::memory_order_relaxed);
+        c.retc.store(-1, std::memory_order_relaxed);
+    }
+    g_methodCalls.store(0, std::memory_order_release);
+    g_methodCensusOverflow.store(0, std::memory_order_release);
+    g_methodRingSkipped.store(0, std::memory_order_release);
+}
+
+inline void countMethodCall(uint32_t scriptHash, uint32_t token, uint32_t nameHash, uint32_t ownerType, int32_t argc, int32_t retc) {
+    g_methodCalls.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t key = ((uint64_t(scriptHash) << 32) | token) + 1;
+    uint64_t h = key * 0x9E3779B97F4A7C15ull;
+    for (uint64_t probe = 0; probe < 64; ++probe) {
+        MethodCount& c = g_methodCensus[(h >> 20) & (kMethodCensusCap - 1)];
+        uint64_t cur = c.key.load(std::memory_order_acquire);
+        if (cur == 0) {
+            if (c.key.compare_exchange_strong(cur, key, std::memory_order_acq_rel)) {
+                c.nameHash.store(nameHash, std::memory_order_relaxed);
+                c.ownerType.store(ownerType, std::memory_order_relaxed);
+                c.argc.store(argc, std::memory_order_relaxed);
+                c.retc.store(retc, std::memory_order_relaxed);
+                cur = key;
+            }
+        }
+        if (cur == key) { c.count.fetch_add(1, std::memory_order_relaxed); return; }
+        h += 0x100000ull;
+    }
+    g_methodCensusOverflow.fetch_add(1, std::memory_order_relaxed);
+}
 std::atomic<int> g_methodInFlight{0};
 std::atomic<bool> g_methodHookInstalled{false};
 uint8_t* g_methodPage = nullptr;
@@ -771,7 +821,7 @@ void __fastcall methodPreHook(void* /*vm*/, uint32_t token, uint64_t* args, uint
     if (!g_watchMethods.load(std::memory_order_relaxed)) return;  // disabled cost: this one load
     g_methodInFlight.fetch_add(1, std::memory_order_acq_rel);
     const uint64_t base = gameBaseAddr();
-    uint32_t nameHash = 0, handlerRva = 0;
+    uint32_t nameHash = 0, handlerRva = 0, ownerType = 0;
     int32_t argc = -1, retc = -1;
     uint64_t cells[4] = {};
     __try {
@@ -781,6 +831,7 @@ void __fastcall methodPreHook(void* /*vm*/, uint32_t token, uint64_t* args, uint
             if (tbl) rec = *reinterpret_cast<const uint8_t* const*>(tbl + uint64_t(token & 0x3FFFFFFFu) * 8);
             if (rec) {
                 nameHash = *reinterpret_cast<const uint32_t*>(rec);
+                ownerType = *reinterpret_cast<const uint32_t*>(rec + 0x1C);
                 const uint64_t h = *reinterpret_cast<const uint64_t*>(rec + 0x20);
                 if (h > base && h < base + b1794606036::kImageSize) handlerRva = uint32_t(h - base);
             }
@@ -802,6 +853,14 @@ void __fastcall methodPreHook(void* /*vm*/, uint32_t token, uint64_t* args, uint
     }
     uint32_t tid = 0, sh = 0;
     readCallerFast(tid, sh);
+    countMethodCall(sh, token, nameHash, ownerType, argc, retc);
+    const uint32_t wantScript = g_methodRingScript.load(std::memory_order_relaxed);
+    const uint32_t wantName = g_methodRingName.load(std::memory_order_relaxed);
+    if ((wantScript && wantScript != sh) || (wantName && wantName != nameHash)) {
+        g_methodRingSkipped.fetch_add(1, std::memory_order_relaxed);
+        g_methodInFlight.fetch_sub(1, std::memory_order_release);
+        return;
+    }
     const uint64_t seq = g_methodSeq.fetch_add(1, std::memory_order_acq_rel);
     MethodEvent& ev = g_methodRing[seq & kMethodRingMask];
     ev.readySeq.store(0, std::memory_order_release);
@@ -1177,6 +1236,13 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
             if (!needVm) return envelope("unsupported", "engine.hooks", "watch", {}, {}, {}, why);
             warnings.push_back("methods: " + why);
         } else {
+            // A new window starts a new census; ringScript / ringName narrow what the ring keeps, never the census.
+            uint64_t rs = 0, rn = 0;
+            if (const Json* v = req.get("ringScript")) parseU64Field(*v, rs);
+            if (const Json* v = req.get("ringName")) parseU64Field(*v, rn);
+            g_methodRingScript.store(uint32_t(rs), std::memory_order_release);
+            g_methodRingName.store(uint32_t(rn), std::memory_order_release);
+            if (!g_watchMethods.load(std::memory_order_acquire)) resetMethodCensus();
             g_watchMethods.store(true, std::memory_order_release);
         }
     }
@@ -1318,7 +1384,45 @@ Json opHookOverride(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::
 }
 
 // hook.events {methods:true}: the method invoker ring (see "Watching engine method calls" in docs/protocol.md).
+// hook.events {methods:true, census:true}: every (script, method) pair of the last window with its exact count.
+static Json methodCensus() {
+    Json rows = Json::array();
+    uint64_t sum = 0;
+    for (const auto& c : g_methodCensus) {
+        const uint64_t key = c.key.load(std::memory_order_acquire);
+        if (!key) continue;
+        const uint64_t n = c.count.load(std::memory_order_acquire);
+        const uint32_t token = uint32_t((key - 1) & 0xFFFFFFFFull), script = uint32_t((key - 1) >> 32);
+        const uint32_t nameHash = c.nameHash.load(std::memory_order_relaxed), owner = c.ownerType.load(std::memory_order_relaxed);
+        sum += n;
+        Json row = Json::object()
+                       .set("token", hex32(token))
+                       .set("tokenForm", (token & 0x40000000u) ? "descriptor" : "record")
+                       .set("scriptHash", hex32(script))
+                       .set("argc", int(c.argc.load(std::memory_order_relaxed)))
+                       .set("retc", int(c.retc.load(std::memory_order_relaxed)))
+                       .set("count", double(n));
+        row.set("nameHash", nameHash ? Json(hex32(nameHash)) : Json());
+        row.set("ownerType", owner ? Json(hex32(owner)) : Json());
+        rows.push(std::move(row));
+    }
+    const int n = int(rows.a.size());
+    return envelope("verified", "engine.hooks", "census",
+                    Json::object()
+                        .set("rows", std::move(rows))
+                        .set("pairs", n)
+                        .set("calls", double(g_methodCalls.load(std::memory_order_acquire)))
+                        .set("counted", double(sum))
+                        .set("uncounted", double(g_methodCensusOverflow.load(std::memory_order_acquire)))
+                        .set("ringSkipped", double(g_methodRingSkipped.load(std::memory_order_acquire)))
+                        .set("headSeq", double(g_methodSeq.load(std::memory_order_acquire)))
+                        .set("watching", g_watchMethods.load(std::memory_order_relaxed))
+                        .set("installed", g_methodHookInstalled.load(std::memory_order_acquire)),
+                    Json::object().set("method", "method-invoker-census"));
+}
+
 static Json methodEvents(const Json& req, uint64_t since, size_t limit, uint64_t filterScript) {
+    if (req.boolean("census", false)) return methodCensus();
     uint64_t filterToken = 0, filterHash = 0;
     if (const Json* ft = req.get("token")) parseU64Field(*ft, filterToken);
     if (const Json* fh = req.get("nameHash")) parseU64Field(*fh, filterHash);

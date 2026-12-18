@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Your own copy of the game, with [ViceHook](https://github.com/ACDevkit/vicehook) installed in its `mods` folder.
+- Your own copy of the game, with [ViceHook](https://github.com/0x000NULL/vicehook) (0.11.0 or newer under larp) installed in its `mods` folder.
 - Windows, Visual Studio or the Build Tools with "Desktop development with C++", git, PowerShell 7.
 - Node 22 or newer (the wiki mirror uses `node:sqlite`). There is no `npm install`.
 

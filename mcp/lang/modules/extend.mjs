@@ -233,4 +233,35 @@ export const checks = [
     const gone = ext.remove("${probe}");
     return !!listed && /passed/.test(listed.checked) && listed.cleanup === "None" && !("code" in listed) && v === 10 &&
       src.code === "return n * 2" && gone === true && !ext.list().some(x => x.name === "${probe}")` },
+  // The same, against the game: a recipe that changes the game, whose check ran there, used by a later script.
+  { name: 'a call that changes the game is saved after its check ran in the game', in: ['game'], changes: true, code: `
+    const was = await game.clock();
+    const made = await ext.define({ name: "${probe}Clock", args: ["hours", "minutes"],
+      summary: "Sets the game clock and returns the time the game then reports, as { hours, minutes }.",
+      tags: ["clock", "time"], prerequisites: ["Story mode"], cleanup: "Set the clock back with the same call",
+      code: "await game.setClock(hours, minutes); const c = await game.clock(); return { hours: c.hours, minutes: c.minutes }",
+      check: "const c = await game.clock(); const h = (c.hours + 7) % 24; const got = await ext.${probe}Clock(h, 15); await game.setClock(c.hours, c.minutes); return got.hours === h && Math.abs(got.minutes - 15) <= 1" });
+    const now = await game.clock();
+    log({ made, was, now });
+    // A check that cannot pass in the game is refused, and the saved call is still the first one.
+    let refused = "";
+    try {
+      await ext.define({ name: "${probe}Clock", args: ["hours", "minutes"], summary: "A replacement that reports an hour the game does not have.",
+        code: "return { hours: 99, minutes: 0 }", check: "const got = await ext.${probe}Clock(3, 0); return got.hours === (await game.clock()).hours" });
+    } catch (e) { refused = e.message; }
+    return made.checked === true && made.checkedHere === true && made.verification.where === "game" && made.verification.exercised === true
+      && String(made.verification.build) === String((await game.status()).build ?? made.verification.build)
+      && now.hours === was.hours && /check failed/.test(refused) && /setClock/.test(ext.source("${probe}Clock").code)` },
+  { name: 'a later script finds the saved call by its game check and uses it on the game', in: ['game'], changes: true, code: `
+    const [listed] = ext.list("${probe}Clock clock", { checkedHere: true, limit: 1 });
+    if (!listed) return false;
+    const was = await game.clock();
+    const h = (was.hours + 11) % 24;
+    const got = await ext.${probe}Clock(h, 30);
+    const read = await game.clock();
+    const back = await ext.${probe}Clock(was.hours, was.minutes);
+    log({ listed, was, got, read, back });
+    const gone = ext.remove("${probe}Clock");
+    return listed.verification.where === "game" && /passed \\(game, build/.test(listed.checked) && got.hours === h && read.hours === h
+      && back.hours === was.hours && gone === true && !ext.list().some(x => x.name === "${probe}Clock")` },
 ];

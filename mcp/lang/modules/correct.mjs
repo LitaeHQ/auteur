@@ -17,7 +17,7 @@ export const api = [
     sig: 'await intent.expect(spec)',
     returns: '{ ok, passed: [name], failed: [{ name, want, got, why }], results: [{ name, ok, got, want, why }] }',
     tags: ['intent', 'expect', 'verify', 'check', 'readback', 'compare', 'what looks wrong', 'assert scene'],
-    summary: 'Reads every expectation of spec once and compares it with what is wanted. Each expectation is { name, read: async () => value, want } where want is a value (deep equal, no text coercion), a predicate function (may be async; true / { ok, why } / text = failure reason / other truthy passes), { near, tol } (a number or [x, y, z] within tol, metres for positions; [x, y] compares x, y only), { min, max }, or { angle, tol } (degrees, wrapping round 360); NaN fails every number shape. An expectation may instead (or also) have look: async (picture, { got, vision, colourIn }) => bool | { ok, why }, judged on a picture of the game (picture.data is base64 JPEG, picture.saved its file; colourIn(box, colour) calls vision.colourIn on it when the vision module is there). Names must differ. A read that throws counts as failed with the error as why; a test that throws says "test threw". intent.reads has ready-made reads (pos, heading, health, inShot, ...).',
+    summary: 'Reads every expectation of spec once and compares it with what is wanted. Each expectation is { name, read: async () => value, want } where want is a value (deep equal, no text coercion), a predicate function (may be async; true / { ok, why } / text = failure reason / other truthy passes), { near, tol } (a number or [x, y, z] within tol, metres for positions; [x, y] compares x, y only), { min, max }, or { angle, tol } (degrees, wrapping round 360); NaN fails every number shape. An expectation may instead (or also) have look: async (picture, { got, vision, colourIn, changedFrom }) => bool | { ok, why }, judged on a picture of the game taken for it (a PNG without the overlay: picture.saved its file, picture.data base64). colourIn(box, colour) measures how much of a normalized [left, top, right, bottom] box has that colour (vision.colourIn: { fraction, matched, pixels, mean }); changedFrom(earlierPicture, box) how much of it differs from an earlier picture (vision.diff). Hold the camera still (cam.lookAt) so boxes mean the same place in every picture. Names must differ. A read that throws counts as failed with the error as why; a test that throws says "test threw". intent.reads has ready-made reads (pos, heading, health, inShot, ...).',
     example: 'const r = await intent.expect([{ name: "player healthy", read: intent.reads.health(me), want: { min: 150 } }, { name: "facing north", read: intent.reads.heading(me), want: { angle: 0, tol: 20 } }]); return r.failed;',
   },
   {
@@ -487,12 +487,13 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
   // What a look gets besides the picture: the read value (if any), and the vision module when it is installed.
   const lookCtx = (x, got, shot) => {
     const vision = g().vision;
-    return { got, want: x.want, vision, colourIn: vision && typeof vision.colourIn === 'function' ? (box, colour) => vision.colourIn(shot, box, colour) : undefined };
+    return { got, want: x.want, vision, colourIn: vision && typeof vision.colourIn === 'function' ? (box, colour, opts) => vision.colourIn(shot, box, colour, opts) : undefined,
+      changedFrom: vision && typeof vision.diff === 'function' ? (earlier, box, opts) => vision.diff(earlier, shot, box, opts) : undefined };
   };
 
   async function expect(spec) {
     validate(spec);
-    const shot = spec.some(x => x.look) ? await takePicture('now', []) : null;
+    const shot = spec.some(x => x.look) ? await takePicture('now', [], undefined, false, true) : null;
     const results = [];
     for (const x of spec) results.push(await readOne(x, { shot }));
     return summarise(spec, results);
@@ -507,17 +508,19 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
 
   // A picture of the game for the answer and for looks: { when, via, saved?, data?, mimeType?, width?, height? }.
   // data (base64) is read back from the saved copy; the answer's pictures list leaves it out.
-  async function takePicture(when, pictures, left = () => Infinity, strict = false) {
+  // pixels: a look will measure the picture (vision.*), so it is taken as a PNG, which decodes without loss; the
+  // overlay is left out so game.hud text is not measured as scene.
+  async function takePicture(when, pictures, left = () => Infinity, strict = false, pixels = false) {
     let rec;
     try {
       const os = await import('node:os'), path = await import('node:path'), fs = await import('node:fs');
       const dir = path.join(os.tmpdir(), 'auteur-intent');
       fs.mkdirSync(dir, { recursive: true });
-      const file = path.join(dir, `${randomUUID()}.jpg`);
-      const s = (await within(() => g().shot({ maxWidth: 960, quality: 75, fresh: true, save: file }), left(), 'the picture')) || {};
+      const file = path.join(dir, `${randomUUID()}.${pixels ? 'png' : 'jpg'}`);
+      const s = (await within(() => g().shot(pixels ? { maxWidth: 640, format: 'png', overlay: false, fresh: true, save: file } : { maxWidth: 960, quality: 75, fresh: true, save: file }), left(), 'the picture')) || {};
       rec = { when, via: s.via, ...(s.width ? { width: s.width, height: s.height } : {}) };
       const saved = s.saved || (fs.existsSync(file) ? file : null);
-      if (saved) { rec.saved = saved; rec.data = fs.readFileSync(saved).toString('base64'); rec.mimeType = 'image/jpeg'; }
+      if (saved) { rec.saved = saved; rec.data = fs.readFileSync(saved).toString('base64'); rec.mimeType = /\.png$/i.test(saved) ? 'image/png' : 'image/jpeg'; }
       if (finite(s.frame?.clockMs)) rec.frameMs = s.frame.clockMs;
       if (!rec.data) rec.error = 'capture returned no image data';
       else if (strict && s.window?.minimized) rec.error = 'the game window is minimized';
@@ -562,7 +565,7 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
       const working = () => left() - (keepBest ? Math.min(1500, budgetMs / 4) : 0);
       const picture = async (when, remaining) => {
         const before = performance.now();
-        const shot = await takePicture(when, pictures, keepBest ? remaining : undefined, keepBest);
+        const shot = await takePicture(when, pictures, keepBest ? remaining : undefined, keepBest, looks);
         if (!keepBest) excluded += performance.now() - before;
         return shot;
       };
@@ -688,6 +691,9 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
   return { globals: { intent: { expect, correct, journal, undo, journals, reads, place, judge } } };
 }
 
+// The picture checks stage themselves on open ground with no traffic, at noon; boxOn projects a region's corners.
+const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); await sleep(5000); } const was = await game.clock(); await game.setClock(12, 0); await sleep(2500); return was; };
+const boxOn = async corners => { const pts = await native.batch(corners.map(c => ({ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [c, { buf: 8 }, { buf: 8 }] }))); const xy = pts.map(p => [p.bufs[0].floats[0], p.bufs[1].floats[0]]); return [Math.min(...xy.map(p => p[0])), Math.min(...xy.map(p => p[1])), Math.max(...xy.map(p => p[0])), Math.max(...xy.map(p => p[1]))]; };`;
 export const checks = [
   {
     name: 'keep a better camera distance when a later fix loses the subject',
@@ -764,5 +770,100 @@ const u = await intent.undo(r.undo); await sleep(100);
 const back = await me.distance(start);
 log(r.attempts, r.wrong, back);
 return r.ok && r.attempts === 1 && u.ok && back < 1;`,
+  },
+  // The same loop on the game itself: a real thing moved 2 m, a part that stays wrong, the original put back.
+  {
+    name: 'in the game: a panel is moved 2 m into place, a turn that falls short is reported with what remains, and undo puts it back',
+    in: ['game'], changes: true,
+    code: `const f0 = await spatial.axes(me);
+const panel = await spawn.model("prop_am_shopfront_01b", { at: f0.toWorld([0, 9, 0.1]) });
+let r, mid, u, back, start, h0, to, wantH;
+try {
+  await panel.freeze(true); await sleep(500);
+  start = await panel.pos(); h0 = await panel.heading();
+  to = [start[0] + 2, start[1], start[2]]; wantH = (h0 + 90) % 360;
+  r = await intent.correct([
+    { name: "panel 2 m east", read: intent.reads.pos(panel), want: { near: to, tol: 0.25 },
+      fix: async (got, n, { journal }) => { await journal.entity(panel); await intent.place(panel, to); } },
+    { name: "panel turned 90 degrees", read: intent.reads.heading(panel), want: { angle: wantH, tol: 5 },
+      fix: async (got, n, { journal }) => { await journal.entity(panel); await intent.place(panel, await panel.pos(), (got + 25) % 360); } },
+  ], { budgetMs: 8000, maxAttempts: 2, settleMs: 150 });
+  mid = { off: await panel.distance(to), heading: await panel.heading() };
+  u = await intent.undo(r.undo); await sleep(200);
+  back = { off: await panel.distance(start), heading: await panel.heading() };
+} finally { await panel.delete(); }
+log({ ok: r.ok, state: r.state, passed: r.passed, failed: r.failed, attempts: r.attempts, wrong: r.wrong, mid, undo: u, back });
+const left = r.failed[0];
+return r.ok === false && r.state === "partial" && r.passed.join() === "panel 2 m east" && r.failed.length === 1 && left.name === "panel turned 90 degrees"
+  && /4\\d° off/.test(left.why) && r.attempts === 2 && /still looks wrong/.test(r.wrong) && mid.off < 0.25 && Math.abs(mid.heading - (h0 + 50) % 360) < 2
+  && u.ok && u.failed.length === 0 && back.off < 0.1 && Math.abs(((back.heading - h0 + 540) % 360) - 180) < 1;`,
+  },
+  {
+    name: 'in the game: a check that measures the captured picture fails before the fix, passes after it, and the picture is the same again after undo',
+    in: ['game'], changes: true, image: true,
+    code: `STAGE
+const was = await stage(); const car = await spawn.vehicle("sultan", { inside: false }); let r, u, restored, applied, base = null, first = null, box; const seen = [];
+try {
+  await sleep(1200);
+  await car.paint("white"); await sleep(700);
+  await cam.lookAt(car, { distance: 6, angleDeg: 40, height: 1.4 }); await sleep(700);
+  box = (await spatial.inShot([car], { occlusion: false }))[0].screenBox; const control = [0.02, 0.75, 0.22, 0.98];
+  r = await intent.correct([{ name: "the car reads pink in the picture",
+    look: async (pic, { colourIn }) => { const c = colourIn(box, "#DB2C7B"), k = colourIn(control, "#DB2C7B"); if (base === null) { base = c.fraction; first = pic; } seen.push([c.fraction, k.fraction]);
+      return c.fraction >= base + 0.04 ? true : { ok: false, why: Math.round(c.fraction * 100) + "% of the car's box is pink" }; },
+    fix: async (got, n, { journal }) => { await journal.vehicle(car); await car.paint("#DB2C7B"); } }],
+    { picture: true, settleMs: 900, maxAttempts: 3, budgetMs: 20000 });
+  const last = r.pictures[r.pictures.length - 1];
+  applied = { car: vision.diff(first, last.saved, box, { colour: "#DB2C7B" }), control: vision.diff(first, last.saved, control).fraction };
+  u = await intent.undo(r.undo); await sleep(900);
+  const after = await shot({ format: "png", maxWidth: 640, overlay: false, fresh: true, save: (await capture.status()).outDir + "/correct-look-restored.png" });
+  restored = { pink: vision.colourIn(after.saved, box, "#DB2C7B").fraction, changed: vision.diff(first, after.saved, box).fraction, file: after.saved };
+} finally { await cam.release().catch(() => {}); await car.delete(); await game.setClock(was.hours, was.minutes); }
+const shown = seen[seen.length - 1];
+log({ box, seen, weather: await game.weather().catch(() => null), ok: r.ok, attempts: r.attempts, pictures: r.pictures.map(p => [p.when, p.saved, p.mimeType]), applied, undo: u, restored });
+return r.ok === true && r.attempts <= 2 && seen[0][0] < 0.02 && shown[0] >= seen[0][0] + 0.04 && shown[1] <= seen[0][1] + 0.005
+  && r.pictures.length >= 2 && r.pictures.every(p => p.mimeType === "image/png" && !!p.saved) && r.pictures[0].when === "before"
+  && applied.car.fraction >= 0.02 && applied.car.changed >= 800 && applied.control < 0.005 && !!applied.car.changedBox
+  && applied.car.changedBox[0] >= box[0] - 0.02 && applied.car.changedBox[2] <= box[2] + 0.02 && applied.car.changedBox[1] >= box[1] - 0.02 && applied.car.changedBox[3] <= box[3] + 0.02
+  && u.ok && u.failed.length === 0 && u.checked.length === 1 && restored.pink <= seen[0][0] + 0.01 && restored.changed < 0.02;`.replace('STAGE', STAGE),
+  },
+  {
+    name: 'in the game: a scene of a car and three panels is corrected with keepBest: a round that knocks one part away is rolled back, the next is kept, and undo restores every part and the picture',
+    in: ['game'], changes: true, image: true,
+    code: `STAGE
+const was = await stage(); const car = await spawn.vehicle("sultan", { inside: false }); const made = []; let r, u, fin, back, first = null, box, start; const seen = [];
+try {
+  await sleep(1500);
+  const f = await spatial.axes(car), h = await car.heading();
+  const mk = async l => { const e = await spawn.model("prop_am_shopfront_01b", { at: f.toWorld(l), heading: h }); await e.freeze(true); made.push(e); return e; };
+  const A = await mk([5.5, 0.5, -0.4]), B = await mk([-5.5, 2, -0.4]), C = await mk([0, 7, -0.4]);
+  const toA = f.toWorld([3.5, 0, -0.4]), toB = f.toWorld([-3.5, 0, -0.4]);
+  await cam.lookAt(f.toWorld([0, 2, 0.8]), { pos: f.toWorld([0, -13, 4.5]) }); await sleep(800);
+  start = { A: await A.pos(), B: await B.pos() };
+  box = await boxOn((await spatial.regions(C)).regions.find(x => x.role === "glass").corners);
+  r = await intent.correct([
+    { name: "panel A stands 3.5 m right of the car", read: intent.reads.pos(A), want: { near: toA, tol: 0.3 },
+      fix: async (got, n, { journal }) => { await journal.entity(A); await intent.place(A, toA, h); } },
+    { name: "panel B stands 3.5 m left of the car", read: intent.reads.pos(B), want: { near: toB, tol: 0.3 },
+      // A clumsy first try: it puts B right and knocks panel A 6 m away.
+      fix: async (got, n, { journal }) => { await journal.entity(B); await intent.place(B, toB, h); if (n === 1) { await journal.entity(A); await intent.place(A, f.toWorld([9.5, 3, -0.4]), h); } } },
+    { name: "the far panel's glass reads pink in the picture",
+      // Sunlit tinted glass renders warmer than the named colour (about 30 degrees of hue off at noon): 40 keeps the reading steady.
+      look: async (pic, { colourIn }) => { first ||= pic; const c = colourIn(box, "pink", { hueDeg: 40 }); seen.push(c.fraction); return c.fraction >= 0.3 ? true : { ok: false, why: Math.round(c.fraction * 100) + "% of its glass box is pink" }; },
+      fix: async (got, n, { journal }) => { journal.add("glass of the far panel", async () => (await C.restoreMaterials()).state === "verified"); await C.setMaterial({ shader: "glass", color: "pink" }); } },
+    { name: "the car stays in frame", read: async () => (await spatial.inShot([car], { occlusion: false }))[0].coverage, want: { min: 0.02 } },
+  ], { keepBest: true, maxAttempts: 3, budgetMs: 40000, settleMs: 500, picture: true });
+  fin = { A: await A.distance(toA), B: await B.distance(toB) };
+  u = await intent.undo(r.undo); await sleep(600);
+  const after = await shot({ format: "png", maxWidth: 640, overlay: false, fresh: true, save: (await capture.status()).outDir + "/correct-scene-restored.png" });
+  back = { A: await A.distance(start.A), B: await B.distance(start.B), pink: vision.colourIn(after.saved, box, "pink", { hueDeg: 40 }).fraction, changed: vision.diff(first, after.saved).fraction, overrides: (await materials.overrides()).count };
+} finally { await cam.release().catch(() => {}); for (const e of made) await e.delete().catch(() => {}); await car.delete(); await game.setClock(was.hours, was.minutes); }
+const rounds = r.rounds.map(x => ({ attempt: x.attempt, accepted: x.accepted, gained: x.gained, lost: x.lost, rollback: x.rollback && { ok: x.rollback.ok, replayed: x.rollback.replayed.length } }));
+log({ ok: r.ok, attempts: r.attempts, bestAttempt: r.bestAttempt, passed: r.passed, wrong: r.wrong, rounds, seen, fin, pictures: r.pictures.map(p => [p.when, p.saved]), undo: u, back });
+return r.ok === true && r.attempts === 2 && r.bestAttempt === 2 && r.passed.length === 4
+  && rounds[0].accepted === false && rounds[0].lost.join() === "panel A stands 3.5 m right of the car" && rounds[0].rollback.ok === true && rounds[0].rollback.replayed >= 3
+  && rounds[1].accepted === true && rounds[1].lost.length === 0 && rounds[1].gained.length === 3
+  && fin.A < 0.3 && fin.B < 0.3 && seen[0] < 0.05 && seen[seen.length - 1] >= 0.3
+  && u.ok && u.failed.length === 0 && back.A < 0.1 && back.B < 0.1 && back.pink < 0.05 && back.changed < 0.02 && back.overrides === 0;`.replace('STAGE', STAGE),
   },
 ];

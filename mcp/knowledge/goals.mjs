@@ -31,6 +31,8 @@ export const cases = [
 ];
 // Reference lookups: a plain-words goal and the entry help/search must rank in its top three (no game needed).
 export const apiGoals = [
+  ['make two peds shake hands', 'anim.pair'],
+  ['two people hug', 'anim.pair'],
   ['bounding box size of an entity', 'spatial.box'],
   ['bounding box', 'spatial.box'],
   ['is it visible from the camera', 'spatial.inShot'],

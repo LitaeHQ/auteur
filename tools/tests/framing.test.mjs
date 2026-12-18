@@ -213,13 +213,27 @@ test('failed or malformed points cannot enlarge a lower bound, even with an inac
   }
 });
 
-test('an inside camera with no valid projections stays unknown, not a full-frame detection', async () => {
+// Every view ray from a point inside a box leaves through one of its faces, so the box is the whole frame even
+// when the game projects none of its points. That is a statement about the box, labelled as such: it is not a
+// measurement of the mesh, and the answer says so.
+test('an inside camera with no valid projections gives the box as the whole frame, labelled, with a warning about the mesh', async () => {
   const { spatial } = scene({ samples: [] });
   const [r] = await spatial.inShot(prop({ pos: origin }), { camera: 3 });
   assert.equal(r.cameraInside, true);
-  assert.equal(r.coverageConfidence, 'unknown');
-  assert.equal(r.screenBox, null);
-  assert.ok(r.warning);
+  assert.equal(r.coverageConfidence, 'camera inside');
+  assert.equal(r.screenBoxFrom, 'camera inside the box');
+  assert.deepEqual(r.screenBox, [0, 0, 1, 1]);
+  assert.equal(r.partial, undefined);
+  assert.match(r.warning, /not known from the box/);
+});
+
+test('a camera just outside a face of the box is not called inside: the box is modelled where it lies, not as the whole frame', async () => {
+  const { spatial } = scene({ samples: [] });
+  const [r] = await spatial.inShot(prop({ pos: [1.02, 0, 0] }), { camera: 3 });
+  assert.equal(r.cameraInside, true); // within 5 cm of the box
+  assert.equal(r.coverageConfidence, 'estimated');
+  assert.equal(r.screenBoxFrom, 'camera model');
+  assert.ok(r.screenBox[0] > 0.45 && r.coverage < 0.6, JSON.stringify(r.screenBox)); // the box lies to the right of the lens
 });
 
 test('a pitched and rolled horizon recovers field of view, including headings across 360 degrees', async () => {

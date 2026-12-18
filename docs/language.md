@@ -80,6 +80,9 @@ const car = await spawn.vehicle("emerus", { inside: false }); await car.name("ge
 ### Creating and composing (`prefab`)
 
 `spawn.vehicle`, `spawn.ped`, `spawn.peds(model, count, { formation })` (a `Group`), `spawn.model` (any prop).
+Where a thing goes is `at: [x, y, z]`, which way it faces is `heading` in degrees. An option a spawn call does
+not have (`pos`, `position`, `rotation`) is refused before anything is made, and the error says which name it
+has here; it used to be ignored, which put two actors on the same spot without a word.
 `prefab.build({ root, parts })` builds a tree of parts (model, offset, rotation in degrees, scale, transparency, tint,
 `against` a face of the parent, `ring`) and gives back one `Assembly` that moves, changes, clones and is deleted
 together. `entity.attachTo(parent, { offset, rot, bone })` speaks degrees; `entity.appearance()` sets scale, alpha,
@@ -98,6 +101,15 @@ them (`limits`, `coverage`, `matched`). `world.surfaces([x, y])` lists every wal
 `world.raycast(from, to)` what is in the way, `world.interior(where)` whether an interior is loaded,
 `world.ground(where)` the height to stand at, `world.listBlips()` the radar's blips.
 
+`world.street(where)` says which road a place is on, from the game's road data: the street's id (the game gives a
+hash, not a readable name), whether the point is on the carriageway, and the nearest road node with the road's
+direction. With `{ lineM }` it also follows the street that far both ways through its own road nodes and returns
+the line, bends included. `world.vehicles(radius, { street: true })` keeps the vehicles within 12 m of that line
+(`{ street: { marginM } }` takes in the lots beside it) and throws where there is no street rather than guess. The
+filter measures against the street's line, not against each car's nearest road node: near a junction that node
+often belongs to the crossing street, and cars standing on the carriageway were dropped. Live: no street on a
+track infield, a named street with its node and line in a town, and a car parked on the carriageway kept.
+
 ```js
 const s = await world.surfaces([-2337.4, -763.5, 10.1], { load: true }); return s.layers.map(l => l.kind + " " + l.z)
 ```
@@ -109,8 +121,9 @@ Readback for placing and framing, each answered in one request (`inShot` in two)
 - `spatial.box(e)`: the model box (`GET_MODEL_DIMENSIONS`), its 8 world corners, centre, size in metres and the pivot's offset from the box centre.
 - `spatial.axes(e)`: right / forward / up unit vectors and position, with `toWorld` and `toLocal`. This build has no `GET_ENTITY_MATRIX`; the axes come from `GET_ENTITY_ROTATION` (order 2).
 - `spatial.points(e)`: named bones (vehicle doors, windows, wheels, seats, lights; ped head, hands, feet) in world and local coordinates. Bones the model lacks are listed under `missing`.
-- `spatial.regions(e)` returns `available: false` and a whole-model box. The experimental [material bounds operation](protocol.md#material-regions) still needs live validation.
-- `spatial.inShot(list)`: `IS_ENTITY_ON_SCREEN`, the corners projected to the screen (screen box and coverage), an occlusion probe from the rendered camera to the centre, and the distance. Live (player, camera at the head): `onScreen` was true but `GET_SCREEN_COORD_FROM_WORLD_COORD` and `IS_SPHERE_VISIBLE` projected nothing, so the screen box was null. The row carries a warning when this happens.
+- `spatial.regions(e, { confirm })`: one box per material of the model (glass, paint, tyres), in the entity's frame and in the world, from the bounds its geometry was authored with, with `layout` saying whether they are consistent with the model box read independently. A box bounds the material; it is not its outline. With `confirm: true` the glass region is checked against the picture: the window tint (or the instance's glass colour) is changed for a moment and the pixels that change must lie in the projected region. Live: confirmed on a car and on a building piece from the side its pane faces, unconfirmed from the side that does not show it.
+- `spatial.inShot(list)`: `IS_ENTITY_ON_SCREEN`, the corners projected to the screen (screen box and coverage), an occlusion probe from the rendered camera to the centre, and the distance. When the game projects too few points (a close-up, a box partly behind the lens) the box comes from the camera's own pose and field of view (`screenBoxFrom: "camera model"`, `coverageConfidence: "estimated"`); from inside the model box the box is the whole frame (`"camera inside"`, with a warning that the mesh itself is not measured). Live: a screen box in every view tried (level, steep, straight down, partly out of frame, inside).
+- `spatial.inPicture(e)`: compares where the box projects with where the thing is in the captured picture. The camera must hold still: three frames show what moves by itself, the entity is hidden for one frame and shown again, and the pixels that changed are where it was drawn. `agrees` is true, false or null (too little changed to say). Live: agreement from outside, close up and inside, and disagreement with the box of something else.
 - `spatial.relation(a, b)`: the gap or overlap per axis in b's frame, which side, which faces of b touch, and whether a lies inside b.
 
 `spatial.relationOf`, `toWorld`, `toLocal`, `obbCorners` and `axesFromRotation` are also exported as plain functions for `placement.mjs`.
@@ -136,7 +149,9 @@ scale was unknown, it assumes unit scale.
 ### Vehicles (`garage`)
 
 `vehicle.customs()` lists every slot, part, paint, tint and preset the game offers for that vehicle.
-`vehicle.paint(colour)` picks the nearest catalogue paint and says how near; `windowTint`, `fit`, `removePart`,
+`vehicle.paint(colour)` picks the nearest catalogue paint and says how near (when nothing is close, the near-ties
+are ordered by how much of the colour's strength they keep: "hot pink" gets the catalogue's vivid pink, not the
+greyish mauve that is 0.6 nearer by CIEDE2000); `windowTint`, `fit`, `removePart`,
 `wheels`, `applyPreset`; `snapshot()` and `restore()` put a vehicle back as it was.
 
 ```js
@@ -157,7 +172,12 @@ const g = await me.give("sticky bomb"); log(g.ammo.after, "of", g.ammo.max); ret
 
 `cam.lookAt`, `cam.closeup`, `cam.set` hold one leased camera that never moves the player. `timeline.start()` plays
 a timed sequence (camera keys, entity moves, cuts, cues) inside the game with no round trip per frame;
-`controller.start()` computes channels each frame from expressions. `shot()` attaches a picture;
+`controller.start()` computes channels each frame from expressions. `shot()` attaches a picture
+(`shot({ focus })` aims first: at one entity, a group, a point, or several entities at once, where two are seen
+from square to the line between them and `subjects` says for each where it lands in the frame (`inFrame`, `screen`
+as 0..1 across and down), read from the game before the picture is taken; a focus it cannot use is refused, and a
+camera that could not be aimed, or a subject that falls outside the frame, is said in `warning`: the picture is
+still returned, so read `warning` before trusting it);
 `capture.sheet()` tiles a few seconds of motion into one; `capture.clip()` / `capture.start()` record MP4 with the
 game's sound; `capture.sound()` only the sound. Clips, sheets and bursts need the capture helper (`capture\build.bat`,
 built by `tools\sync.ps1`).
@@ -205,24 +225,39 @@ Cancellation or disconnection can prevent cleanup.
 
 ### Animation layers and rigs (`layers`)
 
+`anim.pair(a, b, "handshake", { spacingM, picture })` is two people doing one thing together, in one call. It
+finds the game's own two-person clip pair for the words (one dictionary holding `..._ped_00` and `..._ped_01`,
+with no car or prop in it), stands `b` in front of `a`, waits until both stand still, starts both halves in the
+same frame and measures the distance between their right hands through the clip: `value.contact` has the
+closest they came (`minM`), when (`atMs`) and for how long they stayed within reach (`heldMs`). `state` is
+`"verified"` only when the hands stayed within 0.3 m for half a second; hands that pass each other are
+`"partial"`, with the distance in `reason`. The files do not say what spacing a clip pair was made for, so each
+pair is tried at 1.25 m, once more closer by the measured gap after a near miss, and the next pair after a wide
+one; every attempt is in `value.tried`. `picture: true` takes a picture of both the moment the hands meet.
+Live: the greeting handshake on two placed actors, hands 0.15 m apart for 1.3 s, and the same clips at 2.6 m
+reported as a miss of more than 0.8 m. The clips are made for two men; on other bodies the hands may not meet,
+and the call says so.
+
 `anim.layer(ped, dict, clip, { layer, loop, durationMs, blendIn, blendOut, rate, phase, checkMs })` plays a
 clip and reads back `playing` and `phase` (0..1) after `checkMs`. It returns `cleanup()`. `anim.layers(ped,
 [[dict, clip], ...])` reads several named pairs in one frame with `IS_ENTITY_PLAYING_ANIM` and
 `GET_ENTITY_ANIM_CURRENT_TIME`. The game cannot list clips you do not name. `anim.stopLayer` stops one clip
 and confirms that it stopped.
 
-The addon forwards `rate`, `phase` and three flag words to `PLAY_ENTITY_SCRIPTED_ANIM`.
-Only full-body playback has live evidence. The `upper`, `secondary` and `additive` presets use
-unconfirmed flags. Even when a clip starts, these layers report at most `partial`.
-Playback alone cannot establish which bones moved or whether a requested rate took effect.
+The addon forwards `rate`, `phase`, a bone filter and three flag words to `PLAY_ENTITY_SCRIPTED_ANIM`.
+`layer: "upper"` and `layer: "arms"` pass the filters the game's own scripts pass. With `confirm: true` the
+call measures which bones moved against a whole-body reference of the same clip and reports
+`effect.confirmed`: true when the legs stayed and the arms moved, false when the whole body moved, null with a
+reason when it could not be measured (an animal has no such bones).
 
-Rigs, measured on 2026-12-16 with `gameplay@sports@pool@proto@outro/outro_fwd_0`:
+Checked in the game on 2026-12-18 with `gameplay@sports@pool@proto@outro/outro_fwd_0` (the `layers` game check):
 
-- Male and female NPCs verified, with a phase of 0 to 0.1 after 250 ms.
-- The player verified at 0 ms, but the clip had ended by 250 ms.
-- An animal did not start this human clip.
-
-The `layers` game check records these results for each rig.
+- Whole-body, upper-body and arms layers confirmed by measured bone motion on a male NPC, a female NPC and the
+  player.
+- Half rate advances the phase about half as far in the same time, and a start phase of 0.5 is read back past
+  the middle.
+- A human clip asked of an animal rig comes back unconfirmed with the reason, when an animal is near.
+- Facial layers are not covered.
 
 ### The game's own anim scenes (`scenes`)
 
@@ -288,13 +323,28 @@ game's own decompiled scripts; `hooks.watch` records what the game calls; `mem` 
 
 A watch of every native (`hooks.watch("*")`) fills the 8,192-event ring in a fraction of a second, so
 it lasts 600 ms by default. `hooks.top()` counts what it caught by native and script in one read.
-`hooks.methods(obj?, { ms })` watches the game's own engine method calls for `ms` and counts them by
-type and method. The addon installs an experimental hook during the observation window.
-Live recording still needs verification. An empty window is inconclusive. The simulator has no invoker.
+`hooks.methods(typeOrObj?, { ms, script, method, source })` watches the game's own engine method calls for `ms`
+and counts them by type, method and calling script. The addon puts a detour on the game's method invoker only for
+the window and takes it out afterwards, also when the script is cancelled; the answer's `watch` says what was there
+before, during and after. Counts are exact (a table per calling script and method that never drops); the ring keeps
+the last 8,192 calls with their arguments. With `source: true` each script's calls are matched against its
+decompiled source. Live: 24,941 calls of 63 distinct methods counted in one window, matching the scripts' source,
+and the invoker was the original again afterwards. The simulator has no invoker.
 
 For local scans, use
-`world.peds(r, { female: true })` and each entity's `.seen` (position, distance, heading, health)
-rather than reading each ped in turn. The filter is read in the same frame as the scan.
+`world.peds(r, { female: true })` or `{ human: false }` and each entity's `.seen` (position, distance, heading,
+health) rather than reading each ped in turn. The filter is read in the same frame as the scan.
+
+`spawn.recent({ client })` lists what one connection made: a server started with `AUTEUR_CLIENT=<name>` gives the
+game that name, and the game records it on every entity and job the connection creates (`game.status().client`,
+`entity.inspect()`, `game.jobs()`). It also remembers which entities a named client's requests addressed by
+handle, its own and ones that were already there: `game.addressed(client)` lists them (being shown a list does
+not count; a request that names the handle does). Asking about somebody is not directing them, so the answer keeps the
+two apart: `by` says what named each handle (`{ what: "GET_ENTITY_COORDS", reads: true }`, `{ what: "anim.play:play",
+reads: false }`) and `directed` lists the handles that something other than a read named. A native reads when its
+name starts with GET_, IS_, HAS_, DOES_, CAN_ and the like; an operation acts only when it is one that moves, plays,
+holds or changes (the others inspect, list or wait). The [benchmark harness](bench.md) uses `directed` to tell an
+agent's work from its own and from what merely happened nearby.
 
 ```js
 return await native.call("GET_MODEL_DIMENSIONS", [await me.model(), { name: "min", buf: 16 }, { name: "max", buf: 16 }], { read: { min: { xyz: [0, "vector3"] }, max: { xyz: [0, "vector3"] } } })
@@ -324,8 +374,13 @@ or any function). `want` is a value, a predicate, `{ near, tol }` (a number or a
   before and one after. The answer has `attempts`, `elapsedMs`, `pictures`, `undo` (a journal token) and `wrong`, one
   sentence per failed expectation describing the discrepancy.
 - Supply `look: async (picture, context) => ...` to check a screenshot before and after each round.
-  Return a boolean or `{ ok, why }`. The callback receives JPEG data when capture succeeds.
-  The caller supplies image analysis. No built-in colour classifier ships with this version.
+  Return a boolean or `{ ok, why }`. The callback receives the picture (a PNG) and `{ colourIn, diff, tones }`
+  bound to it: `colourIn(box, "pink")` is the share of a box that has a colour, `diff(before, box)` the share that
+  changed, `tones(box)` its brightness. The same measurements are `vision.colourIn`, `vision.diff` and `vision.tones`
+  on any saved PNG. They measure pixels, not materials: sunlit tinted glass renders about 30 degrees of hue warmer
+  than the colour asked for, so give such a check a tolerance (`{ hueDeg: 40 }`) and a control box.
+- `keepBest: true` journals every round: a round that makes a passing part fail is rolled back and the best round is
+  what stays. Live: a car and three panels, with one fix that knocked another part away on its first try.
 - `intent.journal(label)`: fixes record before they change things. `entity(e)` keeps position and heading, `vehicle(v)`
   keeps the whole look (`Vehicle.snapshot` / `restore`), `add(name, restore)` keeps any undo function. Only the first
   record of a thing counts, so undo goes back to the state before the first fix. `intent.undo(token | "all")` replays

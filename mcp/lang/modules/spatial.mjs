@@ -37,6 +37,7 @@ export function obbCorners(f, min, max) {
   return out;
 }
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = v => mul(v, 1 / (Math.hypot(...v) || 1));
 const unit = v => { const n = Math.hypot(...v); return n > 1e-9 ? mul(v, 1 / n) : null; };
 const span = (pts, L) => { let lo = Infinity, hi = -Infinity; for (const p of pts) { const d = dot(p, L); if (d < lo) lo = d; if (d > hi) hi = d; } return [lo, hi]; };
 // A box's 3 edge directions from its corners (bottom face first: 0 -> 1 is +X, 0 -> 2 is +Y, 0 -> 4 is +Z), unit or null.
@@ -241,11 +242,19 @@ export const api = [{
   summary: 'Named attachment points: for a vehicle its doors, windows, wheels, seats, lights, bonnet and boot; for a ped head, neck, spine, pelvis, hands, feet. Read through entity.bones (GET_ENTITY_BONE_INDEX_BY_NAME + world position, one request); bones the model lacks are listed in missing, not returned. local gives each in the entity frame (metres right, forward, up). names overrides the list.',
   example: 'const car = (await world.vehicles(30))[0]; const p = await spatial.points(car); return { wheels: Object.keys(p.points).filter(n => n.startsWith("wheel")), missing: p.missing.length }',
 }, {
-  name: 'spatial.regions', sig: 'await spatial.regions(entity)',
-  returns: '{ available: false, why, instead, box }',
-  tags: ['material regions', 'material bounds', 'spatial', 'paint area'],
-  summary: 'Per-material regions are not available: neither the addon nor entity.materials() exposes geometry per shader (materials gives shaders, textures and parameters, no bounds). The answer says so, points to entity.materials() and spatial.points (bones as region anchors), and returns the whole box.',
-  example: 'return await spatial.regions(me)',
+  name: 'spatial.regions', sig: 'await spatial.regions(entity, { lod = 0, scale, confirm = false, colour = "pink", threshold = 24, settleMs = 400 } = {})',
+  returns: '{ available: true, source, layout, checks: { regions, insideModelBox, outside?, distinctBoxes }, box, regions: [{ material, name, role, hash, min, max, size, centre, corners, share, insideBox, geometries, picture?: { projected, picture, inside, contained, fill, confirmed, reason?, images } }], unbounded: [{ material, name, role, why }], confirmed: true | false | null, confirmedRegions?, refutedRegions?, unconfirmedRegions?, notes }  |  { available: false, why, instead, box }',
+  tags: ['material regions', 'material bounds', 'spatial', 'paint area', 'glass', 'windows', 'where is the material', 'region', 'confirm'],
+  changes: 'with confirm: recolours a material for a moment and restores it',
+  summary: 'Where each material of a model is: one box per material (shader), in the entity frame (min, max, size: metres right, forward, up) and in the world (centre, corners), from the bounds its geometry was authored with. material is the index entity.materials() and entity.setMaterial({ shader }) use; share is the box\'s part of the whole model box (a material with share near 1 spans the model and says nothing about where it is). A box bounds the material, it is not its surface. layout says whether the boxes are consistent with the model box read independently (GET_MODEL_DIMENSIONS): "suspect" when one lies outside it. confirm: true recolours up to two materials smaller than the model one at a time (glass first), from the camera as it stands, and compares where the picture took on that colour with where the region\'s box projects (a vehicle\'s glass is tinted with vehicle.windowTint, anything else recoloured with entity.setMaterial); confirm: [materials] names them by index, name or role. Each gets picture: { confirmed: true (at least 80% of the changed pixels and of the changed rectangle are in the projected box), false (they are not: do not trust the region), or null with a reason (out of frame, hidden, the scene changes too much by itself, no picture) }. confirmed sums that up: true only when every region tried was confirmed. Hold the camera still (cam.lookAt) and frame the model first. Checked on build 1794606036 for vehicles and building pieces; other kinds answer available: false with why when the drawable does not read.',
+  example: 'const car = await spawn.vehicle("sultan", { inside: false }); await cam.lookAt(car, { distance: 7, angleDeg: 40, height: 1.5 }); const r = await spatial.regions(car, { confirm: ["glass"] }); await cam.release(); return r.regions.map(x => [x.material, x.role, x.size, x.picture && x.picture.confirmed])',
+}, {
+  name: 'spatial.inPicture', sig: 'await spatial.inPicture(entity, { threshold = 24, settleMs = 300, maxWidth = 640, boxOf } = {})',
+  returns: '{ entity, projected: [l,t,r,b], projectedFrom, coverage, cameraInside, picture: [l,t,r,b] | null, iou, inside, contained, spans, fill, changedPixels, noisePixels, restored, agrees: true | false | null, reason?, images, how }',
+  tags: ['spatial', 'picture', 'screenshot', 'projected box', 'compare', 'verify', 'in frame', 'inside', 'visible', 'silhouette'],
+  changes: 'hides the entity for one captured frame and shows it again',
+  summary: 'Compare where an entity\'s box projects with where the entity is in the captured picture. The camera must hold still. Three frames are taken as they are (where and how much the scene moves by itself: those pixels are left out), the entity is hidden for one frame and shown again: the pixels that changed are where it was drawn (outside the projected box, pixels that only got lighter or darker, its shadow on the ground, are counted apart as shadedPixels). projected is the box from spatial.inShot (from the camera model when corners are off screen, the whole frame when the camera is inside the box); picture is the rectangle holding the changed pixels. inside is the part of the changed pixels that fall in the projected box, contained the part of the changed rectangle in it, spans how much of the projected box the changed rectangle covers, fill the changed part of the box\'s own pixels. agrees is true when the change lies in the box and is not a sliver of it (from inside the model: when nearly the whole frame changed); false when the picture contradicts the box; null with a reason when the picture cannot tell (out of frame, hidden behind something, too much movement in the scene). boxOf: another entity whose box is used in place of its own, as a control: hiding one thing must not agree with the box of another. Normalized [left, top, right, bottom], top left origin. Five pictures are attached (a script attaches at most 12).',
+  example: 'const car = await spawn.vehicle("sultan", { inside: false }); await cam.lookAt(car, { distance: 8, angleDeg: 30, height: 1.5 }); try { const r = await spatial.inPicture(car); return [r.agrees, r.projected, r.picture, r.inside] } finally { await cam.release() }',
 }, {
   name: 'spatial.view', sig: 'await spatial.view({ camera }?)',
   returns: '{ source: "projected"|"scripted", pos, forward, heading?, pitch?, roll?, rot?, fovEstimate: { horizontal?, vertical }, rendering? }',
@@ -272,7 +281,7 @@ export const api = [{
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.relation(me, car)',
 }];
 
-export function install({ globals, GtaError, s }) {
+export function install({ globals, GtaError, s, req, handleOf, sleep }) {
   // Same units as the timeline adapter: the game reports entity rotations in radians, w8.inc in degrees.
   // Camera rotation is in radians on both; all public spatial angles are degrees.
   const degrees = rot => rot.map(v => v / D2R);
@@ -307,6 +316,81 @@ export function install({ globals, GtaError, s }) {
     return subjects.map((subject, i) => boxOf(subject, r.slice(i * 6, i * 6 + 6)));
   };
   const withFns = f => ({ ...f, toWorld: l => r3(toWorld(f, l)), toLocal: w => r3(toLocal(f, w)) });
+  // Rectangles on screen: [left, top, right, bottom], normalized.
+  const rectArea = r => r ? Math.max(0, r[2] - r[0]) * Math.max(0, r[3] - r[1]) : 0;
+  const rectMeet = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  const rectIou = (a, b) => { const i = rectArea(rectMeet(a, b)); return i / Math.max(rectArea(a) + rectArea(b) - i, 1e-9); };
+  const grow = (r, by) => [Math.max(0, r[0] - by), Math.max(0, r[1] - by), Math.min(1, r[2] + by), Math.min(1, r[3] + by)];
+  // What eight box corners cover on screen now: projected by the game when all are in frame, else through the
+  // calibrated camera with the near plane clipped (a box partly behind the lens, or one the camera is next to).
+  const footprintOf = async corners => {
+    const r = await native.batch(corners.map(p => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [p, { buf: 8 }, { buf: 8 }] })));
+    const pts = r.map(screenPoint), visible = pts.filter(Boolean).length;
+    if (visible === corners.length) return { ...screenFootprint(pts), from: 'projected', cornersVisible: 1 };
+    const v = await spatial.view();
+    if (v.forward && v.fovEstimate) {
+      const fp = modelScreenFootprint(corners, v.pos, { ...(v.right && v.up ? { right: v.right, forward: v.forward, up: v.up } : axesFromRotation([v.pitch, v.roll, v.heading])), vfov: v.fovEstimate.vertical, hfov: v.fovEstimate.horizontal });
+      return fp ? { ...fp, from: 'camera model', cornersVisible: visible / corners.length } : { screenBox: null, coverage: 0, from: 'camera model', cornersVisible: 0 };
+    }
+    const fp = visible >= 3 ? screenFootprint(pts.filter(Boolean)) : null;
+    return { screenBox: fp?.screenBox ?? null, coverage: fp?.coverage ?? 0, from: 'lower bound', cornersVisible: visible / corners.length };
+  };
+  // One change, seen in the picture from a camera that does not move: three frames before it (where and how much
+  // the scene changes by itself), one with the change applied, one after it is undone. box: where it is expected.
+  const pictureChange = async (apply, undo, box, { threshold, settleMs, maxWidth, tint }) => {
+    const capture = globals.capture;
+    if (!capture || !capture.observe) return { reason: 'capture.observe is not available here' };
+    const opts = { maxWidth, threshold, inside: box, ignoreMoving: true, ...(tint ? { tint } : { ignoreShading: true }) };
+    let a, c, d, applied = false, failure = null;
+    try {
+      a = await capture.observe({ ...opts, frames: 3, everyMs: 150 });
+      if (a.state !== 'captured') return { reason: `the picture could not be taken (${a.stopped || a.frames.flatMap(f => f.issues).join(', ') || a.frames.map(f => f.delta && f.delta.skipped).filter(Boolean).join(', ') || a.state})`, images: a.frames.map(f => f.image) };
+      await apply(); applied = true;
+      await sleep(settleMs);
+      c = await capture.observe({ ...opts, frames: 1, previous: a });
+    } catch (e) { failure = e; }
+    finally { if (applied) await undo(); }
+    if (failure) throw failure;
+    await sleep(settleMs);
+    // Undone: with a colour test the way back is a loss of that colour, so count any change there.
+    const { tint: _t, ...plain } = opts;
+    d = await capture.observe({ ...plain, frames: 1, previous: c });
+    const images = [...a.frames, ...c.frames, ...d.frames].map(f => f.image);
+    // The third untouched frame against the second, with the first pair's moving pixels left out: what still
+    // changes by itself after masking.
+    const noise = a.frames[2].delta, on = c.frames[0] && c.frames[0].delta, off = d.frames[0] && d.frames[0].delta;
+    if (!on || on.skipped || on.poseChanged) return { reason: `the frames cannot be compared (${on ? on.skipped || 'the camera moved' : c.stopped || 'no frame'})`, images };
+    const signal = on.changed, quiet = noise.changed;
+    const picture = on.changedBox;
+    const base = { picture, images, changed: signal, noise: quiet, shaded: on.shaded };
+    if (signal < Math.max(tint ? 40 : 64, 4 * quiet)) return { ...base, reason: quiet > 64 ? `the scene changes by itself too much to tell (${quiet} pixels between two untouched frames, ${signal} with the change)` : `the change moved only ${signal} pixels of the picture: it is hidden, too small or out of view` };
+    const net = Math.max(1, signal - quiet), netInside = Math.max(0, on.inside.changed - noise.inside.changed);
+    return { ...base, inside: Number(Math.min(1, netInside / net).toFixed(3)), fill: Number((netInside / Math.max(1, on.inside.pixels)).toFixed(3)),
+      restored: off && !off.skipped ? off.inside.changed >= 0.5 * netInside : null };
+  };
+  const regionInPicture = async (e, region, { colour, threshold, settleMs, maxWidth }) => {
+    const fp = await footprintOf(region.corners);
+    const head = { projected: fp.screenBox, projectedFrom: fp.from };
+    if (!fp.screenBox) return { ...head, confirmed: null, reason: 'the region is out of frame' };
+    const grown = grow(fp.screenBox, 0.015);
+    // How to make this one material look different for a moment: a vehicle's glass takes the game's window tints
+    // (its shader has no colour to swap); anything else takes a colour through entity.setMaterial.
+    const tint = region.role === 'glass' && typeof e.windowTint === 'function';
+    let set = null, m;
+    try {
+      m = await pictureChange(
+        async () => { set = tint ? await e.windowTint(colour) : await e.setMaterial({ shader: region.material, color: colour }); if (tint && set && set.ok === false) throw new GtaError(set.reason || 'the tint was refused'); },
+        async () => { if (tint) await e.windowTint('none'); else await e.restoreMaterials(); }, grown, { threshold: Math.min(threshold, 12), settleMs, maxWidth, tint: colour });
+    } catch (err) {
+      return { ...head, confirmed: null, reason: `this material could not be recoloured to test it (${String(err && err.message || err).slice(0, 160)})` };
+    }
+    const route = tint ? { route: 'window tint', tint: set && set.value && set.value.chosen && set.value.chosen.name } : set ? { route: set.route, state: set.state } : {};
+    if (m.reason) return { ...head, ...route, confirmed: null, reason: m.reason, images: m.images };
+    const contained = m.picture ? rectArea(rectMeet(m.picture, grown)) / Math.max(rectArea(m.picture), 1e-9) : 0;
+    const confirmed = m.inside >= 0.8 && contained >= 0.8;
+    return { ...head, ...route, picture: m.picture, inside: m.inside, contained: Number(contained.toFixed(3)), fill: m.fill, changedPixels: m.changed, noisePixels: m.noise, restored: m.restored, confirmed,
+      ...(confirmed ? {} : { reason: `${Math.round(m.inside * 100)}% of the pixels that changed are in the region's projected box: the bounds do not match where the material is drawn` }), images: m.images };
+  };
   const spatial = {
     box: async (e, opts) => {
       if (opts !== undefined && (!opts || typeof opts !== 'object' || Array.isArray(opts) || Object.keys(opts).some(k => k !== 'scale')))
@@ -327,8 +411,74 @@ export function install({ globals, GtaError, s }) {
       for (const x of v.bones) { points[x.name] = r3(x.pos); local[x.name] = r3(toLocal(b.frame, x.pos)); }
       return { kind: b.kind, points, local, missing: v.missing || list.filter(n => !(n in points)) };
     },
-    regions: async e => ({ available: false, why: 'No per-material geometry is exposed: entity.materials() reads shaders, textures and parameters but no bounds per material.',
-      instead: 'entity.materials() for what each material is; spatial.points() for bones to anchor regions on; spatial.box() for the whole extent.', box: await spatial.box(e) }),
+    // Where each material of the model is, from the bounds its geometry was authored with (the addon reads them
+    // from the drawable: materials.regions). confirm recolours a material for one frame pair and compares where the
+    // picture changed with where the region projects: the answer says which regions the picture confirmed.
+    regions: async (e, { lod = 0, scale, confirm = false, colour = 'pink', threshold = 24, settleMs = 400, maxWidth = 640 } = {}) => {
+      const box = await spatial.box(e, scale !== undefined ? { scale } : undefined);
+      const fallback = why => ({ available: false, why, instead: 'entity.materials() for what each material is; spatial.points() for bones to anchor regions on; spatial.box() for the whole extent.', box });
+      let reply;
+      try { reply = await req('materials.regions', { entity: await handleOf(e), lod }); }
+      catch (err) { return fallback(`The addon gave no per-material bounds (${err && err.message || err}).`); }
+      const v = reply && reply.value;
+      if (!reply || reply.ok === false || !v || !Array.isArray(v.materials)) return fallback(`No per-material bounds for this entity (${(reply && (reply.reason || reply.state)) || 'no answer'}).`);
+      const k = scale ?? 1, vol = b => b.reduce((n, x) => n * Math.max(x, 1e-4), 1);
+      const whole = vol(sub(box.max, box.min));
+      // An independent source for the same model: its box from GET_MODEL_DIMENSIONS. A region outside it (beyond
+      // 5% of the box's largest side) is a sign the drawable was read with the wrong layout.
+      const slack = 0.05 * Math.max(...sub(box.max, box.min)) + 0.02;
+      const names = new Map();
+      try { for (const sh of (await e.materials()).shaders || []) names.set(sh.index, sh); } catch { /* names are optional */ }
+      const regions = [], unbounded = [];
+      for (const m of v.materials) {
+        const known = names.get(m.shader) || {};
+        const head = { material: m.shader, name: m.name || known.name || null, role: m.role && m.role !== 'unknown' ? m.role : (known.role || 'unknown'), hash: m.hash };
+        if (!m.aabb) { unbounded.push({ ...head, why: m.geometryCount ? 'its geometry bounds did not read as a box' : 'no geometry uses this material at this level of detail' }); continue; }
+        const min = mul(m.aabb.min, k), max = mul(m.aabb.max, k), size = sub(max, min);
+        const insideBox = min.every((x, a) => x >= box.min[a] - slack) && max.every((x, a) => x <= box.max[a] + slack);
+        regions.push({ ...head, min: r3(min), max: r3(max), size: r3(size), centre: r3(toWorld(box.frame, mul(add(min, max), 0.5))),
+          corners: obbCorners(box.frame, min, max).map(r3), share: Number(Math.min(1, vol(size) / whole).toFixed(4)), insideBox, geometries: m.geometryCount });
+      }
+      if (!regions.length) return fallback(`The drawable gave no usable bounds per material (${(v.notes || []).join('; ') || v.boundsSource}).`);
+      const outside = regions.filter(r => !r.insideBox).map(r => r.material);
+      const out = { available: true, entity: e, lod, space: 'entity frame (metres right, forward, up) and world',
+        source: v.boundsSource, layout: outside.length ? 'suspect' : 'consistent with the model box',
+        checks: { regions: regions.length, insideModelBox: regions.length - outside.length, ...(outside.length ? { outside } : {}), distinctBoxes: new Set(regions.map(r => r.min.concat(r.max).join())).size },
+        box, regions, unbounded, notes: (v.notes || []).filter(n => !/count check/.test(n)) };
+      if (!confirm) return { ...out, confirmed: null, note: 'Bounds are the authored box of each material\'s geometry: a box, not the surface. confirm: true (or a list of materials) recolours each for a moment and compares the picture with the projected box.' };
+      // Which to confirm: the ones named, else up to two (five pictures each) that are smaller than the whole (a region as large as
+      // the model says nothing about where the material is).
+      const wanted = Array.isArray(confirm) ? regions.filter(r => confirm.includes(r.material) || confirm.includes(r.name) || confirm.includes(r.role))
+        : [...regions].filter(r => r.share < 0.6).sort((a, b) => Number(b.role === 'glass') - Number(a.role === 'glass') || b.share - a.share).slice(0, 2);
+      for (const r of wanted) r.picture = await regionInPicture(e, r, { colour, threshold, settleMs, maxWidth });
+      const done = wanted.filter(r => r.picture.confirmed === true).length, failed = wanted.filter(r => r.picture.confirmed === false).length;
+      return { ...out, confirmed: wanted.length ? (failed ? false : done === wanted.length ? true : null) : null,
+        confirmedRegions: done, refutedRegions: failed, unconfirmedRegions: wanted.length - done - failed,
+        ...(wanted.length ? {} : { note: 'No region was eligible to confirm: every material spans most of the model.' }) };
+    },
+    // The projected box against the picture. The entity is hidden for one frame: the pixels that change are where it
+    // was drawn. Compared with where its box projects (spatial.inShot), from outside or from inside the model.
+    inPicture: async (entity, { threshold = 24, settleMs = 300, maxWidth = 640, boxOf } = {}) => {
+      need(entity);
+      const [row] = await spatial.inShot([boxOf !== undefined ? need(boxOf) : entity], { occlusion: false });
+      const head = { entity, ...(boxOf !== undefined ? { boxOf } : {}), projected: row.screenBox, projectedFrom: row.screenBoxFrom || row.coverageConfidence, coverage: row.coverage, cameraInside: !!row.cameraInside };
+      if (!row.screenBox) return { ...head, agrees: null, reason: 'its box is out of frame: there is nothing to compare', picture: null };
+      const grown = grow(row.screenBox, 0.015);
+      const m = await pictureChange(async () => { await native.batch([['SET_ENTITY_VISIBLE', entity, false]]); },
+        async () => { await native.batch([['SET_ENTITY_VISIBLE', entity, true]]); }, grown, { threshold, settleMs, maxWidth });
+      if (m.reason) return { ...head, agrees: null, reason: m.reason, picture: m.picture ?? null, images: m.images };
+      const contained = m.picture ? rectArea(rectMeet(m.picture, grown)) / Math.max(rectArea(m.picture), 1e-9) : 0;
+      const spans = m.picture ? rectArea(rectMeet(m.picture, grown)) / Math.max(rectArea(grown), 1e-9) : 0;
+      // Agreement: the change lies in the projected box (shadows and reflections fall outside it), and the changed
+      // rectangle is not a sliver of it. A model box is larger than the model, so the fill is well under 1 outside;
+      // from inside, the model is all there is to see.
+      const need1 = row.cameraInside ? { inside: 0.9, spans: 0.6 } : { inside: 0.75, spans: 0.25 };
+      const agrees = m.inside >= need1.inside && contained >= 0.75 && spans >= need1.spans;
+      return { ...head, picture: m.picture, iou: m.picture ? Number(rectIou(m.picture, row.screenBox).toFixed(3)) : 0,
+        inside: m.inside, contained: Number(contained.toFixed(3)), spans: Number(spans.toFixed(3)), fill: m.fill, changedPixels: m.changed, shadedPixels: m.shaded, noisePixels: m.noise,
+        restored: m.restored, agrees, ...(agrees ? {} : { reason: m.inside < need1.inside ? `only ${Math.round(m.inside * 100)}% of the changed pixels are in the projected box` : contained < 0.75 ? 'the changed rectangle reaches outside the projected box' : 'the change covers only a small part of the projected box' }),
+        images: m.images, how: 'hidden for one frame (SET_ENTITY_VISIBLE), pixels compared with the frames before and after' };
+    },
     view: async ({ camera } = {}) => {
       if (camera !== undefined && camera !== null) {
         const c = typeof camera === 'object' ? (camera.handle ?? camera.id) : camera;
@@ -336,11 +486,62 @@ export function install({ globals, GtaError, s }) {
         const rot = degrees(rawRot), fwd = axesFromRotation(rot).forward;
         return { source: 'scripted', camera: c, rendering: !!on, pos: r3(pos), rot: r3(rot), forward: r3(fwd), fovEstimate: { vertical: Number(Number(fov).toFixed(2)) } };
       }
-      const [pos] = await native.batch([['GET_FINAL_RENDERED_CAM_COORD']]);
+      // Two independent readings of the rendered camera. The game's own rotation and field of view, tested by
+      // projecting three points they predict (centre, 80% right, 80% up); and a horizontal ring of points round the
+      // camera, which fixes heading, pitch, roll and field of view from projections alone but needs the horizon in
+      // frame. The ring is preferred when both work; a steep or rolled view falls back to the tested reading.
+      let pos, rawRot = null, fov = null;
+      try { [pos, rawRot, fov] = await native.batch([['GET_FINAL_RENDERED_CAM_COORD'], ['GET_FINAL_RENDERED_CAM_ROT', 2], ['GET_FINAL_RENDERED_CAM_FOV']]); }
+      catch { [pos] = await native.batch([['GET_FINAL_RENDERED_CAM_COORD']]); }
       const N = 36, R = 10, hs = Array.from({ length: N }, (_, i) => i * 360 / N);
       const pts = hs.map(h => add(pos, [-Math.sin(h * D2R) * R, Math.cos(h * D2R) * R, 0]));
-      const r = await native.batch(pts.map(p => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [p, { buf: 8 }, { buf: 8 }] })));
-      return ringView(pos, r.map(screenPoint));
+      const rot = Array.isArray(rawRot) && rawRot.length === 3 && rawRot.every(Number.isFinite) ? degrees(rawRot) : null;
+      const ax = rot && validFov(fov) ? axesFromRotation(rot) : null;
+      const ty = ax ? Math.tan(fov * D2R / 2) : 0, tx = ty * 16 / 9;
+      const probes = ax ? [[0, 0], [0.8, 0], [0, 0.8]].map(([u, v]) => add(pos, add(mul(ax.forward, R), add(mul(ax.right, u * tx * R), mul(ax.up, v * ty * R))))) : [];
+      const r = await native.batch([...pts, ...probes].map(p => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [p, { buf: 8 }, { buf: 8 }] })));
+      const ring = ringView(pos, r.slice(0, N).map(screenPoint));
+      if (!ax) return ring;
+      const want = [[0.5, 0.5], [0.9, 0.5], [0.5, 0.1]];
+      const got = r.slice(N).map(screenPoint);
+      const errs = got.map((g, i) => g ? Math.hypot(g[0] - want[i][0], g[1] - want[i][1]) : null);
+      const tested = errs.every(e => e !== null && e <= 0.01);
+      const rendered = { rot: r3(rot), fov: Number(Number(fov).toFixed(2)), tested, projectionError: errs.map(e => e === null ? null : Number(e.toFixed(4))) };
+      const between = (a, b) => Math.atan2(Math.hypot(...cross(a, b)), a.reduce((n, x, k) => n + x * b[k], 0)) / D2R;
+      if (ring.forward) {
+        const turn = between(ring.forward, ax.forward);
+        return { ...ring, right: r3(axesFromRotation([ring.pitch, ring.roll, ring.heading]).right), up: r3(axesFromRotation([ring.pitch, ring.roll, ring.heading]).up),
+          rendered: { ...rendered, agrees: tested && turn <= 1 && Math.abs(ring.fovEstimate.vertical - fov) <= 1, turnDeg: Number(turn.toFixed(2)) } };
+      }
+      const fovOf = t => Number((2 * Math.atan(t) / D2R).toFixed(1));
+      const fromAxes = (a, how) => {
+        // Heading and pitch of the view direction; straight up or down has no heading of its own, the top of the
+        // picture gives it. Roll from how far the picture's right dips.
+        const f = a.forward, level = Math.hypot(f[0], f[1]) > 1e-3;
+        const heading = (Math.atan2(-(level ? f[0] : a.up[0] * -Math.sign(f[2])), level ? f[1] : a.up[1] * -Math.sign(f[2])) / D2R + 360) % 360;
+        return { source: 'rendered camera', pos: r3(pos), projected: ring.projected, heading: Number(heading.toFixed(2)), pitch: Number((Math.asin(Math.max(-1, Math.min(1, f[2]))) / D2R).toFixed(2)),
+          roll: Number((level ? Math.atan2(-a.right[2], a.up[2]) / D2R : 0).toFixed(2)), forward: r3(a.forward), right: r3(a.right), up: r3(a.up),
+          fovEstimate: { horizontal: fovOf(tx), vertical: fovOf(ty), assumes: '16:9' }, rendered, note: how };
+      };
+      if (tested) return fromAxes(ax, `The horizon ring could not fix this view (${ring.warning}); the game's camera rotation and field of view are used, tested by projecting three points they predict`);
+      // The reported rotation does not predict where its own points land (a view straight down or up, where heading
+      // and roll run together). Take the view axes from where two of those points did land instead, and test the
+      // result on three fresh points.
+      const seen = got.map((g, i) => g && { c: norm([(2 * g[0] - 1) * tx, 1, (1 - 2 * g[1]) * ty]), w: norm(sub(probes[i], pos)) }).filter(Boolean);
+      if (seen.length < 2) return { ...ring, rendered };
+      const triad = (a, b) => { const t1 = a, t2 = norm(cross(a, b)), t3 = cross(t1, t2); return [t1, t2, t3]; };
+      const C = triad(seen[0].c, seen[1].c), Wd = triad(seen[0].w, seen[1].w);
+      // World direction of a camera-space vector: sum over the triad of (v . C_k) W_k.
+      const toW = v => Wd.reduce((acc, wk, k) => add(acc, mul(wk, v[0] * C[k][0] + v[1] * C[k][1] + v[2] * C[k][2])), [0, 0, 0]);
+      const fit = { right: toW([1, 0, 0]), forward: toW([0, 1, 0]), up: toW([0, 0, 1]) };
+      const want2 = [[0.2, 0.3], [0.75, 0.2], [0.6, 0.8]];
+      const probes2 = want2.map(([u, v]) => add(pos, add(mul(fit.forward, R), add(mul(fit.right, (2 * u - 1) * tx * R), mul(fit.up, (1 - 2 * v) * ty * R)))));
+      const r2 = await native.batch(probes2.map(p => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [p, { buf: 8 }, { buf: 8 }] })));
+      const errs2 = r2.map(screenPoint).map((g, i) => g ? Math.hypot(g[0] - want2[i][0], g[1] - want2[i][1]) : null);
+      rendered.refined = errs2.every(e => e !== null && e <= 0.01);
+      rendered.refinedError = errs2.map(e => e === null ? null : Number(e.toFixed(4)));
+      if (!rendered.refined) return { ...ring, rendered };
+      return fromAxes(fit, `The horizon ring could not fix this view (${ring.warning}) and the game's camera rotation did not predict its own points (off by up to ${Math.max(...errs.filter(e => e !== null)).toFixed(3)} of the frame); the view axes were fitted to two projected points and tested on three more`);
     },
     inShot: async (entities, { occlusion = true, camera } = {}) => {
       const list = asList(entities);
@@ -385,6 +586,8 @@ export function install({ globals, GtaError, s }) {
         const partial = visible < 8 && (!!s[9] || visible > 0 || !!samples[8]);
         const footprint = screenFootprint(visible === 8 ? samples.slice(0, 8) : samples.filter(Boolean));
         const cl = toLocal(b.frame, cam), camInside = cl.every((v, k) => v >= b.min[k] - 0.05 && v <= b.max[k] + 0.05);
+        // Every view ray from a point inside a box leaves through one of its faces: the box covers the whole frame.
+        const within = cl.every((v, k) => v > b.min[k] && v < b.max[k]) && (!view || view.rendering);
         let occluded = null, occludedBy;
         if (occlusion) {
           const target = cellsOfHandle(b.entity), isPlayer = sameEntity(target, player);
@@ -400,19 +603,23 @@ export function install({ globals, GtaError, s }) {
         }
         return { entity: b.entity, onScreen: !!s[9], centreOnScreen: !!samples[8], cornersVisible: visible / 8,
           ...(b.scaleSource ? { scale: b.scale, scaleSource: b.scaleSource } : {}),
-          screenBox: footprint?.screenBox ?? null, coverage: footprint?.coverage ?? 0,
-          silhouetteCoverage: footprint?.silhouetteCoverage ?? null,
-          coverageConfidence: footprint ? (partial ? 'lower bound' : 'projected') : 'unknown',
+          screenBox: within ? [0, 0, 1, 1] : footprint?.screenBox ?? null, coverage: within ? 1 : footprint?.coverage ?? 0,
+          silhouetteCoverage: within ? 1 : footprint?.silhouetteCoverage ?? null,
+          coverageConfidence: within ? 'camera inside' : footprint ? (partial ? 'lower bound' : 'projected') : 'unknown',
+          ...(within ? { screenBoxFrom: 'camera inside the box' } : {}),
           occluded, ...(occludedBy ? { occludedBy } : {}), distanceM: Number(Math.hypot(...sub(b.centre, cam)).toFixed(2)),
           ...(camInside ? { cameraInside: true } : {}),
-          ...(partial ? { partial: true, coverageLowerBound: true } : {}),
+          ...(partial && !within ? { partial: true, coverageLowerBound: true } : {}),
           ...(view && !view.rendering ? { cameraWarning: 'The camera passed is not rendering: projections and onScreen are from the rendered camera, distance and occlusion from the one passed' } : {}),
-          ...(!footprint && s[9] ? { warning: camInside
+          ...(within ? { warning: 'The camera is inside the model box: the box fills the frame whichever way the camera looks. How much of the picture the model itself covers is not known from the box (spatial.inPicture measures it)' } : {}),
+          ...(!footprint && s[9] && !within ? { warning: camInside
             ? 'The camera is in or near the model box; too few points project to measure its area'
             : 'IS_ENTITY_ON_SCREEN says on screen but too few points project to measure an area' } : {}) };
       });
       // Use one model for the batch, never the pose of an inactive scripted camera.
-      const needModel = rows.flatMap((x, i) => x.partial && !x.cameraInside && (!view || view.rendering) ? [i] : []);
+      // A box with no point in frame is modelled too when the game or the box says it may be: a camera next to a
+      // wall sees it with every corner off screen.
+      const needModel = rows.flatMap((x, i) => (x.partial || (!x.screenBox && (x.onScreen || x.cameraInside))) && x.coverageConfidence !== 'camera inside' && (!view || view.rendering) ? [i] : []);
       if (needModel.length) {
         let m = null;
         if (view && validFov(view.fovEstimate.vertical)) {
@@ -422,7 +629,7 @@ export function install({ globals, GtaError, s }) {
           try {
             const pv = await spatial.view();
             if (pv.forward && pv.fovEstimate && Math.hypot(...sub(pv.pos, cam)) <= 0.05)
-              m = { ...axesFromRotation([pv.pitch, pv.roll, pv.heading]), vfov: pv.fovEstimate.vertical, hfov: pv.fovEstimate.horizontal };
+              m = { ...(pv.right && pv.up ? { right: pv.right, forward: pv.forward, up: pv.up } : axesFromRotation([pv.pitch, pv.roll, pv.heading])), vfov: pv.fovEstimate.vertical, hfov: pv.fovEstimate.horizontal };
           } catch { /* No calibration: keep only the projected lower bound. */ }
         }
         if (m) {
@@ -436,7 +643,7 @@ export function install({ globals, GtaError, s }) {
             const agrees = projections[idx].every((p, i) => {
               if (!p) return true;
               const local = toLocal(frame, i === 8 ? b.centre : b.corners[i]);
-              if (local[1] < 0.05) return false;
+              if (local[1] < 0.05) return true; // at or behind the lens: the projection the game gave says nothing here
               const [u, v] = project(local, tx, ty);
               return Math.hypot(u - p[0], v - p[1]) <= 0.01;
             });
@@ -460,13 +667,15 @@ export function install({ globals, GtaError, s }) {
   return { globals: { spatial } };
 }
 
+// The picture checks stage themselves on open ground with no traffic, at noon (shadows short, the picture bright).
+const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); await sleep(5000); } const was = await game.clock(); await game.setClock(12, 0); await sleep(2500); return was; };`;
 export const checks = [{
   name: 'camera estimate and whole-model fallback are explicit', in: ['sim'],
   code: `const view = await spatial.view();
     const r = await spatial.regions(me);
     log(view, r.box.size);
     return view.pos.every(Number.isFinite) && (view.forward ? view.forward.every(Number.isFinite) : !!view.warning)
-      && !r.available && !!r.why && r.box.corners.length === 8;`,
+      && r.available === false && !!r.why && r.box.corners.length === 8;`,
 }, {
   name: 'spatial helpers and a bad entity fail cleanly',
   code: 'const f = { pos: [10, 0, 0], ...spatial.axesFromRotation([0, 0, 90]) }; const w = spatial.toWorld(f, [0, 1, 0]); const back = spatial.toLocal(f, w); const A = { corners: spatial.obbCorners({ pos: [0,0,0], ...spatial.axesFromRotation([0,0,0]) }, [-1,-1,0], [1,1,1]) }; const B = { frame: { pos: [2,0,0], ...spatial.axesFromRotation([0,0,0]) }, min: [-1,-1,0], max: [1,1,1] }; const rel = spatial.relationOf(A, B); let why = ""; try { await spatial.box(null) } catch (e) { why = e.message } log(w, back, rel.touching, why); return Math.abs(w[0] - 9) < 1e-6 && Math.abs(back[1] - 1) < 1e-6 && rel.contact && rel.touching.includes("left") && /needs an entity/.test(why)',
@@ -488,5 +697,122 @@ export const checks = [{
   code: 'const b = await spatial.box(me); const f = await spatial.axes(me); const p = await spatial.points(me); const rel = await spatial.relation(me, me); const [s] = await spatial.inShot([me]); log(b.size, Object.keys(p.points).length, rel.inside, s); return b.size[2] > 1 && b.size[2] < 2.5 && Math.abs(Math.hypot(...f.forward) - 1) < 1e-3 && "skel_head" in p.points && rel.inside && typeof s.onScreen === "boolean"',
 }, {
   name: 'a scripted camera 4 m in front of the player sees it, and its straight-ahead point projects at the centre', in: ['game'], changes: true,
-  code: 'const f = await spatial.axes(me); const head = f.toWorld([0, 0, 0.6]), cp = f.toWorld([0, 4, 0.6]); const h = Math.atan2(-(head[0] - cp[0]), head[1] - cp[1]) * 180 / Math.PI; const [cam] = await native.batch([["CREATE_CAM_WITH_PARAMS", "DEFAULT_SCRIPTED_CAMERA", cp, [0, 0, h * Math.PI / 180], 50, true, 2]]); let ok = false; try { await native.batch([["SET_CAM_ACTIVE", cam, true], ["RENDER_SCRIPT_CAMS", true, false, 0, true, false, 0]]); await sleep(400); const [s] = await spatial.inShot([me], { camera: cam }); const v = await spatial.view(); const vs = await spatial.view({ camera: cam }); const ahead = vs.forward.map((x, k) => cp[k] + x * 10); const [p] = await native.batch([{ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [ahead, { buf: 8 }, { buf: 8 }] }]); const xy = [p.bufs[0].floats[0], p.bufs[1].floats[0]]; log(s.onScreen, s.coverage, v.heading, h, xy); ok = s.onScreen && s.coverage > 0 && Math.abs(xy[0] - 0.5) < 0.05 && Math.abs(xy[1] - 0.5) < 0.05 && v.forward && Math.abs(((v.heading - h + 540) % 360) - 180) < 10 } finally { await native.batch([["RENDER_SCRIPT_CAMS", false, false, 0, true, false, 0], ["DESTROY_CAM", cam, false]]) } return ok',
+  code: `const f = await spatial.axes(me); const head = f.toWorld([0, 0, 0.6]), cp = f.toWorld([0, 4, 0.6]);
+    const h = Math.atan2(-(head[0] - cp[0]), head[1] - cp[1]) * 180 / Math.PI;
+    const [cam] = await native.batch([["CREATE_CAMERA_WITH_PARAMS", "default_scripted_camera", cp, [0, 0, h * Math.PI / 180], 50, true, 2]]);
+    let ok = false;
+    try {
+      await native.batch([["SET_CAM_ACTIVE", cam, true], ["RENDER_SCRIPT_CAMS", true, false, 0, true, false, 0]]);
+      await sleep(400);
+      const [s] = await spatial.inShot([me], { camera: cam });
+      const v = await spatial.view(); const vs = await spatial.view({ camera: cam });
+      const ahead = vs.forward.map((x, k) => cp[k] + x * 10);
+      const [p] = await native.batch([{ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [ahead, { buf: 8 }, { buf: 8 }] }]);
+      const xy = [p.bufs[0].floats[0], p.bufs[1].floats[0]];
+      log({ onScreen: s.onScreen, screenBox: s.screenBox, coverage: s.coverage, heading: v.heading, asked: h, ahead: xy, rendered: v.rendered });
+      ok = s.onScreen && s.coverage > 0 && Array.isArray(s.screenBox) && vs.rendering === true && Math.abs(xy[0] - 0.5) < 0.05 && Math.abs(xy[1] - 0.5) < 0.05
+        && v.forward && Math.abs(((v.heading - h + 540) % 360) - 180) < 10 && v.rendered.tested === true && v.rendered.agrees === true;
+    } finally { await native.batch([["RENDER_SCRIPT_CAMS", false, false, 0, true, false, 0], ["DESTROY_CAM", cam, false]]); }
+    return ok`,
+}, {
+  // Every view gets a screen box: level, steep (the horizon ring cannot fix it), partly out of frame, from inside.
+  name: 'inShot gives a screen box in every view: level, steep, straight down, partly out of frame, and from inside the box', in: ['game'], changes: true,
+  code: `const car = await spawn.vehicle("sultan", { inside: false }); const out = {};
+    try {
+      await sleep(1200);
+      const f = await spatial.axes(car), look = async (opts, at = car) => { await cam.lookAt(at, opts); await sleep(450); const v = await spatial.view(); const [r] = await spatial.inShot([car]); return { v, r }; };
+      out.level = await look({ distance: 8, angleDeg: 30, height: 1.2 });
+      out.down = await look({ pos: f.toWorld([0.3, 0.2, 9]) }, f.toWorld([0, 0, 0]));
+      out.steep = await look({ pos: f.toWorld([1.5, 1.5, 3.2]) }, f.toWorld([0, 0, 0]));
+      out.close = await look({ distance: 3, angleDeg: 80, height: 0.4 });
+      out.inside = await look({ pos: f.toWorld([0, -0.2, 0.55]), fov: 60 }, f.toWorld([0, 2, 0.6]));
+      out.away = await look({ pos: f.toWorld([0, 6, 1.2]) }, f.toWorld([0, 30, 1.2]));
+    } finally { await cam.release().catch(() => {}); await car.delete(); }
+    for (const k in out) log(k, { source: out[k].v.source, pitch: out[k].v.pitch, rendered: out[k].v.rendered && [out[k].v.rendered.tested, out[k].v.rendered.agrees, out[k].v.rendered.refined, out[k].v.rendered.turnDeg], box: out[k].r.screenBox, from: out[k].r.screenBoxFrom || out[k].r.coverageConfidence, coverage: out[k].r.coverage, onScreen: out[k].r.onScreen });
+    const box = k => out[k].r.screenBox, area = b => (b[2] - b[0]) * (b[3] - b[1]);
+    return Array.isArray(box("level")) && out.level.r.coverageConfidence === "projected" && out.level.v.rendered.agrees === true
+      && out.down.v.pitch < -70 && !!out.down.v.forward && (out.down.v.rendered.tested === true || out.down.v.rendered.refined === true) && out.steep.v.source === "rendered camera" && out.steep.v.rendered.tested === true
+      && out.steep.r.screenBoxFrom === "camera model" && Array.isArray(box("steep")) && Array.isArray(box("down")) && area(box("down")) > 0.01 && area(box("down")) < 0.6
+      && Array.isArray(box("close")) && out.close.r.screenBoxFrom === "camera model" && area(box("close")) > 0.5
+      && out.inside.r.cameraInside === true && box("inside").join() === "0,0,1,1" && out.inside.r.coverage === 1
+      && box("away") === null && out.away.r.onScreen === false`,
+}, {
+  name: 'the projected box agrees with the picture from outside and close up, and not with the box of something else', in: ['game'], changes: true, image: true,
+  code: `STAGE
+    const was = await stage(); const car = await spawn.vehicle("sultan", { inside: false }); let outside, close, other;
+    try {
+      await sleep(1500);
+      const f = await spatial.axes(car);
+      other = await spawn.model("prop_am_shopfront_01b", { at: f.toWorld([-9, 0, -0.3]) }); await other.freeze(true);
+      await cam.lookAt(car, { distance: 8, angleDeg: 35, height: 1.6 }); await sleep(700);
+      outside = await spatial.inPicture(car);
+      await cam.lookAt(car, { distance: 3, angleDeg: 80, height: 0.4 }); await sleep(700);
+      close = await spatial.inPicture(car);
+    } finally { await cam.release().catch(() => {}); if (other) await other.delete(); await car.delete(); await game.setClock(was.hours, was.minutes); }
+    log({ outside, close });
+    return outside.agrees === true && outside.projectedFrom === "projected" && outside.inside >= 0.85 && outside.contained >= 0.85 && outside.iou >= 0.4 && outside.restored === true
+      && close.agrees === true && close.projectedFrom === "camera model" && close.inside >= 0.9 && close.restored === true`.replace('STAGE', STAGE),
+}, {
+  name: 'from inside a model the picture is all model, and hiding one thing does not agree with the box of another', in: ['game'], changes: true, image: true,
+  code: `STAGE
+    const was = await stage(); const car = await spawn.vehicle("sultan", { inside: false }); let inside, control, other;
+    try {
+      await sleep(1500);
+      const f = await spatial.axes(car);
+      other = await spawn.model("prop_am_shopfront_01b", { at: f.toWorld([-7, 1, -0.3]) }); await other.freeze(true);
+      await cam.lookAt(f.toWorld([0, 2, 0.6]), { pos: f.toWorld([0, -0.2, 0.55]), fov: 60 }); await sleep(700);
+      inside = await spatial.inPicture(car);
+      // Control: both in frame; the car is hidden, the box compared is the shopfront's.
+      await cam.lookAt(f.toWorld([-3.5, 0.5, 0.8]), { pos: f.toWorld([-3.5, 13, 3]) }); await sleep(700);
+      const both = await spatial.inShot([car, other]);
+      control = await spatial.inPicture(car, { boxOf: other });
+      control.both = both.map(b => b.screenBox);
+    } finally { await cam.release().catch(() => {}); if (other) await other.delete(); await car.delete(); await game.setClock(was.hours, was.minutes); }
+    log({ inside, control });
+    return inside.agrees === true && inside.cameraInside === true && inside.projected.join() === "0,0,1,1" && inside.fill >= 0.5 && inside.spans >= 0.8
+      && control.both.every(Array.isArray) && control.agrees === false && control.inside < 0.3`.replace('STAGE', STAGE),
+}, {
+  name: 'material regions of a car: consistent with its box, the glass confirmed in the picture and not where another material is', in: ['game'], changes: true, image: true,
+  code: `STAGE
+    const was = await stage(); const car = await spawn.vehicle("sultan", { inside: false }); let r, control;
+    try {
+      await sleep(1500);
+      await cam.lookAt(car, { distance: 6, angleDeg: 40, height: 1.4 }); await sleep(700);
+      r = await spatial.regions(car, { confirm: ["glass"] });
+      // Control: the same tint, compared with the box of the smallest other region in frame. On screen that box can
+      // overlap the windows (a mirror, a light beside the glass), so some of the change falls in it; it must hold far
+      // less of the change than the glass's own box does (which holds nine tenths of it or more).
+      const glass = r.regions.find(x => x.role === "glass");
+      const small = r.regions.filter(x => x !== glass && x.share < 0.01 && x.share > 0).sort((a, b) => b.share - a.share)[0];
+      const pts = await native.batch(small.corners.map(c => ({ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [c, { buf: 8 }, { buf: 8 }] })));
+      const xy = pts.map(p => [p.bufs[0].floats[0], p.bufs[1].floats[0]]);
+      const box = [Math.min(...xy.map(p => p[0])) - 0.01, Math.min(...xy.map(p => p[1])) - 0.01, Math.max(...xy.map(p => p[0])) + 0.01, Math.max(...xy.map(p => p[1])) + 0.01];
+      const a = await capture.observe({ frames: 3, everyMs: 150, threshold: 12, tint: "pink", inside: box, ignoreMoving: true });
+      await car.windowTint("pink"); await sleep(400);
+      const c = await capture.observe({ frames: 1, threshold: 12, tint: "pink", inside: box, ignoreMoving: true, previous: a });
+      await car.windowTint("none");
+      const d = c.frames[0].delta;
+      control = { region: small.material, box, changed: d.changed, inBox: d.inside.changed, part: d.changed ? d.inside.changed / d.changed : null };
+    } finally { await cam.release().catch(() => {}); await car.delete(); await game.setClock(was.hours, was.minutes); }
+    const glass = r.regions.find(x => x.role === "glass");
+    log({ layout: r.layout, checks: r.checks, confirmed: r.confirmed, glass: { size: glass.size, share: glass.share, picture: glass.picture }, control });
+    return r.available === true && r.layout === "consistent with the model box" && r.checks.insideModelBox === r.checks.regions && r.checks.distinctBoxes >= 5
+      && glass.share < 0.3 && glass.picture.confirmed === true && glass.picture.inside >= 0.9 && glass.picture.contained >= 0.9 && r.confirmed === true
+      && control.changed > 100 && control.part < 0.5 && glass.picture.inside - control.part >= 0.4`.replace('STAGE', STAGE),
+}, {
+  name: 'material regions of a building piece: the glass pane confirmed in the picture from the side it faces, unconfirmed from the side it does not show', in: ['game'], changes: true, image: true,
+  code: `STAGE
+    const was = await stage(); const f0 = await spatial.axes(me); let shown, hiddenSide;
+    const g = await spawn.model("prop_am_shopfront_01b", { at: f0.toWorld([0, 12, 0.2]) });
+    try {
+      await g.freeze(true); await sleep(800);
+      await cam.lookAt(g, { distance: 7, angleDeg: 205, height: 1.0 }); await sleep(700);
+      shown = await spatial.regions(g, { confirm: ["glass"] });
+      await cam.lookAt(g, { distance: 7, angleDeg: 25, height: 1.0 }); await sleep(700);
+      hiddenSide = await spatial.regions(g, { confirm: ["glass"] });
+    } finally { await cam.release().catch(() => {}); await g.delete(); await game.setClock(was.hours, was.minutes); }
+    const a = shown.regions.find(x => x.role === "glass"), b = hiddenSide.regions.find(x => x.role === "glass");
+    log({ layout: shown.layout, checks: shown.checks, glass: { min: a.min, max: a.max, share: a.share }, shown: a.picture, otherSide: b.picture });
+    return shown.available === true && shown.layout === "consistent with the model box" && a.share < 0.5 && a.picture.confirmed === true && a.picture.inside >= 0.9 && a.picture.contained >= 0.9
+      && shown.confirmed === true && b.picture.confirmed === null && !!b.picture.reason && hiddenSide.confirmed === null`.replace('STAGE', STAGE),
 }];

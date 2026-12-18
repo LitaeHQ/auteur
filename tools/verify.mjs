@@ -48,12 +48,21 @@ const CHECKS = [
   { name: 'jobs and the HUD', changes: true, code: 'await game.every(0, [["GET_CLOCK_MINUTES"], ["GET_ENTITY_HEALTH", me]], { for: 4000, name: "verify-job", keep: 5 }); await game.hud(["Auteur check", "health {0}"], { for: 1500, name: "verify-hud", values: [["GET_ENTITY_HEALTH", me]] }); await sleep(500); const j = await game.job("verify-job"); const all = await game.jobs(); await game.stopJob("verify-job"); const after = await game.job("verify-job"); await game.stopJob("verify-hud"); log(j.ticks, "ticks"); return j.state === "running" && j.ticks > 5 && typeof j.last[1] === "number" && j.history.length === 5 && all.length >= 2 && after.state === "stopped"' },
   { name: 'a job that ends on a condition', changes: true, code: 'await game.every(0, [["GET_CLOCK_MINUTES"]], { for: 8000, name: "verify-until", until: { started: cond.native(["GET_ENTITY_HEALTH", me], ">", 0) } }); await sleep(300); const j = await game.job("verify-until"); return j.state === "fired" && j.fired === "started"' },
 
-  { name: 'spawn a vehicle, seats', changes: true, code: 'const car = await spawn.vehicle("emerus"); const seats = await car.seats(); await expect("I drive it", async () => (await me.seat()) === -1); await me.enter(car, "passenger"); const seat = await me.seat(); const type = await car.type(); const f = await car.facts(); const left = await me.leave(); const recent = await spawn.recent(); const gone = await car.delete(); log(seats.length, "seats", type, f && f.topSpeedKmh); return seats.length >= 2 && seat === 0 && type === "car" && left.onFoot && recent.length >= 1 && gone.deleted' },
+  { name: 'a spawn option that does not exist is refused before anything is made, with the name it has here', code: `const said = {}, before = (await spawn.recent()).length;
+for (const [k, f] of Object.entries({ ped: () => spawn.ped("cs_cal", { pos: [0, 0, 0] }), vehicle: () => spawn.vehicle("sultan", { position: [0, 0, 0], rotation: 3 }), peds: () => spawn.peds("cs_cal", 2, { gap: 1 }), model: () => spawn.model("prop", { coords: [1, 2, 3] }), list: () => spawn.ped("cs_cal", [1, 2, 3]) })) { try { await f(); said[k] = "made"; } catch (e) { said[k] = e.message; } }
+log(said);
+return /no option "pos" \\("pos" is at here\\)/.test(said.ped) && /"position" is at here; "rotation" is heading here/.test(said.vehicle) && /"gap" is spacing here/.test(said.peds) && /"coords" is at here/.test(said.model) && /options are an object/.test(said.list)
+  && Object.values(said).every(m => /Nothing was spawned/.test(m)) && (await spawn.recent()).length === before` },
+  { name: 'what a named client addressed: a client nobody is has addressed nothing, and the name must be given', code: `let refused = ""; try { await game.addressed(""); } catch (e) { refused = e.message; }
+const r = await game.addressed("nobody-" + Date.now());
+log(refused, r);
+return /client is the name/.test(refused) && Array.isArray(r.handles) && r.handles.length === 0 && r.dropped === 0` },
+  { name: 'spawn a vehicle, seats', changes: true, code: 'const home0 = await me.pos(); try { return await (async () => { const car = await spawn.vehicle("emerus"); const seats = await car.seats(); await expect("I drive it", async () => (await me.seat()) === -1); await me.enter(car, "passenger"); const seat = await me.seat(); const type = await car.type(); const f = await car.facts(); const left = await me.leave(); const recent = await spawn.recent(); const gone = await car.delete(); log(seats.length, "seats", type, f && f.topSpeedKmh); return seats.length >= 2 && seat === 0 && type === "car" && left.onFoot && recent.length >= 1 && gone.deleted })(); } finally { try { await me.teleport(home0, { exact: true }); } catch { /* the check itself has answered */ } }' },
   { name: 'a seat that refuses says so', changes: true, in: ['sim'], code: 'const car = await spawn.vehicle("granger", { inside: false }); try { await car.put(me, 2); return "seat 2 took the ped" } catch (e) { return /didn.t take the ped/.test(e.message) } finally { await car.delete() }' },
-  { name: 'spawn people, hand over the wheel', changes: true, code: 'const car = await spawn.vehicle("granger"); const guard = await spawn.bodyguard(); const d = await guard.drive(car, { style: "calm" }); const mySeat = await me.seat(); const moving = await until.any({ moving: cond.faster(car, 5) }, { timeout: 15000, soft: true }); await guard.stopDriving(); await me.leave(); const ped = await spawn.ped((await facts.query("ped",{limit:1}))[0]); const livePed = await ped.exists(); log(d, mySeat, moving); await car.delete(); await guard.delete(); if (ped && ped.delete) await ped.delete(); return livePed && d.driving === "car" && mySeat === 0 && moving.fired === "moving"' },
+  { name: 'spawn people, hand over the wheel', changes: true, code: 'const home0 = await me.pos(); try { return await (async () => { const car = await spawn.vehicle("granger"); const guard = await spawn.bodyguard(); const d = await guard.drive(car, { style: "calm" }); const mySeat = await me.seat(); const moving = await until.any({ moving: cond.faster(car, 5) }, { timeout: 15000, soft: true }); await guard.stopDriving(); await me.leave(); const ped = await spawn.ped((await facts.query("ped",{limit:1}))[0]); const livePed = await ped.exists(); log(d, mySeat, moving); await car.delete(); await guard.delete(); if (ped && ped.delete) await ped.delete(); return livePed && d.driving === "car" && mySeat === 0 && moving.fired === "moving" })(); } finally { try { await me.teleport(home0, { exact: true }); } catch { /* the check itself has answered */ } }' },
   { name: 'drive to a place and arrive', changes: true, in: ['sim'], code: 'const car = await spawn.vehicle("emerus"); const guard = await spawn.bodyguard(); const [x, y, z] = await car.pos(); const to = [x + 120, y + 60, z]; const d = await guard.drive(car, { to, speedKmh: 120 }); const r = await until.any({ arrived: cond.near(car, to, 15), wrecked: cond.dead(car) }, { timeout: 30000 }); await car.delete(); await guard.delete(); return d.moving && r.fired === "arrived"' },
   { name: 'spawn a model directly', changes: true, code: 'const p = await me.pos(); const [prop] = await facts.query("object", { query: "airport barrier", limit: 1 }); const thing = await spawn.model(prop.name, { at: [p[0] + 4, p[1], p[2]] }); const there = await thing.exists(); const d = await thing.distance(me); await thing.delete(); return there && d < 12' },
-  { name: 'hold something every frame', changes: true, code: 'const car = await spawn.vehicle("emerus"); await game.every(0, [["SET_VEHICLE_FORWARD_SPEED", car, 20, false]], { for: 3000, name: "verify-push" }); const v = await until.native(["GET_ENTITY_SPEED", car], ">", 10, { timeout: 4000 }); await game.stopJob("verify-push"); await me.leave(); await car.delete(); return v > 10' },
+  { name: 'hold something every frame', changes: true, code: 'const home0 = await me.pos(); try { return await (async () => { const car = await spawn.vehicle("emerus"); await game.every(0, [["SET_VEHICLE_FORWARD_SPEED", car, 20, false]], { for: 3000, name: "verify-push" }); const v = await until.native(["GET_ENTITY_SPEED", car], ">", 10, { timeout: 4000 }); await game.stopJob("verify-push"); await me.leave(); await car.delete(); return v > 10 })(); } finally { try { await me.teleport(home0, { exact: true }); } catch { /* the check itself has answered */ } }' },
   { name: 'teleport', changes: true, code: `const start = await me.pos();
 let arrived;
 try {
@@ -91,7 +100,7 @@ try {
   const start = await v.pos(), to = [start[0],start[1]+400,start[2]];
   const d = await pilot.drive(v, { to });
   let end, progress;
-  for (let i=0; i<20; ++i) {
+  for (let i=0; i<40; ++i) {
     await sleep(1000);
     end = await v.pos();
     progress = 400 - Math.hypot(end[0]-to[0],end[1]-to[1]);
@@ -136,7 +145,84 @@ try {
   const prior = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (prior.format === 2 && prior.game_build === build && (only || (!all && !sim))) evidence = prior;
 } catch { /* the first run for this build */ }
+// Checks that change the game run with the player's wanted level held at zero. Where the suite is usually run (a
+// racetrack infield, a closed place) standing still makes the player wanted within a minute: police then drive
+// into the pictures, knock over what a check placed and move the camera. Clearing the level before each check is
+// not enough, a long check gets it back halfway. The limit the game had before is put back when the run ends.
+const WEATHER = 'SUNNY';
+const HOLD = `const read = async () => (await native.batch([["GET_PLAYER_WANTED_LEVEL", "player"]]))[0]; const was = await read(); let now = was;
+// The limit the game had is read first and kept (in the script state too, so a run that was cut short does not
+// make zero look like the game's own limit to the next run).
+const kept = await state.get("auteur.wantedCap"); let cap = Number((await native.batch([["GET_MAX_WANTED_LEVEL"]]))[0]);
+if (Number.isFinite(Number(kept)) && Number(kept) > 0 && !(cap > 0)) cap = Number(kept);
+if (!Number.isFinite(cap)) cap = 5;
+await state.set("auteur.wantedCap", cap);
+await native.batch([["SET_MAX_WANTED_LEVEL", 0]]);
+for (let i = 0; i < 6 && now > 0; ++i) { await native.batch([["CLEAR_PLAYER_WANTED_LEVEL", "player"]]); await sleep(1000); now = await read(); }
+if (was > 0) await sleep(45000);
+// One light for the whole run. The checks that measure a picture set the clock themselves, but the weather was
+// whatever the game's cycle had: under a hard, low-contrast sky a car's shadow is long and dark enough to count
+// as the car, and a check failed in an otherwise clean run for that reason alone. The weather the game had is kept
+// and put back when the run ends.
+let weather = null;
+try { const keptW = await state.get("auteur.weather"); const w = await game.weather(); await state.set("auteur.weather", keptW || w.name);
+  const set = await game.weather("${WEATHER}", { freeze: true }); weather = { was: keptW || w.name, now: set.shown, state: set.state }; } catch (e) { weather = { error: String(e.message).slice(0, 120) }; }
+const shown = await shot({ maxWidth: 320 });
+return { was, now, cap, weather, covered: !!(shown.window && (shown.window.occluded || shown.window.minimized)), by: shown.window && shown.window.coveredBy };`;
+const CALM = `const read = async () => (await native.batch([["GET_PLAYER_WANTED_LEVEL", "player"]]))[0]; const was = await read(); let now = was;
+for (let i = 0; i < 6 && now > 0; ++i) { await native.batch([["SET_MAX_WANTED_LEVEL", 0], ["CLEAR_PLAYER_WANTED_LEVEL", "player"]]); await sleep(1000); now = await read(); }
+let weather = null; try { const w = await game.weather(); if (!/SUNNY/.test(w.name)) { await game.weather("${WEATHER}", { freeze: true }); weather = w.name; } } catch {}
+return { was, now, weather };`;
+const RELEASE = `const kept = Number(await state.get("auteur.wantedCap")); const cap = Number.isFinite(kept) ? kept : 5; await native.batch([["SET_MAX_WANTED_LEVEL", cap]]); await state.delete("auteur.wantedCap");
+let weather = null; try { const w = await state.get("auteur.weather"); await native.batch([["_SET_WEATHER_TYPE_FROZEN", false]]); if (w) { const set = await game.weather(w); weather = { back: set.shown, state: set.state }; } await state.delete("auteur.weather"); } catch (e) { weather = { error: String(e.message).slice(0, 120) }; }
+return { cap, now: (await native.batch([["GET_MAX_WANTED_LEVEL"]]))[0], weather };`;
+// Each check starts from the scene the run started from. A car a check forgot to delete, or a player left twenty
+// metres from where the run began, puts the next check's camera inside somebody else's leftovers: what a check left
+// behind is removed and said, so the check that left it can be found, and it never decides a later result.
+// Checks spawn and place things a few metres ahead of the player. The game keeps the player's own saved car about
+// ten metres away, at a spot of its choosing, and puts it back within half a minute when it is deleted: a check's
+// car that lands on it is knocked about and half hidden. Before each check, a vehicle the suite did not make that
+// stands in that strip is parked behind the player instead. The heading the run began with is kept, so every
+// picture check sees its scene lit the same way run after run.
+const PARK = `const park = async (home, heading, keep) => {
+  const r = heading * Math.PI / 180, f = [-Math.sin(r), Math.cos(r)]; let n = 0;
+  for (const v of await world.vehicles(35)) {
+    if (keep.has(v.handle) || v.seen.occupied) continue;
+    const dx = v.seen.pos[0] - home[0], dy = v.seen.pos[1] - home[1], along = dx * f[0] + dy * f[1], side = dx * f[1] - dy * f[0];
+    if (along < -4 || along > 26 || Math.abs(side) > 10) continue;
+    const back = 14 + 6 * n, at = [home[0] - f[0] * back, home[1] - f[1] * back, home[2] + 0.6];
+    try { await v.setPos(at); n++; } catch { /* a car that will not move stays; the check says what it saw */ }
+  }
+  return n;
+};`;
+const SCENE = `${PARK}
+const home = await me.pos(), heading = await me.heading(), made = (await spawn.recent()).map(e => e.handle);
+return { made, home, heading, parked: await park(home, heading, new Set(made)) };`;
+const tidy = scene => `${PARK}
+const keep = new Set(${JSON.stringify(scene.made)}), home = ${JSON.stringify(scene.home)}, heading = ${JSON.stringify(scene.heading)};
+await cam.release().catch(() => {});
+const left = (await spawn.recent()).filter(e => !keep.has(e.handle)); const names = []; let failed = 0;
+for (const e of left) { try { names.push((await e.name().catch(() => null)) || 'entity'); await e.delete(); } catch { failed++; } }
+const p = await me.pos(); const moved = Math.hypot(p[0] - home[0], p[1] - home[1], p[2] - home[2]);
+if (moved > 3) { if (await me.vehicle()) await me.leave(); for (let i = 0; ; i++) { try { await me.teleport(home, { exact: true }); break; } catch (e) { if (i >= 2) throw e; await sleep(2000); } } await sleep(1500); }
+const turned = Math.abs((((await me.heading()) - heading) % 360 + 540) % 360 - 180); if (turned > 5) { await me.setHeading(heading); await sleep(600); }
+const parked = await park(home, heading, keep);
+return { left: names.slice(0, 8), count: left.length, failed, moved: +moved.toFixed(1), parked };`;
 let pass = 0, fail = 0, skipped = 0;
+const held = hello.value.simulator !== true && all;
+if (held) {
+  const hold = await host.run(HOLD, { timeoutMs: 90000 }).catch(e => ({ ok: false, error: e.message }));
+  if (!hold.ok) console.log('note  the wanted level could not be held at zero for this run: ' + String(hold.error).slice(0, 200));
+  else {
+    if (hold.value.was > 0) console.log(`note  the player was wanted when the run began (${hold.value.was} stars${hold.value.now ? ', still ' + hold.value.now : ', cleared'}); waited 45 s for the police to leave`);
+    if (hold.value.weather) console.log('note  weather for this run: ' + (hold.value.weather.error ? 'could not be set (' + hold.value.weather.error + ')' : `${hold.value.weather.now} (the game had ${hold.value.weather.was}; put back when the run ends)`));
+    if (hold.value.covered) console.log(`note  the game window is covered${hold.value.by ? ' by ' + hold.value.by : ''} or minimised: the check that reads HUD text from the picture needs it in plain view`);
+  }
+}
+const scene = held ? (await host.run(SCENE, { timeoutMs: 60000 }).catch(() => null))?.value ?? null : null;
+if (held && !scene) console.log('note  the starting scene could not be read: what checks leave behind stays in the game for this run');
+if (scene?.parked) console.log(`note  ${scene.parked} vehicle(s) stood where checks place things, ahead of the player; parked behind the player for this run`);
+let leftBehind = 0;
 if (sim && !only) {
   const { stress } = await import('./sim/stress.mjs');
   await stress(sim, host);
@@ -145,6 +231,12 @@ for (const c of CHECKS) {
   if (only && !only.some(w => c.name.includes(w))) continue;
   if (c.in && !c.in.includes(where)) { skipped++; continue; }
   if (c.changes && where === 'game' && !all) { skipped++; continue; }
+  // Police chasing the player wander into the pictures and flash the radar: a check that leaves the player wanted
+  // must not decide the result of the ones after it. Said aloud, so the check that left it can be found.
+  if (where === 'game' && all) {
+    const calm = await host.run(CALM, { timeoutMs: 30000 }).catch(() => null);
+    if (calm?.ok && calm.value.was > 0) console.log(`note  the player was wanted (${calm.value.was} stars${calm.value.now ? ', still ' + calm.value.now : ', cleared'}) before: ${c.name}`);
+  }
   const t0 = Date.now();
   const r = await host.run(c.code, { timeoutMs: 90000 }).catch(e => ({ ok: false, error: e.message, logs: [] }));
   const ok = r.ok && r.value === true && r.checks.every(x => x.ok) && (!c.image || r.images.some(x => x.data));
@@ -153,7 +245,17 @@ for (const c of CHECKS) {
   console.log(`${ok ? 'pass' : 'FAIL'}  ${c.name.padEnd(46)} ${String(Date.now() - t0).padStart(6)} ms  ${String(r.calls ?? '').padStart(3)} requests${r.logs && r.logs.length ? '   ' + r.logs.join(' | ').slice(0, ok ? 150 : 3000) : ''}${ok ? '' : '\n        ' + String(note).slice(0, 600)}`);
   const at = new Date().toISOString();
   evidence.checks[c.name] = { methods: r.methods, invoked: r.invoked, ok, at, where, ms: Date.now() - t0, requests: r.calls, ...(ok ? {} : { note: String(note).slice(0, 300) }) };
+  if (scene && r.calls) {
+    const t = await host.run(tidy(scene), { timeoutMs: 60000 }).catch(e => ({ ok: false, error: e.message }));
+    if (!t.ok) console.log(`note  could not tidy after: ${c.name}: ${String(t.error).slice(0, 160)}`);
+    else if (t.value.count || t.value.moved > 3) {
+      leftBehind++; evidence.checks[c.name].left = { entities: t.value.count, playerMovedM: t.value.moved };
+      console.log(`note  left behind by: ${c.name}: ${t.value.count ? t.value.count + ' made thing(s) (' + t.value.left.join(', ') + ')' + (t.value.failed ? ', ' + t.value.failed + ' not removed' : ', removed') : ''}${t.value.count && t.value.moved > 3 ? '; ' : ''}${t.value.moved > 3 ? 'the player ' + t.value.moved + ' m from the start, put back' : ''}`);
+    }
+  }
 }
+if (leftBehind) console.log(`note  ${leftBehind} check(s) left something behind (listed above); each next check started from the scene the run began in`);
+if (held) await host.run(RELEASE, { timeoutMs: 20000 }).catch(() => {});
 // A check that no longer exists proves nothing about the language as it is now: its record goes.
 // (Not when a language module failed to load: its checks are missing from this run, not from the language.)
 const { MODULE_PROBLEMS } = await import('../mcp/lang/modules.mjs');

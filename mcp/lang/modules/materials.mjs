@@ -285,7 +285,7 @@ export function install(ctx) {
 
   const withTempModel = async (modelName, fn) => {
     const p = await me.pos();
-    const tmp = await globals.spawn.model(modelName, { at: [p[0] + 4, p[1], p[2] - 8], keepPrevious: true });
+    const tmp = await globals.spawn.model(modelName, { at: [p[0] + 4, p[1], p[2] - 8] });
     let result, failure;
     try {
       await ctx.sleep(200);

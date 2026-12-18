@@ -31,13 +31,29 @@ export async function finishTrial(run, cleanupCode) {
   return { cleanup, cleanupError: problems.filter(Boolean).join('; ') || null };
 }
 
-// A second MCP client cannot tell which agent created an entity. Never infer ownership
-// from the global ledger delta or accept a claim in an agent's answer/--setup output.
-export function assertExternalTrial(task) {
-  if (task.spawnReceipts || ['car-from-buildings', 'peds-shake-hands'].includes(task.id))
-    throw Error(task.id + ': external agents and --check-only lack trusted spawn receipts. Use node tools/bench/rehearsed/run.mjs ' + task.id);
-  if (task.id === 'paint-street-pink')
-    throw Error(task.id + ': disabled for external trials and --check-only: the MCP text result can truncate the paint baseline; complete structured snapshots are required before mutation.');
+// Which client made an entity is the game's own record: a server started with AUTEUR_CLIENT names its
+// connection once, in its first hello, and the addon writes that name on everything the connection creates
+// (spawns, assembly parts, what its jobs spawn). A trial gets a fresh random name. Never infer ownership from
+// the global ledger delta or accept a claim in an agent's answer or a --setup script's output.
+export const newTrialClient = () => 'trial-' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
+const clientName = /^trial-[0-9a-f]{16}$/;
+
+// Session, build and spawn baseline for an external trial, read on the harness's own (unnamed) connection.
+export async function beginClientTrial(run, client) {
+  if (!clientName.test(client)) throw Error('A trial needs a fresh client name');
+  const b = await run(`
+    ${sessionOf}
+    const start = await game.status(), session = sessionOf(start);
+    if (typeof start.client !== 'string') throw Error('This addon does not record which client made an entity; update Auteur.asi');
+    if (start.client !== '') throw Error('The harness connection must not carry a client name');
+    if ((await spawn.recent({ client: ${JSON.stringify(client)} })).length) throw Error('The trial client name is already in use');
+    const handles = (await spawn.recent()).map(e => e.handle);
+    if (session !== sessionOf(await game.status())) throw Error('Game session changed during baseline');
+    return { session, build: start.build, addonBuilt: start.addonBuilt ?? null, handles, count: handles.length };`);
+  const v = b.value;
+  if (b.error || b.ok === false || !v?.session || !Array.isArray(v.handles) || v.count !== v.handles.length)
+    throw Error('Cannot start a named-client trial: ' + (b.error || 'check game session and ledger'));
+  return { session: v.session, build: v.build, addonBuilt: v.addonBuilt ?? null, baseline: v.handles, client };
 }
 
 // These helpers execute inside the language worker, not against the host filesystem.
@@ -49,21 +65,17 @@ function sessionOf(s) {
   return JSON.stringify([s.instance, s.build, s.protocol, s.simulator]);
 }
 
-export async function beginSpawnTrial(run) {
-  const b = await run(`
-    ${sessionOf}
-    const start = await game.status(), session = sessionOf(start);
-    const handles = (await spawn.recent()).map(e => e.handle);
-    if (session !== sessionOf(await game.status())) throw Error('Game session changed during baseline');
-    return { session, build: start.build, handles, count: handles.length };`);
-  const v = b.value;
-  if (!b.ok || !v?.session || !Array.isArray(v.handles) || v.count !== v.handles.length ||
-      v.handles.some(h => typeof h !== 'string' || !/^0x[0-9a-f]+:0x[0-9a-f]+$/i.test(h)))
-    throw Error('Missing or incomplete spawn baseline: ' + (b.error || 'check game session and ledger'));
-  return { session: v.session, build: v.build, baseline: v.handles };
+export function clientPrelude(scope) {
+  if (!clientName.test(scope?.client)) throw Error('Missing trial client name');
+  return `${sessionOf}
+${clientTrial}
+const trial = clientTrial(${JSON.stringify(scope.session)}, ${JSON.stringify(scope.client)});
+`;
 }
 
-function spawnTrial(session, proof) {
+// Runs inside the language worker, on the harness's connection. Everything it counts or deletes is read
+// from the game now: the ledger's client name, owner and source for each handle, in the same game session.
+function clientTrial(session, client) {
   let revoked = false;
   const sameSession = async () => {
     revoked = true; // also covers a failed or incomplete status read
@@ -72,53 +84,21 @@ function spawnTrial(session, proof) {
   };
   const identity = async e => {
     const r = await e.inspect(), v = r?.value;
-    if (r?.ok !== true || r.state !== 'verified' || v?.exists !== true || v.owner !== 'auteur' ||
-        v.source !== 'direct_spawn' || typeof v.id !== 'string' || !v.id ||
-        typeof v.model !== 'string' || !v.model || !v.handle || v.handle !== e.handle || baseline.has(v.handle))
+    if (r?.ok !== true || r.state !== 'verified' || v?.exists !== true || v.owner !== 'auteur' || v.client !== client ||
+        !['direct_spawn', 'assembly'].includes(v.source) || typeof v.id !== 'string' || !v.id ||
+        !v.handle || v.handle !== e.handle || baseline.has(v.handle))
       throw Error('Unconfirmed trial spawn');
-    return { handle: v.handle, id: v.id, kind: v.kind, model: v.model };
-  };
-  // Only the fixed reference script runs here. Capture immediately, including when
-  // a later operation throws. Never trust a list returned by the solution itself.
-  const rehearse = async solve => {
-    const owned = [], errors = [];
-    const capture = (method, kind) => async (...args) => {
-      if (errors.length) throw Error(errors[0]);
-      try {
-        await sameSession();
-        const e = await spawn[method](...args);
-        const receipt = await identity(e);
-        await sameSession();
-        if (receipt.kind !== kind) throw Error('Unexpected spawn kind');
-        owned.push(receipt);
-        return e;
-      } catch (err) {
-        errors.push(String(err));
-        throw err;
-      }
-    };
-    const result = { proof: { session, owned, errors } };
-    try { result.solution = await solve({ model: capture('model', 'object'), ped: capture('ped', 'ped') }); }
-    catch (err) { result.error = String(err); }
-    if (revoked) throw Error(errors[0] || 'Game session changed during rehearsal');
-    await sameSession();
-    return result;
+    return v;
   };
   const resolve = async (remove = false) => {
-    const { owned, errors } = proof || {};
-    if (proof?.session !== session || !Array.isArray(owned) || !Array.isArray(errors) ||
-        new Set(owned.map(r => r.id)).size !== owned.length ||
-        new Set(owned.map(r => r.handle)).size !== owned.length)
-      throw Error('Missing or ambiguous trial spawn receipts');
     await sameSession();
-    const found = [];
+    const listed = await spawn.recent({ client });
+    const found = [], errors = [];
     let deleted = 0;
-    for (const r of owned) {
+    for (const item of listed) {
       try {
-        const e = await entity(r.handle);
-        const live = await identity(e);
-        if (live.id !== r.id || live.kind !== r.kind || live.model !== r.model || live.handle !== r.handle)
-          throw Error('Spawn identity changed');
+        const e = await entity(item.handle);
+        await identity(e);
         if (!remove) { found.push(e); continue; }
         await sameSession();
         const d = await e.delete();
@@ -127,20 +107,32 @@ function spawnTrial(session, proof) {
         deleted++;
       } catch (err) {
         if (revoked) throw err;
-        errors.push({ handle: r.handle, error: String(err).slice(0, 160) });
+        // Deleting a thing takes what hangs on it along: a part that is gone when its turn comes was deleted.
+        if (remove && /not in the world|no longer exists|does not exist/.test(String(err))) {
+          let there = true; try { there = await entity(item.handle).exists(); } catch { /* unreadable: not confirmed gone */ }
+          if (there === false) { deleted++; continue; }
+        }
+        errors.push({ handle: item.handle, error: String(err).slice(0, 160) });
       }
     }
     await sameSession();
-    if (remove) return { deleted, failed: errors.length, errors };
-    if (errors.length) throw Error('Cannot verify trial spawns: ' + JSON.stringify(errors));
-    return found;
+    if (!remove) {
+      if (errors.length) throw Error('Cannot verify trial spawns: ' + JSON.stringify(errors));
+      return found;
+    }
+    // A job carries the name of the client that started it: only those are this trial's to stop.
+    const stopped = [];
+    for (const j of await game.jobs()) {
+      if (j.state !== 'running' || j.client !== client) continue;
+      try { await game.stopJob(j.name); stopped.push(j.name); }
+      catch (err) { errors.push({ job: j.name, error: String(err).slice(0, 160) }); }
+    }
+    return { deleted, jobsStopped: stopped, failed: errors.length, errors };
   };
-  return { rehearse, resolve };
-}
-
-export function spawnPrelude(scope) {
-  return `${sessionOf}
-${spawnTrial}
-const trial = spawnTrial(${JSON.stringify(scope.session)}, ${JSON.stringify(scope.proof ?? null)});
-`;
+  // The entities this trial's requests addressed by handle, its own and ones that were already there.
+  const addressed = async () => { await sameSession(); return (await game.addressed(client)).handles; };
+  // The ones among them that it did something to: a request that only asked about an entity (where it is, what
+  // its hand is doing) does not make it the trial's.
+  const directed = async () => { await sameSession(); return (await game.addressed(client)).directed; };
+  return { client, resolve, addressed, directed };
 }

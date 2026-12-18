@@ -110,7 +110,7 @@ test('Engine.run: two observations are paired across script steps and mapped to 
   assert.equal(frame.ageAtReceiptMs, 6);
   assert.match(frame.sha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(frame.delta, { fromImage: 1, sameEncodedBytes: false, poseChanged: false,
-    gapMs: 10, regionPx: [1, 1, 3, 4], pixels: 6, changed: 1, peak: 12 });
+    gapMs: 10, regionPx: [1, 1, 3, 4], pixels: 6, changed: 1, peak: 12, changedBox: null }); // one pixel forms no group: there is no box to give
   assert.doesNotMatch(JSON.stringify(result.value), /iVBOR/);
   assert.ok(f.requests.every(q => q.cmd === 'still' && q.area === 'client' && q.pid === 123 && q.fresh && !q.overlay && q.format === 'png'));
 });

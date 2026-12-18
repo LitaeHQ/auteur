@@ -18,15 +18,15 @@ const OBSERVE_HEIGHT = 720;
 
 export const api = [
   { name: 'shot', sig: 'shot({ maxWidth = 1280, overlay = true, fresh = false, format = "jpeg", quality = 85, save, focus, distance, height, angleDeg, fov, cutSettleMs = 450 } = {})',
-    returns: '{ via: "helper" | "powershell" | "simulator", width, height, ms, overlay: { requested, included, detail }, window: { minimized, occluded, foreground, coveredBy, width, height }, frame: { clockMs, ageMs }, hdr: { display, toneMapped }, saved?, framingVerified?, framingEvidence?, opticalFocusVerified: null, focusVerified?, cutSettle?, freshRequested, camera?, fallbackBecause? }',
+    returns: '{ via: "helper" | "powershell" | "simulator", subjects?: [{ handle, inFrame, screen, top }], width, height, ms, overlay: { requested, included, detail }, window: { minimized, occluded, foreground, coveredBy, width, height }, frame: { clockMs, ageMs }, hdr: { display, toneMapped }, saved?, framingVerified?, framingEvidence?, opticalFocusVerified: null, focusVerified?, cutSettle?, freshRequested, camera?, fallbackBecause? }',
     tags: ['flow', 'see', 'picture', 'screenshot', 'capture', 'overlay', 'hud'],
-    summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. fresh: true waits (up to 250 ms) for a frame drawn after the call. focus points the camera director at an entity, group or [x, y, z] first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits the requested cutSettleMs (bounded 0–3000; opt out with 0) after verified aim, then captures and releases. cutSettle describes the completed wait, not a confirmed transition. freshRequested describes the request, not the result; check freshNote and frame separately. framingVerified checks director-reported rendering, projection, and a clear ray at aim time; framingEvidence identifies this observation as not synchronized to the captured pixels. opticalFocusVerified is always null. Deprecated focusVerified is a legacy camera-only hint, not optical focus. save: a file path to keep a copy. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one.',
+    summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. fresh: true waits (up to 250 ms) for a frame drawn after the call. focus points the camera director at an entity, a group, a point [x, y, z] or several entities ([a, b]: aimed at their middle from far enough to hold them all, and two are seen from square to the line between them, on the player\'s side, so neither hides the other; subjects then says for each where it projects and whether it is inside the frame, read while the camera is held) first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits the requested cutSettleMs (bounded 0–3000; opt out with 0) after verified aim, then captures and releases. cutSettle describes the completed wait, not a confirmed transition. freshRequested describes the request, not the result; check freshNote and frame separately. framingVerified checks director-reported rendering, projection, and a clear ray at aim time; framingEvidence identifies this observation as not synchronized to the captured pixels. opticalFocusVerified is always null. Deprecated focusVerified is a legacy camera-only hint, not optical focus. save: a file path to keep a copy. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one.',
     example: 'await game.hud(["Act 1"], { for: 3000 }); const s = await shot(); return [s.via, s.overlay.included, s.window.occluded]' },
-  { name: 'capture.observe', sig: 'await capture.observe({ frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false, region = [0,0,1,1], threshold = 12, previous } = {})',
+  { name: 'capture.observe', sig: 'await capture.observe({ frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false, region = [0,0,1,1], threshold = 12, inside, ignoreMoving = false, ignoreShading = false, tint, previous } = {})',
     returns: '{ state: "captured" | "partial", semanticVerdict: null, requested, attached, frames: [{ image, clockMs, index, fresh, repeated, window, crop, camera, issues, tones?, delta? }], stopped? }',
     tags: ['capture', 'observe', 'see', 'evidence', 'before and after', 'change', 'pixels', 'camera', 'verification'],
     changes: 'images', required: ['state', 'frames', 'attached', 'semanticVerdict'],
-    summary: 'Request 1-4 fresh PNGs from the helper without moving the camera. Or pass the original previous report from this script to compare its last frame with the next. Image numbers are 1-based across the script. Wait everyMs (0-2000) between samples. maxWidth 160-960 px, height at most 720. maxAgeMs (1-2000) bounds the time from the camera status reply to the game frame, and from frame to receipt. Partial means evidence is missing or suspect: see stopped, issues and delta.skipped. Camera status and optional overlay are not synchronized to the pixels. A covered window is still captured; a minimized, approximate, stale or repeated frame is not used for a delta. delta.changed counts pixels in normalized [left,top,right,bottom] whose largest RGB channel difference from the preceding image is at least threshold (1-255). On reliable frames, tones reports regional 8-bit luma percentiles (p05, lower median, p95) and pixel counts near black (≤8) and white (≥247) after any tone mapping, not display brightness. Compare poseChanged too: images are not aligned or interpreted. Neither a pixel change nor captured proves what happened in the scene. Check game readbacks separately.',
+    summary: 'Request 1-4 fresh PNGs from the helper without moving the camera. Or pass the original previous report from this script to compare its last frame with the next. Image numbers are 1-based across the script. Wait everyMs (0-2000) between samples. maxWidth 160-960 px, height at most 720. maxAgeMs (1-2000) bounds the time from the camera status reply to the game frame, and from frame to receipt. Partial means evidence is missing or suspect: see stopped, issues and delta.skipped. Camera status and optional overlay are not synchronized to the pixels. A covered window is still captured; a minimized, approximate, stale or repeated frame is not used for a delta. delta.changed counts pixels in normalized [left,top,right,bottom] whose largest RGB channel difference from the preceding image is at least threshold (1-255). delta.changedBox is the normalized rectangle round the dense groups of those pixels (cells about 1/80 of the width with a quarter of their pixels changed, joined when they touch; the largest group and any at least 15% its size; null when nothing is dense): where in the picture the change is, without scattered pixels. ignoreMoving: true leaves out the pixels where the scene moves by itself: those that differed between the earlier frames of this report or of previous (frames taken with ignoreMoving and no change in between), widened by 4 pixels; delta.ignored counts them. Take 3 frames first, then the frame after your change with previous and ignoreMoving. ignoreShading: true counts apart (delta.shaded) the pixels whose red, green and blue all moved the same way while their proportions stayed within 0.12, or from or to near black: a shadow cast or lifted on the same surface, not a different thing drawn there (with inside, only pixels outside that box are tested: within it every change counts). tint: a colour (name, hex or RGB): a pixel then counts as changed only when it gained at least threshold of that colour and ended within 30 degrees of its hue, which finds a recolour that barely moves brightness (tinted glass). inside: a second normalized box; delta.inside.changed counts the changed pixels that fall in it, to compare a change with a projected box (spatial.inPicture does this for an entity). On reliable frames, tones reports regional 8-bit luma percentiles (p05, lower median, p95) and pixel counts near black (≤8) and white (≥247) after any tone mapping, not display brightness. Compare poseChanged too: images are not aligned or interpreted. Neither a pixel change nor captured proves what happened in the scene. Check game readbacks separately.',
     example: 'const before = await capture.observe({ frames: 1 }); await sleep(500); const after = await capture.observe({ frames: 1, previous: before, region: [0.25, 0.25, 0.75, 0.75] }); return { before, after }' },
   { name: 'capture.colourChange', sig: 'capture.colourChange({ before, after, restored?, target, control, colour, minGain = 16, minFraction = 0.2, maxDrift = 0.05 })',
     returns: '{ state: "measured" | "partial", semanticVerdict: null, score: number | null, isolatedGain: boolean | null, backToBaseline: boolean | null, images, applied?, restoration?, issues }',
@@ -73,11 +73,25 @@ export function decodeTransparentStill(r, maxWidth) {
   return decodePngStill(r, maxWidth, true);
 }
 
-function decodePngStill(r, maxWidth, allowAlpha) {
+// Any 8-bit RGB(A) non-interlaced PNG up to 1920 x 1200 (a saved game picture): { width, height, px, channels }.
+export function decodePng(png) {
+  if (!Buffer.isBuffer(png) || png.length < 33 || png.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw Error('not a PNG');
+  const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+  if (width < 1 || width > 1920 || height < 1 || height > 1200) throw Error('unexpected picture dimensions');
+  return { width, height, ...decodePngStill({ width, height, data: png, mimeType: 'image/png', bytes: png.length }, 1920, true, 1200) };
+}
+// The change between two decoded pictures of one size, as capture.observe counts it.
+export function comparePixels(before, after, region, threshold, opts = {}) {
+  const wrap = d => ({ px: d.px, channels: d.channels, frame: { width: d.width, height: d.height } });
+  return pixelDelta(wrap(before), wrap(after), region, threshold, opts.inside, null, !!opts.ignoreShading, opts.tintAxis || null);
+}
+export { tintDirection };
+
+function decodePngStill(r, maxWidth, allowAlpha, maxHeight = OBSERVE_HEIGHT) {
   const { width: w, height: h } = r;
-  if (!Number.isInteger(w) || w < 1 || w > maxWidth || !Number.isInteger(h) || h < 1 || h > OBSERVE_HEIGHT)
+  if (!Number.isInteger(w) || w < 1 || w > maxWidth || !Number.isInteger(h) || h < 1 || h > maxHeight)
     throw Error('unexpected picture dimensions');
-  const png = Buffer.from(r.data, 'base64');
+  const png = Buffer.isBuffer(r.data) ? r.data : Buffer.from(r.data, 'base64');
   if (r.mimeType !== 'image/png' || png.length !== r.bytes || png.toString('hex', 0, 8) !== '89504e470d0a1a0a')
     throw Error('missing or truncated PNG');
   let channels, end = false;
@@ -147,18 +161,107 @@ function tones({ frame, px, channels }, region) {
   return { regionPx, pixels, p05: percentile(5), median: percentile(50), p95: percentile(95), nearBlack, nearWhite };
 }
 
-function pixelDelta(before, after, region, threshold) {
-  const w = after.frame.width;
+// The pixels that differ between two frames of an untouched scene (moving leaves, water, a blinking light),
+// widened by radius pixels each way: where the picture changes by itself.
+function movingMask(before, after, threshold, into, radius = 4) {
+  const w = after.frame.width, h = after.frame.height;
+  const raw = new Uint8Array(w * h), wide = new Uint8Array(w * h), out = into || new Uint8Array(w * h);
+  for (let n = 0; n < w * h; n++) {
+    const i = n * before.channels, j = n * after.channels;
+    if (Math.abs(before.px[i] - after.px[j]) >= threshold || Math.abs(before.px[i + 1] - after.px[j + 1]) >= threshold ||
+        Math.abs(before.px[i + 2] - after.px[j + 2]) >= threshold) raw[n] = 1;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0, run = 0; x < w + radius; x++) {
+    if (x < w && raw[y * w + x]) run = 2 * radius + 1;
+    if (run > 0 && x - radius >= 0 && x - radius < w) wide[y * w + x - radius] = 1;
+    if (run > 0) run--;
+  }
+  for (let x = 0; x < w; x++) for (let y = 0, run = 0; y < h + radius; y++) {
+    if (y < h && wide[y * w + x]) run = 2 * radius + 1;
+    if (run > 0 && y - radius >= 0 && y - radius < h) out[(y - radius) * w + x] = 1;
+    if (run > 0) run--;
+  }
+  return out;
+}
+
+// Did this pixel take on the colour whose direction is axis (tintDirection)? A gain of at least minGain along it,
+// also at matched peak intensity (a brighter picture of an already tinted surface is not a gain), ending within
+// 30 degrees of that hue.
+function gainsTint(bp, i, ap, j, axis, minGain) {
+  const [cr, cg, cb] = axis;
+  const r = ap[j], g = ap[j + 1], b = ap[j + 2];
+  const gain = (r - bp[i]) * cr + (g - bp[i + 1]) * cg + (b - bp[i + 2]) * cb;
+  if (gain < minGain) return false;
+  const tint = r * cr + g * cg + b * cb;
+  if (255 * (tint / Math.max(1, r, g, b) - (tint - gain) / Math.max(1, bp[i], bp[i + 1], bp[i + 2])) < minGain) return false;
+  const grey = (r + g + b) / 3, energy = (r - grey) ** 2 + (g - grey) ** 2 + (b - grey) ** 2;
+  return tint >= minGain && tint * tint >= 0.75 * (cr * cr + cg * cg + cb * cb) * energy;
+}
+
+function pixelDelta(before, after, region, threshold, inside, ignore, shading, tint) {
+  const w = after.frame.width, h = after.frame.height;
+  let ignored = 0, shaded = 0;
   const [left, top, right, bottom] = regionPixels(after.frame, region);
-  let changed = 0, peak = 0;
+  const box = inside ? regionPixels(after.frame, inside) : null;
+  const cell0 = Math.max(4, Math.round(w / 80)), grid = new Uint16Array(Math.ceil(w / cell0) * Math.ceil(h / cell0)), gw0 = Math.ceil(w / cell0);
+  let changed = 0, peak = 0, within = 0;
   for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+    if (ignore && ignore[y * w + x]) { ignored++; continue; }
     const i = (y * w + x) * before.channels, j = (y * w + x) * after.channels;
     let d = 0;
     for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(before.px[i + c] - after.px[j + c]));
     peak = Math.max(peak, d);
-    if (d >= threshold) changed++;
+    if (tint ? !gainsTint(before.px, i, after.px, j, tint, threshold) : d < threshold) continue;
+    const inBox = !!box && x >= box[0] && x < box[2] && y >= box[1] && y < box[3];
+    // With an inside box, only what lies outside it is tested for shading: in the box any change is the thing itself.
+    if (shading && !tint && !inBox) {
+      // The same surface lit differently (a shadow cast or lifted, a reflection gone): brightness moves, the
+      // proportions of red, green and blue hardly do. Counted apart, not as a change of what is drawn there.
+      // A deep shadow is nearly black and has no colour balance to compare: there, all three moving the same way is enough.
+      const sa = before.px[i] + before.px[i + 1] + before.px[i + 2], sb = after.px[j] + after.px[j + 1] + after.px[j + 2];
+      const d0 = after.px[j] - before.px[i], d1 = after.px[j + 1] - before.px[i + 1], d2 = after.px[j + 2] - before.px[i + 2];
+      const together = (d0 >= -3 && d1 >= -3 && d2 >= -3) || (d0 <= 3 && d1 <= 3 && d2 <= 3);
+      if (together && (Math.min(sa, sb) < 45 || Math.hypot(before.px[i] / sa - after.px[j] / sb, before.px[i + 1] / sa - after.px[j + 1] / sb, before.px[i + 2] / sa - after.px[j + 2] / sb) < 0.12)) { shaded++; continue; }
+    }
+    changed++; grid[Math.floor(y / cell0) * gw0 + Math.floor(x / cell0)]++;
+    if (inBox) within++;
   }
-  return { regionPx: [left, top, right, bottom], pixels: (right - left) * (bottom - top), changed, peak };
+  // Where the change is: the frame is cut into cells (about 80 across); a cell counts when a quarter of its pixels
+  // changed, touching cells form groups, and the rectangle holds the largest group with every group at least 15%
+  // its size. Scattered pixels (leaves, noise, a bird) form no group and do not stretch it.
+  let changedBox = null;
+  if (changed >= 16) {
+    const cell = Math.max(4, Math.round(w / 80)), gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
+    const on = new Uint8Array(gw * gh);
+    for (let n = 0; n < gw * gh; n++) {
+      const size = (Math.min(w, (n % gw + 1) * cell) - (n % gw) * cell) * (Math.min(h, (Math.floor(n / gw) + 1) * cell) - Math.floor(n / gw) * cell);
+      if (grid[n] * 4 >= size) on[n] = 1;
+    }
+    const groups = [], seen = new Uint8Array(gw * gh);
+    for (let start = 0; start < gw * gh; start++) {
+      if (!on[start] || seen[start]) continue;
+      const g = { n: 0, x0: gw, y0: gh, x1: 0, y1: 0 }, stack = [start];
+      seen[start] = 1;
+      while (stack.length) {
+        const c = stack.pop(), cx = c % gw, cy = Math.floor(c / gw);
+        g.n++; g.x0 = Math.min(g.x0, cx); g.x1 = Math.max(g.x1, cx + 1); g.y0 = Math.min(g.y0, cy); g.y1 = Math.max(g.y1, cy + 1);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= gw || ny >= gh || !on[ny * gw + nx] || seen[ny * gw + nx]) continue;
+          seen[ny * gw + nx] = 1; stack.push(ny * gw + nx);
+        }
+      }
+      groups.push(g);
+    }
+    if (groups.length) {
+      const most = Math.max(...groups.map(g => g.n)), kept = groups.filter(g => g.n >= 0.15 * most);
+      const x0 = Math.min(...kept.map(g => g.x0)) * cell, y0 = Math.min(...kept.map(g => g.y0)) * cell;
+      const x1 = Math.min(w, Math.max(...kept.map(g => g.x1)) * cell), y1 = Math.min(h, Math.max(...kept.map(g => g.y1)) * cell);
+      changedBox = [x0 / w, y0 / h, x1 / w, y1 / h].map(v => Number(v.toFixed(4)));
+    }
+  }
+  return { regionPx: [left, top, right, bottom], pixels: (right - left) * (bottom - top), changed, peak, changedBox, ...(ignore ? { ignored } : {}), ...(shading ? { shaded } : {}),
+    ...(box ? { inside: { box: [...inside], regionPx: box, pixels: Math.max(0, box[2] - box[0]) * Math.max(0, box[3] - box[1]), changed: within } } : {}) };
 }
 
 const vec3 = v => Array.isArray(v) && v.length === 3 && Array.from(v).every(Number.isFinite);
@@ -213,7 +316,7 @@ function compareStills(before, after, opts) {
   const pose = c => [c.camId, c.rendering, ...c.pos, ...c.rot, c.fov];
   const old = pose(a.camera);
   return { ...result, poseChanged: pose(b.camera).some((n, i) => n !== old[i]), gapMs: b.clockMs - a.clockMs,
-    ...(opts ? pixelDelta(before, after, opts.region, opts.threshold) : {}) };
+    ...(opts ? pixelDelta(before, after, opts.region, opts.threshold, opts.inside, opts.ignore, opts.ignoreShading, opts.tintAxis) : {}) };
 }
 
 // Project the colour onto the plane perpendicular to the grey axis. The positive
@@ -297,8 +400,39 @@ export function install(ctx, cap = captureHelper) {
   const fromFile = async p => (await import('node:fs')).readFileSync(p).toString('base64');
 
   // The camera director, as the engine's shot() used it: a group is aimed at its centre.
+  // The director projects the target in the frame it cuts on, and now and then that frame is still the old view:
+  // a target the camera was just pointed at comes back "off screen". Asked again, the same camera answers for the
+  // view it now renders.
+  const look = async params => {
+    const ask = () => req('camera.lookAt', params).catch(e => ({ ok: false, state: 'failed', reason: e.message, value: { focusVerified: false } }));
+    const first = await ask();
+    return first.ok !== false && first.value?.framing?.onScreen === false ? await ask() : first;
+  };
   const aim = async ({ focus, distance, height, angleDeg, fov }) => {
     let target = focus;
+    // Several things at once ([a, b]): the camera aims at their middle from far enough to hold them all, and for
+    // two it stands square to the line between them, on the player's side, so neither hides the other.
+    if (Array.isArray(focus) && focus.length && focus.every(x => x instanceof Entity)) {
+      const pts = await Promise.all(focus.map(x => x.pos()));
+      const mid = [0, 1, 2].map(k => pts.reduce((a, q) => a + q[k], 0) / pts.length);
+      const spread = Math.max(0, ...pts.map(q => Math.hypot(q[0] - mid[0], q[1] - mid[1], q[2] - mid[2])));
+      let angle = angleDeg;
+      if (angle === undefined) {
+        const mine = await me.pos();
+        let side = [mine[0] - mid[0], mine[1] - mid[1]];
+        if (pts.length === 2) {
+          const v = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]], square = [-v[1], v[0]];
+          if (Math.hypot(...square) > 0.05) side = square[0] * side[0] + square[1] * side[1] < 0 ? [-square[0], -square[1]] : square;
+        }
+        if (Math.hypot(...side) > 0.05) angle = ((Math.atan2(-side[0], side[1]) * 180 / Math.PI) % 360 + 360) % 360;
+      }
+      return await look({
+        target: mid, distance: distance ?? Math.max(2.5, Math.round((spread * 2.2 + 2) * 10) / 10), ...(height !== undefined ? { height } : {}),
+        ...(angle !== undefined ? { angleDeg: Math.round(angle * 10) / 10 } : {}), ...(fov !== undefined ? { fov } : {}),
+      });
+    }
+    if (Array.isArray(focus) ? !(focus.length === 3 && focus.every(Number.isFinite)) : !(focus instanceof Group || focus instanceof Entity || typeof focus === 'string'))
+      throw new GtaError('shot: focus is an entity, a group, several entities ([a, b]) or a point [x, y, z]. Nothing was pictured.');
     if (focus instanceof Group) {
       const infos = await focus.inspect();
       const alive = infos.filter(x => x.exists && Array.isArray(x.pos));
@@ -317,11 +451,11 @@ export function install(ctx, cap = captureHelper) {
         if (d > 0.5) angle = (((Math.atan2(-(mine[0] - at[0]), mine[1] - at[1]) * 180 / Math.PI) - heading) % 360 + 360) % 360;
       } catch { /* the director's default then */ }
     }
-    return await req('camera.lookAt', {
+    return await look({
       target,
       ...(distance !== undefined ? { distance } : {}), ...(height !== undefined ? { height } : {}),
       ...(angle !== undefined ? { angleDeg: Math.round(angle * 10) / 10 } : {}), ...(fov !== undefined ? { fov } : {}),
-    }).catch(e => ({ ok: false, state: 'failed', reason: e.message, value: { focusVerified: false } }));
+    });
   };
 
   const summary = r => {
@@ -348,6 +482,18 @@ export function install(ctx, cap = captureHelper) {
         if (requestedMs) await sleep(requestedMs);
         s.controller?.signal.throwIfAborted();
         cutSettle = { requestedMs, waitCompleted: true, transitionVerified: null };
+      }
+      // Several subjects: where each one projects in the view the camera now renders (its middle and the top of
+      // its head or roof), read while the camera is still held. A subject outside the frame is said, by name.
+      let subjects = null;
+      if (camInfo && camInfo.ok !== false && Array.isArray(focus) && focus.length && focus.every(x => x instanceof Entity) && ctx.globals?.native?.batch) {
+        try {
+          const pts = await Promise.all(focus.map(x => x.pos()));
+          const ask = pts.flatMap(q => [q, [q[0], q[1], q[2] + 0.75]]).map(q => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [q, { buf: 8 }, { buf: 8 }] }));
+          const got = await ctx.globals.native.batch(ask);
+          const at = r => { const x = r?.bufs?.[0]?.floats?.[0], y = r?.bufs?.[1]?.floats?.[0], on = r?.value !== false && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1; return { on, xy: on ? [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000] : null }; };
+          subjects = focus.map((x, i) => { const mid = at(got[2 * i]), top = at(got[2 * i + 1]); return { handle: x.handle, inFrame: mid.on && top.on, screen: mid.xy, top: top.xy }; });
+        } catch { subjects = null; }
       }
       let img, info;
       let fallbackBecause = null;
@@ -391,7 +537,10 @@ export function install(ctx, cap = captureHelper) {
         Object.assign(info, framing, { camera: camInfo, ...(cutSettle ? { cutSettle } : {}) });
         // The director looked at aim time, not at the attached picture.
         const fr = framing.framingEvidence;
-        if (fr.aimVerified && fr.onScreen === false) info.warning = 'the director reported the target off screen before capture';
+        if (subjects) { info.subjects = subjects; const out = subjects.filter(x => !x.inFrame).length; if (out) info.warning = `${out} of the ${subjects.length} subjects asked for project outside the frame (subjects says which): pass a larger distance`; }
+        if (info.warning) { /* said above */ }
+        else if (camInfo.ok === false) info.warning = `the camera director did not aim at the focus (${camInfo.reason || (camInfo.state && camInfo.state !== 'verified' ? camInfo.state : 'no reason given')})`;
+        else if (fr.aimVerified && fr.onScreen === false) info.warning = 'the director reported the target off screen before capture';
         else if (fr.aimVerified && fr.occlusionChecked === true && fr.occluded === true) {
           const blocker = camInfo.value.framing.occludedBy;
           info.warning = `the director reported an occluded aim-time ray${blocker ? ' (' + blocker + ')' : ''}: pass angleDeg (0 = in front of the target, 90 = its left) or a larger height for another side`;
@@ -428,18 +577,30 @@ export function install(ctx, cap = captureHelper) {
     const invalid = why => { throw new GtaError('capture.observe: ' + why); };
     if (!options || typeof options !== 'object' || Array.isArray(options)) invalid('expected an options object');
     const { frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false,
-      region = [0, 0, 1, 1], threshold = 12, previous, ...unknown } = options;
+      region = [0, 0, 1, 1], threshold = 12, previous, inside, ignoreMoving = false, ignoreShading = false, tint, ...unknown } = options;
     if (Object.keys(unknown).length) invalid('unknown option ' + Object.keys(unknown)[0]);
     for (const [name, value, low, high] of [['frames', frames, 1, 4], ['everyMs', everyMs, 0, 2000],
       ['maxWidth', maxWidth, 160, 960], ['maxAgeMs', maxAgeMs, 1, 2000], ['threshold', threshold, 1, 255]]) {
       if (!Number.isInteger(value) || value < low || value > high) invalid(name + ' must be an integer from ' + low + ' to ' + high);
     }
     if (typeof overlay !== 'boolean') invalid('overlay must be true or false');
+    if (typeof ignoreMoving !== 'boolean' || typeof ignoreShading !== 'boolean') invalid('ignoreMoving and ignoreShading must be true or false');
     if (!Array.isArray(region) || region.length !== 4 || !Array.from(region).every(x => Number.isFinite(x) && x >= 0 && x <= 1) ||
         region[0] >= region[2] || region[1] >= region[3]) invalid('region must be [left, top, right, bottom] within 0..1, with positive area');
+    if (inside !== undefined && (!Array.isArray(inside) || inside.length !== 4 || !Array.from(inside).every(x => Number.isFinite(x) && x >= 0 && x <= 1) ||
+        inside[0] >= inside[2] || inside[1] >= inside[3])) invalid('inside must be [left, top, right, bottom] within 0..1, with positive area');
     const base = baselines.get(previous);
     if (previous !== undefined && (!base || base.images !== s.images)) invalid('previous must be the original capture.observe result from this script');
-    const settings = { everyMs, maxWidth, maxAgeMs, overlay, region: [...region], threshold };
+    let tintAxis = null;
+    if (tint !== undefined) {
+      const { rgba } = parseColour(tint, 'capture.observe', GtaError);
+      const rgb = rgba.slice(0, 3);
+      if (Math.max(...rgb) - Math.min(...rgb) < 0.1) invalid('tint must be a colour, not a grey');
+      tintAxis = tintDirection(rgb);
+    }
+    const settings = { everyMs, maxWidth, maxAgeMs, overlay, region: [...region], threshold, ...(tintAxis ? { tint, tintAxis } : {}), ...(inside ? { inside: [...inside] } : {}), ...(ignoreMoving ? { ignoreMoving } : {}), ...(ignoreShading ? { ignoreShading } : {}) };
+    // Where the scene moves by itself: carried from the previous report, grown by this report's own frame pairs.
+    let moving = ignoreMoving && base?.moving ? base.moving : null;
     const report = { state: 'partial', semanticVerdict: null, via: 'helper', requested: frames, attached: 0, settings, frames: [],
       note: 'Image evidence only. Camera status precedes each request, not synchronized to the pixels. Changes may be camera motion, lighting or unrelated activity.' };
     let before = base?.last;
@@ -489,7 +650,13 @@ export function install(ctx, cap = captureHelper) {
       frame.sha256 = decoded.sha256;
       const current = { ...decoded, frame };
       if (!frame.issues.length) frame.tones = tones(current, settings.region);
-      if (before) frame.delta = compareStills(before, current, settings);
+      if (before) {
+        const usable = moving && moving.length === current.frame.width * current.frame.height ? moving : null;
+        frame.delta = compareStills(before, current, usable ? { ...settings, ignore: usable } : settings);
+        // Frames of one report are of a scene left alone: what differs between them is the scene's own movement.
+        if (ignoreMoving && i && !frame.delta.skipped && !frame.issues.length)
+          moving = movingMask(before, current, threshold, usable ? Uint8Array.from(usable) : null);
+      }
       else if (!i && base) frame.delta = { skipped: 'previous-capture-incomplete' };
       s.images.push({ data: r.data, mimeType: r.mimeType, via: 'helper', note: 'Observation ' + frame.image + ': ' + (frame.issues.join(', ') || 'captured') });
       report.frames.push(frame);
@@ -498,7 +665,7 @@ export function install(ctx, cap = captureHelper) {
     }
     if (report.attached === frames && report.frames.every(f => !f.issues.length && !f.delta?.skipped)) report.state = 'captured';
     const last = report.attached === frames ? { ...before, frame: structuredClone(before.frame) } : null;
-    baselines.set(report, { images: s.images, last, captured: report.state === 'captured',
+    baselines.set(report, { images: s.images, last, moving, captured: report.state === 'captured',
       pid, instance, build });
     return report;
   }
@@ -670,9 +837,15 @@ export function install(ctx, cap = captureHelper) {
 }
 
 export const checks = [
-  { name: 'fixed-view target and control can be compared without claiming a colour verdict', in: ['game'], image: true,
-    code: `const before = await capture.observe({ frames: 1 });
-const after = await capture.observe({ frames: 1, previous: before });
+  { name: 'fixed-view target and control can be compared without claiming a colour verdict', in: ['game'], changes: true, image: true,
+    code: `// A view that holds still: the game's own camera glides after a teleport, a turn or a released camera, so the
+// comparison is made through a scripted camera that stays where it is put.
+let before, after;
+try {
+  await cam.lookAt(me, { distance: 5, height: 1.2 }); await sleep(700);
+  before = await capture.observe({ frames: 1 });
+  after = await capture.observe({ frames: 1, previous: before });
+} finally { await cam.release().catch(() => {}); }
 const r = capture.colourChange({ before, after, target: [0.2,0.3,0.4,0.7], control: [0.6,0.3,0.8,0.7], colour: "pink" });
 log(r); return r.state === "measured" && r.semanticVerdict === null && r.backToBaseline === null && r.applied.target.pixels >= 16;` },
   { name: 'fresh observations compare pixels, not intent', in: ['game'], image: true,
@@ -707,6 +880,21 @@ try {
   // focus: the camera director aims, the helper waits a few frames for the new view, the camera is given back.
   { name: 'shot with focus through the camera director', in: ['game'], changes: true, image: true,
     code: 'const r = await shot({ focus: me, distance: 4, height: 1 }); log(r.focusVerified, r.camera && r.camera.state, r.ms); const st = await cam.status(); return r.via === "helper" && typeof r.focusVerified === "boolean"' },
+  { name: 'shot frames two actors at once from square to the line between them, both read back inside the frame on either side of its middle, and refuses a focus it cannot use', in: ['game'], changes: true, image: true,
+    code: `const p = await me.pos(); const out = {}; const a = await spawn.ped("cs_cal", { hold: true, at: [p[0] + 5, p[1], p[2]] }); const pa = await a.pos();
+const b = await spawn.ped("cs_brian_heder", { hold: true, at: [pa[0], pa[1] + 1.25, pa[2]] });
+try {
+  await a.face(b); await b.face(a); await sleep(600);
+  const [qa, qb] = [await a.pos(), await b.pos()];
+  const r = await shot({ focus: [a, b] }); const v = r.camera.value || {}; const c = v.pos || v.camera?.pos || v.from || null;
+  out.cam = { ok: r.camera.ok, state: r.camera.state, reason: r.camera.reason, pos: c }; out.warning = r.warning ?? null; out.framing = r.framingVerified; out.subjects = r.subjects;
+  if (c) { const d = q => Math.hypot(c[0] - q[0], c[1] - q[1]); out.d = [d(qa), d(qb)].map(x => +x.toFixed(2)); }
+  let err = ""; try { await shot({ focus: [a, "x"] }); } catch (e) { err = e.message; } out.err = err;
+} finally { await a.delete(); await b.delete(); }
+log(JSON.stringify(out));
+return out.cam.ok === true && out.warning === null && !!out.d && Math.abs(out.d[0] - out.d[1]) < 0.4 && out.d[0] > 2 && out.d[0] < 8 && /several entities/.test(out.err)
+  && Array.isArray(out.subjects) && out.subjects.length === 2 && out.subjects.every(x => x.inFrame === true)
+  && Math.abs(out.subjects[0].screen[0] - out.subjects[1].screen[0]) > 0.08 && (out.subjects[0].screen[0] - 0.5) * (out.subjects[1].screen[0] - 0.5) < 0;` },
   { name: 'burst saves and attaches two frames', in: ['game'], image: true,
     code: 'const r = await capture.burst(2, { everyMs: 150 }); log(r.stats); return r.attachedCount === 2 && r.frames.length === 2 && r.frames.every(f => f.attached && f.path) && r.frames[0].path !== r.frames[1].path && r.stats.intervalMs === 150' },
   { name: 'contact sheet of the game', in: ['game'], image: true,

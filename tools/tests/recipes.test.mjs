@@ -39,7 +39,10 @@ const define = (overrides = {}) => 'return await ext.define(' + JSON.stringify({
 const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 test('legacy scripts still define, call, inspect and remove; new lookup counts as a language operation', async () => {
-  for (const c of checks) {
+  // The module's game checks (in: ['game']) save a call that changes the game: they run in the live suite, not here.
+  const offline = checks.filter(c => !c.in);
+  assert.ok(offline.length >= 2);
+  for (const c of offline) {
     const r = await engine.run(c.code);
     assert.equal(r.value, true, r.error);
     assert.ok(r.invoked.includes('ext.list'));

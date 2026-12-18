@@ -26,6 +26,26 @@ the machine.
 (`frame_budget_ms`, `max_conns`), the counters `ticks`, `requests`, `clients`, `frame_ms`, `waiting`, `jobs`,
 `native_calls`, `events_seq`, `simulator`, and `player` (the player ped's handle, when there is one).
 
+**Naming a connection.** A client may send `client` in a `hello` (`{"op":"hello","client":"trial-0123abcd"}`, up to 64 of
+`A-Z a-z 0-9 . _ : -`). The first name a connection gives is kept for the life of that connection and cannot be changed;
+`hello` answers with `client` (the connection's name, `""` for none) and `conn`. From then on every entity that connection
+creates is recorded in the ledger with that `client` (direct spawns, assembly parts, and what its jobs spawn later), and its
+jobs carry it in `job.list`. `ledger.list` takes `client` to list one connection's entities (`""` for the unnamed ones) and
+entity inspection reports it. The MCP server and the language host send the name in `AUTEUR_CLIENT` when it is set; in the
+language it is `game.status().client`, `spawn.recent({ client })` and `game.jobs()[i].client`. The benchmark harness uses it to
+tell an agent's work from its own ([bench](bench.md)).
+
+`client.addressed` `{ client }` answers `{ client, handles, by, dropped, gone }`: the entities that client's requests addressed by
+handle, oldest first, and per handle what addressed it (`by`: the id of each native and the name of each operation,
+with its action, that carried the handle; the newest 24 kinds). In a `batch` or `multi` each step is recorded by
+itself; a request with steps of its own (`each`, `until`, `job.start`) is one unit, and its entities carry every
+native in it. The addon does not judge which of them read and which act: it has no names for natives. The language
+does (`game.addressed().directed`). A handle counts when a request that is not a plain listing (`hello`, `ledger.list`, `spawn.list`,
+`world.discover`, `world.pools`, `nearby`) carries it, as text in an operation's fields or as the two cells of a native call's
+entity argument. The newest 512 per client are kept (`dropped` counts older ones) and only handles that are entities now are
+returned (`gone` counts the rest). `hello` also answers `built`, the build stamp of the addon binary; the language shows it as
+`game.status().addonBuilt`.
+
 ## Engine operations
 
 The operations the language uses on top of these (entities and the ledger, spawning, MetaPed, looks, body, the

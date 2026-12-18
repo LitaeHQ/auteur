@@ -75,17 +75,24 @@ test('the rehearsed CLI brackets motion and always cleans up, even on a bad reco
   fs.writeFileSync(path.join(root, 'mcp/lang/host.mjs'), `
     import fs from 'node:fs';
     import assert from 'node:assert/strict';
-    let events = [];
-    let out, released = false;
+    // The reference script runs in a process of its own (a named client), so what happened is kept in files.
+    const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+    const events = { push: e => fs.writeFileSync('events.json', JSON.stringify([...read('events.json', []), e])), };
+    if (!process.env.AUTEUR_CLIENT) { fs.rmSync('events.json', { force: true }); fs.rmSync('released.json', { force: true }); }
+    let out;
     const ok = value => ({ ok: true, state: 'verified', value });
     const cam = {
       acquire: async () => { events.push('orbit'); return ok({acquired:true}); },
       lookAt: async () => ok({}),
       status: async () => { events.push('read'); return ok({leaseHeld:false, active:false, rendering:false, ownedCamCount:0}); },
-      release: async () => { released = true; return ok({released:true}); },
+      release: async () => { fs.writeFileSync('released.json', 'true'); return ok({released:true}); },
     };
-    const game = { jobs: async () => [], status: async () => ({build: 1}) };
+    const game = { jobs: async () => [], status: async () => ({build: 1, instance: 'one', protocol: 4, simulator: false, client: process.env.AUTEUR_CLIENT || ''}),
+      clock: async () => ({hours: 12, minutes: 0}), setClock: async () => {} };
+    let at = [0, 0, 0];   // the task's stage moves the player to its ground and checks that it arrived
+    const me = { pos: async () => at, vehicle: async () => null, teleport: async to => { at = [...to]; } };
     const spawn = { recent: async () => [] };
+    const entity = async () => { throw Error('none'); };
     const capture = {
       windows: async () => ({window: { visible:true, minimized:false, cloaked:false }}),
       start: async opts => {
@@ -98,7 +105,7 @@ test('the rehearsed CLI brackets motion and always cleans up, even on a bad reco
       },
       stop: async id => {
         assert.equal(id,9);
-        assert.ok(released);
+        assert.ok(read('released.json', false));
         events.push('stop');
         fs.writeFileSync(out, Buffer.from('000000206674797069736f6d','hex'));
         return { clip:id, path:out, stopped:process.env.STOP_TEST, startClockMs:1, endClockMs:3000,
@@ -108,9 +115,8 @@ test('the rehearsed CLI brackets motion and always cleans up, even on a bad reco
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
     export class LanguageHost {
       async run(code) {
-        const value = await new AsyncFunction('cam','game','spawn','capture','sleep','me',code)(cam,game,spawn,capture,async()=>{}, {});
-        fs.writeFileSync('events.json', JSON.stringify(events));
-        return ok(value);
+        try { return ok(await new AsyncFunction('cam','game','spawn','capture','sleep','me','entity',code)(cam,game,spawn,capture,async()=>{}, me, entity)); }
+        catch (e) { return { ok: false, error: String(e.message || e) }; }
       }
     }
   `);
@@ -122,6 +128,7 @@ test('the rehearsed CLI brackets motion and always cleans up, even on a bad reco
     if (record) {
       assert.ok(events.indexOf('start') > -1 && events.indexOf('start') < events.indexOf('orbit'));
       assert.ok(events.indexOf('stop') > events.indexOf('orbit'));
+      // After the film stops: the task's cleanup reads the camera, then the harness's own idle readback does.
       assert.deepEqual(events.slice(-3), ['stop', 'read', 'read']);
     } else assert.equal(events.includes('start'), false);
     return JSON.parse(r.stdout);

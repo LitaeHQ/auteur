@@ -8,7 +8,7 @@
 // This module turns colours (names, hex, RGB) into the nearest catalogue paint or tint, names slots and parts, and says
 // for every visual property whether the game exposes it at all.
 //
-// Names come from Kerosene 0.11.1 (MIT; its data/vehicle_parts.txt and the Police & Service rows of data/vehicles.txt,
+// Names come from Kerosene 0.13.1 (MIT; its data/vehicle_parts.txt and the Police & Service rows of data/vehicles.txt,
 // generated from the game files of build 1.0.2.1). They are game data, so they are not in git: mcp/knowledge/garage_names.mjs
 // makes mcp/knowledge/data/garage-names.txt from a local Kerosene clone (run on first use when the clone is there).
 // Without it everything works by hash and answers say names are not installed. An install runs once per engine and
@@ -306,8 +306,18 @@ export function install(ctx) {
     return { lists: out, catalogue: r };
   }
   // The paints of a list nearest to a colour by CIEDE2000, named, each with how far off it is.
+  // When nothing in the list is close (the best is 10 or more off), the order among the near-ties is decided by how
+  // much of the colour's strength a paint keeps: CIEDE2000 forgives a loss of chroma on vivid colours, so the paint
+  // "nearest" to hot pink was a greyish mauve (14.3) ahead of the catalogue's vivid pink (14.9), and nobody asked
+  // for pink means mauve. A quarter of the chroma lost is added to the distance for ranking; deltaE stays the real one.
   function rank(list, rgb, limit) {
-    return (list || []).map(p => ({ p, d: deltaE(rgb, p.c) })).sort((x, y) => x.d - y.d).slice(0, limit)
+    const all = (list || []).map(p => ({ p, d: deltaE(rgb, p.c) })).sort((x, y) => x.d - y.d);
+    if (all.length && all[0].d >= 10) {
+      const chroma = c => { const [, a, b] = lab(c); return Math.hypot(a, b); }, want = chroma(rgb);
+      for (const x of all) x.s = x.d + 0.25 * Math.max(0, want - chroma(x.p.c));
+      all.sort((x, y) => x.s - y.s);
+    }
+    return all.slice(0, limit)
       .map(({ p, d }) => ({ item: p.item, name: partName(p.item), rgb: p.rgb, deltaE: round1(d), match: howFar(d) }));
   }
   async function nearestPaint(slot, rgb, limit = 5) {
@@ -676,6 +686,7 @@ await car.delete();
 return c.slots.length > 0 && c.paints.primary && c.paints.primary.count > 0` },
   { name: 'game: paint a spawned car a named colour and read it back', in: ['game'], changes: true,
     code: `const car = await spawn.vehicle("lowline", { inside: false });
+try {
 const before = (await car.parts()).value.parts.find(p => p.slot === "0xFDB508CB");
 log("primary before", JSON.stringify(before));
 const p = await car.paint("hot pink");
@@ -687,7 +698,8 @@ log("secondary", c2.state, JSON.stringify(c2.value.layers[0]));
 await sleep(1500);
 const layer = p.value.layers[0];
 return layer.took === true && after?.item === layer.item && typeof layer.deltaE === "number"
-  && p.state === (layer.deltaE >= 10 ? "partial" : "verified") && c2.state === "verified"` },
+  && p.state === (layer.deltaE >= 10 ? "partial" : "verified") && c2.state === "verified"
+} finally { try { await car.delete(); } catch { /* already gone */ } }` },
   { name: 'game: tint the windows of a spawned car', in: ['game'], changes: true,
     code: `const car = await spawn.vehicle("lowline", { inside: false });
 const c = await car.customs({ paints: false });
@@ -703,6 +715,7 @@ await car.delete();
 return t.state === "verified" && t2.state === "verified" && t3.state === "verified"` },
   { name: 'game: fit and remove a part', in: ['game'], changes: true,
     code: `const car = await spawn.vehicle("lowline", { inside: false });
+try {
 const c = await car.customs({ paints: false });
 const s = c.slots.find(x => x.parts && x.parts.length > 1 && x.group === "Body") || c.slots.find(x => x.parts && x.parts.length > 1 && !/Paint/.test(x.group));
 if (!s) { log("no body slot with 2+ parts", JSON.stringify(c.slots.map(x => [x.name, x.parts && x.parts.length]))); return false; }
@@ -714,9 +727,12 @@ const r = await car.removePart(other.item);
 log("remove", r.state, JSON.stringify(r.value.fits), r.reason || "");
 const back = s.item && s.item !== "0x00000000" && s.item !== "unknown" ? await car.fit(s.item) : null;
 log("original back", back && back.state);
-return f.state === "verified" && r.state === "verified"` },
+return f.state === "verified" && r.state === "verified"
+} finally { try { await car.delete(); } catch { /* already gone */ } }` },
   { name: 'game: apply a preset', in: ['game'], changes: true,
     code: `const car = await spawn.vehicle("lowline", { inside: false });
+let car2 = null;
+try {
 const ps = await car.presets();
 log("presets", JSON.stringify(ps.value.presets), "kit", ps.value.kit, "versions", JSON.stringify(ps.value.versions.slice(0, 3)));
 const pick = ps.value.presets.find(p => true);
@@ -724,10 +740,12 @@ const a = await car.applyPreset(pick.preset);
 log("own-kit preset", a.state, JSON.stringify(a.value), a.reason || "");
 const police = ps.value.versions.find(v => /police/i.test(v.name || ""));
 let b = null;
-if (police) { const car2 = await spawn.vehicle("lowline", { inside: false, keepPrevious: true }); b = await car2.applyPreset(police.preset); log("police preset on a new car", b.state, JSON.stringify(b.value), b.reason || ""); }
-return a.state === "verified" || (b && b.state === "verified")` },
+if (police) { car2 = await spawn.vehicle("lowline", { inside: false, keepPrevious: true }); b = await car2.applyPreset(police.preset); log("police preset on a new car", b.state, JSON.stringify(b.value), b.reason || ""); }
+return a.state === "verified" || (b && b.state === "verified")
+} finally { for (const c of [car, car2]) { if (c) try { await c.delete(); } catch { /* already gone */ } } }` },
   { name: 'game: snapshot and restore', in: ['game'], changes: true,
     code: `const car = await spawn.vehicle("lowline", { inside: false });
+try {
 const s = await car.snapshot();
 log("snapshot", s.state, s.value.slots, "slots", s.value.parts, "parts", JSON.stringify(s.warnings));
 const p = await car.paint("lime");
@@ -740,5 +758,6 @@ const after = await car.snapshot();
 const a = after.value.snapshot.slots, b = s.value.snapshot.slots;
 const diff = Object.keys(b).filter(k => a[k] !== b[k]);
 log("slots differing after restore", JSON.stringify(diff.map(k => [k, b[k], a[k]])));
-return r.state === "verified" && diff.length === 0` },
+return r.state === "verified" && diff.length === 0
+} finally { try { await car.delete(); } catch { /* already gone */ } }` },
 ];

@@ -407,6 +407,43 @@ export async function getScriptSource(nameOrHash, { maxChars = 6000, search, lin
   return { ...head, ...(body ? { headerLines: body } : {}), fromLine, toLine: end, text: out.length > cap ? out.slice(0, cap) : out, truncated: end < rows.length, ...(end < rows.length ? { nextLine: end + 1 } : {}) };
 }
 
+// ---- which engine methods a script's text calls -----------------------------------------------------------
+// scriptMethodCalls(script, names): for each method name, where the script's decompiled text calls it (".Name("),
+// its own file first, then the programs it imports (code of an import runs under the importing script's thread).
+// A name the decompiler could not put on a call (it writes Method_NN there) is simply not found: absence is not
+// proof the script never calls it. { found, script, hash, named, imports, methods: { Name: { in, line } | null } }.
+export async function scriptMethodCalls(nameOrHash, names = []) {
+  const s = load();
+  if (!s.indexed) return { indexed: false, found: false, reason: s.reason, methods: {} };
+  const { f } = resolve(s, nameOrHash);
+  if (!f) return { indexed: true, found: false, reason: `no decompiled script for ${nameOrHash}`, methods: {} };
+  const list = [...new Set(names)].filter(n => typeof n === 'string' && /^[A-Za-z_]\w*$/.test(n));
+  const files = [f, ...(f.imports || []).map(h => s.byHash.get(h)).filter(Boolean)];
+  const methods = Object.fromEntries(list.map(n => [n, null]));
+  for (const file of files) {
+    const left = list.filter(n => !methods[n]);
+    if (!left.length) break;
+    let buf;
+    try { buf = bytesOf(file); } catch { continue; }
+    for (const n of left) {
+      const at = buf.indexOf('.' + n + '(');
+      if (at < 0) continue;
+      let line = 1;
+      for (let i = buf.indexOf(10); i >= 0 && i < at; i = buf.indexOf(10, i + 1)) line++;
+      methods[n] = { in: file.name, line };
+    }
+  }
+  return { indexed: true, found: true, ...describe(f), named: !/^0x[0-9a-f]{8}$/i.test(f.name),
+    imports: files.slice(1).map(x => x.name), methods };
+}
+// A script program's name by its hash, when its decompiled file is here: { script, hash, named } or null.
+export function scriptOfHash(hash) {
+  const s = load();
+  if (!s.indexed) return null;
+  const f = s.byHash.get(hashOf(hash));
+  return f ? { script: f.name, hash: f.hash, named: !/^0x[0-9a-f]{8}$/i.test(f.name) } : null;
+}
+
 // ---- how the game sets up one anim scene ------------------------------------------------------------------
 // animSceneRecipe(sceneHash): every place a script creates this anim scene, and what it does to the scene after:
 // the roles it binds (and to what: the player, a ped field), the strings, bools, floats and ints it sets, where it

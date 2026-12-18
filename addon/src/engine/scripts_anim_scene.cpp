@@ -1056,6 +1056,49 @@ bool knownTypeRecord(uint64_t rec, uint32_t& token, std::string& why) {
     return false;
 }
 
+// An engine-registered type (AnimScene among them) keeps its one record in the game image, outside every script
+// module's record array, and its token (+0x1C) has bit 31 set. Such a record is taken only when it lies on an
+// 8-byte boundary inside the image, carries an identity, and its slot table (+0x58, count at +0x7E) is readable and
+// holds at least one engine method entry (bits 32..39 0xFF and bit 19): the callers then resolve each entry through
+// the engine's descriptor table, which checks the handler address again.
+bool engineImageTypeRecord(uint64_t rec, uint32_t& token, std::string& why) {
+    const uint64_t base = gameBaseAddr();
+    if (!base || rec < base + 0x1000 || rec + kTypeRecordSize > base + b1794606036::kImageSize || (rec & 7)) return false;
+    uint8_t r[kTypeRecordSize] = {};
+    if (!readMem(rec, r, sizeof r)) return false;
+    uint64_t identity = 0, slots = 0;
+    uint32_t tok = 0;
+    uint16_t count = 0;
+    std::memcpy(&identity, r + 0x10, 8);
+    std::memcpy(&tok, r + 0x1C, 4);
+    std::memcpy(&slots, r + 0x58, 8);
+    std::memcpy(&count, r + 0x7E, 2);
+    if (!identity || !(tok & 0x80000000u) || !slots || !count || count > 2048) {
+        why = hex(rec) + " lies in the game image but does not read as an engine type record";
+        return false;
+    }
+    std::vector<uint64_t> entries(count);
+    if (!readMem(slots, entries.data(), size_t(count) * 8)) {
+        why = hex(rec) + " lies in the game image but its slot table is not readable";
+        return false;
+    }
+    for (uint64_t e : entries)
+        if (((e >> 32) & 0xFF) == 0xFF && (e & 0x80000)) { token = tok; return true; }
+    why = hex(rec) + " lies in the game image but its slot table names no engine method";
+    return false;
+}
+
+// A record either of the running program (script.types lists it) or of an engine-registered type in the image.
+// engineOwned says which.
+bool acceptedTypeRecord(uint64_t rec, uint32_t& token, bool& engineOwned, std::string& why) {
+    engineOwned = false;
+    if (knownTypeRecord(rec, token, why)) return true;
+    std::string imageWhy;
+    if (engineImageTypeRecord(rec, token, imageWhy)) { engineOwned = true; why.clear(); return true; }
+    if (!imageWhy.empty()) why += "; " + imageWhy;
+    return false;
+}
+
 // The record of the running program's type token (as script.types gives it).
 bool recordOfToken(uint32_t token, uint64_t& rec, std::string& why) {
     std::vector<RecordRange> ranges;
@@ -1079,11 +1122,17 @@ bool engineMethodsOf(uint64_t obj, std::vector<EngineMethod>& out, uint32_t& typ
     uint64_t rec = 0;
     if (!obj || !readMem(obj, &rec, 8) || !rec) { why = "the object at " + hex(obj) + " is not readable"; return false; }
     uint32_t progToken = 0;
-    if (!knownTypeRecord(rec, progToken, why)) {
+    bool engineOwned = false;
+    if (!acceptedTypeRecord(rec, progToken, engineOwned, why)) {
         why = "refused: " + hex(obj) + " does not read as a managed object (its first qword " + hex(rec) + " is not a known type record; " + why + ")";
         return false;
     }
-    return engineMethodsOfRecord(rec, out, typeToken, typeHash, why);
+    if (!engineMethodsOfRecord(rec, out, typeToken, typeHash, why)) return false;
+    if (engineOwned && out.empty()) {
+        why = "refused: " + hex(obj) + " points at an image record whose engine methods do not resolve";
+        return false;
+    }
+    return true;
 }
 
 // The engine methods in one type record's slot table (+0x58, count at +0x7E, the type's token at +0x1C).
@@ -1216,7 +1265,8 @@ Json opObjectMethods(const Json& req, std::string& err) {
             if (!rv->isStr() || !parseCell(rv->s, rec) || !rec) { err = "object.methods: \"record\" is a type record address (\"0x...\")"; return {}; }
             label = "record:" + hex(rec);
             uint32_t progToken = 0;
-            if (!knownTypeRecord(rec, progToken, why)) return envelope("failed", "engine.scriptobjects", label, {}, {}, {}, "refused: " + why);
+            bool engineOwned = false;
+            if (!acceptedTypeRecord(rec, progToken, engineOwned, why)) return envelope("failed", "engine.scriptobjects", label, {}, {}, {}, "refused: " + why);
         }
         if (!engineMethodsOfRecord(rec, all, typeToken, typeHash, why))
             return envelope("failed", "engine.scriptobjects", label, {}, {}, {}, why);
@@ -1400,42 +1450,84 @@ Json opAnimPlay(const Json& req, std::string& err) {
         if (prog) scanTypes(prog, filter, 0, 1, scan);
         if (scan.types.a.size() != 1 || scan.truncated) return reject("unsupported", "no unique scripted animation type in this program");
         const Json& type = scan.types.a.front();
-        // Synchronous input block. Constructor defaults plus the full-body task flags used with idle_e.
+        // Synchronous input block (type_01666BEF06C0E884, 0x90 bytes). The game's scripts construct it with
+        // f_14 = 1, f_18 = 1, f_20 = f_24 = 0.125, f_28 = -1, f_50 = -1 and then set fields from their arguments
+        // (headerdata.cs func_173E7A). Measured in the game on build 1794606036 (2026-12-18, a spawned ped, phase read
+        // with GET_ENTITY_ANIM_CURRENT_TIME every 200 ms, bones through GET_WORLD_POSITION_OF_ENTITY_BONE):
+        //   +0x10 start phase (0.5 starts the clip at 0.52), +0x14 rate (0.5 halves, 2 doubles, 0 freezes),
+        //   +0x18 and +0x50 no effect seen on phase (kept at the constructor's 1 and -1),
+        //   +0x1C bone filter hash (0 whole body; Hash("Upperbody_filter") arms, spine and head with legs and pelvis
+        //         left to the ped's own motion; 0x52768EF6, the club scripts' filter, arms only; a hash the game does
+        //         not know plays the whole body),
+        //   +0x38 word 0: 0 plays once and ends, 1 loops, 2 holds the last frame (phase stays 1),
+        //   +0x48 word 2: 0x8000 keeps the legs and pelvis out, like a filter (idle_e and the var04 gestures use it).
         struct alignas(16) Params {
             uint64_t record;
             uint32_t dictionary, name;
-            float start, end, rate;
-            uint32_t pad;
+            float startPhase, rate, unknown18;
+            uint32_t filter;
             float blendIn, blendOut;
             int32_t duration;
             uint32_t reserved[3];
             uint64_t flags[3];
-            float phase;
+            float unknown50;
             uint8_t tail[60];
         };
-        static_assert(sizeof(Params) == 0x90 && offsetof(Params, flags) == 0x38 && offsetof(Params, phase) == 0x50);
+        static_assert(sizeof(Params) == 0x90 && offsetof(Params, flags) == 0x38 && offsetof(Params, unknown50) == 0x50 &&
+                      offsetof(Params, filter) == 0x1C && offsetof(Params, rate) == 0x14);
         Params p{};
         if (type.num("instanceSize", 0) != sizeof p || type.boolean("isForwarded", true) || type.boolean("isValueType", true) ||
             !parseCell(type.str("record"), p.record) || !p.record)
             return reject("unsupported", "the animation parameter layout does not match this build");
         p.dictionary = d.hash;
         p.name = clip;
-        const double rate = req.num("rate", 1), phase = req.num("phase", -1);
-        if (!(rate >= 0 && rate <= 10 && (phase == -1 || (phase >= 0 && phase <= 1))))
+        const double rate = req.num("rate", 1), phase = req.num("phase", 0);
+        if (!(rate >= 0 && rate <= 10 && phase >= 0 && phase <= 1))
             return reject("refused", "rate must be 0..10, phase 0..1");
-        p.end = 1.f;
+        p.startPhase = float(phase);
         p.rate = float(rate);
+        p.unknown18 = 1.f;
+        p.unknown50 = -1.f;
         p.blendIn = float(in);
         p.blendOut = float(out);
         p.duration = int32_t(ms);
+        // Whole body, looping until durationMs: word 0 = 1 (loop), word 1 = 1 (as every script call sets it), word 2 = 0.
         p.flags[0] = p.flags[1] = 1;
-        p.flags[2] = 32768;
-        // Optional raw override of the three flag words (agent-supplied, e.g. layer bits); defaults are the full-body set.
+        p.flags[2] = 0;
+        // Optional raw override of the three flag words.
         if (const Json* f = req.get("flags"); f && f->isArr()) {
             for (size_t i = 0; i < 3 && i < f->a.size(); ++i)
                 if (f->a[i].isNum() && f->a[i].n >= 0) p.flags[i] = uint64_t(f->a[i].n);
         }
-        p.phase = float(phase);
+        // The bone filter (+0x1C): the game's scripts write a filter name's hash there (Hash("Upperbody_filter") =
+        // 0x35B1D869 in shared.cs, 0x52768EF6 in clublaunchparty.cs) to play a clip on part of the body. 0 is the
+        // whole body.
+        if (const Json* fv = req.get("filter"); fv && !(fv->isNum() && fv->n == 0)) {
+            const uint32_t filter = parseHash(*fv);
+            if (!filter) return reject("refused", "filter is a filter name or its hash (\"Upperbody_filter\")");
+            p.filter = filter;
+            value.set("filter", hex32(filter));
+        }
+        // Raw fields of the block for what has no name yet: [{ "offset": 0x10..0x8F, "f32" | "u32" | "u8": value }].
+        // The record pointer and the two hashes (0x00..0x0F) are never taken from here.
+        if (const Json* fs = req.get("fields"); fs && fs->isArr()) {
+            Json wrote = Json::array();
+            for (const Json& f : fs->a) {
+                const double off = f.num("offset", -1);
+                const Json* f32 = f.get("f32");
+                const Json* u32 = f.get("u32");
+                const Json* u8 = f.get("u8");
+                const size_t width = u8 ? 1 : 4;
+                if (!(off >= 0x10 && off + width <= sizeof p) || off != std::floor(off) || (!f32 && !u32 && !u8))
+                    return reject("refused", "fields: each is { offset: 0x10..0x8F, f32 | u32 | u8: value }");
+                uint8_t* at = reinterpret_cast<uint8_t*>(&p) + size_t(off);
+                if (f32) { const float v = float(f32->n); std::memcpy(at, &v, 4); }
+                else if (u32) { const uint32_t v = uint32_t(u32->n); std::memcpy(at, &v, 4); }
+                else *at = uint8_t(u8->n);
+                wrote.push(f);
+            }
+            value.set("fields", std::move(wrote));
+        }
         value.set("flags", Json::array().push(double(p.flags[0])).push(double(p.flags[1])).push(double(p.flags[2])))
             .set("rate", rate).set("phase", phase);
         const uint64_t args[3] = {ped.a, ped.b, reinterpret_cast<uint64_t>(&p)};
@@ -1731,10 +1823,14 @@ Json opAnimSceneObjectState(const Json& req, std::string& err) {
     if (!methodsLive(&why)) return envelope("unsupported", "engine.animation", objectIdOf(req), {}, {}, {}, why);
     if (!objectAddressOf(req, obj, label, why)) { err = "animscene.state: " + why; return {}; }
     Json value = Json::object();
-    for (const char* name : {"IsLoaded", "IsLoading", "IsRunning", "IsFinished", "IsAborted"}) {
+    // IsLoaded, IsLoading, IsRunning and IsFinished take one cell after the scene; IsAborted, WasAborted and
+    // IsPaused take none (object.methods gives each method's cells). Either form is tried, so a getter the build
+    // declares the other way still reads.
+    for (const char* name : {"IsLoaded", "IsLoading", "IsRunning", "IsFinished", "IsAborted", "WasAborted", "IsPaused"}) {
         uint64_t r[16] = {};
         std::string l, w;
-        value.set(name, sceneCall(req, name, {0}, r, l, w) ? Json((r[0] & 0xFFFFFFFFull) != 0) : Json());
+        const bool read = sceneCall(req, name, {0}, r, l, w) || sceneCall(req, name, {}, r, l, w);
+        value.set(name, read ? Json((r[0] & 0xFFFFFFFFull) != 0) : Json());
     }
     for (const char* name : {"GetPhase", "GetRate", "GetTime", "GetDuration"}) {
         uint64_t r[16] = {};

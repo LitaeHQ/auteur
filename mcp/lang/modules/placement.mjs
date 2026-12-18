@@ -488,6 +488,29 @@ export const checks = [
     code: 'const m0 = await me.pos(); const car = await spawn.vehicle("emerus", { inside: false, keepPrevious: true, at: [m0[0] + 6, m0[1], m0[2]] }); const p = await car.pos(); const w = await spawn.model("prop_am_con_crate_01a", { at: [p[0] + 4, p[1], p[2]] }); await w.freeze(true); const p0 = await w.pos(); let r = null, u = null, err = ""; try { r = await place.fit(w, car, { face: "top", scale: "none" }); u = await place.undo(r.undo); } catch (e) { err = e.message } const p1 = await w.pos(); await w.delete(); await car.delete(); log(err || JSON.stringify(r && { state: r.state, reason: r.reason, measured: r.measured, offset: r.offset })); return err ? /model box|GET_MODEL_DIMENSIONS/.test(err) : (typeof r.measured.gapM === "number" && typeof r.measured.overlapM === "number" && typeof r.measured.rotErrDeg === "number" && ["verified", "partial"].includes(r.state) && u.restored === 1 && Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]) < 0.1)' },
   { name: 'snap puts a point and undoes it; align and around refuse what they cannot do', in: ['sim'], changes: true,
     code: 'const car = await spawn.vehicle("emerus", { inside: false }); const p = await car.pos(); const box = await spawn.model("mint_am_junction_box", { at: [p[0] + 3, p[1], p[2]] }); const p0 = await box.pos(); const s = await place.snap(box, [p[0] + 5, p[1] + 1, p[2] + 2]); const u = await place.undo(s.undo); const p1 = await box.pos(); const errs = []; for (const f of [() => place.align(box, car, { face: "side" }), () => place.around([box], car, { up: box }), () => place.around({ roof: box }, car), () => place.around([box, box, box, box, box, box, box], car), () => place.snap(box, "chassis")]) { try { await f(); errs.push("ran") } catch (e) { errs.push(e.message) } } await box.delete(); await car.delete(); log(s, u, errs); return s.state === "verified" && s.posErrorM < 0.05 && u.restored === 1 && Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]) < 0.05 && /face is one of/.test(errs[0]) && /layout is/.test(errs[1]) && /no face "roof"/.test(errs[2]) && /7 parts for 6 faces/.test(errs[3]) && /needs \\{ parent \\}/.test(errs[4])' },
-  { name: 'game: a car shelled with scaled-down wall panels, measured per face', in: ['game'], changes: true,
-    code: 'const p = await me.pos(); const car = await spawn.vehicle("emerus", { inside: false, keepPrevious: true, at: [p[0] + 6, p[1], p[2]] }); await car.freeze(true); const walls = []; let r = null; try { for (let i = 0; i < 5; i++) walls.push(await spawn.model("td_resi_wall_windows_a_3", { at: [p[0] + 6, p[1], p[2] + 20 + i * 6] })); r = await place.around(walls, car, "shell"); log(r.state, r.problems); log(JSON.stringify(Object.fromEntries(Object.entries(r.placed).map(([f, x]) => [f, x.measured && { scale: x.scale, gap: x.measured.gapM, overlap: x.measured.overlapM, rotErr: x.measured.rotErrDeg, posErr: x.measured.posErrorM }])))); await shot({ focus: car, distance: 8, height: 3, angleDeg: 150 }); await place.undo(r.undo); } finally { for (const w of walls) await w.delete().catch(() => {}); await car.delete().catch(() => {}); } return !!r && Object.keys(r.placed).length === 5 && Object.values(r.placed).every(x => x.measured && x.measured.overlapM < 0.1 && x.measured.gapM < 0.1)' },
+  { name: 'game: a car shelled with five scaled-down wall panels, measured per face, and undo puts all five back where they hung, detached and full size', in: ['game'], changes: true,
+    code: `const p = await me.pos(); const car = await spawn.vehicle("emerus", { inside: false, keepPrevious: true, at: [p[0] + 6, p[1], p[2]] }); await car.freeze(true);
+const walls = []; let r = null, u = null; const out = {};
+const yes = v => v === true || v === 1 || (v && v.value === true);
+const read = async () => { const pos = []; for (const w of walls) pos.push(await w.pos()); const att = (await native.batch(walls.map(w => ["IS_ENTITY_ATTACHED", w]))).map(yes); return { pos, att }; };
+try {
+  for (let i = 0; i < 5; i++) { const w = await spawn.model("td_resi_wall_windows_a_3", { at: [p[0] + 6, p[1], p[2] + 20 + i * 6] }); await w.freeze(true); walls.push(w); }
+  const before = await read();
+  r = await place.around(walls, car, "shell"); log(r.state, r.problems);
+  log(JSON.stringify(Object.fromEntries(Object.entries(r.placed).map(([f, x]) => [f, x.measured && { scale: x.scale, gap: x.measured.gapM, overlap: x.measured.overlapM, rotErr: x.measured.rotErrDeg, posErr: x.measured.posErrorM }]))));
+  const placed = await read(); const carAt = await car.pos();
+  await shot({ focus: car, distance: 8, height: 3, angleDeg: 150 });
+  u = await place.undo(r.undo);
+  const after = await read();
+  out.attachedWhilePlaced = placed.att.filter(Boolean).length;
+  out.nearCarWhilePlaced = placed.pos.filter(q => Math.hypot(q[0] - carAt[0], q[1] - carAt[1], q[2] - carAt[2]) < 6).length;
+  out.attachedAfterUndo = after.att.filter(Boolean).length;
+  out.movedBackM = after.pos.map((q, i) => +Math.hypot(q[0] - before.pos[i][0], q[1] - before.pos[i][1], q[2] - before.pos[i][2]).toFixed(3));
+  out.undo = { ok: u.ok, restored: u.restored, of: u.of, state: u.state, entities: u.entities.map(e => ({ restored: e.restored, posErrorM: e.posErrorM, rotErrDeg: e.rotErrDeg, attachedTo: e.attachedTo, scale: e.scale, reason: e.reason })) };
+  log(JSON.stringify(out));
+} finally { for (const w of walls) await w.delete().catch(() => {}); await car.delete().catch(() => {}); }
+return !!r && Object.keys(r.placed).length === 5 && Object.values(r.placed).every(x => x.measured && x.measured.overlapM < 0.1 && x.measured.gapM < 0.1)
+  && out.attachedWhilePlaced === 5 && out.nearCarWhilePlaced === 5
+  && u.ok === true && u.restored === 5 && u.of === 5 && u.entities.every(e => e.restored === true && e.posErrorM < 0.05 && e.rotErrDeg < 1 && e.attachedTo === null && e.scale === 1)
+  && out.attachedAfterUndo === 0 && out.movedBackM.every(d => d < 0.05);` },
 ];

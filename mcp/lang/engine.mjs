@@ -6,7 +6,7 @@
 // knowledge base; what the game can be asked comes from the natives database; what is safe comes
 // from what has run before (learned.mjs); work that belongs inside the game (asking many entities at once, waiting
 // for a condition, repeating something every frame) is handed to the addon as one request.
-import { methodName } from './method_names.mjs';
+import { methodName, joaatExact } from './method_names.mjs';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,6 +47,15 @@ const STYLES = { calm: { flags: 786603, aggression: 0 }, fast: { flags: 786468, 
 
 const SEATS = { driver: -1, pilot: -1, passenger: 0, copilot: 0, 'front passenger': 0 };
 const cellsOf = handle => { const m = /^(0x[0-9a-f]+):(0x[0-9a-f]+)$/i.exec(String(handle)); return m ? [m[1], m[2]] : null; };
+
+// Natives and operations that ask and do not act, for game.addressed().
+const ADDRESS_READS = /^_?(GET|IS|HAS|DOES|CAN|WAS|ARE|HAVE|COUNT|FIND)_|^_?NETWORK_(GET|IS|HAS|DOES)_/;
+// An operation directs the entity it names only when it is one of these (the others inspect, list or wait).
+const ADDRESS_ACT_OPS = new RegExp('^(?:anim\\.play(?::(?:play|stop))?|(?:' + ['animscene.bind', 'animscene.start', 'body.apply', 'body.reset',
+  'entity.attach', 'entity.detach', 'entity.face', 'entity.freeze', 'entity.heal', 'entity.move', 'entity.delete', 'group.apply', 'looks.apply', 'looks.copy',
+  'metaped.equip', 'metaped.remove', 'metaped.strip', 'metaped.restore', 'metaped.batch', 'ped.behavior', 'ped.calm', 'ped.drive', 'ped.face', 'ped.fly',
+  'ped.giveWeapon', 'ped.hold', 'ped.release', 'ped.scenario', 'ped.stop', 'scenario.use', 'scene.start', 'world.teleport', 'vehicle.applyPreset', 'vehicle.fit',
+  'vehicle.paint', 'vehicle.removePart', 'vehicle.restore'].map(o => o.replace('.', '\\.')).join('|') + ')(?::.*)?)$');
 
 export class Engine {
   constructor() {
@@ -1179,8 +1188,22 @@ export class Engine {
     };
 
     // ---- spawn ----
+    // An option a spawn call does not have is refused before anything is made. Ignoring it is worse than an error:
+    // spawn.ped(model, { pos }) used to put the ped at the default spot, on top of the one made just before, and
+    // the script went on as if both stood where it had said.
+    const meant = { pos: 'at', position: 'at', coords: 'at', coord: 'at', location: 'at', where: 'at', xyz: 'at', rotation: 'heading', rot: 'heading', yaw: 'heading', h: 'heading', facing: 'heading',
+      frozen: 'hold', freeze: 'hold', calm: 'hold', model: null, n: 'count', number: 'count', gap: 'spacing', distance: 'spacing' };
+    const spawnOpts = (name, opts, known) => {
+      if (opts == null) return {};
+      if (typeof opts !== 'object' || Array.isArray(opts) || opts instanceof Entity) throw new GtaError(`${name}: the options are an object ({ ${known.join(', ')} }); a place goes in as { at: [x, y, z] }. Nothing was spawned.`);
+      const extra = Object.keys(opts).filter(k => !known.includes(k));
+      if (!extra.length) return opts;
+      const hints = extra.map(k => { const to = meant[k]; return to && known.includes(to) ? `"${k}" is ${to} here` : null; }).filter(Boolean);
+      throw new GtaError(`${name}: no option ${extra.map(k => JSON.stringify(k)).join(', ')}${hints.length ? ' (' + hints.join('; ') + ')' : ''}. Its options are ${known.join(', ')}. Nothing was spawned.`);
+    };
     const spawn = {
-      vehicle: async (what, { inside = true, keepPrevious = false, at, heading } = {}) => {
+      vehicle: async (what, vopts) => {
+        const { inside = true, keepPrevious = false, at, heading } = spawnOpts('spawn.vehicle', vopts, ['inside', 'keepPrevious', 'at', 'heading']);
         const rec = await E.resolve('vehicle', what).catch(() => null);
         if (rec) picked('spawn.vehicle', what, rec);
         const model = (rec && (rec.model || rec.id)) || (typeof what === 'string' ? what : what?.model || what?.id || rec?.name);
@@ -1199,8 +1222,8 @@ export class Engine {
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
         return v;
       },
-      ped: async (what, opts = {}) => {
-        const { at, heading, keepPrevious = true, hold = false, tags } = opts;
+      ped: async (what, popts) => {
+        const { at, heading, keepPrevious = true, hold = false, tags } = spawnOpts('spawn.ped', popts, ['at', 'heading', 'hold', 'tags', 'keepPrevious']);
         const rec = await E.resolve('ped', what).catch(() => null);
         if (rec) picked('spawn.ped', what, rec);
         const model = (rec && (rec.model || rec.id)) || (typeof what === 'string' ? what : what?.model || what?.id);
@@ -1219,7 +1242,8 @@ export class Engine {
         return p;
       },
       peds: async (whatOrList, countOrOpts = 1, maybeOpts = {}) => {
-        const opts = typeof countOrOpts === 'object' ? countOrOpts : { count: countOrOpts, ...maybeOpts };
+        const opts = typeof countOrOpts === 'object' && countOrOpts ? countOrOpts : { count: countOrOpts, ...maybeOpts };
+        spawnOpts('spawn.peds', opts, ['count', 'formation', 'spacing', 'cols', 'at', 'heading', 'facing', 'hold', 'name', 'tags', 'positions']);
         const models = [];
         if (Array.isArray(whatOrList)) {
           for (const w of whatOrList) {
@@ -1272,7 +1296,8 @@ export class Engine {
         if (made.length < models.length) log(`spawn.peds: ${made.length} of ${models.length} exist${problems.length ? ' (' + [...new Set(problems)].slice(0, 2).join('; ') + ')' : ''}. Check group.length; a model that is not streamed in yet can be retried.`);
         return g;
       },
-      bodyguard: async ({ type, weapons, toughness, model, at, heading } = {}) => {
+      bodyguard: async (bopts) => {
+        const { type, weapons, toughness, model, at, heading } = spawnOpts('spawn.bodyguard', bopts, ['type', 'weapons', 'toughness', 'model', 'at', 'heading']);
         {
           let guardModel = model;
           if (!guardModel && type) {
@@ -1313,7 +1338,8 @@ export class Engine {
           return guard;
         }
       },
-      model: async (model, { kind = 'object', at, heading = 0 } = {}) => {
+      model: async (model, mopts) => {
+        const { kind = 'object', at, heading = 0 } = spawnOpts('spawn.model', mopts, ['kind', 'at', 'heading']);
         if (!['object', 'vehicle', 'ped'].includes(kind)) throw new GtaError('spawn.model(name, { kind }): kind is "object", "vehicle" or "ped".');
         const pos = at ? vec(at) : await call1('GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', me, [0, 2.5, 0]);
         const key = /^0x[0-9a-f]{9,16}$/i.test(String(model)) ? model : hex(modelKey(model));
@@ -1324,11 +1350,16 @@ export class Engine {
         return x;
       },
       list: async (opts = {}) => (await req('spawn.list', opts)).value?.entities || [],
-      recent: async () => {
-        const led = (await req('ledger.list', { owner: 'auteur' })).entities || [];
+      recent: async ({ client } = {}) => {
+        if (client != null && typeof client !== 'string') throw new GtaError('spawn.recent: client is the name a client gave the game (a string; "" for what no named client made)');
+        const led = (await req('ledger.list', { owner: 'auteur', ...(client != null && { client }) })).entities || [];
+        // An addon from before client names ignores the filter: say so rather than hand back everybody's work.
+        if (client != null && E.bridge.hello?.client === undefined) throw new GtaError('spawn.recent: this addon does not record which client made an entity; update Auteur.asi');
         return led.reverse().map(e => {
           const x = e.kind === 'ped' ? new Ped(e.handle) : e.kind === 'vehicle' ? new Vehicle(e.handle) : new Entity(e.handle);
           x.label = files.modelName(e.model) || e.id;
+          if (e.client) x.client = e.client;
+          x.source = e.source;
           return x;
         });
       },
@@ -1404,19 +1435,26 @@ export class Engine {
     const world = {
       scan,
       vehicles: async (radius = 100, o = {}) => (await scan({ radius, kinds: 'vehicles', ...o })).vehicles,
-      // { female: true } / { male: true }: read each ped's sex in the same frame as the scan (one request, not one
-      // per ped) and keep those; seen.male says it for every ped returned.
+      // { female: true } / { male: true } / { human: true | false }: read each ped's sex, and whether it is a
+      // person or an animal, in the same frame as the scan (one request, not one per ped) and keep those; seen.male
+      // and seen.human say it for every ped returned.
       peds: async (radius = 60, o = {}) => {
-        const { female, male, ...rest } = o;
-        if (female === undefined && male === undefined) return (await scan({ radius, kinds: 'peds', ...rest })).peds;
-        const extra = [...(rest.extra || []), ['IS_PED_MALE', '$e']];
+        const { female, male, human, ...rest } = o;
+        if (female === undefined && male === undefined && human === undefined) return (await scan({ radius, kinds: 'peds', ...rest })).peds;
+        const own = [];
+        if (female !== undefined || male !== undefined) own.push(['male', 'IS_PED_MALE']);
+        if (human !== undefined) own.push(['human', 'IS_PED_HUMAN']);
+        const base = rest.extra || [];
+        const extra = [...base, ...own.map(([, native]) => [native, '$e'])];
         const list = (await scan({ radius, kinds: 'peds', ...rest, extra })).peds;
-        const at = extra.length - 1;
-        // A sex that could not be read is null, not female: it is kept out of both filters.
-        const sexOf = x => (x === true || x === 1 || x === '1') ? true : (x === false || x === 0 || x === '0') ? false : null;
-        for (const p of list) { p.seen.male = sexOf(p.seen.extra && p.seen.extra[at]); if (!rest.extra) delete p.seen.extra; }
-        const wantMale = male !== undefined ? !!male : !female;
-        return list.filter(p => p.seen.male === wantMale);
+        // A value that could not be read is null: it is kept out of both sides of its filter.
+        const flag = x => (x === true || x === 1 || x === '1') ? true : (x === false || x === 0 || x === '0') ? false : null;
+        for (const p of list) {
+          own.forEach(([key], k) => { p.seen[key] = flag(p.seen.extra && p.seen.extra[base.length + k]); });
+          if (!rest.extra) delete p.seen.extra;
+        }
+        const wantMale = male !== undefined ? !!male : female !== undefined ? !female : undefined;
+        return list.filter(p => (wantMale === undefined || p.seen.male === wantMale) && (human === undefined || p.seen.human === !!human));
       },
       ground: async pos => await req('world.ground', { pos: await point(pos) }),
       scenarios: async (opts = {}) => await req('world.scenarios', opts),
@@ -1730,12 +1768,12 @@ export class Engine {
       list: async () => settled('hooks.list', await engineOp('hooks.list', ['hook.list', 'hooks.list'], {}, undefined, NO_HOOKS)),
       clear: async () => settled('hooks.clear', await engineOp('hooks.clear', ['hook.clear'], {}, undefined, NO_HOOKS)),
       stop: async name => settled('hooks.stop', await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], name === undefined ? { all: true } : { natives: expandHookTargets([String(name)]) }, undefined, NO_HOOKS)),
-      // The game's own engine type method calls (AnimScene.SetEntity and the like). For ms the addon logs them, then
-      // they are counted by type and method. Two event shapes are read: the method invoker's ({ token, nameHash, argc,
-      // retc, script, args, tokenForm }, named from the descriptor's name hash) and the older VM call window's
-      // ({ rva, argc, retc, scriptHash, args }, named only when an object's method table maps the handler).
-      // Given an object (an AnimScene, "scene:3", { address }), only that type's methods are kept.
-      methods: async (typeOrObj, { ms = 1000, limit = 40 } = {}) => {
+      // The game's own engine type method calls (AnimScene.SetEntity and the like). For ms the addon's detour on the
+      // method invoker counts every call by (calling script, method) in a census, which never drops, and keeps the
+      // last calls with their arguments in a ring, which can lap. Afterwards the detour is taken out and the invoker's
+      // first bytes are read back. Given an object (an AnimScene, "scene:3", { address }), only that type's methods
+      // are kept. script / method narrow what the ring keeps, so a rare call's arguments survive a busy window.
+      methods: async (typeOrObj, { ms = 1000, limit = 40, script, method, source = false } = {}) => {
         let typeInfo = null;
         if (typeOrObj !== undefined && typeOrObj !== null) {
           const o = typeOrObj;
@@ -1750,6 +1788,17 @@ export class Engine {
           return Number.isFinite(n) ? n >>> 0 : null;
         };
         const hx = n => '0x' + (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
+        const S = await scriptsIndex();
+        // A script by name (hashed as the game does, or found in the decompiled files) or by hash.
+        const scriptHash = x => {
+          if (x === undefined || x === null) return 0;
+          if (typeof x === 'number' || /^0x[0-9a-f]{1,8}$/i.test(String(x))) return num(x) || 0;
+          const known = S && S.scriptOfHash && S.scriptOfHash(hx(joaatExact(String(x).toLowerCase())));
+          if (!known) throw new GtaError(`hooks.methods: no script named "${x}" among the decompiled scripts (scripts.search finds names; a hash "0x..." always works)`);
+          return num(known.hash);
+        };
+        const wantScript = scriptHash(script);
+        const wantName = method === undefined || method === null ? 0 : (/^0x[0-9a-f]{1,8}$/i.test(String(method)) ? num(method) : joaatExact(String(method)) >>> 0);
         const byRva = new Map(), byHash = new Map(), byToken = new Map();
         if (typeInfo && Array.isArray(typeInfo.methods)) for (const m of typeInfo.methods) {
           const rva = num(m.handlerRva), h = num(m.hash), t = num(m.token);
@@ -1759,73 +1808,128 @@ export class Engine {
         }
         const typeToken = typeInfo ? num(typeInfo.typeToken) : null;
         const windowMs = Math.max(50, Math.min(10000, Number(ms) || 1000));
+        // The invoker's first bytes, read from the game: its own prologue, or the detour's jump (FF 25).
+        const ORIGINAL = '4156565755534883EC408BAC2490000000';
+        const invoker = async () => {
+          try {
+            const r = await engineOp('mem.read', ['mem.read', 'memory.read'], { address: 'base+0x3DE2250', size: 17 }, undefined, NO_HOOKS);
+            const bytes = String((r.value || r).data || (r.value || r).hex || '').toUpperCase();
+            return !bytes ? null : bytes === ORIGINAL ? 'original' : bytes.startsWith('FF25') ? 'detour' : 'other';
+          } catch { return null; }
+        };
+        const before = await invoker();
         let head0;
         try {
-          head0 = settled('hooks.watch', await engineOp('hooks.watch', ['hook.watch', 'hooks.watch'], { methods: true, for_ms: windowMs + 5000 }, undefined, NO_HOOKS));
+          head0 = settled('hooks.watch', await engineOp('hooks.watch', ['hook.watch', 'hooks.watch'], { methods: true, for_ms: windowMs + 5000,
+            ...(wantScript ? { ringScript: hx(wantScript) } : {}), ...(wantName ? { ringName: hx(wantName) } : {}) }, undefined, NO_HOOKS));
         } catch (e) {
           // An addon without a method watch refuses it: nothing can be recorded, and the result says why.
-          return { note: `this addon cannot watch engine method calls (${e && e.message || e}): nothing was recorded`, ms: 0, events: 0, distinct: 0, ...(typeInfo ? { typeToken: typeInfo.typeToken, typeMethods: typeInfo.count } : {}), types: [], methods: [] };
+          return { note: `this addon cannot watch engine method calls (${e && e.message || e}): nothing was recorded`, ms: 0, calls: 0, events: 0, distinct: 0, ...(typeInfo ? { typeToken: typeInfo.typeToken, typeMethods: typeInfo.count } : {}), types: [], scripts: [], methods: [] };
         }
         // A separate method ring has its own sequence; fall back to the shared ring's.
         const seq0 = head0 && [head0.methodSeq, head0.methodRingSeq, head0.methodsSeq, head0.ringSeq].map(Number).find(Number.isFinite);
+        let during = null, stopped = null, stopWhy = null;
+        const t0 = Date.now();
         try {
-          await sleep(windowMs);
+          during = await invoker();
+          await sleep(Math.max(0, windowMs - (Date.now() - t0)));
         } finally {
           // Always disarm: a cancelled script must not leave every VM method call logging into the ring.
-          await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], { methods: true }, undefined, NO_HOOKS).catch(() => {});
+          try {
+            const r = await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], { methods: true }, undefined, NO_HOOKS);
+            stopped = true;
+            const w = (r && r.warnings) || [];
+            if (w.length) stopWhy = w.join('; ');
+          } catch (e) { stopped = false; stopWhy = e && e.message || String(e); }
         }
+        const elapsed = Date.now() - t0;
+        const after = await invoker();
+        // Nothing is counted once the watch is off: the call total must not move between two reads.
+        const census = async () => {
+          try { return settled('hooks.read', await engineOp('hooks.read', HOOK_READ, { methods: true, census: true }, undefined, NO_HOOKS)); } catch { return null; }
+        };
+        const c1 = await census();
         let pg = await pageRing({ methods: true }, { since: seq0 ?? 0, max: RING_CAP });
         // A ring whose head is behind the sequence the watch reported is a different ring: read it from its start.
         if (!pg.events.length && Number.isFinite(pg.headSeq) && seq0 && pg.headSeq < seq0) pg = await pageRing({ methods: true }, { max: RING_CAP });
+        const c2 = await census();
+        const exact = !!(c1 && Array.isArray(c1.rows));
+        const quiet = exact && c2 ? Number(c2.calls) === Number(c1.calls) : null;
         const events = pg.events;
+        const scriptLabel = new Map();
+        const labelOf = h => {
+          if (h === null) return '?';
+          if (!scriptLabel.has(h)) { const k = S && S.scriptOfHash && S.scriptOfHash(hx(h)); scriptLabel.set(h, k && k.named ? k.script : hx(h)); }
+          return scriptLabel.get(h);
+        };
         const rows = new Map();
-        let skipped = 0;
-        for (const e of events) {
-          if (!e || typeof e !== 'object') continue;
+        let skipped = 0, total = 0;
+        const rowFor = (e, count) => {
           const args = Array.isArray(e.args) ? e.args : [];
-          const script = e.script ?? e.scriptName ?? e.scriptHash ?? e.thread ?? '?';
-          const nameHash = num(e.nameHash ?? e.methodHash);
+          const sh = num(e.scriptHash);
+          const nameHash = num(e.nameHash ?? e.methodHash), token = num(e.token);
           let key, row;
-          if (nameHash !== null || num(e.token) !== null) {
-            // The method invoker's events: a token and the descriptor's name hash.
-            const token = num(e.token);
+          if (nameHash !== null || token !== null) {
             const m = (token !== null && byToken.get(token)) || (nameHash !== null && byHash.get(nameHash)) || null;
-            const evType = num(e.typeToken ?? e.ownerType ?? e.type);
-            if (typeInfo && !m && !(evType !== null && evType === typeToken)) { skipped++; continue; }
+            const evType = num(e.ownerType ?? e.typeToken ?? e.type);
+            if (typeInfo && !m && !(evType !== null && evType === typeToken)) { skipped += count; return null; }
             const hash = nameHash ?? (m ? num(m.hash) : null);
             const type = m ? (typeInfo.typeToken ?? m.owner) : (evType !== null ? hx(evType) : undefined);
-            key = `${type ?? ''}|${hash ?? ''}|${token ?? ''}`;
+            key = `${hash ?? ''}|${token ?? ''}`;
             row = rows.get(key) || {
               ...(type !== undefined ? { type } : {}),
               method: (hash !== null && methodName(hash)) || (hash !== null ? hx(hash) : (token !== null ? hx(token) : '?')),
+              named: !!(hash !== null && methodName(hash)),
               ...(hash !== null ? { hash: hx(hash) } : {}),
               ...(token !== null ? { token: hx(token) } : {}),
               ...(e.tokenForm !== undefined ? { tokenForm: e.tokenForm } : {}),
               ...(m ? { slot: m.slot } : {}),
-              argc: e.argc, retc: e.retc, count: 0, scripts: new Map(), sample: args.slice(0, 4),
+              argc: e.argc, retc: e.retc, count: 0, scripts: new Map(),
             };
           } else {
             // The VM call window's events: the handler's RVA, named only through an object's method table.
             const rva = num(e.rva);
             const m = rva !== null ? byRva.get(rva) : null;
-            if (typeInfo && !m) { skipped++; continue; }
+            if (typeInfo && !m) { skipped += count; return null; }
             key = `rva|${rva}`;
             const h = m ? num(m.hash) : null;
             row = rows.get(key) || {
               ...(m ? { type: typeInfo.typeToken } : {}),
               rva: e.rva,
-              ...(m ? { method: (h !== null && methodName(h)) || m.hash, hash: m.hash, slot: m.slot } : {}),
-              argc: e.argc, retc: e.retc, count: 0, scripts: new Map(), sample: args.slice(0, 4),
+              ...(m ? { method: (h !== null && methodName(h)) || m.hash, named: !!(h !== null && methodName(h)), hash: m.hash, slot: m.slot } : {}),
+              argc: e.argc, retc: e.retc, count: 0, scripts: new Map(),
             };
           }
-          row.count++;
-          row.scripts.set(script, (row.scripts.get(script) || 0) + 1);
+          if (count) { row.count += count; row.scripts.set(sh, (row.scripts.get(sh) || 0) + count); total += count; }
+          else if (!row.sample && args.length) row.sample = args.slice(0, 4);
           rows.set(key, row);
+          return row;
+        };
+        // Counts come from the census when the addon has one (exact), else from the ring (what it still held).
+        if (exact) for (const r of c1.rows) rowFor(r, Number(r.count) || 0);
+        for (const e of events) if (e && typeof e === 'object') { const row = rowFor(e, exact ? 0 : 1); if (row && !row.sample && Array.isArray(e.args)) row.sample = e.args.slice(0, 4); }
+        const all = [...rows.values()].filter(r => r.count > 0);
+        const perScript = new Map();
+        for (const r of all) for (const [sh, n] of r.scripts) {
+          const x = perScript.get(sh) || { script: labelOf(sh), ...(sh !== null ? { hash: hx(sh) } : {}), count: 0, methods: 0, names: [] };
+          x.count += n; x.methods++;
+          if (r.named) x.names.push(r.method);
+          perScript.set(sh, x);
         }
-        const top = [...rows.values()].sort((a, b) => b.count - a.count).slice(0, limit)
-          .map(r => ({ ...r, scripts: [...r.scripts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([script, n]) => ({ script, n })) }));
+        const scripts = [...perScript.values()].sort((a, b) => b.count - a.count);
+        // source: true compares what each script was seen calling with what its decompiled text calls.
+        if (source && S && S.scriptMethodCalls) for (const sc of scripts.slice(0, 6)) {
+          const r = await S.scriptMethodCalls(sc.hash || sc.script, sc.names);
+          if (!r.found) { sc.source = { decompiled: false, reason: r.reason }; continue; }
+          const found = sc.names.filter(n => r.methods[n]);
+          sc.source = { decompiled: true, file: r.file, namedMethodsSeen: sc.names.length, inSource: found.length,
+            notInSource: sc.names.filter(n => !r.methods[n]), where: Object.fromEntries(found.slice(0, 12).map(n => [n, `${r.methods[n].in}:${r.methods[n].line}`])) };
+        }
+        for (const sc of scripts) delete sc.names;
+        const top = all.sort((a, b) => b.count - a.count).slice(0, limit)
+          .map(r => { const { named, ...rest } = r; return { ...rest, scripts: [...r.scripts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([sh, n]) => ({ script: labelOf(sh), n })) }; });
         const byType = new Map();
-        for (const r of rows.values()) {
+        for (const r of all) {
           const t = r.type ?? '?';
           const x = byType.get(t) || { type: t, count: 0, methods: 0 };
           x.count += r.count; x.methods++;
@@ -1833,15 +1937,20 @@ export class Engine {
         }
         const types = [...byType.values()].sort((a, b) => b.count - a.count);
         const notes = [];
-        if (!events.length) notes.push('no engine method call was recorded in this window: either no script called an engine method, or this addon build does not log them (on build 1794606036 the game calls engine methods through its method invoker, 0x03DE2250, which only an addon with the method-invoker hook records)');
-        else if (!rows.size && typeInfo) notes.push(`${events.length} method calls were recorded, none of this type's (${typeInfo.typeToken})`);
-        const left = Number.isFinite(pg.headSeq) && pg.nextSeq < pg.headSeq ? pg.headSeq - pg.nextSeq : 0;
-        if (left) notes.push(`stopped after ${events.length} events with ${left} more in the ring`);
-        if (pg.dropped) notes.push(`${pg.dropped} method calls were overwritten in the ring before they could be read`);
+        const calls = exact ? Number(c1.calls) || 0 : events.length;
+        if (!calls) notes.push('no engine method call was recorded in this window: either no script called an engine method, or this addon build does not log them (on build 1794606036 the game calls engine methods through its method invoker, 0x03DE2250, which only an addon with the method-invoker hook records)');
+        else if (!all.length && typeInfo) notes.push(`${calls} method calls were recorded, none of this type's (${typeInfo.typeToken})`);
+        if (exact && Number(c1.uncounted)) notes.push(`${c1.uncounted} calls found no free row in the census (more than its 4096 script and method pairs): totals are short by that many`);
+        if (!exact && pg.dropped) notes.push(`${pg.dropped} method calls were overwritten in the ring before they could be read, and this addon has no census: counts are of what the ring still held`);
+        if (exact && pg.dropped) notes.push(`counts are exact (census); the ring kept the arguments of the last ${events.length} calls only${wantScript || wantName ? '' : ': pass script or method to keep one caller\'s or one method\'s calls'}`);
+        const removed = after === null ? null : after === 'original';
+        if (stopped === false || removed === false) notes.push(`the detour is still in place${stopWhy ? ` (${stopWhy})` : ''}: it passes calls straight through, and the next watch re-attaches to it`);
         return {
-          ...(notes.length ? { note: notes.join('; ') } : {}), ms: windowMs, events: events.length, distinct: rows.size,
-          ...(pg.dropped ? { dropped: pg.dropped } : {}), ...(left ? { partial: true, unread: left } : {}), ...(skipped ? { otherTypes: skipped } : {}),
-          ...(typeInfo ? { typeToken: typeInfo.typeToken, typeMethods: typeInfo.count } : {}), types, methods: top,
+          ...(notes.length ? { note: notes.join('; ') } : {}), ms: elapsed, calls, counts: exact ? 'census' : 'ring', events: events.length, distinct: all.length,
+          ...(pg.dropped ? { dropped: pg.dropped } : {}), ...(skipped ? { otherTypes: skipped } : {}),
+          ...(typeInfo ? { typeToken: typeInfo.typeToken, typeMethods: typeInfo.count } : {}),
+          watch: { before, during, after, removed, ...(quiet !== null ? { quietAfterStop: quiet } : {}), ...(stopWhy ? { reason: stopWhy } : {}) },
+          types, scripts, methods: top,
         };
       },
     };
@@ -1982,7 +2091,8 @@ export class Engine {
         const h = b.results[0]?.result || {};
         if (h.player) s.player = E.playerHandle = h.player; s.playerFresh = true;
         const [hours, minutes] = decodeBatch([{ name: 'GET_CLOCK_HOURS' }, { name: 'GET_CLOCK_MINUTES' }], built.plan, b.results.slice(1));
-        return { build: h.game_build, protocol: h.protocol || 3, instance: h.instance, simulator: !!h.simulator,
+        return { build: h.game_build, protocol: h.protocol || 3, instance: h.instance, simulator: !!h.simulator, ...(h.client !== undefined && { client: h.client }),
+          ...(typeof h.built === 'string' && { addonBuilt: h.built }),
           clock: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
           fps: h.frame_ms ? Math.round(1000 / h.frame_ms) : undefined, gameSideJobs: h.jobs, waitingRequests: h.waiting };
       },
@@ -2019,6 +2129,23 @@ export class Engine {
         return { name: r.name, forMs };
       },
       jobs: async () => (await req('job.list', {})).jobs,
+      // The entities a named client's requests addressed by handle (what it acted on, its own and other people's).
+      addressed: async client => {
+        if (typeof client !== 'string' || !client) throw new GtaError('game.addressed(client): client is the name a client gave the game (game.status().client is this connection\'s).');
+        const r = await req('client.addressed', { client });
+        // What addressed each one: a native by name, or an operation. Asking about a thing (a native named GET_...,
+        // IS_..., an operation that inspects, lists or waits) is not directing it; a native of another name, or an operation
+        // that moves, plays, holds or changes, is.
+        const by = {}, directed = [];
+        for (const h of r.handles || []) {
+          by[h] = ((r.by || {})[h] || []).map(l => {
+            if (/^0x/i.test(l)) { const n = E.natives.byId(l); return n ? { what: n.name, reads: ADDRESS_READS.test(n.name) } : { what: l, reads: null }; }
+            return { what: l, reads: !ADDRESS_ACT_OPS.test(l) };
+          });
+          if (by[h].some(k => k.reads === false)) directed.push(h);
+        }
+        return { client, handles: r.handles || [], directed, by, dropped: r.dropped || 0 };
+      },
       job: async name => {
         const j = (await req('job.list', { name: String(name) })).jobs[0];
         if (!j) throw new GtaError(`No job named "${name}". game.jobs() lists them.`);

@@ -15,18 +15,22 @@ to commands, native signatures and game code. Each of the four items below now h
 
 ## What to build next
 
-1. **Engine access.** Validate method observation while a known script runs. Verify that observation stops
-   cleanly. Compare scene recipes with the roles actually bound during playback. Verify partial-body
-   animation on each supported rig and report when a requested effect cannot be confirmed.
-2. **Spatial reasoning.** Compare projected boxes with screenshots from outside and inside a model.
-   Check the experimental material bounds against visible surfaces before exposing them through
-   `spatial.regions`. Measure placement again after moving the parent.
-3. **Correction.** Use the [correction loop](language.md#checking-the-result-and-fixing-what-is-wrong-correct)
-   on a multi-part scene. Supply checks that inspect the captured image, save before and after frames,
-   and verify that undo restores the original scene.
-4. **Agent efficiency.** Establish positive and negative controls for the [trial tasks](bench.md).
-   Run unfamiliar requests in fresh sessions and review outcomes alongside calls and elapsed time.
-   Keep scripted replays separate.
+The four items this list held were built and shown in the game on build `1794606036` on December 18
+([status](status.md) has the evidence for each). What each still leaves open:
+
+1. **Engine access.** Method observation counts the calls of running scripts exactly and is removed cleanly;
+   scene recipes are compared with the roles bound during playback; body layers are confirmed by measured bone
+   motion per rig. Open: scenes that need props or mission state, facial layers, and a second game build.
+2. **Spatial reasoning.** Projected boxes agree with pictures from outside, close up and inside a model, and
+   material regions are confirmed against the pixels that change. Open: regions are boxes per material, not
+   outlines, and occlusion is probed at points, not across the mesh.
+3. **Correction.** The [correction loop](language.md#checking-the-result-and-fixing-what-is-wrong-correct)
+   corrected a multi-part scene with checks that measure the captured picture, kept the best round and
+   restored the scene and the picture on undo. Open: a check can measure colour and change in a box; whether a
+   scene looks right is still a person's call.
+4. **Agent efficiency.** The [trial tasks](bench.md) have positive and negative controls, every trial runs
+   under its own client name, and fresh agents were given the sentences ([results](bench.md#results-so-far)).
+   Open: more tasks and more runs per task, other models, and trials after each change to the language.
 
 ## A test that ties it together
 
