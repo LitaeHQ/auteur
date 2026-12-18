@@ -15,7 +15,7 @@ import { suppliedReview, suppliedSourceKinds } from './lang/supplied-review.mjs'
 
 const VERSION = '1.0.0';
 const SERVER_NAME = 'auteur';  // what MCP clients have this server registered as
-const TITLE = 'Auteur (GTA VI Engine Cockpit)';
+const TITLE = 'Auteur — GTA 6 (GTA VI) MCP Server';
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const lang = new LanguageHost();
 class ToolError extends Error {}
@@ -249,7 +249,7 @@ async function onMessage(msg) {
       return reply({
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: SERVER_NAME, title: TITLE, version: VERSION },
+        serverInfo: { name: SERVER_NAME, title: TITLE, version: VERSION, websiteUrl: 'https://github.com/LitaeHQ/auteur' },
         instructions: INSTRUCTIONS,
       });
     }

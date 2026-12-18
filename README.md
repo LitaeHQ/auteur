@@ -1,60 +1,83 @@
 <p align="center"><img src="branding/auteur.png#gh-dark-mode-only" alt="Auteur" width="420"></p>
 
-# Auteur
+# Auteur — GTA 6 MCP server for offline Story Mode
 
-Auteur is an independent, non-commercial MCP server and [ViceHook](https://github.com/0x000NULL/vicehook) add-on for GTA VI's offline Story Mode.
+Auteur connects **Claude Code, Codex and Gemini CLI** to Grand Theft Auto VI (GTA 6) through
+the Model Context Protocol (MCP). Direct actors, drive vehicles, move the camera and record
+a take with game audio. You can also [write JavaScript from the terminal](docs/language.md).
 
-Use Claude, Codex, or Gemini to query game data, control characters and vehicles, and direct the camera.
-You can also [run scripts from the terminal](docs/language.md) without an agent.
+> **Try asking** “Film my character for three seconds. Start six metres behind me, swing
+> around to the right, then give me the MP4 and check that it has sound.”
 
-For a quick animation, try `await anim.perform(me, "hiphop headbobbing")`. Auteur searches the local
-clip index and checks playback in the game. Use [`anim.sequence`](docs/language.md#animation-and-directing-actors-animation)
-to coordinate actors and a camera. When a command is missing, `await game.routes("vehicle door")` finds
-related commands, native signatures and examples from locally indexed game scripts, even with the game closed.
+[Install on Windows](docs/install.md) · [Example prompts](docs/examples.md) · [Tool reference](docs/language.md) · [Live tests and limits](docs/status.md)
 
-[`anim.scene.play`](docs/language.md#the-games-own-anim-scenes-scenes) runs the game's own multi-actor anim scenes
-with your cast. `scripts.call` invokes methods listed for a supported object.
-[`spatial`](docs/language.md#where-things-are-and-whether-they-are-in-shot-spatial) reads where things are and whether
-they are in shot. [`place.fit`](docs/language.md#fitting-one-thing-to-another-placement) fits one object flush to
-another and measures the result. [`intent.correct`](docs/language.md#checking-the-result-and-fixing-what-is-wrong-correct)
-runs checks and fixes you supply and can undo recorded changes. Full-body clips have live evidence on NPCs.
-Partial-body animation and method tracing are experimental. See [verification status](docs/status.md)
-and [blind trials](docs/bench.md) for what has been tested.
+**Developer preview.** Live control requires your own game and [ViceHook](https://github.com/0x000NULL/vicehook)
+on Windows. Developed against the GTA VI Xbox Series 1.0.2.1 build (`1794606036`) running under larp.
+Offline Story Mode only. Auteur is an independent, non-commercial project.
 
-**Developer preview.** The current `main` is a developer preview. The [release notes](docs/release-notes.md) say
-what passed in the game, what is checked offline only, what skips on Windows and what still awaits visual
-review. The roadmap's building-car test passes its mechanical stages but not yet the visual review.
+## What can an AI agent do in GTA VI?
+
+| Ask the agent to… | How Auteur checks the result |
+|---|---|
+| [Compare dawn and noon](docs/scene-looks.md) | Hold the camera still, take two pictures and read back the clock after restoring it. |
+| [Direct an NPC performance](docs/scene-cast.md) | Check which actors joined the scene and review footage for timing and contact. |
+| [Frame a moving vehicle](docs/directing.md) | Project its bounds into the shot and compare them with pixels in a capture. |
+| [Find a command with the game closed](docs/examples.md) | Search the local command reference for a plan and the checks to run later. |
+
+[Verification notes](docs/status.md) separate live results from simulator checks. For example,
+the team tested framing in-game by hiding an object and measuring which pixels changed.
+Partial-body animation and method tracing are experimental.
+
+## Record a GTA 6 camera move with game audio
 
 ![An AI agent communicates with Auteur over MCP. A local pipe connects Auteur to the ViceHook add-on inside GTA VI.](branding/auteur-flow.svg)
 
-One `run` call executes a script that acts in the game, lets the game play it out and checks the result. This one
-films the player with a timed camera move, played inside the game frame by frame, and records it with the game's
-sound:
+Give Auteur’s `run` tool this script to film the player in one take. The game moves the
+camera frame by frame. The script stops the recording even if the camera move fails.
 
 ```js
-const take = await capture.start({ maxSeconds: 30 });          // the game window as MP4, with its own sound
-const move = await timeline.start({ duration: 3, tracks: [{ name: "cam", kind: "camera", follow: me, aim: me, spline: true,
-  keys: [{ at: 0, pos: [0, -6, 2], fov: 50 }, { at: 3, pos: [3, -3, 1.5], fov: 45, ease: "smooth" }] }] });
-try { await sleep(3200); } finally { await move.stop(); }      // only the camera moves, never the player
-const clip = await capture.stop(take.clip);
+const take = await capture.start({ maxSeconds: 30 });
+let clip;
+try {
+  const move = await timeline.start({ duration: 3, tracks: [{
+    name: "cam", kind: "camera", follow: me, aim: me, spline: true,
+    keys: [
+      { at: 0, pos: [0, -6, 2], fov: 50 },
+      { at: 3, pos: [3, -3, 1.5], fov: 45, ease: "smooth" }
+    ]
+  }] });
+  try { await sleep(3200); } finally { await move.stop(); }
+} finally {
+  clip = await capture.stop(take.clip);
+}
 await check("the clip has the game's sound", clip.sound.present);
-return [clip.path, clip.file.videoFrames];
+return { path: clip.path, frames: clip.file.videoFrames, sound: clip.sound.present };
 ```
 
-## Install
+## Quick start on Windows
 
-Needs your own copy of the game with ViceHook installed, Windows, Visual Studio (or the Build Tools) with "Desktop
-development with C++", git, PowerShell 7 and Node 22 or newer.
+Install Git, PowerShell 7, Node.js 22 or newer and Visual Studio or Build Tools with
+“Desktop development with C++”. Start the game with ViceHook installed so sync can find it.
 
 ```powershell
-git clone --recurse-submodules <this repository>
-cd <the clone>
-pwsh tools\sync.ps1                       # builds Auteur.asi and puts it beside ViceHook
-node mcp\knowledge\build.mjs --all        # the wiki mirror, game data, facts
-claude mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
+git clone --recurse-submodules https://github.com/LitaeHQ/auteur.git
+cd auteur
+pwsh tools\sync.ps1
+node mcp\knowledge\build.mjs --all
+node tools\mcp-call.mjs --init
 ```
 
-[docs/install.md](docs/install.md) has the configuration, updates and uninstall.
+Register **one** client from the checkout in PowerShell, then start a fresh agent session.
+
+```powershell
+claude mcp add auteur -- node "$PWD\mcp\server.mjs"
+codex mcp add auteur -- node "$PWD\mcp\server.mjs"
+gemini mcp add auteur node "$PWD\mcp\server.mjs"
+```
+
+Ask “Use Auteur’s status and capabilities tools. Which build is connected, and is the
+camera available?” See the [installation guide](docs/install.md) for what gets installed,
+configuration and removal. You can also [try command discovery without the game](docs/examples.md).
 
 ## Documentation
 

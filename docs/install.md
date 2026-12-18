@@ -1,4 +1,7 @@
-# Installing
+# Install Auteur, the GTA 6 MCP server for Windows
+
+Auteur uses a local Node.js process over MCP stdio. Live control is for GTA VI offline Story Mode.
+Check the [tested game build](status.md) before building the ViceHook add-on.
 
 ## Requirements
 
@@ -9,8 +12,8 @@
 ## Install
 
 ```powershell
-git clone --recurse-submodules <this repository>
-cd <the clone>
+git clone --recurse-submodules https://github.com/LitaeHQ/auteur.git
+cd auteur
 pwsh tools\sync.ps1                       # finds the game while it runs; or: -GameDir C:\Path\To\Game
 node mcp\knowledge\build.mjs --all        # the wiki mirror (resumable), game data, facts
 ```
@@ -27,14 +30,21 @@ ignored folders. `--facts` rebuilds the records only, `--wiki` the wiki mirror o
 asset files (interiors, entrances, floors, model materials) with vicerpf and then rebuilds the records: it is not part
 of `--all` because its first run takes about 45 minutes.
 
-## Register it with an agent
+## Connect Claude Code, Codex or Gemini CLI
+
+From the clone root in PowerShell, run the line for your client. PowerShell expands
+`$PWD` to an absolute path, so the server can start from another directory.
 
 ```powershell
-claude mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
-codex mcp add auteur -- node C:\path\to\this\repository\mcp\server.mjs
+claude mcp add auteur -- node "$PWD\mcp\server.mjs"
+codex mcp add auteur -- node "$PWD\mcp\server.mjs"
+gemini mcp add auteur node "$PWD\mcp\server.mjs"
 ```
 
-A session started before a change to the tools keeps the old ones: start a new one.
+Start a new session after registration or tool changes. Check that the client lists
+`auteur`, then [try a first prompt](examples.md). If the client cannot find Auteur,
+run `node tools\mcp-call.mjs --init` from the clone root. A tool list confirms the
+server can start independently of the client. Use `status` to check the game connection.
 
 ## Configuration
 
