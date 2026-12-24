@@ -70,6 +70,12 @@ entry in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Those lines stay with
 [docs/testing.md](docs/testing.md) lists them. Run what your change touches, and say in the pull request which
 ones you ran and against what (simulator, or the game and its build number).
 
+Run the offline tests with `node tools/test.mjs` (add words to run only the files whose name holds one, or
+`--shard k/n`) rather than with `node --test tools/tests/*.test.mjs`. It runs the same files. The difference is that all
+runs on the computer, from every checkout and every agent, share one number of places: side by side, plain
+`node --test` runs start several times more processes than there are processors, and tests then fail on their own time
+limits.
+
 ## Conventions
 
 - **The language is the interface.** A new call is a reference entry (signature, summary, example), an
