@@ -9,8 +9,6 @@
 // This file is only the tools' faces. The language, the game connection and the knowledge base live in the
 // language's own thread (lang/worker.mjs), so nothing a script does can hang the server.
 import { LanguageHost } from './lang/host.mjs';
-import { instructions } from './instructions.mjs';
-import { API } from './lang/api.mjs';
 import { suppliedReview, suppliedSourceKinds } from './lang/supplied-review.mjs';
 
 const VERSION = '1.0.0';
@@ -21,8 +19,14 @@ const lang = new LanguageHost();
 class ToolError extends Error {}
 
 // What an agent reads first: written in instructions.mjs around the capability card, which is generated from the
-// reference, so it never names a call this build of the language does not have.
-const INSTRUCTIONS = instructions();
+// reference, so it never names a call this build of the language does not have. The language's thread writes it: the
+// reference and every language module behind it are loaded there once, not a second time here.
+let told = null;
+const instructions = () => told ??= lang.ask('instructions').catch(async e => {
+  // The thread did not answer: the client still has to be told, so it is written here after all.
+  process.stderr.write(`[auteur] instructions: ${e.message}\n`);
+  return (await import('./instructions.mjs')).instructions();
+});
 
 // A value as one readable line of JSON, or a few when it is long.
 function compact(v) {
@@ -176,7 +180,7 @@ const handlers = {
   async help({ goal, scope, sources } = {}) {
     if (scope !== undefined && scope !== 'supplied') throw new ToolError('The only explicit help scope is "supplied"; omit scope for ordinary help.');
     if (scope === 'supplied') {
-      try { return JSON.stringify(suppliedReview({ goal, sources }, API), null, 2); }
+      try { return JSON.stringify(suppliedReview({ goal, sources }, (await import('./lang/api.mjs')).API), null, 2); }
       catch (e) { throw new ToolError(e.message); }
     }
     if (sources !== undefined) throw new ToolError('Source types require help scope "supplied".');
@@ -250,7 +254,7 @@ async function onMessage(msg) {
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: SERVER_NAME, title: TITLE, version: VERSION, websiteUrl: 'https://github.com/LitaeHQ/auteur' },
-        instructions: INSTRUCTIONS,
+        instructions: await instructions(),
       });
     }
     case 'ping': return reply({});

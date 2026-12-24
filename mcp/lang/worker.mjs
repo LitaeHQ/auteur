@@ -4,6 +4,7 @@
 import { parentPort } from 'node:worker_threads';
 import { Engine } from './engine.mjs';
 import * as assist from './assist.mjs';
+import { instructions } from '../instructions.mjs';
 
 const engine = new Engine();
 
@@ -16,6 +17,7 @@ parentPort.on('message', async msg => {
       case 'start': { const r = engine.start(msg.name, msg.code, msg.opts || {}); return reply({ name: r.name, state: r.state }); }
       case 'stop': return reply({ stopped: engine.stop(msg.name) });
       case 'routines': return reply(engine.listRoutines());
+      case 'instructions': return reply(instructions());
       case 'reference': return reply(await assist.reference(engine));
       case 'orient': return reply(await assist.orient(engine, msg.goal));
       case 'find': return reply(await assist.find(engine, msg.args || {}));
