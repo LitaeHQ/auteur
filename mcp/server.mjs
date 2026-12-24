@@ -296,6 +296,10 @@ process.stdin.on('data', chunk => {
     onMessage(msg).catch(e => process.stderr.write(`[auteur] ${e.stack || e}\n`));
   }
 });
-process.stdin.on('end', () => process.exit(0));
+// A client may ask and close at once: what it is told on connecting comes from the language's thread and is still sent.
+process.stdin.on('end', async () => {
+  if (told) { await told.catch(() => {}); await new Promise(setImmediate); }
+  process.stdout.write('', () => process.exit(0));
+});
 process.on('uncaughtException', e => process.stderr.write(`[auteur] ${e.stack || e}\n`));
 process.on('unhandledRejection', e => process.stderr.write(`[auteur] ${(e && e.stack) || e}\n`));
