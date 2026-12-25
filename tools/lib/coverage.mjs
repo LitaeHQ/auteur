@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { API } from '../../mcp/lang/api.mjs';
 
 // Recompute from checks, so a failed rerun cannot leave its old credits behind.
 export function entriesOf(checks) {
@@ -13,11 +12,8 @@ export function entriesOf(checks) {
     for (const name of check.invoked || []) entries[name] = { ok: true, by, at: check.at, where: check.where };
     for (const name of check.methods || []) called.set(name, { ok: true, by, at: check.at, where: check.where });
   }
-  // One entry for several calls ("story.pass / leave / fail") is shown when each of them was made.
-  for (const { name } of API.filter(a => a.name.includes(' / '))) {
-    const [first, ...more] = name.split(' / '), root = first.slice(0, first.lastIndexOf('.') + 1), all = [first, ...more.map(m => root + m)];
-    if (all.every(n => called.has(n))) entries[name] ??= called.get(first);
-  }
+  // The reference has one entry for some groups of calls ("story.pass / leave / fail"): coverage() needs each of them.
+  for (const [name, e] of called) entries[name] ??= { ...e, part: true };
   return entries;
 }
 
@@ -39,6 +35,7 @@ export function offlineCalls(root) {
 
 // Counted are only calls that a passing check or test really made; what merely stands in the text of a test is not.
 export async function coverage(root, entries, where) {
+  const { API } = await import('../../mcp/lang/api.mjs');
   const { isCore } = await import('../../mcp/lang/areas.mjs');
   // What the simulator cannot show (an inventory, a real window, sound) is owed to the game instead: an entry counts
   // as covered there when a passing check against a real game build invoked it (mcp/data/verified-<build>.json).
@@ -46,11 +43,17 @@ export async function coverage(root, entries, where) {
   if (where === 'sim') {
     const live = path.join(root, 'mcp', 'data');
     for (const f of fs.existsSync(live) ? fs.readdirSync(live).filter(f => /^verified-\d+\.json$/.test(f)) : []) {
-      try { for (const [name, e] of Object.entries(JSON.parse(fs.readFileSync(path.join(live, f), 'utf8')).entries || {})) if (e.ok && e.where === 'game') inGame.add(name); } catch { /* unreadable: proves nothing */ }
+      try { for (const [name, e] of Object.entries(JSON.parse(fs.readFileSync(path.join(live, f), 'utf8')).entries || {})) if (e.ok && !e.part && e.where === 'game') inGame.add(name); } catch { /* unreadable: proves nothing */ }
     }
   }
+  // One entry for several calls is shown when each of them was made; a call that was only part of a group shows no entry by itself.
+  const shown = name => {
+    if (entries[name] && !entries[name].part) return true;
+    const [first, ...more] = name.split(' / '), root = first.slice(0, first.lastIndexOf('.') + 1);
+    return more.length > 0 && [first, ...more.map(m => root + m)].every(n => entries[n]);
+  };
   // Calls a session makes for itself (ext.<its own>) are no part of what is owed.
-  const owed = API.filter(a => !a.dynamic), uncovered = owed.filter(a => !entries[a.name]).map(a => a.name);
+  const owed = API.filter(a => !a.dynamic), uncovered = owed.filter(a => !shown(a.name)).map(a => a.name);
   // The planners that never touch a game are shown by their offline tests. That is said apart, never as evidence from a game.
   const { made, stale } = offlineCalls(root);
   const inTests = n => made.has(n);

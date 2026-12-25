@@ -62,7 +62,7 @@ const each = (name, fn) => cases.push([name, fn]);
 each('a release installs without a compiler and says why it did not build', async (t, shell) => {
   const s = site(t), r = await sync(shell, s);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /Using the prebuilt addon of Auteur 1\.0\.0 \(ViceHook SDK v0\.29\.2\): no Visual C\+\+ on this machine/);
+  assert.match(r.out, /Using the prebuilt addon of Auteur 1\.0\.0 \(ViceHook SDK v0\.32\.0\): no Visual C\+\+ on this machine/);
   assert.match(r.out, /Installed Auteur\.asi\./);
   assert.equal(fs.readFileSync(s.addon, 'utf8'), 'addon of this release');
   assert.equal(fs.readFileSync(s.helper, 'utf8'), 'capture helper of this release');
@@ -101,7 +101,7 @@ const STAND_IN = `
 each('-RemoveAddon in a running game says that the addon left and the game runs on, and does not say so when it still answers', async (t, shell) => {
   for (const stays of ['', '1']) {
     const s = site(t), pipe = 'auteur-test-' + randomUUID();
-    for (const f of ['tools/reload.mjs', 'mcp/bridge.mjs']) put(path.join(s.rel, f), fs.readFileSync(path.join(ROOT, f), 'utf8'));
+    for (const f of ['tools/reload.mjs', 'mcp/bridge.mjs', 'mcp/gamefiles.mjs', 'mcp/natives.mjs']) put(path.join(s.rel, f), fs.readFileSync(path.join(ROOT, f), 'utf8'));
     put(s.addon, 'addon');
     const game = spawn(process.execPath, ['-e', STAND_IN], { env: { ...process.env, MODS: s.mods, PIPE: '\\\\.\\pipe\\' + pipe, STAYS: stays }, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
     t.after(() => end(game));
