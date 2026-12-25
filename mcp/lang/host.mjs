@@ -1,15 +1,22 @@
 // The MCP server's side of the GTA language: keeps the worker thread, sends it work, ends it when a script hangs.
+import os from 'node:os';
+import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
 // A little more than the bridge's own limit on a pause, so that the script says why it ended.
 const MAX_PAUSE_MS = 10.5 * 60000;
+
+// Compiling the language takes about a third of the time a new thread needs before its first answer. Node keeps the
+// compiled code on disk when told where, checked against the source and Node's version each time. This is the folder
+// Node itself uses by default. NODE_COMPILE_CACHE moves it; NODE_DISABLE_COMPILE_CACHE=1 turns it off.
+const COMPILED = process.env.NODE_COMPILE_CACHE || path.join(os.tmpdir(), 'node-compile-cache');
 
 export class LanguageHost {
   constructor() { this.paused = null; this.worker = null; this.nextId = 1; this.pending = new Map(); }
 
   #ensure() {
     if (this.worker) return this.worker;
-    const w = new Worker(new URL('./worker.mjs', import.meta.url));
+    const w = new Worker(new URL('./worker.mjs', import.meta.url), { env: { ...process.env, NODE_COMPILE_CACHE: COMPILED } });
     w.on('message', m => { if ('paused' in m) return this.#pause(m.paused); const p = this.pending.get(m.id); if (!p) return; this.pending.delete(m.id); clearTimeout(p.timer); m.error ? p.reject(new Error(m.error)) : p.resolve(m.result); });
     const gone = why => {
       if (this.worker === w) { this.worker = null; this.paused = null; }

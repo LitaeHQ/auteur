@@ -2,6 +2,7 @@
 // yields (while (true) {}) can be ended by ending the thread, and the MCP server itself never hangs. Everything
 // that needs the game or the knowledge base is answered here too.
 import { parentPort } from 'node:worker_threads';
+import { instructions } from '../instructions.mjs';
 import { Engine } from './engine.mjs';
 import * as assist from './assist.mjs';
 import * as files from '../gamefiles.mjs';
@@ -43,6 +44,7 @@ parentPort.on('message', async msg => {
       case 'probe': return reply(await assist.probe(engine, msg.args || {}));
       case 'record': return reply(await assist.record(engine, msg.args || {}));
       case 'requests': return reply(engine.bridge.sent);
+      case 'instructions': return reply(instructions());
       default: return reply(null, `unknown command ${msg.cmd}`);
     }
   } catch (e) {

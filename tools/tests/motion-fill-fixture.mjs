@@ -5,6 +5,7 @@ const plate={id:'poster',size:[28,42],markers:[mk('post_a',[4.5,4.5],[232,28,239
 const front={id:'slat',size:[14,21],markers:[mk('slat_a',[3.5,3.5],[244,63,38]),mk('slat_b',[10.5,16.5],[248,216,30])]};
 const other={id:'stand',size:[14,21],markers:[mk('stand_a',[3.5,3.5],[47,245,65]),mk('stand_b',[10.5,16.5],[24,96,248])]};
 const decode=x=>x<=10.31475?x/3294.6:((x+14.025)/269.025)**2.4;
+const decoded=Float64Array.from({length:256},(_,x)=>decode(x)); // each 8-bit value once: render() reads tens of millions
 const encode=x=>Math.round(x<=.0031308?3294.6*x:269.025*x**(1/2.4)-14.025);
 function png(rgb){
   const ih=Buffer.alloc(13),rows=Buffer.alloc((3*w+1)*h);
@@ -68,7 +69,7 @@ function render(layers,bg,frame,mode,precision=8){
     const sum=[0,0,0];
     for(let fy=0;fy<precision;fy++)for(let fx=0;fx<precision;fx++){
       const z=nearest(x+(fx+.5)/precision,y+(fy+.5)/precision)?.color??bg.rgb.subarray(b,b+3);
-      for(let k=0;k<3;k++)sum[k]+=decode(z[k]);
+      for(let k=0;k<3;k++)sum[k]+=decoded[z[k]];
     }
     rgb.set(sum.map(z=>encode(z/n)),b);
   }

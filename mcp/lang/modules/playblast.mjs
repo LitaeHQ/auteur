@@ -97,6 +97,26 @@ function relative(B,camera) {
     inside:B.min.every((x,k)=>origin[k]>x&&origin[k]<B.max[k])};
 }
 
+// The pixels whose ray can meet a box: the rectangle round its eight projected corners, one pixel wider on every side
+// for rounding. A box that reaches to or behind the camera's plane has no such rectangle: all pixels. Nor is there one
+// when the camera's axes, seen from the box, are not square to each other: the projection below relies on it.
+function pixelBounds(B,width,height,sx,sy) {
+  const all=[0,width-1,0,height-1], F=B.forward,R=B.right,U=B.up;
+  if(![dot(F,F)-1,dot(R,R)-1,dot(U,U)-1,dot(F,R),dot(F,U),dot(R,U)].every(e=>Math.abs(e)<1e-9)) return all;
+  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  for(let c=0;c<8;c++) {
+    const p=[c&1?B.max[0]:B.min[0],c&2?B.max[1]:B.min[1],c&4?B.max[2]:B.min[2]], f=dot(p,F);
+    if(!(f>1e-3)) return all;
+    const u=dot(p,R)/f,v=dot(p,U)/f;
+    x0=Math.min(x0,u);x1=Math.max(x1,u);y0=Math.min(y0,v);y1=Math.max(y1,v);
+  }
+  // sx grows by one step per pixel, sy falls by one.
+  const dx=sx[1]-sx[0],dy=sy[0]-sy[1];
+  if(!(dx>0&&dy>0)) return all;
+  const at=[Math.floor((x0-sx[0])/dx)-1,Math.ceil((x1-sx[0])/dx)+1,Math.floor((sy[0]-y1)/dy)-1,Math.ceil((sy[0]-y0)/dy)+1];
+  return at.every(Number.isFinite)?at:all;
+}
+
 function paint(B,camera,width,height,focus,out,offsetX,offsetY,stride,bg) {
   const subjects=B.map(x=>relative(x,camera));
   const stats=B.map(()=>[0,0,0,0]), seen=focus.map(()=>[Infinity,Infinity,-1,-1]);
@@ -106,12 +126,18 @@ function paint(B,camera,width,height,focus,out,offsetX,offsetY,stride,bg) {
   const sy=Float64Array.from({length:height},(_,y)=>(2*camera.opticalCenter[1]-2*(y+.5)/height)*camera.slope);
   // Fixed face shading for readability: not a real light or colour model.
   const scales=[.88,.82,1,.76,.64,1];
+  const bounds=subjects.map(b=>pixelBounds(b,width,height,sx,sy)), row=new Int32Array(B.length);
   let depthTies=0;
   for(let y=0;y<height;y++) {
-    let dst=(offsetY+y)*stride+offsetX*3;
+    let dst=(offsetY+y)*stride+offsetX*3, here=0;
+    // Only the boxes this row can meet, in their own order; the others stay at Infinity, as a missed ray leaves them.
+    for(let j=0;j<B.length;j++) if(y>=bounds[j][2]&&y<=bounds[j][3]) row[here++]=j;
+    d.fill(Infinity);
     for(let x=0;x<width;x++,dst+=3) {
       let best=Infinity,index=-1;
-      for(let j=0;j<B.length;j++) {
+      for(let i=0;i<here;i++) {
+        const j=row[i];
+        if(x<bounds[j][0]||x>bounds[j][1]){d[j]=Infinity;continue;}
         const t=clipHit(subjects[j],sx[x],sy[y],faces,j);
         d[j]=t;
         if(t===Infinity) continue;
@@ -120,10 +146,10 @@ function paint(B,camera,width,height,focus,out,offsetX,offsetY,stride,bg) {
       }
       if(index<0){out[dst]=bg[0];out[dst+1]=bg[1];out[dst+2]=bg[2];continue;}
       let tied=0;
-      for(let j=0;j<B.length;j++) if(d[j]<=best+eps) tied++;
+      for(let i=0;i<here;i++) if(d[row[i]]<=best+eps) tied++;
       if(tied>1) {
         depthTies++;
-        for(let j=0;j<B.length;j++) if(d[j]<=best+eps) stats[j][3]++;
+        for(let i=0;i<here;i++) if(d[row[i]]<=best+eps) stats[row[i]][3]++;
         out[dst]=tieRGB[0];out[dst+1]=tieRGB[1];out[dst+2]=tieRGB[2];
       } else {
         stats[index][1]++;
