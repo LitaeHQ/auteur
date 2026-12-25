@@ -11,6 +11,11 @@ const number = w => NUMBER[w] ?? Number(w);
 export function bounds(text, fields) {
   const where = {}, gaps = [];
   let rest = text.toLowerCase().replace(/(\d),(?=\d{3}\b)/g,'$1');
+  // Money as people write it: "100k", "cheaper than", and a bare amount of thousands with nothing after it. The last is
+  // a reading, not a certainty: it is used, and also said.
+  const asPrice = (_, op, n) => { gaps.push(`${op} ${n} (read as a price, $${n})`); return `${op} $${n}`; };
+  if (Object.values(fields).some(d => d.unit === '$')) rest = rest.replace(/(\$?)\b(\d+(?:\.\d+)?)k\b/g, (_, c, n) => c + Number(n) * 1000)
+    .replace(/\bcheaper than\b/g, 'under').replace(/\b(under|below|less than|at most|no more than|over|above|more than) (\d{4,})(?=\s*(?:$|[,.;?!]|and\b|or\b|with\b|that\b|near\b))/g, asPrice);
   for (const m of [...rest.matchAll(bound)].reverse()) {
     const [,op,currency,a,currency2,b] = m;
     const left = rest.slice(0,m.index), right = rest.slice(m.index+m[0].length);

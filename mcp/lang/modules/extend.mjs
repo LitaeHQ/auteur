@@ -215,7 +215,8 @@ export function install({ s, GtaError, globals }) {
 }
 
 // Keep the verification script out of the user's own namespace, even on a machine with a "verifyDouble".
-const probe = 'verifyDouble_' + randomUUID().slice(0, 8);
+// The same name each time: a check whose text changes with every start never counts as run.
+const probe = 'verifyDouble_languageCheck';
 export const checks = [
   { name: 'a call defined once is there for the next script', code: `
     const made = await ext.define({ name: "${probe}", args: ["n"], summary: "Doubles a number, for the language checks. Returns the number.",

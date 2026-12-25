@@ -5,7 +5,7 @@ export const api = [{
   returns: '{ state: "estimated" | "no-match" | "unavailable", matches: [{ part: { model, rot, scale }, originalM, sizeM, deltaM, errorPct, evidence, placement? }], closest?, scanned, matched, rejected, gaps, visualConfirmed: null }',
   tags: ['find parts', 'fit', 'scale', 'size', 'box', 'assembly', 'model', 'glass', 'building', 'windows', 'wall', 'shell', 'material', 'offline', 'prop'],
   required: ['state', 'matches', 'rejected', 'gaps'],
-  summary: 'Find prefab.build parts by scaled dimensions and material in the local catalog. No game calls. size: target [width X, length Y, height Z] metres in the parent frame; null skips an axis. min/max: hard bounds in the same form. Ranks by worst relative error after one uniform scale; tolerance: 0.1 allows 10% per requested axis. orient: fixed, upright (also 90° yaw), or any (all six axis orders). material: glass (reflection slot, not just a name), emissive or light. kind: building searches map pieces instead of props; near: [x,y,z] requires a recorded placement within the given horizontal metres, not proof it will stream. Pass a match’s .part to prefab.build, measure it and inspect a picture. Pass rejected model names in exclude to try alternatives. closest misses tolerance and is not a match.',
+  summary: 'Find prefab.build parts by scaled dimensions and material in the local catalog. No game calls. size: target [width X, length Y, height Z] metres in the parent frame; null skips an axis. min/max: hard bounds in the same form. Ranks by worst relative error after one uniform scale (scale: up to 1.99 unless you give a range, at most 20; 2 to 5 are proven in the game, 10 and 20 were tried once); tolerance: 0.1 allows 10% per requested axis. orient: fixed, upright (also 90° yaw), or any (all six axis orders). material: glass (reflection slot, not just a name), emissive or light. kind: building searches map pieces instead of props; near: [x,y,z] requires a recorded placement within the given horizontal metres, not proof it will stream. Pass a match’s .part to prefab.build, measure it and inspect a picture. Pass rejected model names in exclude to try alternatives. closest misses tolerance and is not a match.',
   example: 'return await prefab.parts({ query: "wall", size: [2, null, 1], max: [null, 0.2, null], material: "glass" })',
 }];
 
@@ -27,6 +27,7 @@ function options(spec, GtaError) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) fail('give { size: [width, length, height], ... }.');
   for (const key of Object.keys(spec)) if (!FIELDS.includes(key)) fail('unknown field ' + key + '; use ' + FIELDS.join(', '));
   const { size, min = empty, max = empty, query, kind = 'object', near, within = 250, material,
+    // The default ends under 2 so that a search nobody gave a range goes on finding what it found; the game itself draws more.
     scale = [0.001, 1.99], tolerance = 0.1, orient = 'upright', exclude = [], limit = 5 } = spec;
   for (const [k, v] of Object.entries({ size, min, max }))
     if (!Array.isArray(v) || v.length !== 3 || [...v].some(n => n !== null && !(Number.isFinite(n) && n >= 0.001 && n <= 10000)))
@@ -40,9 +41,9 @@ function options(spec, GtaError) {
   if ((spec.within !== undefined && near === undefined) || !Number.isInteger(within) || within <= 0 || within > 1000)
     fail('within requires near and a whole number of metres (1..1000).');
   if (material !== undefined && (typeof material !== 'string' || !Object.hasOwn(MATERIAL, material))) fail('material is "glass", "emissive" or "light".');
-  if (!Array.isArray(scale) || scale.length !== 2 || [...scale].some(n => !Number.isFinite(n) || n < 0.001 || n >= 2) ||
+  if (!Array.isArray(scale) || scale.length !== 2 || [...scale].some(n => !Number.isFinite(n) || n < 0.001 || n > 20) ||
       Math.ceil(scale[0] * 1000 - EPS) > Math.floor(scale[1] * 1000 + EPS))
-    fail('scale: give [low, high] containing a step of 0.001, above zero and under 2.');
+    fail('scale: give [low, high] containing a step of 0.001, above zero and at most 20.');
   if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 1) fail('tolerance: 0..1, e.g. 0.1 for 10%.');
   if (!['fixed', 'upright', 'any'].includes(orient)) fail('orient: fixed, upright or any.');
   if (!Array.isArray(exclude) || exclude.length > 256 || [...exclude].some(n => typeof n !== 'string' || !n.trim())) fail('exclude: up to 256 model names.');

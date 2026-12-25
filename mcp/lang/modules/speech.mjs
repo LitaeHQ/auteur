@@ -63,9 +63,10 @@ export function install({ globals, req, sleep, GtaError }) {
     const previous = active.hooks?.find(h => BigInt(h.nativeId) === BigInt(id) && h.log);
     if (previous && !previous.inspectObjects) throw new GtaError('This native is already watched without object inspection. Stop that watch first.');
     const since = (await hooks.read({ limit: 1 })).headSeq;
-    if (!previous) await hooks.watch(name, { inspectObjects: true });
+    const span = Math.min(30000, Math.max(100, ms));
+    if (!previous) await hooks.watch(name, { inspectObjects: true, for: span + 5000 });
     try {
-      await sleep(Math.min(30000, Math.max(100, ms)));
+      await sleep(span);
       const events = (await hooks.read({ native: id, since, limit: 1000 })).calls || [];
       const hits = events.filter(c => c.args?.[index] && BigInt(c.args[index]) >= 0x100000000n && BigInt(c.args[index]) < 0x800000000000n);
       const object = hits.find(c => c.object?.argIndex === index)?.object;
@@ -80,6 +81,11 @@ export function install({ globals, req, sleep, GtaError }) {
 }
 
 export const checks = [
+  { name: 'a place can be the first argument of a native, with or without more after it, and a list is still the arguments', in: ['sim', 'game'], code: `
+    const at = await me.pos(), one = await native.call("GET_NUMBER_OF_FIRES_IN_RANGE", at, 5), two = await native.call("GET_NUMBER_OF_FIRES_IN_RANGE", [at, 5]), three = await native.call("GET_INTERIOR_AT_COORDS", at), four = await native.call("GET_INTERIOR_AT_COORDS", [at]);
+    const five = await native.call("GET_RATIO_OF_CLOSEST_POINT_ON_LINE", at, [at[0] - 3, at[1], at[2]], [at[0] + 3, at[1], at[2]], true), why = await native.call("GET_NUMBER_OF_FIRES_IN_RANGE", [at]).then(() => "", e => e.message);
+    log(one, two, three, four, five, why.slice(-40));
+    return one === two && three === four && [one, two, three, four].every(v => typeof v === "number") && typeof five === "number" && /got 1/.test(why)` },
   { name: 'typed ABI ledger name and id', in: ['sim'], changes: true, code: `
     const ped = await spawn.ped("cs_mandy");
     try {

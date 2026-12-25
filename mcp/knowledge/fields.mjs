@@ -7,6 +7,7 @@
 //       'catalog' = the game's item catalog (names, prices, descriptions); 'dump' = DurtyFree's gta-vi-data-dumps;
 //       'wiki' = gta.wiki (may describe another GTA: the record says which);
 //       'live' = asked of the running game when a query needs it, remembered per game build.
+//       'tried' = tried out in the running game while this was written (trailers.mjs).
 // live: 'model' = the game answers for a model without anything appearing; 'instance' = one has to exist for a moment.
 // best: which end "the best one" means; words: [word, direction] where direction -1 is highest first.
 export const FIELDS = {
@@ -35,6 +36,7 @@ export const FIELDS = {
     heightM: { unit: 'm', from: 'live', live: 'model', words: [['tallest', -1], ['lowest', 1]] },
     seatSlots: { numeric: ['seats', 'seat', 'seat slots'], unit: 'seat slots (some are not real seats)', from: 'live', live: 'model', words: [['most seats', -1], ['seats', -1], ['passengers', -1]] },
     seats: { unit: 'seats', from: 'wiki' },
+    tows: { from: 'tried' }, towedBy: { from: 'tried' },
     // What the model is made of, read from its shaders in the game's files (tools/extract-assets.mjs). glassBy says
     // whether glass comes from a shader with the reflection slot or from the model's name alone.
     materials: { from: 'files' }, glass: { from: 'files', facet: true }, glassBy: { from: 'files', facet: true }, glassShaders: { from: 'files' },
@@ -51,7 +53,7 @@ export const FIELDS = {
   place: {
     name: { from: 'files' }, category: { from: 'files', facet: true }, region: { from: 'files', facet: true },
     district: { from: 'files', facet: true }, interior: { from: 'files', facet: true }, pos: { unit: '[x, y, z]', from: 'files' },
-    posKind: { from: 'files', facet: true }, arrival: { unit: '[x, y, z] feet height', from: 'files' }, arrivalKind: { from: 'files', facet: true },
+    posKind: { from: 'files', facet: true }, arrival: { unit: '[x, y, z] feet height', from: 'files' }, arrivalKind: { from: 'files', facet: true }, arrivalProven: { from: 'measured' }, arrivalLeaves: { from: 'measured', facet: true }, arrivalPart: { from: 'measured' }, arrivalException: { from: 'measured' }, arrivalSource: { from: 'measured' },
     entrance: { unit: '[x, y, z] outside a door, feet height', from: 'files' }, entranceKind: { from: 'files', facet: true }, entranceSource: { from: 'files' },
     streetSide: { unit: '[x, y, z] 4 m out from the entrance', from: 'files' }, floors: { unit: '[{ z, name }]', from: 'files' },
     floorCount: { numeric: ['floors', 'storeys', 'stories'], from: 'files', words: [['most floors', -1], ['tallest', -1]] },
@@ -60,12 +62,12 @@ export const FIELDS = {
   },
   interior: {
     name: { from: 'files' }, group: { from: 'files', facet: true }, pos: { unit: '[x, y, z]', from: 'files' }, rooms: { from: 'files' },
-    posKind: { from: 'files', facet: true }, arrival: { unit: '[x, y, z] feet height', from: 'files' }, arrivalKind: { from: 'files', facet: true },
+    posKind: { from: 'files', facet: true }, arrival: { unit: '[x, y, z] feet height', from: 'files' }, arrivalKind: { from: 'files', facet: true }, arrivalProven: { from: 'measured' }, arrivalLeaves: { from: 'measured', facet: true }, arrivalPart: { from: 'measured' }, arrivalException: { from: 'measured' }, arrivalSource: { from: 'measured' },
     entrance: { unit: '[x, y, z] outside a door, feet height', from: 'files' }, entranceKind: { from: 'files', facet: true }, entranceSource: { from: 'files' },
     streetSide: { unit: '[x, y, z] 4 m out from the entrance', from: 'files' }, floors: { unit: '[{ z, name }]', from: 'files' },
     floorCount: { numeric: ['floors', 'storeys', 'stories'], from: 'files', words: [['most floors', -1], ['tallest', -1]] },
     origin: { unit: '[x, y, z] where the game places the interior', from: 'files' }, headingDeg: { unit: 'degrees', from: 'files' },
-    doorsOutside: { numeric: ['doors'], from: 'files', words: [['most doors', -1]] }, openingsOutside: { from: 'files' }, elevatorsOutside: { from: 'files' }, portalsOutside: { from: 'files' }, lightSources: { from: 'files' },
+    doorsOutside: { numeric: ['doors'], from: 'files', words: [['most doors', -1]] }, openingsOutside: { from: 'files' }, elevatorsOutside: { from: 'files' }, windowsOutside: { from: 'files' }, portalsOutside: { from: 'files' }, lightSources: { from: 'files' },
     inside: { unit: '[x, y, z] 1 m inside the entrance or the elevator door', from: 'files' }, insideSource: { from: 'files' }, entranceWidthM: { unit: 'm', from: 'files' },
     roomCount: { numeric: ['rooms'], from: 'files', words: [['biggest', -1], ['largest', -1], ['most rooms', -1]] }, sizeM: { unit: 'm across', from: 'files', words: [['biggest', -1], ['largest', -1], ['smallest', 1]] },
     distanceM: { unit: 'm', from: 'query', words: [['nearest', 1], ['closest', 1], ['near', 1]] },
@@ -91,10 +93,14 @@ export const FIELDS = {
   ped: {
     name: { from: 'dump' }, model: { from: 'dump' }, ageGroup: { from: 'dump', facet: true },
     gender: { from: 'files', facet: true }, isStory: { from: 'files', facet: true },
+    wealth: { from: 'files', facet: true }, personality: { from: 'dump', facet: true }, unnamed: { from: 'files', facet: true }, wears: { from: 'files' }, castIn: { from: 'files' }, usedByScripts: { from: 'files' }, dressesLike: { unit: 'model (likeness of the wardrobes, 0..1)', from: 'files' }, outfitCount: { from: 'files' },
     size: { from: 'dump', facet: true }, scale: { from: 'dump', words: [['biggest', -1], ['largest', -1], ['smallest', 1], ['tallest', -1]] },
   },
   clothing: {
     name: { from: 'catalog' }, category: { from: 'catalog', facet: true },
+    // What the piece is (clothing_classes.mjs). classSure: certain (the game's category means one class), high (its name decides), low.
+    class: { from: 'catalog', facet: true }, type: { from: 'catalog', facet: true }, for: { from: 'catalog', facet: true }, colourName: { from: 'catalog', facet: true },
+    gameCategory: { from: 'catalog', facet: true }, classFrom: { from: 'catalog' }, classSure: { from: 'catalog', facet: true },
     price: { defaultUnit: true, unit: '$', from: 'catalog', words: [['expensive', -1], ['cheapest', 1]] }, colour: { from: 'catalog' },
   },
   animation: {
@@ -168,7 +174,7 @@ export const FIELDS = {
 };
 
 // Where a goto to a place or an interior should end, named with the call: its arrival point and what that point is.
-const arrivesAt = r => (Array.isArray(r.arrival) ? `  // arrival: ${r.arrivalKind} [${r.arrival.join(', ')}]${r.entranceSource ? ' from ' + r.entranceSource : ''}` : '');
+const arrivesAt = r => (r.arrivalException ? `  // no good arrival on build ${r.arrivalBuild}: ${r.arrivalException}` : Array.isArray(r.arrival) ? `  // arrival: ${r.arrivalKind} [${r.arrival.join(', ')}]${r.entranceSource ? ' from ' + r.entranceSource : ''}${r.arrivalProven ? '; proven: ' + r.arrivalProven : ''}` : '');
 
 // Kinds that are things in the world a goal can be about, and the call that acts on one.
 export const KIND_USE = {

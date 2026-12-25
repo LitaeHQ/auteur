@@ -7,7 +7,7 @@ export const api=[{name:'backdrop.plan',
   sig:'backdrop.plan({panel, planes, shots, scales?, depthGapM?, clearanceM?, keepOut?, maxChecks?})',
   returns:'{state:"planned"|"blocked",source:"supplied",spec,panel,shots,diagnostics,visualConfirmed:null,worldClearance:null,executed:false}',
   tags:['backdrop','matte','flat','stage','scene','screen background','negative space','set layout','plate','framing','virtual production','panel'],
-  summary:'Offline. Design one real-size upright backdrop from a supplied model box and several authored shots. Cover padded subject boxes and extra picture rectangles behind their depth while protecting explicit open screen windows and supplied set keep-outs. Pick a model pivot and return checked setLayout input suitable for independent prefab export. Nothing is spawned or visually verified. See docs/backdrop.md.',example:ex,
+  summary:'Offline. Design one real-size upright backdrop from a supplied model box and several authored shots. Cover padded subject boxes and extra picture rectangles behind their depth while protecting explicit open screen windows and supplied set keep-outs. scales: 1 to 8 sizes to try, 0.01 to 20 (2 to 5 are proven in the game, 10 and 20 were tried once). Pick a model pivot and return checked setLayout input suitable for independent prefab export. Nothing is spawned or visually verified. See docs/backdrop.md.',example:ex,
 }];
 
 const eps=1e-8, ne=.05, d=Math.PI/180;
@@ -104,7 +104,7 @@ export function install({GtaError,globals}) {
     const base=box(panel.box,60);
     need(n(depthGapM,.01,20)&&n(clearanceM,0,5)&&Number.isInteger(maxChecks)&&n(maxChecks,64,8000),'invalid depth gap, clearance or search budget');
     between(scales,1,8,'scale');
-    need(scales.every(x=>n(x,.01,1.99))&&new Set(scales).size===scales.length,'use distinct positive panel scales below 2');
+    need(scales.every(x=>n(x,.01,20))&&new Set(scales).size===scales.length,'use distinct panel scales from 0.01 to 20');
     const obstacle=sane(keepOut,0,12,'world keep-out').map(([key,o])=>{
       fields(o,['pos','yawDeg','box'],'keep-out');
       need(v(o.pos,3)&&n(o.yawDeg??0,-360,360),'expected keep-out world pose');

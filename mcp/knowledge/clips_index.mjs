@@ -1,20 +1,20 @@
 // Auteur - Resolved GTA VI Animation Clip Dictionary Index (52,921 dicts / 294,836 clips).
-// Lazy-loads mcp/knowledge/data/clips-1794606036.json when present on disk.
+// Lazy-loads the clips of the build that runs (build_data.mjs says which file), when present on disk.
 import fs from "node:fs";
-import path from "node:path";
-
-const DATA_DIR = path.join(import.meta.dirname, "data");
-const CLIPS_PATH = path.join(DATA_DIR, "clips-1794606036.json");
+import { dataFor, onBuildChange } from "./build_data.mjs";
 
 let cache = null;
 let loaded = false;
+let from = null;
+onBuildChange(() => { cache = null; loaded = false; });
 
 function loadIndex() {
   if (loaded) return cache;
   loaded = true;
-  if (!fs.existsSync(CLIPS_PATH)) return null;
+  from = dataFor("clips");
+  if (!from.build) return null;
   try {
-    cache = JSON.parse(fs.readFileSync(CLIPS_PATH, "utf8"));
+    cache = JSON.parse(fs.readFileSync(from.file, "utf8"));
   } catch {
     cache = null;
   }
@@ -27,6 +27,7 @@ export function clipsIndexSummary() {
   return {
     available: true,
     build: idx.build,
+    ...(from.note ? { note: from.note } : {}),
     totalDicts: idx.totalDicts,
     namedDicts: idx.namedDicts,
     totalClips: idx.totalClips,

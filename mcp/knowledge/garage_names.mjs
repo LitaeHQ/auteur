@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
 export const GARAGE_NAMES = path.join(HERE, 'data', 'garage-names.txt');
-export const KEROSENE_DEFAULT = path.join(ROOT, 'build', 'kerosene');
+export const KEROSENE_DEFAULT = ['upstream', 'build'].map(d => path.join(ROOT, d, 'kerosene')).find(d => fs.existsSync(path.join(d, 'data'))) || path.join(ROOT, 'build', 'kerosene');
 export const HOW_TO_GET = 'clone Kerosene (https://github.com/ACDevkit/Kerosene, MIT) into build/kerosene, then run node mcp/knowledge/garage_names.mjs';
 
 export function buildGarageNames(kerosene = KEROSENE_DEFAULT, out = GARAGE_NAMES) {

@@ -17,7 +17,7 @@ export const api = [
     sig: 'await intent.expect(spec)',
     returns: '{ ok, passed: [name], failed: [{ name, want, got, why }], results: [{ name, ok, got, want, why }] }',
     tags: ['intent', 'expect', 'verify', 'check', 'readback', 'compare', 'what looks wrong', 'assert scene'],
-    summary: 'Reads every expectation of spec once and compares it with what is wanted. Each expectation is { name, read: async () => value, want } where want is a value (deep equal, no text coercion), a predicate function (may be async; true / { ok, why } / text = failure reason / other truthy passes), { near, tol } (a number or [x, y, z] within tol, metres for positions; [x, y] compares x, y only), { min, max }, or { angle, tol } (degrees, wrapping round 360); NaN fails every number shape. An expectation may instead (or also) have look: async (picture, { got, vision, colourIn, changedFrom }) => bool | { ok, why }, judged on a picture of the game taken for it (a PNG without the overlay: picture.saved its file, picture.data base64). colourIn(box, colour) measures how much of a normalized [left, top, right, bottom] box has that colour (vision.colourIn: { fraction, matched, pixels, mean }); changedFrom(earlierPicture, box) how much of it differs from an earlier picture (vision.diff). Hold the camera still (cam.lookAt) so boxes mean the same place in every picture. Names must differ. A read that throws counts as failed with the error as why; a test that throws says "test threw". intent.reads has ready-made reads (pos, heading, health, inShot, ...).',
+    summary: 'Reads every expectation of spec once and compares it with what is wanted. Each expectation is { name, read: async () => value, want } where want is a value (deep equal, no text coercion), a predicate function (may be async; true / { ok, why } / text = failure reason / other truthy passes), { near, tol } (a number or [x, y, z] within tol, metres for positions; [x, y] compares x, y only), { min, max }, or { angle, tol } (degrees, wrapping round 360); NaN fails every number shape. An expectation may instead (or also) have look: async (picture, { got, vision, colourIn, changedFrom }) => bool | { ok, why }, judged on a picture of the game taken for it (a PNG without the overlay: picture.saved its file, picture.data base64). colourIn(box, colour) measures how much of a normalized [left, top, right, bottom] box has that colour (vision.colourIn: { fraction, matched, pixels, mean }); changedFrom(earlierPicture, box) how much of it differs from an earlier picture (vision.diff). To hold a scene to a sentence, use read: intent.reads.looks({ car }, "a red car, not covered"), want: intent.looksRight: it records and judges a picture (vision.take, vision.judge) and fails with what looks wrong, or with what cannot be told. Hold the camera still (cam.lookAt) so boxes mean the same place in every picture. Names must differ. A read that throws counts as failed with the error as why; a test that throws says "test threw". intent.reads has ready-made reads (pos, heading, health, inShot, ...).',
     example: 'const r = await intent.expect([{ name: "player healthy", read: intent.reads.health(me), want: { min: 150 } }, { name: "facing north", read: intent.reads.heading(me), want: { angle: 0, tol: 20 } }]); return r.failed;',
   },
   {
@@ -406,6 +406,8 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
   }
 
   const reads = {
+    // What the picture shows of a sentence, short enough for a report. The cast and options are those of vision.take.
+    looks: (cast, sentence, opts) => async () => { const r = await globals.vision.judge(await globals.vision.take(cast, opts), sentence); return { verdict: r.verdict, wrong: r.wrong, unsure: r.unsure, notJudged: r.notJudged, sheet: r.sheet?.path }; },
     pos: e => async () => nat('GET_ENTITY_COORDS', e, false),
     heading: e => async () => degrees(await nat('GET_ENTITY_HEADING', e)),
     health: e => async () => nat('GET_ENTITY_HEALTH', e),
@@ -687,8 +689,10 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
     }
   }
 
+  // For want beside reads.looks. What cannot be told is not taken for right.
+  const looksRight = r => r?.verdict === 'yes' ? { ok: true } : { ok: false, why: r?.verdict === 'no' ? r.wrong.join('; ') : `cannot tell: ${(r?.unsure || ['no judgment']).join('; ')}` };
   const journals = () => open().filter(st => st.list.length || st.pending).map(st => ({ token: st.token, label: st.label, changes: st.list.map(x => x.name) }));
-  return { globals: { intent: { expect, correct, journal, undo, journals, reads, place, judge } } };
+  return { globals: { intent: { expect, correct, journal, undo, journals, reads, place, judge, looksRight } } };
 }
 
 // The picture checks stage themselves on open ground with no traffic, at noon; boxOn projects a region's corners.

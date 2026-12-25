@@ -10,23 +10,6 @@
 // ... in order and the names include the joaat of names vicerpf's `refs` gives the same slots (DiffuseTex, BumpTex,
 // SpecularTex). The shader's own name is not identified in the block, so a shader is told by its parameter names.
 
-// Parameter names whose joaat is known: from GTA's shader conventions, kept only where the hash occurs in GTA VI's
-// models (tools/extract-assets.mjs counts each one it sees). A hash without a name stays a hash.
-const PARAM_NAMES = ('DiffuseTex BumpTex SpecularTex EmissiveTex DetailTex DirtTex TintPaletteTex EnvironmentTex DiffuseTex2 BumpTex2 ' +
-  'SpecularTex2 DistanceMapTex PlateBgTex FontTex DamageTex NormalTex HeightTex WaveTex FlowTex FoamTex ' +
-  'emissiveMultiplier TintPaletteSelector bumpiness specularIntensityMult specularFalloffMult specularFresnel ' +
-  'dirtLevelMod dirtColor envEffScale envEffThickness envEffTexTileUV detailSettings wetnessMultiplier ' +
-  'globalAnimUV0 globalAnimUV1 HardAlphaBlend AlphaTest alphaTestValue UVScrollSpeed matDiffuseColor ' +
-  'parallaxSelfShadowAmount heightScale heightBias reflectivePower FresnelScale RefractionIndex ' +
-  'tintPaletteSelector paletteSelector windGlobalParams umGlobalParams').split(' ');
-let names = null;
-export function paramNames(joaat) {
-  if (names) return names;
-  names = new Map();
-  for (const n of PARAM_NAMES) names.set(joaat(n) >>> 0, n);
-  return names;
-}
-
 // The parameter blocks of one model: [{ textures: [hash...], params: [hash...] }].
 export function shaderBlocks(buf) {
   const out = [];

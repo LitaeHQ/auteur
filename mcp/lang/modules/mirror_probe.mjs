@@ -33,7 +33,6 @@ const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
 const norm=x=>Math.hypot(...x);
 const mul=(a,n)=>a.map(v=>v*n);
 const add=(a,b)=>a.map((v,i)=>v+b[i]);
-const sub=(a,b)=>a.map((v,i)=>v-b[i]);
 const unit=x=>mul(x,1/norm(x));
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const enc=a=>Math.round(255*clamp(a<=.0031308?12.92*a:1.055*a**(1/2.4)-.055));

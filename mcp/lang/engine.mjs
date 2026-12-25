@@ -6,18 +6,24 @@
 // knowledge base; what the game can be asked comes from the natives database; what is safe comes
 // from what has run before (learned.mjs); work that belongs inside the game (asking many entities at once, waiting
 // for a condition, repeating something every frame) is handed to the addon as one request.
+import { strangers, numberFirst, lostPerson } from './options.mjs';
+import { onOff, onlyNumbers } from './onoff.mjs';
+import { oneOrAll, noLostOptions, whose } from './given.mjs';
+import { versionNamed } from '../knowledge/vehicle_versions.mjs';
 import { methodName, joaatExact } from './method_names.mjs';
 import vm from 'node:vm';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 import { API, byName } from './api.mjs';
 import { Bridge, GameError, GameLostError } from '../bridge.mjs';
-import { Natives, buildCalls, readCalls, buildTemplate, readTemplate, buildCondition, modelKey, hex, unitsOf, auditedSignature } from '../natives.mjs';
+import { Natives, buildCalls, readCalls, buildTemplate, readTemplate, buildCondition, modelKey, hex } from '../natives.mjs';
 import * as files from '../gamefiles.mjs';
 import { operations } from './api.mjs';
 import { MODULES, MODULE_PROBLEMS } from './modules.mjs';
+import { setRunningBuild } from '../knowledge/build_data.mjs';
 import { Observed } from './observed.mjs';
 import { Learned } from './learned.mjs';
 
@@ -57,6 +63,17 @@ const ADDRESS_ACT_OPS = new RegExp('^(?:anim\\.play(?::(?:play|stop))?|(?:' + ['
   'ped.giveWeapon', 'ped.hold', 'ped.release', 'ped.scenario', 'ped.stop', 'scenario.use', 'scene.start', 'world.teleport', 'vehicle.applyPreset', 'vehicle.fit',
   'vehicle.paint', 'vehicle.removePart', 'vehicle.restore'].map(o => o.replace('.', '\\.')).join('|') + ')(?::.*)?)$');
 
+const SOMEBODY = Object.fromEntries(Object.entries({
+  a_m_x_aa_daywear_casual_mixed_mid_00: 'man guy male dude fellow person someone somebody anyone civilian pedestrian passer-by passerby bystander stranger citizen human adult npc ped neighbor neighbour',
+  a_f_x_aa_daywear_casual_mixed_mid_00: 'woman lady female gal',
+  s_m_x_kc_policeambient_00: 'cop policeman officer police|officer police|man patrolman',
+  s_f_x_bv_policeambient_00: 'policewoman police|woman female|cop female|officer',
+  s_m_x_aa_armoredswat_00: 'swat swat|officer soldier',
+  a_m_x_aa_criminalcity_casual_mixed_mid_00: 'thug gangster criminal robber gang|member crook mugger',
+  s_m_x_aa_officeworkermid_00: 'businessman office|worker',
+  s_m_x_aa_medicalstaff_00: 'doctor',
+}).flatMap(([id, words]) => words.split(' ').map(w => [w.replace('|', ' '), id])));
+
 export class Engine {
   constructor() {
     this.bridge = new Bridge();
@@ -88,8 +105,9 @@ export class Engine {
     let h = this.bridge.hello;
     if (!h) h = this.bridge.hello = await this.bridge.request('hello');
     if (!this.natives.load(h.game_build)) {
-      throw new GtaError(`No matching native catalogue for game build ${h.game_build}. Install natives-${h.game_build}.json in mcp/data or point AUTEUR_NATIVES at a catalogue with that PE timestamp.`);
+      throw new GtaError(`No matching native catalogue for game build ${h.game_build}. Install natives-${h.game_build}.json in mcp/data or point AUTEUR_NATIVES at a catalogue with that PE timestamp. node tools/port-build.mjs <the game's exe> writes one, with the addresses the addon needs (docs/new-build.md).`);
     }
+    setRunningBuild(h.game_build);  // the clips and scripts that answer are this build's
     if (!this.observed || this.observed.build !== String(h.game_build)) {
       if (this.observed) {
         this.knowledge = undefined;
@@ -185,6 +203,8 @@ export class Engine {
   async resolve(kind, what, { strict = false, kinds } = {}) {
     if (what && typeof what === 'object' && (Array.isArray(what.pos) || what.model || what.id || what.hash)) return what;
     if (typeof what !== 'string' || !what.trim()) throw new GtaError(`Expected the name of a ${kind} (or a record from facts), got ${JSON.stringify(what)}.`);
+    // An everyday word for somebody is an ordinary passer-by, a uniform or a trade, not the model whose name has those letters in it.
+    if (kind === 'ped') { const id = SOMEBODY[lower(what.trim()).replace(/^(a|an|some|the|random|normal|ordinary|regular) /, '')]; if (id) return { kind: 'ped', id, model: id, name: id }; }
     const weaponAliases = { ak: 'Assault Rifle', ak47: 'Assault Rifle', 'ak-47': 'Assault Rifle', 'ak 47': 'Assault Rifle', m4: 'Carbine Rifle', m4a1: 'Carbine Rifle', deagle: 'Heavy Pistol' };
     const trimmed = what.trim();
     const searchTerm = kind === 'weapon' && weaponAliases[lower(trimmed)] ? weaponAliases[lower(trimmed)] : trimmed;
@@ -236,9 +256,9 @@ export class Engine {
     try {
       // With the game closed a script can still ask what is known (facts, wiki, the decompiled scripts, clips, the
       // natives database): only a call that touches the game fails, with the reason the game could not be reached.
-      try { s.h = await this.hello(); } catch (e) { if (!(e instanceof GameError)) throw e; s.offline = e; s.h = { offline: true, protocol: 0 }; }
+      try { s.h = await this.hello(); } catch (e) { if (!(e instanceof GameError)) throw e; s.offline = e; s.h = { offline: true, protocol: 0 }; if (/\bshot\s*\(/.test(code)) s.h.pid = files.runningGame() || undefined; }
       s.logFrom = s.offline ? 0 : files.logSize(s.h);
-      s.deadline = Date.now() + timeoutMs;
+      s.deadline = this.bridge.clock() + timeoutMs;  // stands still while the game is paused, as every wait below
       if (this.restartedNote && !s.offline) { s.logs.push(this.restartedNote); this.restartedNote = null; }
       for (const p of MODULE_PROBLEMS) s.logs.push(`NOTE: part of the language is missing: ${p}. Its calls are not there (or are their older form) until that file is repaired.`);
       for (const name of this.justLearned || []) s.logs.push(`NOTE: an earlier game session stopped inside the native ${name}: it is refused from now on (native.call("${name}", args, { unsafe: true }) calls it anyway).`);
@@ -252,17 +272,25 @@ export class Engine {
       // silently. So a script that speaks of the player asks once, before its first line; one that does not (a
       // lookup in what is known) pays nothing, and asks only if a call turns out to need the player after all.
       s.player = this.playerHandle || (s.h && s.h.player) || null;
+      if (/\b(?:me|spawn|world|vehicle|cam|native|prefab|shot)\b|player/i.test(code)) await this.settle(s);
       if (/\bme\b|player/i.test(code) || !s.player) await this.refreshPlayer(s);
       s.controller.signal.throwIfAborted();
       const shared = this.#sharedScope();
       return await this.als.run(s, async () => {
         const done = new vm.Script(`(async () => {${code}\n})()`, { filename: 'script' }).runInContext(shared.context, { timeout: 10000 });
-        const timeout = new Promise((_, reject) => { timer = setTimeout(() => { reject(new GtaError(`The script was stopped after ${Math.round(timeoutMs / 1000)} s (timeout_s raises the limit; background: true keeps a long script running).`)); s.stop("timeout"); }, timeoutMs); });
+        const timeout = new Promise((_, reject) => { timer = this.bridge.after(timeoutMs, () => { reject(new GtaError(`The script was stopped after ${Math.round(timeoutMs / 1000)} s (timeout_s raises the limit; background: true keeps a long script running).`)); s.stop("timeout"); }); });
         const cancelled = new Promise((_, reject) => s.controller.signal.addEventListener('abort', () => reject(s.controller.signal.reason), { once: true }));
         return await Promise.race([done, timeout, cancelled]);
       });
+    } catch (e) {
+      // What a script that dies must not leave going (a timeline that holds the camera): its owner said how to end it. First
+      // nothing more goes out for it: a call it never awaited may still be on its way through the language.
+      s.controller.abort(e);
+      for (const end of s.onFail || []) await end().catch(() => {});
+      throw e;
     } finally {
-      clearTimeout(timer);
+      for (const end of s.onEnd || []) await end().catch(() => {});  // and what ends with every script, dead or done
+      timer?.();
       this._activeScripts--;
       if (this._activeScripts === 0 && this._shared) {
         const keys = Object.getOwnPropertyNames(this._shared.context);
@@ -271,6 +299,38 @@ export class Engine {
         }
       }
     }
+  }
+
+  // For about ten seconds after the world appears the game is still placing the player itself (loading picture, fade,
+  // player frozen): a teleport made then is undone and what is spawned lands in a world not loaded. The first script on
+  // a game that has just started waits for that to end. Asked once per game process, and only of a young one.
+  async settle(s) {
+    const pid = s.h && s.h.pid;
+    if (!pid || s.offline || s.h.simulator || this._settledPid === pid || !this.natives.list.length) return;
+    // Said once per game process for every program that connects to it: the first pays, the rest read this file.
+    // One file per game: with two games running, a shared one would make each wait again after the other.
+    const mark = path.join(os.tmpdir(), `auteur-settled-${Number(pid)}`);
+    let seen = null;
+    try { seen = fs.readFileSync(mark, 'utf8'); } catch { /* nobody yet */ }
+    if (!(s.h.ticks < 20000) || seen === String(pid)) { this._settledPid = pid; return; }
+    const t0 = Date.now();
+    try {
+      const { steps, plan } = buildCalls(this.natives, [{ name: 'GET_IS_LOADING_SCREEN_ACTIVE', args: [] }, { name: 'IS_SCREEN_FADED_IN', args: [] },
+        { name: 'PLAYER_PED_ID', args: [] }, { name: '_IS_ENTITY_FROZEN', args: ['$2'] }]);
+      const limit = Math.min(30000, Math.max(0, s.deadline - this.bridge.clock() - 5000));
+      let steady = 0;
+      while (Date.now() - t0 < limit) {
+        s.controller.signal.throwIfAborted();
+        const [loading, seen, , frozen] = readCalls(plan, (await this.bridge.request('batch', { steps })).results).map(r => r.result);
+        steady = !loading && seen && !frozen ? steady + 1 : 0;
+        if (steady >= 16) break;  // four seconds: it fades in, out and in again before it lets go of the player
+        await new Promise(r => setTimeout(r, 250));
+      }
+      const took = Date.now() - t0;
+      if (took > 800) s.logs.push(`NOTE: the game had just started and was still placing the player: this script waited ${(took / 1000).toFixed(1)} s for that.`);
+    } catch (e) { if (s.controller.signal.aborted) throw e; /* a build without these natives: nothing to wait on */ }
+    this._settledPid = pid;
+    try { fs.writeFileSync(mark, String(pid)); } catch { /* the next program waits again */ }
   }
 
   // Asks the game which ped the player is now. Once per script: after it the script's handle is known good.
@@ -409,6 +469,12 @@ export class Engine {
       try {
         const r = await E.bridge.request(op, params, { ...opts, signal: sess.controller.signal, onSend });
         step.state = r && typeof r === 'object' && typeof r.state === 'string' ? r.state : 'answered';
+        // The addon's own word on fields of the request that nothing read (an option passed on as it was given).
+        if (r && Array.isArray(r.unread) && r.unread.length) {
+          const said = sess.unusedSaid ??= new Set();
+          for (const k of r.unread) if (!said.has(op + ' ' + k)) { said.add(op + ' ' + k); sess.logs.push(`NOTE: ${op} did not use "${k}": it has no such option, or none that counts with the others given.`); }
+          delete r.unread;
+        }
         // What an answer that is not "verified" left open, in the addon's own words.
         if (step.state === 'partial' || step.state === 'dispatched') step.why = (Array.isArray(r.warnings) && r.warnings[0]) || r.reason || (r.verification && r.verification.method) || '';
         return r;
@@ -507,6 +573,7 @@ export class Engine {
     // ---- conditions the game checks itself, every frame ----
     const fix = e => (e && e.handle === 'player' ? (s.player ? { handle: s.player } : (() => { throw new GtaError('The player is not in the world yet.'); })()) : e);
     const condOf = (call, cmp, value, extra) => { try { return buildCondition(E.natives, call.map(fix), cmp, value, extra); } catch (e) { throw new GtaError(e.message); } };
+    const toward = to => (to instanceof Entity ? { toEntity: cellsOf(fix(to).handle) } : { to: vec(to) });
     const cond = {
       // [NAME, ...args] then a comparison with its result: cond.native(["GET_ENTITY_SPEED", car], ">", 30)
       native: (call, cmp = '!=', value = 0) => {
@@ -515,9 +582,11 @@ export class Engine {
         refuse(call[0], false);
         return condOf(call, cmp, value);
       },
-      // within `meters` of a point (the game measures each frame)
-      near: (entity, pos, meters = 10, { flat = false } = {}) => condOf(['GET_ENTITY_COORDS', entity, false], '<', meters, { as: flat ? 'dist2d' : 'dist', to: vec(pos) }),
-      far: (entity, pos, meters = 10) => condOf(['GET_ENTITY_COORDS', entity, false], '>', meters, { as: 'dist', to: vec(pos) }),
+      // within `meters` of a point, or of another entity wherever that is by then (the game measures each frame)
+      near: (entity, pos, meters = 10, { flat = false } = {}) => condOf(['GET_ENTITY_COORDS', entity, false], '<', meters, { as: flat ? 'dist2d' : 'dist', ...toward(pos) }),
+      far: (entity, pos, meters = 10, { flat = false } = {}) => condOf(['GET_ENTITY_COORDS', entity, false], '>', meters, { as: flat ? 'dist2d' : 'dist', ...toward(pos) }),
+      hurt: (entity, below) => condOf(['GET_ENTITY_HEALTH', entity], '<', below),
+      wanted: (stars = 1) => condOf(['GET_PLAYER_WANTED_LEVEL', me], '>=', stars),
       gone: entity => condOf(['DOES_ENTITY_EXIST', entity], '==', 0),
       dead: entity => condOf(['IS_ENTITY_DEAD', entity], '==', 1),
       faster: (entity, kmh) => condOf(['GET_ENTITY_SPEED', entity], '>', kmh / 3.6),
@@ -527,8 +596,10 @@ export class Engine {
       higher: (entity, meters) => condOf(['GET_ENTITY_HEIGHT_ABOVE_GROUND', entity, false], '>', meters),
       lower: (entity, meters) => condOf(['GET_ENTITY_HEIGHT_ABOVE_GROUND', entity, false], '<', meters),
     };
-    const isCond = c => c && typeof c === 'object' && typeof c.id === 'string' && typeof c.cmp === 'string';
-    const left = () => Math.max(1000, (s.deadline || Date.now() + 60000) - Date.now());
+    // Calls a setter and lets the game say, checked every frame inside it, when it reads back so. false: not within `timeout`.
+    const tookHold = async ([name, ...args], seen, timeout = 700) => !(await callsWithUntil([{ name, args }], [seen], { timeout })).wait.timed_out;
+    const isCond = c => c && typeof c === 'object' && ((typeof c.id === 'string' && typeof c.cmp === 'string') || Number.isInteger(c.key));
+    const left = () => Math.max(1000, (s.deadline || E.bridge.clock() + 60000) - E.bridge.clock());
     // One request: the addon looks every frame and answers when a condition holds or the time is up.
     const awaitConds = async (conds, { timeout = 10000, every = 0 } = {}) => {
       const ms = Math.min(timeout, left());
@@ -536,22 +607,29 @@ export class Engine {
     };
 
     // ---- flow ----
+    // A pause of the game does not count in a wait, unless this script made it (game.pause) and waits inside it.
+    const stoodStill = () => !!E.bridge.paused && E.bridge.paused !== s.ownPause;
     const sleep = async ms => {
-      const end = Date.now() + Math.max(0, Number(ms) || 0);
-      while (Date.now() < end) {
+      let left = Math.max(0, Number(ms) || 0);
+      while (left > 0) {
         if (s.stopped) throw new GtaError(`The script was stopped (${s.stopped}).`);
-        await new Promise(r => setTimeout(r, Math.min(200, end - Date.now())));
+        const at = Date.now();
+        await new Promise(r => setTimeout(r, Math.min(200, left)));
+        if (!stoodStill()) left -= Date.now() - at;
       }
     };
     // until(fn): a JavaScript condition, polled from here. until.native / .near / .any: checked inside the game.
-    const until = async (fn, { timeout = 10000, every = 100 } = {}) => {
-      if (isCond(fn)) return await until.any({ it: fn }, { timeout }).then(r => r.value);
+    const until = async (fn, { timeout = 10000, every = 100, soft = false } = {}) => {
+      if (isCond(fn)) return await until.any({ it: fn }, { timeout, soft }).then(r => (r.timedOut ? false : r.value));
       if (typeof fn !== 'function') throw new GtaError('until(fn): fn is an async function that returns something truthy when the wait is over. For a condition the game checks itself: until.native([NAME, ...args], ">", value), until.near(entity, pos, meters), until.any({ name: cond... }).');
-      const end = Date.now() + timeout;
+      let left = timeout, at = Date.now();
       for (;;) {
         const v = await fn();
         if (v) return v;
-        if (Date.now() >= end) throw new GtaError(`until(): the condition did not hold within ${timeout} ms.`);
+        const now = Date.now();
+        if (!stoodStill()) left -= now - at;
+        at = now;
+        if (left <= 0) { if (soft) return false; throw new GtaError(`until(): the condition did not hold within ${timeout} ms. { soft: true } returns false instead.`); }
         await sleep(every);
       }
     };
@@ -566,7 +644,7 @@ export class Engine {
       return { fired: names[r.fired], value: round(r.value, 3), waitedMs: r.waited_ms, frames: r.frames };
     };
     until.native = async (call, cmp, value, opts) => (await until.any({ it: cond.native(call, cmp, value) }, opts)).value;
-    until.near = async (entity, pos, meters = 10, opts) => (await until.any({ near: cond.near(entity, await point(pos), meters) }, opts)).value;
+    until.near = async (entity, pos, meters = 10, opts) => (await until.any({ near: cond.near(entity, pos instanceof Entity ? pos : await point(pos), meters) }, opts)).value;
     const log = (...values) => {
       const line = values.map(v => (typeof v === 'string' ? v : v && typeof v.then === 'function' ? '[a Promise: this call needs await]' : JSON.stringify(ser(v)))).join(' ');
       s.logs.push(line.length > 2000 ? line.slice(0, 2000) + '...' : line);
@@ -673,19 +751,39 @@ export class Engine {
         this.label = files.modelName(key) || undefined;
         return { [this.kind]: this.handle, exists, name: this.label || `model ${key}`, model: key, pos, heading: deg(heading), speedKmh: round(speed * 3.6, 1), health, maxHealth, heightAboveGroundM: round(height, 1), dead };
       }
-      async setPos(p) { await call1('SET_ENTITY_COORDS_NO_OFFSET', this, vec(p), false, false, false, -1); }
-      async move(p, heading) { return await req('entity.move', { entity: await handleOf(this), pos: vec(p), ...(heading !== undefined ? { heading } : {}) }); }
-      async setHeading(d) { await call1('SET_ENTITY_HEADING', this, Number(d) / RAD); }
+      // [x, y] is the floor there; a person's or animal's height near the floor stands them on it, exact: true takes it as given.
+      async setPos(p, { heading, exact = false } = {}) {
+        if (heading !== undefined && !Number.isFinite(Number(heading))) throw new GtaError(`entity.setPos: heading is degrees, and it got ${JSON.stringify(heading)}.`);
+        const pos = Array.isArray(p) && p.length === 2 ? p.map(Number) : Array.isArray(p) ? vec(p) : await point(p);
+        if ((s.h.protocol || 3) < 4) { await call1('SET_ENTITY_COORDS_NO_OFFSET', this, vec(p), false, false, false, -1); return { state: 'dispatched' }; }
+        return await req('entity.move', { entity: await handleOf(this), pos, ...(heading !== undefined ? { heading } : {}), ...(exact ? { exact: true } : {}) });
+      }
+      async move(p, heading, options = {}) { return await this.setPos(p, { ...options, ...(heading !== undefined ? { heading } : {}) }); }
+      async setHeading(d) { return await this.face(Number(d)); }
       async face(targetOrDeg, opts = {}) {
         const body = { entity: await handleOf(this), ...opts };
-        if (typeof targetOrDeg === 'number') body.heading = targetOrDeg;
+        if (typeof targetOrDeg === 'number') { if (!Number.isFinite(targetOrDeg)) throw new GtaError('entity.setHeading(degrees) or entity.face(degrees | entity | [x, y, z]): that is no number.'); body.heading = targetOrDeg; }
         else if (targetOrDeg instanceof Entity) body.target = await handleOf(targetOrDeg);
         else body.target = await point(targetOrDeg);
         return await req('entity.face', body);
       }
-      async setHealth(n) { await call1('SET_ENTITY_HEALTH', this, Math.trunc(n), 'none', false, false); }
-      async freeze(on = true) { await call1('FREEZE_ENTITY_POSITION', this, !!on); }
-      async invincible(on = true) { await call1('SET_ENTITY_INVINCIBLE', this, !!on); }
+      async setHealth(n) {
+        const want = Math.trunc(Number(n));
+        if (!Number.isFinite(want)) throw new GtaError('entity.setHealth(n): a number (entity.info() says the health they have now and at most).');
+        if (await tookHold(['SET_ENTITY_HEALTH', this, want, 'none', false, false], want > 0 ? condOf(['GET_ENTITY_HEALTH', this], '==', want) : cond.dead(this))) return { health: Math.max(0, want), state: 'verified' };
+        const [health, most] = await calls([{ name: 'GET_ENTITY_HEALTH', args: [this] }, { name: 'GET_ENTITY_MAX_HEALTH', args: [this, false] }]);
+        return { health, maxHealth: most, state: 'partial', reason: want > most ? `their most is ${most}` : 'the game holds it at another value' };
+      }
+      async freeze(on = true) {
+        const frozen = onOff(on, 'entity.freeze', GtaError), took = await tookHold(['FREEZE_ENTITY_POSITION', this, frozen], condOf(['_IS_ENTITY_FROZEN', this], '==', frozen ? 1 : 0));
+        return { frozen: took ? frozen : !frozen, state: took ? 'verified' : 'failed' };
+      }
+      async invincible(on = true) {
+        const safe = onOff(on, 'entity.invincible', GtaError), took = await tookHold(['SET_ENTITY_INVINCIBLE', this, safe], condOf(['GET_ENTITY_CAN_BE_DAMAGED', this], '==', safe ? 0 : 1));
+        // Something that is gone cannot be damaged either: that is not what was asked.
+        if (took && safe && !await call1('DOES_ENTITY_EXIST', this)) return { invincible: false, state: 'failed', reason: 'it no longer exists' };
+        return { invincible: took ? safe : !safe, state: took ? 'verified' : 'failed' };
+      }
       async attachTo(other, { offset = [0, 0, 0], rot = [0, 0, 0], bone = 0, collision = false } = {}) {
         return await req('entity.attach', { entity: await handleOf(this), to: await handleOf(other), offset: vec(offset), rot: vec(rot), bone, collision });
       }
@@ -767,26 +865,34 @@ export class Engine {
         return null;
       }
       async isPlayer() { return await call1('IS_PED_A_PLAYER', this); }
-      async stop() { await call1('CLEAR_PED_TASKS', this, true, true); }
+      // Tasks end at once, the last steps take a moment: verified once they stand still.
+      async stop() {
+        const still = await tookHold(['CLEAR_PED_TASKS', this, true, true], cond.slower(this, 1), 1500);
+        return { stopped: still, state: still ? 'verified' : 'dispatched', ...(still ? {} : { speedKmh: await this.speed() }) };
+      }
       async hold(opts = {}) { return await req('ped.hold', { ped: await handleOf(this), ...opts }); }
       async release() { return await req('ped.release', { ped: await handleOf(this) }); }
       async scenario(nameOrHash, opts = {}) { return await anim.scenario(this, nameOrHash, opts); }
       async scenarioState() { return await req('ped.scenarioState', { ped: await handleOf(this) }); }
-      async fly(plane, opts = {}) {
-        const to = opts.to !== undefined ? await point(opts.to) : undefined;
-        return await req('ped.fly', { ped: await handleOf(this), vehicle: await handleOf(plane), ...opts, ...(to ? { to } : {}) });
-      }
       async behavior(style = {}) { return await req('ped.behavior', { ped: await handleOf(this), ...style }); }
       async metaped() { return await req('metaped.inspect', { ped: await handleOf(this) }); }
-      async strip(opts = {}) { return await req('metaped.strip', { ped: await handleOf(this), ...opts }, { timeout: 30000 }); }
-      async equip(item, opts = {}) { return await req('metaped.equip', { ped: await handleOf(this), item, ...opts }); }
+      async strip(opts = {}) { noLostOptions(opts, ['categories'], 'ped.strip', GtaError); if (opts.stayUndressed !== undefined) opts = { ...opts, stayUndressed: onOff(opts.stayUndressed, 'ped.strip: stayUndressed', GtaError) }; return await req('metaped.strip', { ped: await handleOf(this), ...opts }, { timeout: 30000 }); }
+      async equip(item, opts = {}) { return await globals.metaped.equip(this, item, opts); }
       async probe(item, opts = {}) { return await req('metaped.probe', { ped: await handleOf(this), item, ...opts }); }
       async looks() { return await req('looks.list', { ped: await handleOf(this) }); }
       async wearLook(index = 0, donorModel) { return await req('looks.apply', { ped: await handleOf(this), index, ...(donorModel ? { donorModel } : {}) }); }
       async body() { return await req('body.read', { ped: await handleOf(this) }); }
       async setBody(controlOrMap, val) {
         const values = (typeof controlOrMap === 'string') ? { [controlOrMap]: val } : controlOrMap;
-        return await req('body.apply', { ped: await handleOf(this), values });
+        const ped = await handleOf(this), r = await req('body.apply', { ped, values }), on = r.value?.applied || {};
+        if (s.offline || !Object.keys(on).length) return r;
+        // It is read back in the frame it was written in. Some controls the game sets itself in every frame of someone near
+        // the player: those are 0 again a moment later, so it is what stands then that counts.
+        await sleep(120);
+        const now = (await req('body.read', { ped })).value?.values || {}, lost = Object.keys(on).filter(k => typeof now[k] === 'number' && Math.abs(now[k] - on[k]) > 0.02);
+        if (!lost.length) return r;
+        const applied = Object.fromEntries(Object.entries(on).filter(([k]) => !lost.includes(k))), left = Object.keys(applied).length;
+        return { ...r, ok: left > 0, state: left ? 'partial' : 'failed', value: { ...r.value, applied, count: left, skipped: { ...r.value.skipped, ...Object.fromEntries(lost.map(k => [k, `the game put it back to ${Math.round(now[k] * 100) / 100} at once`])) } }, reason: `the game sets ${lost.join(', ')} itself: gone a moment after it was set` };
       }
       // Take the wheel (or the stick) of a vehicle and go somewhere, with the game's own drive tasks (see STYLES).
       // to: [x, y, z], a place name, or nothing to cruise around (cars).
@@ -828,10 +934,19 @@ export class Engine {
         const pre = [{ name: 'SET_DRIVER_ABILITY', args: [this, 1] }, { name: 'SET_DRIVER_AGGRESSIVENESS', args: [this, st.aggression] },
           { name: 'SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', args: [this, true] }, { name: 'SET_PED_KEEP_TASK', args: [this, true] }];
         if (type !== 'car') pre.push({ name: 'SET_VEHICLE_ENGINE_ON', args: [vehicle, true, true, false] });
+        // What the game's scripts pass for a boat that goes to a point (hightechfishing, treasurehuntercharter): with 0 it
+        // sails off and never turns to it. A helicopter keeps clearance metres over the ground on the way, slows
+        // down over the last 45 m and hovers there: more clearance than the point itself has makes it circle above it.
+        const BOAT_FLAGS = 63;
+        let clearance = 30;
+        if (type === 'helicopter') {
+          const under = await globals.world?.ground?.(dest).catch(() => null);
+          if (Number.isFinite(under?.z)) clearance = Math.max(8, Math.min(30, Math.round(dest[2] - under.z - 5)));
+        }
         let task;
         if (!dest) task = [{ name: 'TASK_VEHICLE_DRIVE_WANDER', args: [this, vehicle, speed, st.flags, false] }, { name: 'SET_DRIVE_TASK_CRUISE_SPEED', args: [this, speed] }];
-        else if (type === 'boat') task = [{ name: 'TASK_BOAT_MISSION', args: [this, vehicle, 'none', 'none', dest, 4, speed, st.flags, 7.5, 0] }];
-        else if (type === 'helicopter') task = [{ name: 'TASK_HELI_MISSION', args: [this, vehicle, 'none', 'none', dest, 4, speed, 20, -1, 150, 40, 0, [0, 0, 0], [0, 0, 0]] }];
+        else if (type === 'boat') task = [{ name: 'TASK_BOAT_MISSION', args: [this, vehicle, 'none', 'none', dest, 4, speed, st.flags, 7, BOAT_FLAGS] }];
+        else if (type === 'helicopter') task = [{ name: 'TASK_HELI_MISSION', args: [this, vehicle, 'none', 'none', dest, 4, speed, 5, -1, clearance, 45, 32768, [0, 0, 0], [0, 0, 0]] }];
         else if (type === 'plane') task = [{ name: 'TASK_PLANE_MISSION', args: [this, vehicle, 'none', 'none', [dest[0], dest[1], dest[2] + 150], 4, Math.max(speed, 250 / 3.6), 50, -1, 300, [0, 0, 0], [0, 0, 0]] }];
         else task = [{ name: 'TASK_VEHICLE_DRIVE_TO_COORD', args: [this, vehicle, dest, speed, 1, 0, st.flags, 7.5, -1] },
           { name: 'SET_DRIVE_TASK_DRIVING_STYLE', args: [this, st.flags] }, { name: 'SET_DRIVE_TASK_CRUISE_SPEED', args: [this, speed] }];
@@ -875,7 +990,7 @@ export class Engine {
           ...(dest ? { arrive: 'await until.near(vehicle, destination, 40, { timeout: 600000 }) waits for the arrival inside the game' } : {}),
           ...(lifted ? { lifted: 'the plane was on the ground: put 900 m up with flying speed, then handed over' } : {}), ...(seated && seated.moved ? { moved: seated.moved } : {}) };
       }
-      async stopDriving() { await calls([{ name: 'CLEAR_PED_TASKS', args: [this, true, true] }]); }
+      async stopDriving() { return await this.stop(); }
     }
     class Vehicle extends Entity {
       get kind() { return 'vehicle'; }
@@ -914,10 +1029,14 @@ export class Engine {
         const seats = await this.seats();
         const target = seats.find(x => x.seat === index);
         if (!target) throw new GtaError(`This vehicle has no seat ${index}: its seats are ${seats.map(x => x.seat).join(', ') || 'none'} (-1 is the driver).`);
-        if (target.ped && target.ped.handle === want) return { seat: index };
+        if (target.ped && target.ped.handle === want) return { seat: index, state: 'verified' };
         const from = seats.find(x => x.ped && x.ped.handle === want);
         const steps = [];
         let moved = null;
+        // A stranger does not share a car with the player: they get out, or the player does. As the player's ally they stay.
+        const mine = s.player || await me.ref(), aboard = seats.filter(x => x.ped && x.ped.handle !== want && x.ped.handle !== target.ped?.handle).map(x => x.ped);
+        const strangers = want === mine ? aboard : aboard.some(p => p.handle === mine) ? [ped] : [];
+        for (const p of strangers) steps.push({ name: 'SET_PED_RELATIONSHIP_GROUP_HASH', args: [p, 'rel_player_ally'] });
         if (target.ped) {
           const spare = from || seats.find(x => !x.ped && x.free && x.seat !== index);
           steps.push({ name: 'CLEAR_PED_TASKS_IMMEDIATELY', args: [target.ped, true, true] });
@@ -927,15 +1046,28 @@ export class Engine {
         } else {
           steps.push({ name: 'SET_PED_INTO_VEHICLE', args: [ped, this, index] });
         }
+        // Put in the seat, nobody turns the key: getting in as the player does starts the engine, so this does too.
+        if (index === -1 && want === mine) steps.push({ name: 'SET_VEHICLE_ENGINE_ON', args: [this, true, true, false] });
         const { wait: took } = await callsWithUntil(
           steps, [condOf(['GET_PED_IN_VEHICLE_SEAT', this, index], '==', 1, { as: 'same', cells: cellsOf(want) })], { timeout: 1500 });
         if (took.timed_out) throw new GtaError(`Seat ${index} didn't take the ped: the game lists it but nobody can sit there (true of the cabin seats of some aircraft and extra slots of cars). Seats that work show free: true in vehicle.seats() while empty.`);
-        return { seat: index, ...(moved ? { moved } : {}) };
+        return { seat: index, ...(moved ? { moved } : {}), ...(strangers.length ? { allied: strangers.length } : {}), state: 'verified' };
       }
       async topSpeed() { return round((await call1('GET_VEHICLE_ESTIMATED_MAX_SPEED', this)) * 3.6, 0); }
       async facts() { const K = await E.know(); if (!K) return null; const m = files.modelRecord(await this.model()); return m ? K.get('vehicle', m.model) : null; }
-      async repair() { await call1('SET_VEHICLE_FIXED', this); }
-      async engine(on = true) { await call1('SET_VEHICLE_ENGINE_ON', this, !!on, true, false); }
+      // The fire goes out first: a car that still burns is broken again a moment later.
+      async repair() {
+        const look = [{ name: 'GET_VEHICLE_ENGINE_HEALTH', args: [this] }, { name: 'GET_VEHICLE_BODY_HEALTH', args: [this] }, { name: '_DOES_VEHICLE_HAVE_ANY_VISIBLE_DAMAGE', args: [this] }, { name: 'IS_ENTITY_ON_FIRE', args: [this] }];
+        const [at] = await calls([{ name: 'GET_ENTITY_COORDS', args: [this, false] }]);
+        await calls([{ name: 'STOP_FIRE_IN_RANGE', args: [at, 6] }, { name: 'STOP_ENTITY_FIRE', args: [this, false, true] }, { name: 'SET_VEHICLE_FIXED', args: [this] }]);
+        await sleep(100);
+        const [engine, body, damage, burning] = await calls(look), whole = engine > 0.95 && body > 0.95 && !damage && !burning;
+        return { engine: round(engine, 2), body: round(body, 2), visibleDamage: !!damage, onFire: !!burning, state: whole ? 'verified' : 'partial' };
+      }
+      async engine(on = true) {
+        const running = onOff(on, 'vehicle.engine', GtaError), took = await tookHold(['SET_VEHICLE_ENGINE_ON', this, running, true, false], condOf(['GET_IS_VEHICLE_ENGINE_RUNNING', this], '==', running ? 1 : 0), 1500);
+        return { running: took ? running : !running, state: took ? 'verified' : 'failed' };
+      }
       async parts() { return await req('vehicle.parts', { vehicle: await handleOf(this) }); }
       async presets() { return await req('vehicle.presets', { vehicle: await handleOf(this) }); }
       async applyPreset(preset) { return await req('vehicle.applyPreset', { vehicle: await handleOf(this), preset }); }
@@ -965,7 +1097,12 @@ export class Engine {
       if (typeof p === 'string') return recPos(await E.resolve('place', p, { strict: true, kinds: ['place', 'interior', 'area'] }));
       return vec(p);
     };
+    // Every call that acts on somebody comes through here. Nobody is refused: an operation that is sent without its
+    // entity would take the player for some of them.
     const handleOf = async e => {
+      if (typeof e === 'string' && e.trim()) return e;
+      if (e === undefined || e === null || e.handle === undefined || e.handle === null || e.handle === '')
+        throw new GtaError(`This call needs somebody or something of the game (a Ped, a Vehicle, an Entity, or me for the player), and it got ${e === undefined || e === null || typeof e !== 'object' ? String(e) : 'one without a handle'}.`);
       if (e.handle !== 'player') return e.handle;
       if (!s.playerFresh) await E.refreshPlayer(cur());
       return s.player || await me.ref();
@@ -980,6 +1117,13 @@ export class Engine {
     // ---- the player ----
     class Player extends Ped {
       constructor() { super('player'); }
+      // "Forward" on the controls is where the camera looks, not where the player faces: turning the player turns both.
+      async face(target, { camera = true, ...opts } = {}) {
+        const r = await super.face(target, opts);
+        if (!camera || s.offline) return r;
+        await call1('_RESET_GAMEPLAY_CAM_HEADING_AND_PITCH').catch(e => { if (e instanceof GameLostError) throw e; });
+        return r && typeof r === 'object' ? { ...r, camera: 'put behind the player' } : r;
+      }
       async ref() {
         const value = await call1('PLAYER_PED_ID');
         const h = value && value.handle ? value.handle : value;
@@ -1040,7 +1184,7 @@ export class Engine {
           }, { timeout: 20000 }).catch(e => { if (e instanceof GameLostError) throw e; return { state: 'unsupported', reason: e.message }; });
           if (r && r.state !== 'unsupported') {
             if (!r.ok) throw new GtaError(`me.give("${(rec && rec.name) || weapon}") failed: ${r.reason || r.state}`);
-            return { weapon: (rec && rec.name) || String(weapon), carried: !!(r.value && (r.value.carried || r.value.has)), ...(r.value || {}) };
+            return { weapon: (rec && rec.name) || String(weapon), carried: !!(r.value && (r.value.carried || r.value.has)), ...(r.value || {}), state: r.state };
           }
           if (r && r.reason) why = r.reason;
         }
@@ -1058,7 +1202,7 @@ export class Engine {
       }
       async heal() {
         const r = await req('entity.heal', { entity: await handleOf(this) });
-        return r.value || { health: await this.health(), appearancePreserved: true };
+        return { ...(r.value || { health: await this.health(), appearancePreserved: true }), state: r.state };
       }
       // The real protagonist switch: control and camera move to the other story character's own ped.
       async switchTo(who, { keepPosition = true } = {}) {
@@ -1078,9 +1222,9 @@ export class Engine {
           extra = settled('me.switchTo("' + want + '")', r) || {};
           if (r && r.evidence && r.evidence.method) method = r.evidence.method;
           const ped = await nowPed();
-          if (extra.switched === false) return { ...extra, character: want, ped, switched: false, already: true, method, was };
+          if (extra.switched === false) return { ...extra, character: want, ped, switched: false, already: true, method, was, state: 'verified' };
           if (keepPosition && !extra.simulated) { const p = await this.pos(); if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) > 3) await this.setPos(at); }
-          return { ...extra, character: want, ped, switched: true, method, was };
+          return { ...extra, character: want, ped, switched: true, method, was, state: 'verified' };
         } catch (e) {
           if (!(e instanceof GtaError) || !/is not in the addon build/.test(e.message)) throw e;
           // An addon without the operation: the game's own native, given the other protagonist's ped (the way the
@@ -1110,16 +1254,17 @@ export class Engine {
             { name: 'CLEAR_PED_TASKS_IMMEDIATELY', args: [this, true, true] },
             { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [this, '$2', false, false, false, -1] },
           ], [cond.inVehicle(this, false)], { timeout: 2000, stopIfNull: 0 });
-          return { onFoot: stoppedNull ? true : !out.timed_out };
+          const onFoot = !!stoppedNull || !out.timed_out;
+          return { onFoot, state: onFoot ? 'verified' : 'failed' };
         }
         const v = await this.vehicle();
-        if (!v) return { onFoot: true };
+        if (!v) return { onFoot: true, state: 'verified' };
         const { wait: out } = await callsWithUntil([
           { name: 'GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', args: [v, [-3, 0, 0.5]] },
           { name: 'CLEAR_PED_TASKS_IMMEDIATELY', args: [this, true, true] },
           { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [this, '$1', false, false, false, -1] },
         ], [cond.inVehicle(this, false)], { timeout: 2000 });
-        return { onFoot: !out.timed_out };
+        return { onFoot: !out.timed_out, state: out.timed_out ? 'failed' : 'verified' };
       }
     }
     const me = new Player();
@@ -1132,6 +1277,7 @@ export class Engine {
         this._lastReport = null;
       }
       get length() { return this.members.length; }
+      [Symbol.iterator]() { return this.members[Symbol.iterator](); }  // const [a, b] = await spawn.peds(...)
       toJSON() { return { group: this.name, count: this.members.length, members: this.members.map(m => m.toJSON()) }; }
       async inspect() {
         const r = await req('group.inspect', { name: this.name });
@@ -1142,10 +1288,11 @@ export class Engine {
         if (opts.at !== undefined) body.at = await point(opts.at);
         return (this._lastReport = await req('group.layout', body));
       }
-      async hold(opts = {}) { return (this._lastReport = await req('group.apply', { name: this.name, action: 'hold', ...opts })); }
+      async hold(opts = {}) { for (const k of ['freeze', 'resistKnockdown']) if (opts[k] !== undefined) opts = { ...opts, [k]: onOff(opts[k], `group.hold: ${k}`, GtaError) }; return (this._lastReport = await req('group.apply', { name: this.name, action: 'hold', ...opts })); }
       async release() { return (this._lastReport = await req('group.apply', { name: this.name, action: 'release' })); }
       async face(targetOrDeg, opts = {}) {
         const body = { name: this.name, action: 'face', ...opts };
+        if (typeof targetOrDeg === 'number' && !Number.isFinite(targetOrDeg)) throw new GtaError('group.face(degrees | entity | [x, y, z]): that is no number.');
         if (typeof targetOrDeg === 'number') body.heading = targetOrDeg;
         else if (targetOrDeg instanceof Entity) body.target = await handleOf(targetOrDeg);
         else body.target = await point(targetOrDeg);
@@ -1158,12 +1305,17 @@ export class Engine {
         return { ...(r.value || {}), state: r.state, ok: r.ok };
       }
       async strip(opts = {}) {
+        noLostOptions(opts, ['categories'], 'group.strip', GtaError); if (opts.stayUndressed !== undefined) opts = { ...opts, stayUndressed: onOff(opts.stayUndressed, 'group.strip: stayUndressed', GtaError) };
         const r = await req('group.apply', { name: this.name, action: 'strip', ...opts }, { timeout: 30000 });
         this._lastReport = r;
         return { ...(r.value || {}), state: r.state, ok: r.ok };
       }
-      async freeze(on = true) { return (this._lastReport = await req('group.apply', { name: this.name, action: 'freeze', on })); }
-      async delete({ deleteEntities = true } = {}) { return await req('group.destroy', { name: this.name, deleteEntities }); }
+      async freeze(on = true) { return (this._lastReport = await req('group.apply', { name: this.name, action: 'freeze', on: onOff(on, 'group.freeze', GtaError) })); }
+      // A group that is gone already (scene.stop took it along) is what was asked for, not an error.
+      async delete({ deleteEntities = true } = {}) {
+        try { return await req('group.destroy', { name: this.name, deleteEntities }); }
+        catch (e) { if (!/unknown group/.test(e.message)) throw e; return { ok: true, state: 'verified', value: { destroyed: true, deletedEntities: 0 }, note: 'it was gone already' }; }
+      }
       report() { return { group: this.name, count: this.members.length, last: this._lastReport }; }
     }
     const group = async (entities, name) => {
@@ -1203,13 +1355,16 @@ export class Engine {
     };
     const spawn = {
       vehicle: async (what, vopts) => {
-        const { inside = true, keepPrevious = false, at, heading } = spawnOpts('spawn.vehicle', vopts, ['inside', 'keepPrevious', 'at', 'heading']);
-        const rec = await E.resolve('vehicle', what).catch(() => null);
-        if (rec) picked('spawn.vehicle', what, rec);
+        const { inside = true, keepPrevious, at, heading } = spawnOpts('spawn.vehicle', vopts, ['inside', 'keepPrevious', 'at', 'heading']);
+        const version = versionNamed(what);  // "police car", "taxi": an ordinary model with those parts on
+        const rec = await E.resolve('vehicle', version ? version.model : what).catch(() => null);
+        if (rec && !version) picked('spawn.vehicle', what, rec);
         const model = (rec && (rec.model || rec.id)) || (typeof what === 'string' ? what : what?.model || what?.id || rec?.name);
         const pos = at !== undefined ? await point(at) : undefined;
         const r = await req('spawn.create', {
-          kind: 'vehicle', model, inside: !!inside, keepPrevious: !!keepPrevious,
+          kind: 'vehicle', model, inside: !!inside,
+          // Asked for nothing: only the last car the player was put in makes room, and only for the next one like it.
+          keepPrevious: keepPrevious !== false, ...(keepPrevious === undefined && inside ? { replaceSeated: true } : {}),
           ...(pos ? { at: pos } : {}), ...(heading !== undefined ? { heading } : {}),
         }, { timeout: 30000 });
         if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.vehicle("${(rec && rec.name) || model}") failed: ${r.reason || 'unknown error'}`);
@@ -1218,26 +1373,37 @@ export class Engine {
         // Where it ended up when that is not simply "ahead", and what is wrong with the spot: said, since the
         // script gets an entity back and would not see it otherwise.
         if (r.value.placed) { v.placed = r.value.placed; log(`spawn.vehicle: ${r.value.placed}.`); }
+        if (r.value.replaced) log(`spawn.vehicle: the car made for the player before (${r.value.replaced}) made room for this one; keepPrevious: true, or a name, keeps it.`);
         if (Array.isArray(r.warnings) && r.warnings.length) { v.warnings = r.warnings; for (const w of r.warnings) log(`spawn.vehicle: ${w}.`); }
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
+        if (version) {
+          const fitted = await v.applyPreset(version.presets[0]).catch(e => ({ state: 'failed', reason: e.message }));
+          v.label = v.version = version.name;
+          if (fitted.state !== 'verified') { v.warnings = [...(v.warnings || []), `the ${version.name} parts: ${fitted.state}${fitted.reason ? ', ' + fitted.reason : ''}`]; log(`spawn.vehicle: ${v.warnings.at(-1)}.`); }
+        }
         return v;
       },
       ped: async (what, popts) => {
         const { at, heading, keepPrevious = true, hold = false, tags } = spawnOpts('spawn.ped', popts, ['at', 'heading', 'hold', 'tags', 'keepPrevious']);
-        const rec = await E.resolve('ped', what).catch(() => null);
+        // A model's own name may be missing from the lists; words that describe somebody are no model's name.
+        const rec = await E.resolve('ped', what).catch(e => { if (typeof what === 'string' && /\s/.test(what.trim())) throw e; return null; });
         if (rec) picked('spawn.ped', what, rec);
         const model = (rec && (rec.model || rec.id)) || (typeof what === 'string' ? what : what?.model || what?.id);
         const pos = at !== undefined ? await point(at) : undefined;
-        const r = await req('spawn.create', {
+        const make = async () => await req('spawn.create', {
           kind: 'ped', model, keepPrevious: !!keepPrevious,
           ...(pos ? { at: pos } : {}), ...(heading !== undefined ? { heading } : {}), ...(tags ? { tags } : {}),
         }, { timeout: 30000 });
+        let r = await make();
+        // Just after a long teleport the game can turn down a model it takes a second later: a known one is asked again.
+        if (!r.ok && rec && /refused to spawn/.test(r.reason || '')) { await sleep(1000); r = await make(); }
         if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.ped(${JSON.stringify(what)}) failed: ${r.reason || 'unknown error'}`);
         const p = new Ped(r.value.handle);
         p.label = (rec && rec.name) || String(model);
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
         if (r.value.placed) { p.placed = r.value.placed; log(`spawn.ped: ${r.value.placed}.`); }
         if (Array.isArray(r.warnings) && r.warnings.length) { p.warnings = r.warnings; for (const w of r.warnings) log(`spawn.ped: ${w}.`); }
+        if (hold && r.value.aboveFloorM) log(`spawn.ped: held ${r.value.aboveFloorM} m above the floor, in the air. at is where the feet go (a height within reach of the floor stands them on it).`);
         if (hold) await p.hold();
         return p;
       },
@@ -1494,27 +1660,59 @@ export class Engine {
       setStealth: async level => await req('stealth.set', { level: Number(level) || 0 }),
       // The game gives no handle for an explosion and nothing to read it back by: the answer says where it was asked
       // for and that it was only sent.
-      explode: async (at, { type = 2, size = 1, audible = true } = {}) => { const pos = await point(at); await call1('ADD_EXPLOSION', pos, type, size, !!audible, false, 1); return { at: pos.map(n => round(n, 1)), state: 'dispatched' }; },
+      explode: async (at, { type = 2, size = 1, audible = true } = {}) => { const pos = await point(at); if (![type, size].every(Number.isFinite)) throw new GtaError('world.explode: type and size are numbers.');
+        // The explosion lives for some frames, in which the game says that one of this type is at the place.
+        const seen = await tookHold(['ADD_EXPLOSION', pos, type, size, !!audible, false, 1], condOf(['IS_EXPLOSION_IN_SPHERE', type, pos, 3], '==', 1));
+        return { at: pos.map(n => round(n, 1)), state: seen ? 'verified' : 'dispatched' }; },
     };
 
     // ---- metaped, cam, anim, scripts, trace ----
     const metaped = {
-      inspect: async ped => await req('metaped.inspect', { ped: await handleOf(ped ?? me) }),
-      components: async ped => await req('metaped.components', { ped: await handleOf(ped ?? me) }),
-      probe: async (ped, item, opts = {}) => await req('metaped.probe', { ped: await handleOf(ped ?? me), item, ...opts }),
-      equip: async (ped, item, opts = {}) => await req('metaped.equip', { ped: await handleOf(ped ?? me), item, ...opts }),
-      remove: async (ped, item) => await req('metaped.remove', { ped: await handleOf(ped ?? me), item }),
+      // By handle: whom they act on is always said (me for the player), never guessed.
+      inspect: async ped => await req('metaped.inspect', { ped: await handleOf(ped) }),
+      components: async ped => await req('metaped.components', { ped: await handleOf(ped) }),
+      probe: async (ped, item, opts = {}) => await req('metaped.probe', { ped: await handleOf(ped), item, ...opts }),
+      // The first call only asks for a piece that is not in memory: it is asked again until the person holds it.
+      equip: async (ped, item, { waitMs = 6000, ...opts } = {}) => {
+        const handle = await handleOf(ped), end = Date.now() + waitMs;
+        for (;;) {
+          const r = await req('metaped.equip', { ped: handle, item, ...opts });
+          if (r.ok === false || r.value?.equipped || Date.now() >= end) return r.ok === false || r.value?.equipped ? r : { ...r, state: 'partial', reason: r.reason || `not on after ${waitMs / 1000} s: its files did not load, or something else covers its place` };
+          await sleep(350);
+        }
+      },
+      remove: async (ped, item) => {
+        // Taking off what was never on would read back as "gone": what they wear is looked at first.
+        const worn = await req('metaped.components', { ped: await handleOf(ped) }).catch(() => null), list = worn?.value?.components;
+        const hash = typeof item === 'number' ? item >>> 0 : /^0x[0-9a-f]+$/i.test(String(item)) ? Number(item) >>> 0 : joaatExact(String(item).toLowerCase()) >>> 0;
+        if (Array.isArray(list) && list.length && !list.some(c => Number(c.item) >>> 0 === hash)) return { ok: false, state: 'failed', value: { item, removed: false }, reason: 'they do not wear that piece; metaped.components(ped) lists what they do' };
+        return await req('metaped.remove', { ped: await handleOf(ped), item });
+      },
       strip: async (pedOrList, opts = {}) => {
+        noLostOptions(opts, ['categories'], 'metaped.strip', GtaError); if (opts.stayUndressed !== undefined) opts = { ...opts, stayUndressed: onOff(opts.stayUndressed, 'metaped.strip: stayUndressed', GtaError) };
         if (pedOrList instanceof Group) return await pedOrList.strip(opts);
         if (Array.isArray(pedOrList)) {
           const entities = [];
           for (const p of pedOrList) entities.push(p instanceof Entity ? await handleOf(p) : String(p));
           return await req('metaped.strip', { entities, ...opts }, { timeout: 30000 });
         }
-        return await req('metaped.strip', { ped: await handleOf(pedOrList ?? me), ...opts }, { timeout: 30000 });
+        return await req('metaped.strip', { ped: await handleOf(pedOrList), ...opts }, { timeout: 30000 });
       },
-      restore: async ped => await req('metaped.restore', { ped: await handleOf(ped ?? me) }),
-      policy: async (ped, opts) => opts ? await req('policy.set', { ped: await handleOf(ped ?? me), ...opts }) : await req('policy.get', { ped: await handleOf(ped ?? me) }),
+      // Some pieces, once off, do not go back on one by one (the shoes of some looks). The whole outfit, as the game kept
+      // it before the clothes came off, brings those back as well.
+      restore: async ped => {
+        const handle = await handleOf(ped), r = await req('metaped.restore', { ped: handle });
+        if (r.state === 'verified' || !r.value?.outfit) return r;
+        const put = await req('outfit', { do: 'apply', entity: handle, outfit: r.value.outfit }, { timeout: 16000 }).catch(e => ({ ok: false, reason: e.message }));
+        const { missing, outfit, ...value } = r.value, low = s => String(s).toLowerCase();
+        let left = missing;
+        for (let i = 0; i < 10 && left.length; i++) { if (i) await sleep(200); const on = (await req('metaped.components', { ped: handle })).value?.components?.map(c => low(c.item)) || []; left = missing.filter(m => !on.includes(low(m))); }
+        if (left.length) return { ...r, value: { ...value, missing: left }, reason: `${left.length} piece(s) did not go back on${put.ok === false && put.reason ? ': ' + put.reason : ''}` };
+        const { reason, ...rest } = r;
+        return { ...rest, ok: true, state: 'verified', value: { ...value, restoredItems: value.snapshotItems, how: 'the whole outfit' } };
+      },
+      // Three locks (hair, cosmetics, body) were taken, kept and answered with "verified", and nothing ever read them.
+      policy: async (ped, opts) => { const idle = Object.keys(opts || {}).filter(k => /^lock(Hair|Cosmetics|Body)$/.test(k)); if (idle.length) throw new GtaError(`metaped.policy: ${idle.join(', ')} never did anything in the game. stayUndressed is the only policy.`); if (opts?.stayUndressed !== undefined) opts = { ...opts, stayUndressed: onOff(opts.stayUndressed, 'metaped.policy: stayUndressed', GtaError) }; return opts ? await req('policy.set', { ped: await handleOf(ped), ...opts }) : await req('policy.get', { ped: await handleOf(ped) }); },
     };
 
     const cam = {
@@ -1523,10 +1721,13 @@ export class Engine {
         const t = target instanceof Entity ? await handleOf(target) : await point(target);
         return await req('camera.lookAt', { target: t, ...opts });
       },
+      // The face: where the head bone is, so tall, small, sitting and four-legged ones are all in the middle.
       closeup: async (ped, part = 'face', opts = {}) => {
-        const zOff = part === 'face' ? 0.65 : 0.1;
-        const dist = part === 'face' ? 1.4 : 2.6;
-        return await req('camera.lookAt', { target: await handleOf(ped), distance: dist, height: 0.1, lookZOffset: zOff, fov: 42, ...opts });
+        const entity = await handleOf(ped);
+        if (part !== 'face') return await req('camera.lookAt', { target: entity, distance: 2.6, height: 0.1, lookZOffset: 0.1, fov: 42, ...opts });
+        onlyNumbers(opts, ['distance', 'height', 'angleDeg', 'fov', 'roll', 'lookZOffset'], 'cam.closeup', GtaError);
+        const at = { distance: 0.75, height: 0.03, fov: 35, ...opts }, head = { entity, bone: 'head', offset: [0, 0, 0.08] };
+        return await req('camera.lookAt', { target: head, ...at }).catch(async e => { if (!/could not be resolved/.test(e.message)) throw e; return await req('camera.lookAt', { target: entity, lookZOffset: 0.6, ...at }); });
       },
       status: async () => await req('camera.status', {}),
       release: async () => await req('camera.release', {}),
@@ -1596,14 +1797,15 @@ export class Engine {
       // Clip playback and authored sequences are installed by modules/animation.mjs.
       state: async ped => await req('anim.state', { ped: await handleOf(ped) }),
       scenarios: async (opts = {}) => await req('scenario.find', opts),
-      usePoint: async (ped, pt, opts = {}) => await req('scenario.use', { ped: await handleOf(ped), point: pt, ...opts }),
-      sceneState: async (ped, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped ?? me), sceneId }),
+      // A spot with its place goes the way of ped.usePoint: by its handle alone people hardly ever arrive.
+      usePoint: async (ped, pt, opts = {}) => Array.isArray(pt?.pos) && ped?.usePoint ? await ped.usePoint(pt, opts) : await req('scenario.use', { ped: await handleOf(ped), point: pt?.point ?? pt, ...opts }),
+      sceneState: async (ped = me, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped), ...(sceneId ? { sceneId } : {}) }),
       scene: {
         describe: async name => await req('animscene.describe', { scene: name }),
         create: async name => await req('animscene.create', { scene: name }),
         bind: async (name, actors) => await managedStage('bind', name, actors),
         start: async name => await managedStage('start', name),
-        state: async (ped, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped ?? me), sceneId }),
+        state: async (ped = me, sceneId = 0) => await req('animscene.state', { ped: await handleOf(ped), ...(sceneId ? { sceneId } : {}) }),
         stop: async name => await managedStage('stop', name),
       },
     };
@@ -1615,7 +1817,8 @@ export class Engine {
       status: async threadId => await req('script.status', { threadId }),
       stop: async (threadId, { force = false } = {}) => await req('script.stop', { threadId, force }),
       types: async (limit = 64) => await req('script.types', { limit }),
-      type: async hash => await req('script.type', { hash }),
+      // The types are those of the script the game happens to run in that frame: another one may have it, so ask again.
+      type: async hash => { let r; for (let i = 0; i < 8; i++) { r = await req('script.type', { hash }); if (r.ok !== false || !/current script program/.test(r.reason || '')) break; } return r; },
       // The game's own scripts, decompiled (knowledge/scripts_index.mjs): no game call.
       index: async () => { const S = await scriptsIndex(); return S ? S.scriptsStatus() : { indexed: false, reason: 'mcp/knowledge/scripts_index.mjs is missing' }; },
       search: async (query, opts = {}) => { const S = await scriptsIndex(); return S ? await S.searchScripts(query, opts) : { indexed: false, reason: 'mcp/knowledge/scripts_index.mjs is missing', results: [] }; },
@@ -1667,6 +1870,8 @@ export class Engine {
       }
       return list;
     };
+    // What a word names when no watch has it as its name: a native, a namespace, or nothing.
+    const hookNatives = word => { const l = expandHookTargets([String(word)]); return l.some(x => x.id) ? l : null; };
     // Read the hook ring from since (default its oldest event) in pages of up to 1000 (the addon's cap per read)
     // until it is drained (nextSeq reaches the head seen at the first read) or max events are in hand. dropped
     // counts events the ring overwrote before they were read: behind a given since, or overtaken while paging.
@@ -1696,7 +1901,7 @@ export class Engine {
     };
     const hooks = {
       status: async () => settled('hooks.status', await engineOp('hooks.status', ['hook.status', 'hooks.status'], {}, undefined, NO_HOOKS)),
-      watch: async (what, { for: forMs, max = 2000, args = true, inspectObjects = false, all = false, name } = {}) => {
+      watch: async (what, { for: forMs, inspectObjects = false, all = false, name } = {}) => {
         const targets = what === '*' || all ? [] : (Array.isArray(what) ? what : [what]).filter(x => x !== undefined && x !== null && x !== '').map(String);
         if (!all && what !== '*' && !targets.length) throw new GtaError('hooks.watch(what): a native name ("CREATE_ANIM_SCENE"), a namespace ("ANIMSCENE"), "*", or a list of them.');
         const natives = expandHookTargets(targets);
@@ -1706,11 +1911,10 @@ export class Engine {
         if (forMs === undefined || forMs === null) forMs = everything ? 600 : 15000;
         const note = everything ? { note: 'a watch of every native fills the 8192-event ring in a fraction of a second (the game makes ~47,000 native calls/s): hooks.top() counts what it caught by native and script; watch a native or a namespace ("ANIMSCENE") to follow one thing for longer' } : {};
         return { ...note, ...settled('hooks.watch', await engineOp('hooks.watch', ['hook.watch', 'hooks.watch'], {
-          targets, natives,
+          natives,
           all: all || what === '*',
           inspectObjects: !!inspectObjects,
           for_ms: Math.max(100, Math.min(600000, Number(forMs) || 15000)),
-          max, args: !!args,
           ...(name ? { name: String(name) } : {}),
         }, undefined, NO_HOOKS)) };
       },
@@ -1722,10 +1926,9 @@ export class Engine {
         if (typeof nameOrOpts === 'string' && nameOrOpts) {
           if (!E.natives.list.length) E.natives.load();
           const n = E.natives.find(nameOrOpts);
-          if (n) o.native = n.id;
-          else note = `events do not carry the watch's name, so "${nameOrOpts}" filters nothing: every event in the ring was counted`;
+          if (n) o.native = n.id; else o.name = nameOrOpts;
         }
-        const body = { ...(o.native ? { native: (E.natives.find(String(o.native))?.id ?? o.native) } : {}), ...(o.scriptHash ? { scriptHash: o.scriptHash } : {}) };
+        const body = { ...(o.name ? { name: String(o.name) } : {}), ...(o.native ? { native: (E.natives.find(String(o.native))?.id ?? o.native) } : {}), ...(o.scriptHash ? { scriptHash: o.scriptHash } : {}) };
         const pg = await pageRing(body, { since: o.since, max: o.max ?? RING_CAP });
         const calls = pg.events;
         nameEvents(calls);
@@ -1766,8 +1969,9 @@ export class Engine {
         }, undefined, NO_HOOKS));
       },
       list: async () => settled('hooks.list', await engineOp('hooks.list', ['hook.list', 'hooks.list'], {}, undefined, NO_HOOKS)),
-      clear: async () => settled('hooks.clear', await engineOp('hooks.clear', ['hook.clear'], {}, undefined, NO_HOOKS)),
-      stop: async name => settled('hooks.stop', await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], name === undefined ? { all: true } : { natives: expandHookTargets([String(name)]) }, undefined, NO_HOOKS)),
+      // Both act on what this client began; force: true reaches another client's too. Without a name: every one of its own.
+      clear: async (...args) => { const [name, force] = whose(args, 'hooks.clear', 'the name of a watch (hooks.list() has them)', GtaError); return settled('hooks.clear', await engineOp('hooks.clear', ['hook.clear'], { ...(name === undefined ? {} : { name: String(name) }), ...force }, undefined, NO_HOOKS)); },
+      stop: async (...args) => { const [name, force] = whose(args, 'hooks.stop', 'the name of a watch (hooks.list() has them)', GtaError); return settled('hooks.stop', await engineOp('hooks.stop', ['hook.unwatch', 'hook.stop', 'hooks.stop'], { ...(name === undefined ? { all: true } : { name: String(name), ...(hookNatives(name) ? { natives: hookNatives(name) } : {}) }), ...force }, undefined, NO_HOOKS)); },
       // The game's own engine type method calls (AnimScene.SetEntity and the like). For ms the addon's detour on the
       // method invoker counts every call by (calling script, method) in a census, which never drops, and keeps the
       // last calls with their arguments in a ring, which can lap. Afterwards the detour is taken out and the invoker's
@@ -1966,12 +2170,19 @@ export class Engine {
     const MEM_TYPES = ['u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'u64', 'i64', 'f32', 'f64', 'vec3', 'bytes', 'ptr', 'cstr'];
     const mem = {
       base: async () => settled('mem.base', await engineOp('mem.base', ['mem.base', 'mem.module'], {}, undefined, NO_MEM)),
-      module: async name => settled('mem.module', await engineOp('mem.module', ['mem.module', 'mem.base', 'memory.module'], name ? { name: String(name) } : {}, undefined, NO_MEM)),
+      module: async name => {
+        const { gameBase, imageSize, ...v } = settled('mem.module', await engineOp('mem.module', ['mem.module', 'mem.base', 'memory.module'], name ? { name: String(name) } : {}, undefined, NO_MEM));
+        return { base: gameBase, size: Number(imageSize), ...v };
+      },
       read: async (addr, typeOrBytes = 16, { count = 1 } = {}) => {
         const typedRead = typeof typeOrBytes === 'string';
         if (typedRead && !MEM_TYPES.includes(typeOrBytes)) throw new GtaError(`mem.read(address, type): type is one of ${MEM_TYPES.join(', ')}, or a number of bytes.`);
         if (!typedRead && !(Number.isInteger(typeOrBytes) && typeOrBytes > 0 && typeOrBytes <= 65536)) throw new GtaError('mem.read(address, bytes): 1 to 65536 bytes.');
-        return settled('mem.read', await engineOp('mem.read', ['mem.read', 'memory.read'], { address: address(addr), ...(typedRead ? { type: typeOrBytes, count: Math.max(1, Math.min(4096, Math.trunc(count) || 1)) } : { size: typeOrBytes }) }, undefined, NO_MEM));
+        const n = Math.max(1, Math.min(4096, Math.trunc(count) || 1));
+        const got = settled('mem.read', await engineOp('mem.read', ['mem.read', 'memory.read'], { address: address(addr), ...(typedRead ? { type: typeOrBytes, ...(n > 1 ? { count: n } : {}) } : { size: typeOrBytes }) }, undefined, NO_MEM));
+        // A 32-bit number comes as { dec, hex }: the number is what a script calculates with. A 64-bit one stays text.
+        const plain = v => v?.dec ?? v;
+        return { state: got.state, address: got.addr, ...(typedRead ? { type: typeOrBytes, ...(n > 1 ? { values: got.data.map(plain) } : { value: plain(got.data), ...(got.data?.hex ? { hex: got.data.hex } : {}) }) } : { hex: got.data }) };
       },
       deref: async (addr, offsets = [], { finalType = 'u64', size = 32 } = {}) => {
         return settled('mem.deref', await engineOp('mem.deref', ['mem.deref'], { address: address(addr), offsets, finalType, size }, undefined, NO_MEM));
@@ -1998,9 +2209,9 @@ export class Engine {
           try { return await req('looks.list', { model }); }
           catch (e) { if (!(e instanceof GameError)) throw e; throw new GtaError(`looks.list("${target}"): this addon build reads the Looks of a live ped only (${e.message}). Make one and pass it: const ped = await spawn.ped("${model}", { hold: true }); await looks.list(ped).`); }
         }
-        return await req('looks.list', { ped: await handleOf(target ?? me) });
+        return await req('looks.list', { ped: await handleOf(target) });
       },
-      wear: async (ped, index = 0, donorModel) => await req('looks.apply', { ped: await handleOf(ped ?? me), index, ...(donorModel ? { donorModel } : {}) }),
+      wear: async (ped, index = 0, donorModel) => await req('looks.apply', { ped: await handleOf(ped), index, ...(donorModel ? { donorModel } : {}) }),
       copy: async (from, to, index = 0) => await req('looks.copy', { from: await handleOf(from), to: await handleOf(to), index }),
       // Looks by what they consist of. Decided only where the addon describes each Look beyond its index and id.
       query: async (target, { has, lacks, where, limit } = {}) => {
@@ -2018,13 +2229,14 @@ export class Engine {
     const trace = {
       start: async (opts = {}) => await req('trace.start', opts),
       status: async () => await req('trace.status', {}),
-      stop: async () => await req('trace.stop', {}),
+      // Another client's trace is refused, with whose it is.
+      stop: async ({ force = false } = {}) => { const r = await req('trace.stop', onOff(force, 'trace.stop: force', GtaError) ? { force: true } : {}); if (r.state === 'refused') throw new GtaError(`trace.stop: ${r.reason}`); return r; },
     };
 
     // ---- wardrobe: the engine's clothing and body operations for a ped (default: the player), by piece ----
     const wardrobe = {
-      wearing: async ped => {
-        const r = await metaped.inspect(ped ?? me);
+      wearing: async (ped = me) => {
+        const r = await metaped.inspect(ped);
         const items = (r && r.value && (r.value.items || r.value.components)) || [];
         return items.map(x => ({ name: x.name || x.id || String(x.hash ?? x), slot: x.slot || x.category || '' }));
       },
@@ -2051,8 +2263,8 @@ export class Engine {
         await Promise.all(ids.map(id => metaped.remove(me, id)));
         return await wardrobe.wearing();
       },
-      undress: async ped => await metaped.strip(ped ?? me),
-      for: ped => ({
+      undress: async (ped = me) => await metaped.strip(ped),
+      for: ped => { if (ped === undefined || ped === null) throw nobody('wardrobe.for', 'ped', ped); return {
         inspect: () => metaped.inspect(ped),
         probe: (item, opts) => metaped.probe(ped, item, opts),
         equip: (item, opts) => metaped.equip(ped, item, opts),
@@ -2061,27 +2273,38 @@ export class Engine {
         undress: opts => metaped.strip(ped, opts),
         restore: () => metaped.restore(ped),
         policy: opts => metaped.policy(ped, opts),
-      }),
-      dress: async ped => await metaped.restore(ped ?? me),
+      }; },
+      dress: async (ped = me) => await metaped.restore(ped),
       restore: async () => await metaped.restore(me),
-      body: async (values, ped) => await (ped ? ped.setBody(values) : me.setBody(values)),
+      body: async (values, ped = me) => await ped.setBody(values),
     };
 
     // ---- game ----
     // A job's steps from a list of native calls ([NAME, ...args]) and things to draw ({ text } / { rect }).
+    // The conditions a job's calls wait for in every frame: all of them have to hold.
+    const allHold = (only, what) => {
+      if (only === undefined || only === null) return {};
+      const list = isCond(only) ? [only] : Object.values(only);
+      if (!list.length || list.length > 8 || !list.every(isCond)) throw new GtaError(`${what}(..., { while }): a condition from cond.*, or up to 8 of them that must all hold.`);
+      return { while: list };
+    };
     const jobSteps = list => {
       const natives = [], order = [];
       for (const item of list || []) {
         if (Array.isArray(item)) { refuse(item[0], false); order.push({ native: natives.length }); natives.push({ name: item[0], args: item.slice(1) }); }
         else if (item && typeof item.text === 'string') order.push({ draw: { op: 'text', x: 0.5, y: 0.06, size: 0.02, ...item, ...(item.vals ? { vals: item.vals } : {}) } });
         else if (item && item.rect) order.push({ draw: { op: 'rect', ...item.rect } });
-        else throw new GtaError('A job step is a native call [NAME, ...args], { text: "...", x, y, size } or { rect: { x, y, w, h, rgba } }.');
+        else if (item && typeof item.notify === 'string') order.push({ draw: { op: 'notify', text: item.notify } });
+        else throw new GtaError(`A job step is a native call [NAME, ...args], { text: "...", x, y, size }, { rect: { x, y, w, h, rgba } } or { notify: "..." }${typeof item === 'function' ? ', not a function: the game runs the steps by itself, also when this script has ended. For JavaScript, wait in the script: if (await until(condition, { timeout, soft: true })) { ... }' : ''}.`);
       }
       const built = buildCalls(E.natives, natives);
       // The prelude (the lookups "player" / "vehicle" / "here" need) comes first; draws go after the calls.
       const steps = [...built.steps, ...order.filter(o => o.draw).map(o => o.draw)];
       return { steps, plan: built.plan };
     };
+    // How often a rule fired, by which of its conditions, and how long ago.
+    const firing = (j, known) => ({ fires: j.fires, ...(j.fires ? { by: known?.when?.[j.when_fired] ?? j.when_fired, was: round(j.when_value, 3), firedAgoMs: j.fired_ago_ms } : {}) });
+    const rule = (j, known) => ({ name: j.name, state: j.state, times: j.times || 'every time', ...firing(j, known), ...(j.left_ms !== undefined ? { leftMs: j.left_ms } : {}), ...(j.error ? { error: j.error } : {}) });
     const game = {
       status: async () => {
         if (s.offline) await req('hello');
@@ -2096,20 +2319,25 @@ export class Engine {
           clock: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
           fps: h.frame_ms ? Math.round(1000 / h.frame_ms) : undefined, gameSideJobs: h.jobs, waitingRequests: h.waiting };
       },
-      clock: async () => { const [hours, minutes] = await calls([{ name: 'GET_CLOCK_HOURS', args: [] }, { name: 'GET_CLOCK_MINUTES', args: [] }]); return { hours, minutes }; },
-      setClock: async (hours, minutes = 0) => { await call1('SET_CLOCK_TIME', Math.trunc(hours), Math.trunc(minutes), 0, false); },
-      notify: async text => { await req('notify', { text: String(text) }); },
+      clock: async (...set) => { if (set.length) { const [h, m = 0] = typeof set[0] === 'string' ? set[0].split(':').map(Number) : set; if (!(h >= 0 && h < 24 && m >= 0 && m < 60)) throw new GtaError('game.clock(hours, minutes): 0-23 and 0-59, or "13:30"; game.clock() reads the time.'); await globals.game.setClock(h, m); } const [hours, minutes] = await calls([{ name: 'GET_CLOCK_HOURS', args: [] }, { name: 'GET_CLOCK_MINUTES', args: [] }]); return { hours, minutes }; },
+      setClock: async (hours, minutes = 0) => {
+        if (!(hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60)) throw new GtaError('game.setClock(hours, minutes): 0-23 and 0-59.');
+        const h = Math.trunc(hours), m = Math.trunc(minutes), took = await tookHold(['SET_CLOCK_TIME', h, m, 0, false], condOf(['GET_CLOCK_HOURS'], '==', h));
+        return { hours: h, minutes: m, state: took ? 'verified' : 'failed' };
+      },
+      notify: async text => { await req('notify', { text: String(text) }); return { shown: String(text), state: 'dispatched' }; },
       log: async ({ lines = 30, filter } = {}) => files.logTail(s.h, { lines, filter }).lines,
       // A small program that runs inside the game, every frame (0) or every N ms, with no round trip: calls is a list
       // of native calls and things to draw. It ends after `for` ms, when a condition of `until` holds, or when
       // stopped; onStop runs once then. Results of its last run (and the last `keep` runs) are read with game.job().
-      every: async (ms, list, { for: forMs = 60000, until: stopWhen, name, onStop, keep = 0 } = {}) => {
+      // while: a condition, or several that must all hold, for the calls to run at all.
+      every: async (ms, list, { for: forMs = 60000, until: stopWhen, while: onlyWhile, name, onStop, keep = 0 } = {}) => {
         const { steps, plan } = jobSteps(list);
         const conds = stopWhen ? (isCond(stopWhen) ? { it: stopWhen } : stopWhen) : null;
         if (conds && !Object.values(conds).every(isCond)) throw new GtaError('game.every(..., { until }): a condition from cond.*, or { name: condition, ... }.');
         const jobName = String(name || `job${++E.jobSeq || (E.jobSeq = 1)}`);
         const stop = onStop ? jobSteps(onStop).steps : undefined;
-        const r = await req('job.start', { name: jobName, steps, every: Math.max(0, Number(ms) || 0), for_ms: forMs, ...(conds ? { conds: Object.values(conds) } : {}), ...(stop ? { on_stop: stop } : {}), keep });
+        const r = await req('job.start', { name: jobName, steps, every: Math.max(0, Number(ms) || 0), for_ms: forMs, ...(conds ? { conds: Object.values(conds) } : {}), ...allHold(onlyWhile, 'game.every'), ...(stop ? { on_stop: stop } : {}), keep });
         E.jobPlans.set(jobName, { plan, conds: conds ? Object.keys(conds) : null });
         return { name: r.name, state: r.state, everyMs: Math.max(0, Number(ms) || 0), forMs };
       },
@@ -2153,20 +2381,38 @@ export class Engine {
         const read = results => (known && Array.isArray(results) ? readCalls(known.plan, results.map(r => ({ ok: true, result: r }))).map(r => r.result) : results);
         const ranOut = j.state === 'done' && known && known.conds;
         return { name: j.name, state: ranOut ? 'timed_out' : j.state, ticks: j.ticks, ageMs: j.age_ms, ...(j.left_ms !== undefined ? { leftMs: j.left_ms } : {}), ...(j.fired !== undefined ? { fired: known && known.conds ? known.conds[j.fired] : j.fired, value: round(j.value, 3) } : {}),
-          ...(j.error ? { error: j.error } : {}), last: read(j.last), ...(j.history ? { history: j.history.map(read) } : {}) };
+          ...(j.fires !== undefined ? firing(j, known) : {}), ...(j.error ? { error: j.error } : {}), last: read(j.last), ...(j.history ? { history: j.history.map(read) } : {}) };
       },
-      stopJob: async name => (await req('job.stop', name === undefined ? { all: true } : { name: String(name) })).stopped,
+      stopJob: async (...args) => { const name = oneOrAll(args, 'game.stopJob', 'the name of a job', GtaError); return (await req('job.stop', name === undefined ? { all: true } : { name: String(name) })).stopped; },
       capabilities: async () => await req('capabilities', {}),
       stats: async () => await req('runtime.stats', {}),
       evidence: async () => await req('evidence.list', {}),
       operations: async () => await req('operation.list', {}),
-      when: async (trigger, { then = [], once = true, cooldownMs = 500, debounceMs = 0, forMs = 60000, name } = {}) => {
-        const rName = String(name || `rule${++E.jobSeq || (E.jobSeq = 1)}`);
-        const body = { name: rName, then, maxFires: once ? 1 : 0, cooldownMs, debounceMs, forMs, ...(typeof trigger === 'object' ? trigger : { trigger }) };
-        return await req('rule.start', body);
+      // A rule: the calls run in the game itself, in the frame the condition starts to hold.
+      when: async (trigger, { then, once = true, times = once ? 1 : 0, heldMs = 0, debounceMs = heldMs, cooldownMs = 0, forMs = 60000, for: lasts = forMs, until: stopWhen, while: onlyWhile, onStop, keep = 0, name } = {}) => {
+        // The older form, { trigger: "near", subject, pos, radius }.
+        const t = trigger && typeof trigger === 'object' && typeof trigger.trigger === 'string' ? trigger : null, who = t && ('subject' in t ? t.subject : me);
+        if (t && (who === undefined || who === null)) throw nobody('game.when', 'subject', who);
+        if (t) trigger = t.trigger === 'dead' ? cond.dead(who) : t.trigger === 'near' || t.trigger === 'far' ? cond[t.trigger](who, t.pos, t.radius ?? 10) : null;
+        const named = isCond(trigger) ? { it: trigger } : trigger;
+        if (!named || typeof named !== 'object' || !Object.keys(named).length || !Object.values(named).every(isCond))
+          throw new GtaError('game.when(condition, { then: [...] }): the condition comes from cond.* (cond.near(me, car, 5), cond.wanted(1), cond.key("K"), cond.native([NAME, ...args], ">", 0)), or { name: condition, ... } for any of several.');
+        if (!Array.isArray(then) || !then.length) jobSteps([then]);
+        const { steps, plan } = jobSteps(then), conds = stopWhen ? (isCond(stopWhen) ? { it: stopWhen } : stopWhen) : null;
+        const jobName = String(name || `rule${++E.jobSeq || (E.jobSeq = 1)}`);
+        const r = await req('job.start', { name: jobName, steps, every: 0, for_ms: lasts, when: { conds: Object.values(named), times, held_ms: debounceMs, cooldown_ms: cooldownMs },
+          ...(conds ? { conds: Object.values(conds) } : {}), ...allHold(onlyWhile, 'game.when'), ...(onStop ? { on_stop: jobSteps(onStop).steps } : {}), keep });
+        E.jobPlans.set(jobName, { plan, conds: conds ? Object.keys(conds) : null, when: Object.keys(named) });
+        return { name: r.name, state: r.state, fires: r.fires, times: times || 'every time', forMs: lasts };
       },
-      rules: async name => await req('rule.list', name ? { name } : {}),
-      stopRule: async name => await req('rule.stop', name === undefined ? { all: true } : { name: String(name) }),
+      rules: async name => (await req('job.list', name ? { name: String(name) } : {})).jobs.filter(j => j.fires !== undefined).map(j => rule(j, E.jobPlans.get(j.name))),
+      stopRule: async (...args) => {
+        const name = oneOrAll(args, 'game.stopRule', 'the name of a rule (game.rules() has them)', GtaError);
+        const names = name === undefined ? (await globals.game.rules()).filter(j => j.state === 'running').map(j => j.name) : [String(name)];
+        let stopped = 0;
+        for (const n of names) stopped += (await req('job.stop', { name: n })).stopped;
+        return { stopped, state: 'verified' };
+      },
     };
 
     // ---- natives ----
@@ -2223,8 +2469,24 @@ export class Engine {
       });
       return read ? { results, buffers: b.buffers } : results;
     };
-    const nativeCall = async (name, args = [], { ret, unsafe = false, read } = {}) =>
-      (await nativeBatch([{ name, args, ret, read }], { unsafe }))[0];
+    // native.call(NAME, [a, b], opts), native.call(NAME, { named }, opts), and the arguments one after the other as in
+    // native.NAME(a, b): an entity or a plain value there is an argument, not the list of them. So is a place, [x, y, z],
+    // when more than options follows it, or when a place is all the native takes.
+    const NATIVE_OPTS = ['ret', 'unsafe', 'read'];
+    const isNativeOpts = v => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Entity) && Object.keys(v).every(k => NATIVE_OPTS.includes(k));
+    const nativeCall = async (name, ...given) => {
+      let [args = [], opts = {}] = given;
+      if (given.length && (args === null || typeof args !== 'object' || args instanceof Entity || given.length > 2 || (given[1] !== undefined && !isNativeOpts(given[1])))) {
+        const last = given.at(-1);
+        opts = given.length > 1 && isNativeOpts(last) && Object.keys(last).length ? given.pop() : {};
+        args = given;
+      } else if (Array.isArray(args) && args.length === 3 && args.every(v => typeof v === 'number')) {
+        const params = E.natives.find(name)?.params;
+        if (params?.length === 1 && params[0] === 'vector3') args = [args];
+      }
+      const { ret, unsafe = false, read } = opts;
+      return (await nativeBatch([{ name, args, ret, read }], { unsafe }))[0];
+    };
     const nativeInfo = n => ({ name: n.name, id: n.id, signature: E.natives.signature(n), ...E.natives.details(n),
       trust: E.trust(n.name), evidence: E.learned?.evidenceOf(n.name) || null,
       ...(n.desc ? { about: n.desc } : {}), ...(n.note ? { evidenceNote: n.note } : {}) });
@@ -2352,17 +2614,19 @@ export class Engine {
         fields: Object.fromEntries(fieldsUsed.map(f => [f, { ...(F[f] && F[f].unit ? { unit: F[f].unit } : {}), from: F[f] ? F[f].from : 'the record', known: K.schema(k).fields[f] ? K.schema(k).fields[f].known : undefined, of: K.schema(k).records }])),
         gameData: K.status().gameData ? K.status().gameData.build : undefined };
     };
+    // facts.places("airport") is facts.places({ query: "airport" }).
+    const asked = (f, o) => (typeof f === 'string' ? { ...o, query: f } : f);
     const facts = {
       find: async (q, o) => (await needK()).search(q, { relax: true, ...o }),
       get: async (kind, id) => { const K = await needK(); const r = K.get(kind, id); if (r && E.observed) { const f = E.observed.fields(r.kind, r.id); if (f) Object.assign(r, f); } return r; },
       query,
       count: async (kind, { by, ...rest } = {}) => (by ? await query(kind, { ...rest, group: by }) : (await query(kind, rest)).length),
       schema: async kind => (await needK()).schema(kind),
-      where: async pos => { const K = await needK(); const p = await point(pos ?? me); return { pos: p, areas: K.whereIs(p), nearest: K.nearestPlace(p) }; },
-      vehicles: f => query('vehicle', f),
-      weapons: f => query('weapon', f),
-      places: f => query('place', f),
-      peds: f => query('ped', f),
+      where: async (pos = me) => { const K = await needK(); const p = await point(pos); return { pos: p, areas: K.whereIs(p), nearest: K.nearestPlace(p) }; },
+      vehicles: (f, o) => query('vehicle', asked(f, o)),
+      weapons: (f, o) => query('weapon', asked(f, o)),
+      places: (f, o) => query('place', asked(f, o)),
+      peds: (f, o) => query('ped', asked(f, o)),
     };
     const wiki = {
       search: async (q, o) => (await needK()).wikiSearch(q, o),
@@ -2377,6 +2641,13 @@ export class Engine {
       return base;
     };
     // Wrap calls, never property reads. Keep synchronous methods synchronous.
+    const unused = (sess, call, name, rest) => {
+      const said = sess.unusedSaid ??= new Set();
+      if (said.has(call + ' ' + name)) return;
+      said.add(call + ' ' + name);
+      sess.logs.push(`NOTE: ${call} has no option "${name}" and did not use it: ${rest}.`);
+    };
+    const nobody = (key, name, got) => new GtaError(`${key}: ${name} was given and is ${got}, which is nobody. Left out it is the player; to mean the player, leave it out or say me.`);
     const wrap = (fn, key, fallback) => {
       const entry = operations.get(key) || operations.get(fallback);
       if (!entry || typeof fn !== 'function') return fn;
@@ -2386,7 +2657,7 @@ export class Engine {
           if (key === entry.name) for (const field of entry.contract.verify.required) {
             if (value?.[field] === undefined) throw new GtaError(key + ' returned no ' + field + '. Check help for its result and status for build compatibility.');
           }
-          if (key === 'shot' && !sess.images.at(-1)?.data) throw new GtaError('No image returned. Check the game window.');
+          if (key === 'shot' && value?.attached !== false && !sess.images.at(-1)?.data) throw new GtaError('No image returned. Check the game window.');
           if (self === me) sess.invoked.add('me');
           const verified = !entry.contract.verify.truthy || value?.[entry.contract.verify.truthy];
           sess.methods.add(key);
@@ -2396,6 +2667,14 @@ export class Engine {
           if (primary && verified && !(key === 'check' && !value)) sess.invoked.add(entry.name);
           return value;
         };
+        // world.peds({ radius: 30 }) is world.peds(30): a call that starts with a number finds it among the options too.
+        let wrong = null;
+        args = numberFirst(target, args, (name, got) => { wrong ??= new GtaError(`${key}: ${name} is a number, and it got ${got}. help("${key}") shows how it is called.`); });
+        const lost = lostPerson(target, args);
+        if (lost) wrong ??= nobody(key, lost, args.some(a => a === null || a?.[lost] === null) ? 'null' : 'undefined');
+        if (wrong) return Promise.reject(wrong);  // these calls are all async: a .catch() on one gets this like any other error
+        // An option the call does not take would be dropped without a word, and the script would go on as if it had worked.
+        for (const o of strangers(target, args)) unused(sess, key, o.name, `${o.meant ? `here it is "${o.meant}"; it` : 'it'} takes ${o.takes.join(', ') || 'no options'}`);
         const value = Reflect.apply(target, self, args);
         return value instanceof Promise ? value.then(finish) : finish(value);
       } });
@@ -2407,9 +2686,11 @@ export class Engine {
     const classes = { Entity, Ped, Vehicle, Player, Group };
     const ctx = { E, s, req, op: async (name, params, opts) => settled(name, await req(name, params, opts)), settled, engineOp, calls, call1, cond, until, awaitConds, sleep, log, check, expect,
       Entity, Ped, Vehicle, Player, Group, me, entity, typed, handleOf, point, vec, GtaError, GameError, round, deg, files, know: () => E.know(), globals };
+    const own = {};  // classes of the modules' own things (Door): their calls count and are checked like an entity's
     for (const m of MODULES) {
       if (!m.install) continue;
       const out = m.install(ctx) || {};
+      Object.assign(own, out.classes);
       for (const [name, value] of Object.entries(out.globals || {})) globals[name] = value;
       for (const [name, members] of Object.entries(out.into || {})) {
         const target = classes[name] ? classes[name].prototype : globals[name];
@@ -2417,7 +2698,7 @@ export class Engine {
         for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(members))) Object.defineProperty(target, k, { ...d, enumerable: !classes[name] });
       }
     }
-    for (const cls of [Entity, Ped, Vehicle, Player, Group]) {
+    for (const cls of [Entity, Ped, Vehicle, Player, Group, ...Object.values(own)]) {
       for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(cls.prototype))) {
         if (k === 'constructor' || k === 'toJSON' || typeof d.value !== 'function') continue;
         cls.prototype[k] = wrap(d.value, cls === Player ? 'me.' + k : cls.name + '.' + k, cls.name);
@@ -2574,7 +2855,14 @@ function describeError(e, code) {
     const near = API.map(a => a.name).filter(n => n.toLowerCase().includes(undef[1].toLowerCase())).slice(0, 5);
     hint = near.length ? ` Did you mean ${near.join(', ')}?` : ` The language's globals: ${[...new Set(API.map(a => a.name.split('.')[0]).filter(n => /^[a-z]/.test(n)))].join(', ')}.`;
   } else if (/is not a function$/.test(message)) {
-    hint = ' A missing await gives this too: every call that touches the game returns a Promise. On an entity, entity.$.NATIVE_NAME(...) calls any native that takes it first.';
+    // spawn.prop, car.honk: what there is under that name instead.
+    const [, on, what] = message.match(/([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*) is not a function$/) || [], names = [...new Set(API.flatMap(a => String(a.sig).match(/[A-Za-z]\w*\.\w+(?=\()/g) || []).concat(API.map(a => a.name)))];
+    const own = on ? names.filter(n => n.startsWith(`${on}.`)) : [], like = what ? names.filter(n => { const m = n.split('.').at(-1).toLowerCase(), w = what.toLowerCase(); return m !== w && (m.includes(w) || w.includes(m) && m.length > 3); }) : [];
+    const say = { 'spawn.prop': 'spawn.model', 'spawn.object': 'spawn.model', 'spawn.car': 'spawn.vehicle', 'spawn.npc': 'spawn.ped', 'spawn.person': 'spawn.ped', 'spawn.character': 'spawn.ped', 'spawn.group': 'spawn.peds' }[`${on}.${what}`];
+    if (say) hint = ` ${on} has no ${what}: ${say}(...) makes it.`;
+    else if (own.length) hint = ` ${on} has: ${own.map(n => n.split('.').slice(1).join('.')).slice(0, 40).join(', ')}.`;
+    else if (like.length) hint = ` There is ${[...new Set(like)].slice(0, 5).join(', ')}.`;
+    hint += ' A missing await gives this too: every call that touches the game returns a Promise. On an entity, entity.$.NATIVE_NAME(...) calls any native that takes it first.';
   } else if (/Cannot read properties of (null|undefined)/.test(message)) {
     hint = ' Something returned nothing (me.vehicle() is null on foot; a seat can be empty), or an await is missing.';
   } else if (/no native named/.test(message)) {

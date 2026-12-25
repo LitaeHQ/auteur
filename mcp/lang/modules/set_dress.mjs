@@ -11,7 +11,7 @@ const demo='const s={anchors:{deck:{pos:[0,0,0]}},assets:{stock:{model:"crate",s
 export const api=[
   {name:'setDress.plan',sig:'setDress.plan(layout,{anchor,seed,grid,zones,stocks,lanes?,clearanceM?,spacingM?,maxCatalogue?,maxStates?,maxPairChecks?})',tags,
     returns:'{state,reason?,zones?,stocks?,lanes?,sha256?,visualConfirmed:null,runtime:"blocked"}',
-    summary:'Offline. Dress irregular authored areas from a repeatable jittered stock catalogue. Match hard counts, density and shared inventory without moving existing scenery or invading a continuous reserved aisle. Export editable props.',
+    summary:'Offline. Dress irregular authored areas from a repeatable jittered stock catalogue. Match hard counts, density and shared inventory without moving existing scenery (a stock\'s scale: 0.01 to 20; 2 to 5 are proven in the game, 10 and 20 were tried once) or invading a continuous reserved aisle. Export editable props.',
     example:demo+'return setDress.plan(s,b);'},
   {name:'setDress.handoff',sig:'setDress.handoff(original)',tags,
     returns:'auteur.set-dress/1 authored arrangement',
@@ -138,7 +138,7 @@ export function install({GtaError}){
     const palette=named(stocks,1,8,'stock').map(([name,s])=>{
       fields(s,['asset','scale','headings','minCount','maxCount','colour'],name+' stock');
       const {scale=1,minCount=0,maxCount=12}=s, angles=s.headings??[0];
-      need(typeof s.asset==='string'&&own(layout.assets,s.asset)&&finite(scale,.01,1.99)&&int(minCount,0,12)&&int(maxCount,minCount,12)&&
+      need(typeof s.asset==='string'&&own(layout.assets,s.asset)&&finite(scale,.01,20)&&int(minCount,0,12)&&int(maxCount,minCount,12)&&
         Array.isArray(angles)&&int(angles.length,1,8)&&angles.every(x=>finite(x,-360,360))&&
         new Set(angles.map(wrap)).size===angles.length&&(!own(s,'colour')||typeof s.colour==='string'&&/^#[a-fA-F0-9]{6}$/.test(s.colour)),
         'invalid exact asset, scale, inventory or headings for '+name);

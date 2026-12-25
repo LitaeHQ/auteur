@@ -10,6 +10,11 @@ if(all||args.includes('--wiki')||args.includes('--wiki-limit')){
   try{await crawl(n)}catch(e){problems.push(e.message);process.exitCode=1}
   console.log('wiki',buildWiki())
 }
+// --refresh: what was fetched before is fetched again. A file that can't be had, or that is not whole, stays as it was.
+if(args.includes('--refresh')){
+  const {refreshSources}=await import('./sources.mjs')
+  for(const r of await refreshSources(problems))console.log('source',r.file,r.state)
+}
 // The game's own asset files (interiors, doors, floors, model materials), read out of the installed game into
 // raw/game/ by tools/extract-assets.mjs. Not part of --all: a first run takes about 45 minutes; later runs read only
 // what their cache lacks. --facts lays whatever raw/game/ holds over the records.
@@ -18,11 +23,11 @@ if(args.includes('--assets')){
   const r=spawnSync(process.execPath,[new URL('../../tools/extract-assets.mjs',import.meta.url).pathname.replace(/^\/(\w:)/,'$1'),'all'],{stdio:'inherit'})
   if(r.status)problems.push('tools/extract-assets.mjs ended with '+r.status+': the asset fields are what raw/game/ already held')
 }
-if(all||args.includes('--natives')||args.includes('--facts')||args.includes('--assets')){
+if(all||args.includes('--natives')||args.includes('--facts')||args.includes('--assets')||args.includes('--refresh')){
   const {buildNatives}=await import('./sources.mjs')
   console.log('natives named',await buildNatives(problems))
 }
-if(all||args.includes('--facts')||args.includes('--assets')){
+if(all||args.includes('--facts')||args.includes('--assets')||args.includes('--refresh')){
   const {buildFacts}=await import('./facts.mjs')
   await buildFacts(problems)
 }

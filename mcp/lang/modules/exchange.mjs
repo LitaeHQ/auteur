@@ -1,6 +1,6 @@
 // Plan and independently sample a prop exchange. Sockets are supplied
 // transforms of entity origins, not guessed hand bones or runtime attachments.
-import { axesFromRotation, toLocal, toWorld } from './spatial.mjs';
+import { axesFromRotation, toWorld } from './spatial.mjs';
 
 const tags=['prop handoff','prop exchange','two actors','interaction','carry','rendezvous','continuity','grasp'];
 const example='const s={roles:{giver:"seller",receiver:"guest",prop:"case"},sockets:{giver:{offsetM:[1,0,0]},receiver:{offsetM:[-1,0,0]}},windows:{giving:[0,600],meeting:[600,1200],receiving:[1200,1800]}}; ';

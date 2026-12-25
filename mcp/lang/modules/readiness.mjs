@@ -96,9 +96,9 @@ function standaloneAdvice(use, fixture) {
   if (use === 'stage.motionTake') {
     add('camera', state === 'idle' ? 'fits' : state === 'busy' ? 'conflicts' : 'unknown',
       'Confirm an idle camera. A held view is not allowed.');
-    // hello counts running jobs, but this take needs job.list empty, including retained jobs.
+    // hello counts running jobs in one sample; the take reads job.list itself and refuses while one is running.
     add('jobs', count(fixture?.status?.gameSideJobs) > 0 ? 'conflicts' : 'unknown',
-      'Check an empty game.jobs() list. A zero running-job count does not prove an empty list.');
+      'No job in game.jobs() may be running when the take starts; ended ones do not matter. A count from an earlier sample does not prove it.');
     add('capture', 'not-required', 'This take checks sampled poses and cleanup, not images.');
     add('stage', 'unknown', 'Check the clear loaded area, on-foot player and actual model bounds. The ordinary simulator model bounds exceed the take limit; the optional stage-motion-v1 profile uses a synthetic model only.');
   } else {

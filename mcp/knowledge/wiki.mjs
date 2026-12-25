@@ -75,7 +75,7 @@ export function render({title,pageid,raw}){
   if(/\{\{(?:VI[|}]|released\s*\|\s*game\s*=\s*VI\b)/i.test(clean))games.add('VI')
   return {title,pageid,url:urlFor(title),categories,games:[...games],infobox,type,text:plain(body)}
 }
-let db
+let db,ranked,passages
 function open(){
   if(!db&&existsSync(file))db=new DatabaseSync(file,{readOnly:true})
   return db
@@ -115,11 +115,17 @@ export function localSearch(query,{limit=8,game='VI'}={}){
   const q=norm(query)
   if(!q||limit<=0||!open())return []
   const match=q.split(' ').slice(0,16).map(x=>'"'+x+'"').join(' AND ')
-  return db.prepare("SELECT meta,snippet(docs,1,'','','…',24) snippet FROM docs JOIN pages ON pages.id=docs.rowid WHERE docs MATCH ? ORDER BY pages.title=? DESC, CASE WHEN ?='VI' THEN vi ELSE instr(meta,?)>0 END DESC,bm25(docs,15,1) LIMIT ?")
-    .all(match,query,game,JSON.stringify(game),limit).map(({meta,snippet})=>{
-      const {title,url,games}=JSON.parse(meta)
-      return {title,url,games,snippet}
-    })
+  // Ranked by their numbers alone; the passage of a page is read when somebody looks at it. With both in one query it
+  // was made for every page that matched, most of the time a search took.
+  const rows=(ranked??=db.prepare("SELECT pages.id id,meta FROM docs JOIN pages ON pages.id=docs.rowid WHERE docs MATCH ? ORDER BY pages.title=? DESC, CASE WHEN ?='VI' THEN vi ELSE instr(meta,?)>0 END DESC,bm25(docs,15,1) LIMIT ?"))
+    .all(match,query,game,JSON.stringify(game),limit)
+  passages??=db.prepare("SELECT snippet(docs,1,'','','…',24) text FROM docs WHERE docs MATCH ? AND rowid=?")
+  return rows.map(({id,meta})=>{
+    const {title,url,games}=JSON.parse(meta)
+    let text
+    // BigInt: a plain number is handed over as a real, which the text index does not take as a row, and answers its first one.
+    return {title,url,games,get snippet(){return text??=passages.get(match,BigInt(id))?.text??''}}
+  })
 }
 export async function wikiSearch(q,opts={}){
   const hits=localSearch(q,opts)
