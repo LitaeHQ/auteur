@@ -42,9 +42,9 @@ comparisons to supplied fixtures (`fits`, `conflicts`, `unknown` or
 verdict, a same-session claim or permission to act. A mixed brief does not
 inherit these checks.
 
-- [Stage motion](stage-motion.md) needs an idle camera and an empty job list,
-  not the capture helper. A zero count of *running* jobs does not show that the
-  list is empty; it can retain stopped jobs. The ordinary simulator's model
+- [Stage motion](stage-motion.md) needs an idle camera and no running job,
+  not the capture helper. Jobs that have ended stay in the list and do not
+  matter; an earlier count of zero does not show that none runs now. The ordinary simulator's model
   bounds still cause refusal; the isolated `stage-motion-v1` profile tests
   motion and rollback using a synthetic model, not GTA assets or footage.
 - [Practical lighting](practical.md) needs your rendering, leased camera (not

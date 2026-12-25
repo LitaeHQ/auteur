@@ -18,8 +18,8 @@ const number=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const id=k=>typeof k==='string'&&/^[a-z][a-z0-9_-]{0,30}$/i.test(k)&&!(k in Object.prototype)&&k!=='then';
 const round=n=>Math.round(n*1e8)/1e8||0,rv=v=>v.map(round);
-const move=(a,b,u)=>a.map((v,i)=>v+(b[i]-v)*u), add=(a,b)=>a.map((v,i)=>v+b[i]), sub=(a,b)=>a.map((v,i)=>v-b[i]), mul=(a,s)=>a.map(v=>v*s);
-const dot=(a,b)=>a.reduce((z,x,i)=>z+x*b[i],0),norm=v=>Math.hypot(...v),clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
+const add=(a,b)=>a.map((v,i)=>v+b[i]), sub=(a,b)=>a.map((v,i)=>v-b[i]), mul=(a,s)=>a.map(v=>v*s);
+const norm=v=>Math.hypot(...v),clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 const scope=()=>({source:'provided-virtual-foam-prop',executed:false,visualConfirmed:null,runtimeContact:null,worldClearance:null});
 const P=(a,t)=>a.reduceRight((z,x)=>z*t+x,0), derivative=p=>p.slice(1).map((v,i)=>v*(i+1));
 function pplus(a,b){return Array.from({length:Math.max(a.length,b.length)},(_,i)=>(a[i]??0)+(b[i]??0));}

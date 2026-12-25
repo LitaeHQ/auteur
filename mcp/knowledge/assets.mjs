@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import { joaat } from '../natives.mjs';
 import { norm } from './wiki.mjs';
+import { buildOpenings } from './openings.mjs';
 
 const at = f => new URL(f, import.meta.url);
 const load = f => { try { return JSON.parse(fs.readFileSync(at('raw/game/' + f), 'utf8')); } catch { return null; } };
@@ -63,9 +64,12 @@ export function outsidePortals(mlo, place, names) {
     const lift = models.find(m => /elevator|\blift/i.test(m)) || null;
     const door = lift ? null : models.find(m => DOOR_MODEL.test(m) && !/frame/i.test(m)) || null;
     const doorSized = height >= 1.8 && height <= 6 && width >= 0.7 && width <= 12;
-    const kind = lift ? 'elevator' : door ? 'door' : doorSized ? 'opening' : 'window';
+    // A doorway starts at the room's floor. An opening of the same size whose sill lies higher is a tall window or an
+    // opening on a gallery, and one with glass in it is a shop front.
+    const sillM = room ? bottom - room[0][2] : 0, glazed = models.some(m => /window|glass|wnd|(^|_)pane/i.test(m));
+    const kind = lift ? 'elevator' : door ? 'door' : doorSized && sillM <= 0.6 && !glazed ? 'opening' : 'window';
     const foot = [centre[0], centre[1], bottom];
-    out.push({ kind, door: door || lift, room: inside, widthM: r1(width), heightM: r1(height), localZ: bottom,
+    out.push({ kind, door: door || lift, room: inside, widthM: r1(width), heightM: r1(height), sillM: r1(sillM), localZ: bottom,
       centre: toWorld(foot), outside: toWorld(add(foot, scale(n, 1.0))), inside: toWorld(add(foot, scale(n, -1.0))), street: toWorld(add(foot, scale(n, 4.0))) });
   }
   return out;
@@ -92,7 +96,7 @@ export function arrivalFor(mlo, place, names, near) {
   const pick = walk.sort((a, b) => (a.localZ - lowest > 2) - (b.localZ - lowest > 2) || rank[a.kind] - rank[b.kind] || Math.round(dist(a) / 10) - Math.round(dist(b) / 10) || b.widthM - a.widthM)[0];
   const floors = floorsOf(mlo, place);
   const count = k => portals.filter(p => p.kind === k).length;
-  const tally = { doorsOutside: count('door'), openingsOutside: count('opening'), elevatorsOutside: count('elevator') };
+  const tally = { doorsOutside: count('door'), openingsOutside: count('opening'), elevatorsOutside: count('elevator'), windowsOutside: count('window') };
   if (pick) {
     return { entrance: pick.outside.map(r2), entranceKind: pick.kind, entranceSource: pick.kind === 'door' ? `door portal (${pick.door})` : 'door-sized portal to the outside, no door model on it',
       streetSide: pick.street.map(r2), inside: pick.inside.map(r2), entranceWidthM: pick.widthM, floors, ...tally };
@@ -129,6 +133,8 @@ export function applyAssets(records, problems) {
   for (const r of byName.values()) if (r.pos) r.posKind = labels.has(r.pos.join(',')) ? 'its location\'s map label (the dump files every interior of a location at that point), not the interior\'s own origin' : 'position from the dump (vi-data/interiors.json)';
 
   if (!types) { problems.push('raw/game/types.json is missing: places have no entrances or floors and models no materials. Run node tools/extract-assets.mjs'); return counts; }
+  // The doorways and windows of every interior, for world.openings and the survey of arrival points.
+  counts.openings = buildOpenings(types, placed, names).openings;
   const mlos = types.interiors || {};
   const where = placed?.placements || {};
   let fromDoor = 0, fromOpening = 0, estimated = 0, placedN = 0;
@@ -137,7 +143,10 @@ export function applyAssets(records, problems) {
     if (!mlo) continue;
     r.portalsOutside = mlo.portals.filter(p => p.from === 0 || p.to === 0).length;
     if (mlo.lights) r.lightSources = mlo.lights;
-    const inst = (where[key] || [])[0];
+    // One interior can stand in many places (the same shop, fifteen times). The one meant is the one at this record's own
+    // map label; the first in the files was kilometres away for 76 of them.
+    const away = i => r.pos ? Math.hypot(i.pos[0] - r.pos[0], i.pos[1] - r.pos[1]) : 0;
+    const inst = (where[key] || []).reduce((m, i) => !m || away(i) < away(m) ? i : m, null);
     if (!inst) continue;
     placedN++;
     if ((where[key] || []).length > 1) r.placements = where[key].length;

@@ -1,4 +1,7 @@
-import { buildCalls } from '../../natives.mjs';
+import { randomUUID } from 'node:crypto';
+import { buildCalls, readCalls } from '../../natives.mjs';
+import { noLostOptions } from '../given.mjs';
+import { onlyNumbers } from '../onoff.mjs';
 import { boxSubject } from './spatial.mjs';
 
 // What timeline status() and the end state (the answer of stop(), and status() after the end) hold, field by field.
@@ -9,17 +12,19 @@ const STATUS_FIELDS =
   'endedBy "completed"|"stop"|"failed"|"client disconnected"|"addon unloaded" once ended; error (the failure, if any); ' +
   'frames (sampled frames), skipped (frames left out to stay inside the frame budget), meanUs, peakUs (addon time per frame); ' +
   'clock: { nowMs, requestedMs, playingMs (when second 0 played), endedMs, cameraReleasedMs } on the monotonic clock of capture frames\' clockMs, so a frame shows timeline second (clockMs - playingMs) / 1000; ' +
+  'cues[]: { count, at (the playhead of the frame it fired in: the first one at or after its time), clockMs, frame (the game\'s own frame number), pending, failed, result, error? }; ' +
   'hold, holding (a completed shot still holding the camera on its last pose until stop); ' +
   'camera: fresh camera readback while playing or holding (rendering, pos, rot, fov, camId, mode); ' +
   'tracks[]: { name, kind, at (playhead of its last write), last ("pending"|"dispatched"|"computed"|"failed"|"restore dispatched"|"restore failed"), failed, error?, endedAtS?, writes, values (the channels it last wrote: x y z pitch roll yaw tx ty tz fov value), fovClamped, ' +
-  'effect: { measured, method, toleranceM, samples, worstM, worstAtS, finalM, finalAtS, meanM, held (true: within toleranceM the whole time), lostAtS (first second it stopped having its effect, null if never), offForS, offSpans [[fromS, toS]], notRenderingSamples (camera: frames the script camera was not on screen) } ' +
+  'effect: { measured, method, toleranceM, samples, worstM, worstAtS, finalM, finalAtS, meanM, held (true: within toleranceM the whole time), lostAtS (first second it stopped having its effect, null if never), offForS, offSpans [[fromS, toS]], notRenderingSamples (camera: frames the script camera was not on screen) }, ' +
+  'cuts? (camera with cut keys, one entry per cut passed): { at, sentAtS, afterMs (how long after its time the new pose was sent: less than stepMs, the length of that one frame), stepMs, before, after (the rendered camera read in the last frame before the cut and the first after it), jumpM, offM (after against where the key asked for), frames (1: it jumped between two frames that follow each other) } ' +
   'or { measured: false, why } for tracks with no readback (attachment, native, value, rotation-only); the camera is read back as the RENDERED camera (GET_FINAL_RENDERED_CAM_COORD) one frame after each pose, an entity as GET_ENTITY_COORDS; ' +
   'view (with watchView): { checks, blocked, everyFrames, spans [{ fromS, toS, kind, by?, pos }] }; restoredM (after the end, entity tracks: how far from its start position the entity now is) }; ' +
   'cues[]: { count (times fired), at (playhead second it last fired), pending (an operation cue still running), failed, error?, result (what its calls or operation returned) }. ' +
   'The answer\'s state is "verified" when every measurable track held, "partial" (with the problems as warnings) when not.';
 
 const PRESET_COMMON =
-  'Common options: probe: true checks the path against the world first (handle.pathCheck), avoid: "lift" | "widen" | true (tries both) moves the path clear of what it meets, keeping the attempt that meets least (passing through something counts above a blocked view), ' +
+  'Common options: probe: true checks the path against the world first (handle.pathCheck), avoid: "lift" | "widen" | true (tries both) moves the path clear of what it meets, keeping the attempt that meets least (passing through something counts above a blocked view), margin: metres of room the path asks for (0.3 with avoid, else 0), ' +
   'watchView: true probes the camera\'s line to the target while it plays, hold: true keeps the last pose after the end until stop(), ' +
   'sheet: n (or { frames, columns, width }) films a contact sheet of the shot, waits for the end, stops and returns it in handle.sheet with every frame\'s timeline second and the end state in handle.final, ' +
   'restoreScene: true takes game.snapshot() first and stop() puts it back. Returns the timeline handle (status(), pause(), resume(), seek(), stop(), ...), with handle.shot saying what was built.';
@@ -61,15 +66,28 @@ export const api = [
   },
   {
     name: 'timeline.probe',
-    sig: 'await timeline.probe({ duration, tracks, inputs?, params? }, { perSecond?: 4, path?: false })',
-    returns: '{ clear, hits: [{ kind: "path" | "view", fromS, toS, what: "map" | "vehicle" | "object" | "ped", by?, pos }], samples, stepS, segments, views, rays, frames, relativeTo, path? }',
+    sig: 'await timeline.probe({ duration, tracks, inputs?, params? }, { perSecond?: 4, margin?: 0, path?: false })',
+    returns: '{ clear, hits: [{ kind: "path" | "near" | "view", fromS, toS, what: "map" | "vehicle" | "object" | "ped", by?, pos }], samples, stepS, segments, views, rays, frames, relativeTo, path? }',
     tags: ['camera path', 'collision', 'clip through', 'occlusion', 'obstacle', 'camera blocked', 'line of sight', 'raycast path', 'probe'],
     summary:
       'Checks a timeline\'s camera track against the world before it plays: samples it perSecond times a second (at least 8, at most 120 segments) with its follow/aim entities where they stand now, and casts a line probe between consecutive samples (kind "path": the camera would pass through it) and from each sample to the aim point (kind "view": something stands between the camera and the target). Probes are spread over frames within the frame budget; nothing runs per frame while playing. ' +
+      'margin (metres) also asks for room beside, above and below the path (kind "near": it passes, but closer than that; level ground under a low camera does not count). ' +
       'Hits over consecutive samples merge into one span fromS..toS (seconds of the timeline); by is the entity id when it is one. A follow camera\'s path moves with its entity: the check holds for where it stands now. ' +
-      'The same check runs from a camera track with probe: true (handle.pathCheck), and avoid: "lift" | "widen" | true moves the keys near each hit up 1 m (or out 25% from the target) and checks again, up to 4 times per way, keeping the attempt that meets least (pathCheck.used, adjustments, stillBlocked when none is clear).',
+      'The same check runs from a camera track with probe: true (handle.pathCheck), and avoid: "lift" | "widen" | true moves the keys near each hit up 1 m (or out 25% from the target) and checks again, up to 4 times per way, with margin 0.3 m unless the track gives its own margin, keeping the attempt that meets least (pathCheck.used, adjustments, stillBlocked when none is clear).',
     example:
       'const keys = [0, 1, 2, 3, 4].map(i => ({ at: i, pos: [6 * Math.sin(i * 1.57), -6 * Math.cos(i * 1.57), 1.5] })); return await timeline.probe({ duration: 4, tracks: [{ name: "cam", kind: "camera", follow: me, aim: me, spline: true, keys }] });',
+  },
+  {
+    name: 'cam.trace',
+    sig: 'await cam.trace({ seconds = 10, watch?: ped, read?: [[native, ...args]], slowMs = 0 } = {}) -> { trace, rows(), stop() }  |  await cam.traced(id, { stop = false } = {})  |  await cam.clearance(points, { radius = 1, ignore? } = {})',
+    returns: 'rows() and stop() (and cam.traced(id)): { trace, running, slowMs (0 once its script is over), missed (frames of the game that have no row), rows: [{ frame, clockMs, gameMs, pos, rot, fov, script, ownOnScreen, own, timeline, s, sentFrame, sent, head?, foot?, size?, read? }] }; clearance: { clear, crossed: [{ from, to, by, pos }], leastM, leastAt, leastBy, room: [metres | null], unanswered }',
+    tags: ['camera', 'trace', 'frame by frame', 'every frame', 'cut', 'jump', 'glide', 'camera back', 'released', 'clearance', 'room', 'size in frame', 'dolly zoom', 'measure'],
+    summary:
+      'Records the camera in every frame of the game for so many seconds (at most 120) while a shot plays: pos, rot [pitch, roll, yaw] and fov are the final rendered camera as the game reads it back, which in a row is the picture of the frame before; frame is the game\'s own frame number and clockMs the clock of capture frames. script: the script camera is on screen; ownOnScreen: the game\'s own is; own: where the game\'s own camera stands meanwhile. timeline, s, sentFrame, sent: the timeline playing then, its second, and the camera position it last sent and in which frame. ' +
+      'watch: a person, whose head and feet are read in the same frame and give size, their height as a share of the picture (0..1). read: up to 16 natives called in every frame, their answers in read (raw cells when another client reads the trace), to see in which frame a cue had its effect. slowMs: every frame waits that long meanwhile (0..100), to see how a shot holds on a slow computer (50: under 20 frames a second); it ends with the script. A trace runs on when the script or the client that started it is gone; cam.traced(id) reads it from anywhere (the last four are kept), and with stop: true ends it first. ' +
+      'cam.clearance casts rays along a list of positions (or the rows of a trace, at most 400) and 14 out from each: crossed lists the steps that go through something, room is the distance to the nearest thing at each point (null: nothing within radius, which is in metres, 0.05 to 10). ignore: one entity the rays pass through, for a camera that rides on it or starts inside it (the car it is mounted on); everything else still counts.',
+    example:
+      'const p = await me.pos(), t = await cam.trace({ seconds: 4 }); const h = await timeline.start({ duration: 2, tracks: [{ name: "cam", kind: "camera", aim: me, keys: [{ at: 0, pos: [p[0] + 5, p[1], p[2] + 1] }, { at: 1, pos: [p[0], p[1] + 5, p[2] + 1], cut: true }] }] }); await sleep(2300); await h.stop(); const { rows, missed } = await t.stop(); return { frames: rows.length, missed, back: rows.at(-1).ownOnScreen, room: (await cam.clearance(rows.filter(r => r.script).slice(0, 40))).leastM };',
   },
   {
     name: 'cam.orbit',
@@ -148,7 +166,7 @@ export const api = [
     tags: ['camera', 'focus', 'shot', 'framing', 'view', 'angle', 'look at', 'fov', 'zoom', 'on screen', 'occluded'],
     summary:
       'Persistent leased script camera modified in place (same camId across moves; never moves the player; destroys every created camera on release, disconnect, or shutdown). For multiple angles and per-part coverage use cam.inspect. Moving shots: cam.orbit, cam.push, cam.flyover, cam.establish (timeline presets). ' +
-      'Creating a camera waits across frames until IS_CAM_RENDERING is true before answering and reports rendering, waitedFrames, reused, ownedCamCount, pos, rot, fov, roll read fresh from natives. ' +
+      'Creating a camera waits across frames for IS_CAM_RENDERING. Check rendering, waitedFrames, reused and ownedCamCount. Status reads pos, rot, fov and roll from natives. If poseRead is false, unavailable fields are null. ' +
       'target accepts an entity, [x, y, z] (world metres), or { entity, bone?: "head"|"neck"|"chest"|"pelvis"|id, offset?: [x,y,z] }. ' +
       'cam.lookAt(target, opts): pos:[x,y,z] places the camera in absolute world metres and overrides distance (default 3.5 m, clamped 0.3-200 m), height (default 0.6 m above target), and angleDeg (default 0 = in front of target heading or +Y north for a point, positive counter-clockwise / to the left). Entity lookZOffset defaults to 0.4 m; fov defaults to 50 deg (clamped 10-130 deg); roll in degrees. ' +
       'cam.set({ pos?, target?, rot?, fov?, roll?, frame? }) updates the live camera in place: rot is [pitch, roll, yaw] degrees (order 2, yaw 0 = +Y north toward -X west); give target or rot, not both. ' +
@@ -159,13 +177,15 @@ export const api = [
 ];
 
 const RAD = Math.PI / 180;
+// A row of camera.trace as the addon sends it (camera_trace.cpp, rowJson), by name.
+const ROW = ['frame', 'clockMs', 'gameMs', 'pos', 'rot', 'fov', 'script', 'ownOnScreen', 'own', 'timeline', 's', 'sentFrame', 'sent', 'head', 'foot', 'read'];
 const r3 = n => Math.round(n * 1000) / 1000;
 const num = (v, name, lo, hi) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw Error(`${name} must be a number from ${lo} to ${hi} (got ${JSON.stringify(v)})`);
   return v;
 };
 
-export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep, globals }) {
+export function install({ Entity, Group, GtaError, handleOf, req, point, op, E, me, sleep, globals, s: session }) {
   const ref = async x => (x instanceof Entity ? handleOf(x) : x);
   const target = async x => (x instanceof Entity ? ref(x) : x?.entity ? { ...x, entity: await ref(x.entity) } : point(x));
   const wire = async x => {
@@ -276,13 +296,14 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
     return { changed: moved > 0, track: { ...t, keys }, moved, skipped, why: moved ? '' : 'the keys near the hits are expressions, which are not moved' };
   };
   // How bad a probe answer is: any passage through something counts far more than seconds of blocked view.
-  const badness = r => r.hits.reduce((n, h) => n + (h.kind === 'path' ? 1000 : 1 + (h.toS - h.fromS) / (r.stepS || 0.25)), 0);
+  const badness = r => r.hits.reduce((n, h) => n + (h.kind === 'path' ? 1000 : h.kind === 'near' ? 100 : 1 + (h.toS - h.fromS) / (r.stepS || 0.25)), 0);
   const checkPath = async (opts, tracks) => {
     const i = tracks.findIndex(t => t.kind === 'camera');
     const cam = tracks[i];
     const how = cam.avoid === true ? 'auto' : cam.avoid;
     if (how && how !== 'lift' && how !== 'widen' && how !== 'auto') throw Error('avoid must be "lift", "widen" or true (tries both)');
-    const probe = async trs => op('timeline.probe', await bodyOf({ ...opts, tracks: trs }));
+    const margin = cam.margin ?? (how ? 0.3 : 0);
+    const probe = async trs => op('timeline.probe', { ...(await bodyOf({ ...opts, tracks: trs })), margin });
     const first = await probe(tracks);
     let rays = first.rays;
     let best = { tracks, res: first, how: null, steps: [] };
@@ -309,7 +330,7 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
         avoid: how, firstHits: first.hits, used: best.how || 'none (no attempt was better than the path as given)', adjustments: best.steps,
         ...(last.clear ? {} : { stillBlocked: why.length ? why.join('; ') : 'the best attempt still meets something (hits): the shot plays with it' }),
       } : {}),
-      samples: last.samples, stepS: last.stepS, rays, relativeTo: last.relativeTo,
+      samples: last.samples, stepS: last.stepS, marginM: margin, rays, relativeTo: last.relativeTo,
     };
     if (best.how === 'lift') {
       const z = k => { const p = k.pos ?? k.offset; return Array.isArray(p) && typeof p[2] === 'number' ? p[2] : 0; };
@@ -353,7 +374,13 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
     }
   };
 
+  // The mark of the script that is running. The addon ties to it what the script starts, so the word that a script is over
+  // reaches also what it was just starting. The word is arranged here before anything is asked for, not after the answer:
+  // a script stopped in between would leave a timeline that nobody can stop, and the player's camera with it.
+  const script = () => (session.mark ??= randomUUID());
   const start = async (opts = {}) => {
+    // A script that returns with its timeline playing meant it to go on; one that dies did not.
+    if (!session.timelineEnds) { const mark = script(); session.timelineEnds = true; (session.onFail ??= []).push(() => E.bridge.request('timeline.over', { script: mark }, { timeout: 4000 })); }
     const { sheet, restoreScene } = opts;
     let tracks = opts.tracks || [];
     let pathCheck;
@@ -367,7 +394,7 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
     const snapshot = restoreScene ? await globals.game.snapshot() : null;
     let initial;
     try {
-      initial = await op('timeline.start', await bodyOf({ ...opts, tracks }));
+      initial = await op('timeline.start', { ...(await bodyOf({ ...opts, tracks })), script: script() });
     } catch (e) {
       if (snapshot) await globals.game.restore(snapshot).catch(() => {});
       throw e;
@@ -406,8 +433,8 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
 
   // ---- presets: one call builds the keys and plays them ----
   const passOn = o => {
-    const { probe, avoid, watchView, hold, sheet, restoreScene, cues, inputs, params } = o;
-    return { trackOpts: { probe, avoid, watchView }, startOpts: { hold, sheet, restoreScene, cues, inputs, params } };
+    const { probe, avoid, margin, watchView, hold, sheet, restoreScene, cues, inputs, params } = o;
+    return { trackOpts: { probe, avoid, margin, watchView }, startOpts: { hold, sheet, restoreScene, cues, inputs, params } };
   };
   const play = async (shot, seconds, camTrack, o) => {
     const { trackOpts, startOpts } = passOn(o);
@@ -415,14 +442,14 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
     h.shot = shot;
     return h;
   };
-  const splitArgs = (t, o) => (t && !(t instanceof Entity) && !Array.isArray(t) && typeof t === 'object' && !t.entity && o === undefined ? [me, t] : [t ?? me, o || {}]);
+  const splitArgs = (t, o) => (t && !(t instanceof Entity) && !Array.isArray(t) && typeof t === 'object' && !('entity' in t) && o === undefined ? [me, t] : [t, o || {}]);
   const aimAt = async (t, bone, lookHeight) => {
     if (t instanceof Entity) return { ent: t, center: await t.pos(), heading: await t.heading(), track: { aim: t, ...(bone ? { bone } : {}) }, look: [0, 0, lookHeight] };
     const c = await point(t);
     return { ent: null, center: c, heading: null, track: {}, look: [c[0], c[1], c[2] + lookHeight] };
   };
 
-  const orbit = async (t, o) => {
+  const orbit = async (t = me, o) => {
     [t, o] = splitArgs(t, o);
     const { seconds = 10, radius = 6, height = 2, degrees = 360, direction = 'ccw', bone, lookHeight = 0, fov = 50, bob = 0, follow = true, keysPerTurn = 24 } = o;
     num(seconds, 'seconds', 0.1, 3600); num(radius, 'radius', 0.5, 500); num(degrees, 'degrees', -3600, 3600); num(height, 'height', -50, 500);
@@ -446,7 +473,7 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
     return play({ kind: 'orbit', seconds, radius, height, degrees: Math.abs(degrees), direction, startDeg: r3(((startDeg % 360) + 360) % 360), endDeg: r3((((startDeg + sign * Math.abs(degrees)) % 360) + 360) % 360), keys: keys.length, follow: !!rel }, seconds, track, o);
   };
 
-  const push = async (t, o) => {
+  const push = async (t = me, o) => {
     [t, o] = splitArgs(t, o);
     const { seconds = 4, from = 8, to = 2.5, direction = 'in', height = 1, angleDeg = 0, bone, lookHeight = 0, fov = 45, ease = 'smooth', follow = true } = o;
     num(seconds, 'seconds', 0.1, 3600); num(from, 'from', 0.3, 2000); num(to, 'to', 0.3, 2000);
@@ -466,6 +493,7 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
   };
 
   const flyover = async (from, to, o = {}) => {
+    noLostOptions(o, ['lookAt'], 'cam.flyover', GtaError);
     const { lookAt = me, seconds = 8, height = 0, arc = 0, fov = 55, ease = 'smooth', bone, lookHeight = 0 } = o;
     num(seconds, 'seconds', 0.1, 3600);
     const p0 = await point(from), p1 = await point(to);
@@ -566,7 +594,7 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
       if (!(e instanceof Entity) || !e.handle) throw Error('cam.inspect needs an entity, entity array, Group or Assembly');
       const name = part?.name ?? e.label ?? e.handle;
       const scale = part?.settings?.scale;
-      const measured = scale?.read > 0 && scale.read < 2 && Number.isFinite(scale.read);
+      const measured = scale?.read > 0 && scale.read < 21 && Number.isFinite(scale.read);
       const factor = supplied ?? (measured ? scale.read : scale?.asked) ?? 1;
       const scaleSource = supplied !== undefined ? 'supplied' : measured ? 'collision probe' : scale ? 'requested' : 'model';
       if (factor !== 1 || (scale && scale.confirmed !== true))
@@ -677,13 +705,52 @@ export function install({ Entity, Group, handleOf, req, point, op, E, me, sleep,
     return { state: problems.length ? 'partial' : 'verified', ...result };
   };
 
+  // ---- what the camera did, frame by frame ----
+  // The person's height in the picture (0..1 of its height), from the pose of that frame and their head and feet in it.
+  const sizeIn = r => {
+    if (!r.head || !r.foot || !r.pos) return null;
+    const { axesFromRotation, toLocal } = globals.spatial, frame = { pos: r.pos, ...axesFromRotation(r.rot) };
+    const [a, b] = [r.head, r.foot].map(p => { const [, y, z] = toLocal(frame, p); return y > 0.05 ? z / y : NaN; });
+    const share = Math.abs(a - b) / (2 * Math.tan((r.fov * RAD) / 2));
+    return Number.isFinite(share) ? Math.round(share * 1e4) / 1e4 : null;
+  };
+  const traced = async (id, { stop = false } = {}, plan = null) => {
+    if (typeof id !== 'string') throw Error('cam.traced takes the id of a trace (cam.trace(...) answers it)');
+    if (stop) await op('camera.trace', { action: 'stop', trace: id });
+    const rows = []; let r;
+    do {
+      r = await op('camera.trace', { action: 'read', trace: id, from: rows.length });
+      for (const a of r.table) { const o = Object.fromEntries(ROW.map((k, i) => [k, a[i]])); if (o.head) o.size = sizeIn(o); if (plan && Array.isArray(o.read)) o.read = readCalls(plan, o.read.map(x => ({ ok: true, result: x }))).map(x => x.result); rows.push(o); }
+    } while (r.table.length === 600);
+    // Two rows whose frame numbers are not neighbours: the addon had no time in the frames between.
+    const missed = rows.slice(1).reduce((n, x, i) => n + Math.max(0, x.frame - rows[i].frame - 1), 0);
+    return { trace: id, running: r.running, slowMs: r.slowMs, ...(r.endedBy ? { endedBy: r.endedBy } : {}), ...(r.readError ? { readError: r.readError } : {}), missed, rows };
+  };
+  const trace = async ({ seconds = 10, watch, read = [], slowMs = 0 } = {}) => {
+    num(seconds, 'seconds', 0.05, 120); num(slowMs, 'slowMs', 0, 100);
+    if (!Array.isArray(read) || read.length > 16 || !read.every(Array.isArray)) throw Error('read is at most 16 native calls: [["GET_ENTITY_ALPHA", ped]]');
+    // A slowed game ends with the script that asked for it, however that ends; the trace itself goes on, and
+    // makes room for another when four are running.
+    if (!session.slowEnds) { const mark = script(); session.slowEnds = true; (session.onEnd ??= []).push(() => E.bridge.request('camera.trace', { action: 'fullspeed', script: mark }, { timeout: 4000 })); }
+    const calls = read.length ? buildCalls(E.natives, (await wire(read)).map(([name, ...args]) => ({ name, args }))) : null;
+    const r = await op('camera.trace', { action: 'start', seconds, script: script(), ...(slowMs ? { slowMs } : {}), ...(watch ? { watch: await ref(watch) } : {}), ...(calls ? { steps: calls.steps } : {}) });
+    return { trace: r.trace, seconds, rows: () => traced(r.trace, {}, calls?.plan), stop: () => traced(r.trace, { stop: true }, calls?.plan) };
+  };
+  const clearance = async (points, { radius = 1, ignore } = {}) => {
+    const list = Array.isArray(points) ? points : points?.rows;
+    if (!Array.isArray(list)) throw Error('cam.clearance takes positions, or what cam.traced answered');
+    const pos = list.map(p => (Array.isArray(p) ? p : p.pos)).filter(Boolean);
+    return op('camera.clearance', { points: pos, radius, ...(ignore ? { ignore: await ref(ignore) } : {}) }, { timeout: 30000 });
+  };
+
   const cam = {
-    lookAt: async (x, opts = {}) => req('camera.lookAt', { ...opts, target: await target(x) }),
-    set: async opts => req('camera.set', opts.target == null ? opts : { ...opts, target: await target(opts.target) }),
+    trace, traced, clearance,
+    lookAt: async (x, opts = {}) => (onlyNumbers(opts, ['distance', 'height', 'angleDeg', 'fov', 'roll', 'lookZOffset'], 'cam.lookAt', GtaError), await req('camera.lookAt', { ...opts, target: await target(x) })),
+    set: async opts => (onlyNumbers(opts, ['fov', 'roll'], 'cam.set', GtaError), await req('camera.set', opts.target == null ? opts : { ...opts, target: await target(opts.target) })),
     frame: async x => req('camera.frame', { target: await target(x) }),
     orbit, push, flyover, establish, inspect,
   };
-  const probe = async (body, { perSecond, path } = {}) => op('timeline.probe', { ...(await bodyOf(body)), ...(perSecond ? { perSecond } : {}), ...(path ? { path } : {}) });
+  const probe = async (body, { perSecond, margin, path } = {}) => op('timeline.probe', { ...(await bodyOf(body)), ...(perSecond ? { perSecond } : {}), ...(margin ? { margin } : {}), ...(path ? { path } : {}) });
   const status = async h => op('timeline.control', { timelineId: h && typeof h === 'object' ? h.id : h, action: 'status' });
   return { into: { cam }, globals: { timeline: { start, probe, status }, controller: { start } } };
 }
@@ -771,8 +838,9 @@ export const checks = [
         await native.call('RENDER_SCRIPT_CAMS', [false, false, 0, true, false, 0]);
         await sleep(400);
         const mid = await h.status();
-        await sleep(1400);
-        const end = await h.status();
+        // To its end, not for a fixed time: the clock of a computer too busy for its frames falls behind.
+        let end = await h.status();
+        for (let i = 0; i < 80 && end.playback === 'playing'; i++) { await sleep(100); end = await h.status(); }
         const e = end.tracks[0].effect;
         log({ before: before.tracks[0].effect.held, mid: mid.problems, e, playback: end.playback, state: end.state });
         return before.tracks[0].effect.held === true && before.state === 'verified' &&
@@ -964,38 +1032,26 @@ export const checks = [
       } finally { if (h) await h.stop(); await box.delete().catch(() => {}); }`,
   },
   {
+    // Every frame is judged by itself: the rendered camera of a trace row against where the path is at the playhead of the same
+    // row. (Asked from outside, a position and a playhead one frame apart read as an error that grows with the frame's length.)
     name: 'camera smooth travel and native readback',
     in: ['game'],
     changes: true,
     code: `
-      const [x, y, z] = await me.pos();
-      const h = await timeline.start({
-        duration: 5,
-        tracks: [{
-          name: 'dolly',
-          kind: 'camera',
-          aim: me,
-          keys: [{ pos: [x - 3, y - 6, z + 2] }, { at: 5, pos: [x + 3, y - 6, z + 2] }]
-        }]
-      });
-      try {
-        let worst = 0, samples = 0, prev = -1, id;
-        for (let i = 0; i < 30; i++) {
-          await sleep(90);
-          const a = await h.status();
-          if (!a.camera?.rendering || (id && a.camera.camId !== id)) return false;
-          id = a.camera.camId;
-          const t = a.seconds;
-          if (t <= prev) return false;
-          worst = Math.max(worst, Math.abs(a.camera.pos[0] - (x - 3 + 1.2 * t)));
-          prev = t;
-          samples++;
-          if (t > 4) break;
-        }
-        const s = await h.status();
-        log({ samples, worstErrorM: Number(worst.toFixed(3)), skipped: s.skipped, meanUs: Number(s.meanUs.toFixed(1)), peakUs: Number(s.peakUs.toFixed(1)), effect: s.tracks[0].effect });
-        return samples >= 10 && worst < 0.1 && s.skipped === 0 && h.initial.state === 'verified' && s.tracks[0].effect.held && s.tracks[0].effect.worstM < 0.1;
-      } finally { await h.stop(); }`,
+      const [x, y, z] = await me.pos(), t = await cam.trace({ seconds: 30 });
+      const h = await timeline.start({ duration: 4, tracks: [{ name: 'dolly', kind: 'camera', aim: me, keys: [{ pos: [x - 3, y - 6, z + 2] }, { at: 4, pos: [x + 3, y - 6, z + 2] }] }] });
+      let end;
+      try { for (let i = 0; i < 100 && (await h.status()).playback === 'playing'; i++) await sleep(100); } finally { end = await h.stop(); }
+      const { rows, missed } = await t.stop(), shown = rows.filter(r => r.script && r.sent && r.s > 0);
+      const off = (r, late = 0) => Math.hypot(r.pos[0] - (x - 3 + 1.5 * Math.min(4, r.s + late)), r.pos[1] - (y - 6), r.pos[2] - (z + 2));
+      const worst = Math.max(...shown.map(r => off(r))), control = Math.min(...shown.filter(r => r.s < 3.8).map(r => off(r, 0.1))), back = shown.slice(1).filter((r, i) => r.pos[0] < shown[i].pos[0] - 0.001).length;
+      const e = end.tracks[0].effect;
+      log({ frames: shown.length, missed, worstErrorM: +worst.toFixed(4), tenthOfASecondOffM: +control.toFixed(3), back, skipped: end.skipped, meanUs: +end.meanUs.toFixed(1), effect: [e.held, e.worstM] });
+      await expect('the camera was read in at least 40 frames of the four seconds', shown.length >= 40);
+      await expect('in every one of them it was within 2 cm of the path at that moment, and never went back', worst < 0.02 && back === 0);
+      await expect('control: against the path a tenth of a second later every frame is off by over 10 cm', control > 0.1);
+      await expect('the timeline says the same', h.initial.state === 'verified' && e.held && e.worstM < 0.02);
+      return true;`,
   },
   {
     // Settles whether a full 10 s preset orbit is read back as held all the way round, and that a sheet filmed with
@@ -1023,6 +1079,8 @@ export const checks = [
         const [x, y, z] = await car.pos();
         box = await spawn.model('mint_am_junction_box', { at: [x + 4, y, z] });
         await box.attachTo(car, { offset: [0, 0, 2] });
+        // Time and place are read in one frame: asked for one after the other, a busy computer adds its own delay to the error.
+        const t = await cam.trace({ seconds: 12, read: [['GET_ENTITY_COORDS', box, false], ['GET_ENTITY_COORDS', car, false]] });
         h = await controller.start({
           duration: 6,
           tracks: [{
@@ -1035,22 +1093,38 @@ export const checks = [
             rot: [0, 0, '90*t']
           }]
         });
-        let worst = 0;
         for (let i = 0; i < 18; i++) {
           await sleep(95);
-          const s = await h.status();
-          const p = await box.pos();
-          const base = await car.pos();
-          worst = Math.max(worst, Math.abs(p[0] - base[0] - Math.sin(s.seconds)));
-          if (s.error || !(await box.attachments()).value.attached) return false;
+          if ((await h.status()).error || !(await box.attachments()).value.attached) return false;
         }
-        const a = await h.stop();
+        const a = await h.stop(), rows = (await t.stop()).rows.filter(x => x.timeline && x.s > 0.1 && Array.isArray(x.read)), off = late => Math.max(...rows.map(x => Math.abs(x.read[0][0] - x.read[1][0] - Math.sin(x.s + late))));
+        const worst = off(0), control = off(0.5);  // against the place half a second later it must be off
         await sleep(80);
         const restored = Math.abs((await box.pos())[0] - (await car.pos())[0]);
-        log({ worstErrorM: Number(worst.toFixed(3)), restored: Number(restored.toFixed(3)), skipped: a.skipped, frames: a.frames, meanUs: Number(a.meanUs.toFixed(1)) });
-        return worst < 0.2 && restored < 0.1 && a.frames > 5;
+        log({ worstErrorM: Number(worst.toFixed(3)), halfASecondOffM: Number(control.toFixed(3)), rows: rows.length, restored: Number(restored.toFixed(3)), skipped: a.skipped, frames: a.frames, meanUs: Number(a.meanUs.toFixed(1)) });
+        return rows.length > 5 && worst < 0.2 && control > 0.3 && restored < 0.1 && a.frames > 5;
       } finally { if (h) await h.stop(); if (box) await box.delete(); await car.delete(); }`,
   })),
+  {
+    name: 'rolled camera tracks a moving subject and reports missing FOV readback',
+    in: ['sim'],
+    changes: true,
+    code: `
+      const box = await spawn.model('mint_am_junction_box');
+      try {
+        const [x,y,z] = await box.pos();
+        const a = (await cam.lookAt(box, { pos: [x,y-4,z], roll: 12, lookZOffset: 0 })).value;
+        await native.call('SET_ENTITY_COORDS_NO_OFFSET', [box,[x+4,y,z],false,false,false,-1]);
+        await sleep(100);
+        const b = (await cam.status()).value;
+        await native.call('SET_CAM_FOV', [a.camId,0]);
+        const bad = await cam.status();
+        log(a.rot,b.rot,b.target,bad.state,bad.value.fov);
+        return b.poseRead && b.camId === a.camId && Math.abs(b.target[0]-x-4)<0.05 &&
+          Math.abs(b.rot[2]+45)<0.5 && b.roll===12 && bad.state==='partial' &&
+          !bad.value.poseRead && bad.value.fov===null;
+      } finally { await cam.release(); await box.delete(); }`,
+  },
   {
     name: 'timeline camera persists, settles, frames and releases',
     in: ['sim'],

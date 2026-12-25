@@ -57,6 +57,7 @@ function fixture(sequence = [], cameras = []) {
     ping: () => ({ graphicsCapture: true, clockMs: now, version: 'fixture' }),
     async call(cmd, q) {
       if (cmd === 'ping') return cap.ping();
+      if (cmd === 'still' && q.maxWidth === 160 && !q.fresh) return { black: false };   // the look at whether the window gives a picture
       requests.push({ cmd, ...q });
       const i = requests.length, item = sequence[i - 1];
       if (item instanceof Error) throw item;

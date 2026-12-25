@@ -13,6 +13,8 @@
 //   node tools/extract-assets.mjs instances   where every named model stands: each placed entity of the map files
 //                                             (a whole archive converted at a time; about 15 minutes for the map)
 //   node tools/extract-assets.mjs bones       the skeleton of every fragment (vehicles first), from its glTF
+//   node tools/extract-assets.mjs catalogue   every ped model the game has a kit for
+//   node tools/extract-assets.mjs effects     the names of the particle effects, per file of effects (seconds)
 //   node tools/extract-assets.mjs all         all of them, in that order
 // Options: --limit N (entries per stage, to sample), --workers N (parallel vicerpf processes, default 10).
 //
@@ -26,6 +28,7 @@ if (!GAME) { console.error('Where are the game\'s own files? Set AUTEUR_GAME_DIR
 import { parseXml, MEMBERS as M, child, items, val, nums, int, hash } from '../mcp/knowledge/pso.mjs';
 import { joaat as joaatOf } from '../mcp/natives.mjs';
 import { isMapPiece } from '../mcp/knowledge/assets.mjs';
+import { effectNames } from '../mcp/knowledge/effects.mjs';
 
 const OUT = path.join(ROOT, 'mcp', 'knowledge', 'raw', 'game');
 const args = process.argv.slice(2);
@@ -455,7 +458,34 @@ async function stageInstances() {
   fs.writeFileSync(path.join(OUT, 'instances-status.json'), JSON.stringify({ archives: archives.length, read, remaining: archives.filter(a => !fs.existsSync(path.join(dir, keyOf(a) + '.json'))) }));
 }
 
-const stages = { types: stageTypes, placements: stagePlacements, rooms: stageRooms, roomnames: stageRoomNames, materials: stageMaterials, instances: stageInstances, bones: stageBones };
+// ---- the game's own catalogues ------------------------------------------------------------------------------------
+// Every ped the game has a kit for, by model name (vicerpf 0.8.0 and later): the community lists hold fewer than half.
+async function stageCatalogue() {
+  const tmp = path.join(OUT, 'cache', 'catalogue');
+  fs.mkdirSync(tmp, { recursive: true });
+  console.log(execFileSync(VICERPF, ['catalog', 'export', GAME, '-o', tmp], { encoding: 'utf8', maxBuffer: 1 << 26 }).trim());
+  const peds = JSON.parse(fs.readFileSync(path.join(tmp, 'ped.json'), 'utf8'));
+  fs.writeFileSync(path.join(OUT, 'catalogue.json'), JSON.stringify({ from: 'vicerpf catalog export: the kit files of packs.rpf', peds: peds.filter(p => p.id).map(p => p.id).sort(), unnamed: peds.filter(p => !p.id).map(p => p.key).sort() }));
+  console.log(`catalogue.json: ${peds.length} ped models, ${peds.filter(p => !p.id).length} without a known name`);
+}
+
+// ---- particle effects --------------------------------------------------------------------------------------------
+async function stageEffects() {
+  const tmp = path.join(OUT, 'cache', 'effects'), exe = fs.readdirSync(GAME).find(f => /^(game_.*master|GTA6?.*)\.exe$/i.test(f));
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  const run = a => execFileSync(VICERPF, a, { encoding: 'utf8', maxBuffer: 1 << 26 });
+  run(['extract', path.join(GAME, 'data.rpf'), '-p', '*fxlists*', '-o', tmp]);
+  const files = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const assets = {};
+  for (const f of files(tmp).filter(f => f.endsWith('.rpf'))) run(['extract', f, ...(exe ? ['--exe', path.join(GAME, exe)] : []), '-o', path.join(tmp, 'lists')]);
+  for (const f of files(tmp).filter(f => f.endsWith('.zpt'))) { const l = effectNames(fs.readFileSync(f)); if (l.length) assets[path.basename(f, '.zpt')] = l; }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.writeFileSync(path.join(OUT, 'effects.json'), JSON.stringify({ from: 'data.rpf: data/effects/ptfx/fxlists.rpf', assets }));
+  console.log(`effects.json: ${Object.values(assets).reduce((n, l) => n + l.length, 0)} effects in ${Object.keys(assets).length} files`);
+}
+
+const stages = { types: stageTypes, placements: stagePlacements, rooms: stageRooms, roomnames: stageRoomNames, materials: stageMaterials, instances: stageInstances, bones: stageBones, catalogue: stageCatalogue, effects: stageEffects };
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) await main();
 async function main() {
 const which = args.find(a => !a.startsWith('--') && !/^\d+$/.test(a)) || 'all';

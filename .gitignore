@@ -28,6 +28,9 @@ mcp/data/
 mcp/knowledge/raw/
 mcp/knowledge/data/
 
+# Fingerprints of the game's functions, made from its exe (node tools/port-build.mjs <exe> --learn)
+tools/port/fingerprints.json.gz
+
 # Pictures of the game and reports of runs against it
 auteur-shot.jpg
 auteur-shot-*.jpg

@@ -1,9 +1,10 @@
 // Identity and memory: how one script finds what an earlier one made.
 //
 // Every run is a fresh script: no variable survives it. What does survive is in the game (the ledger of the addon:
-// ids, names and tags, kept even across a reload of the plugins) and in `state` (values kept by this server for
-// as long as the same game process runs).
+// ids, names and tags, kept even across a reload of the plugins) and in `state` (values kept in the data folder
+// for as long as the same game process runs, shared by every client that uses that folder).
 import fs from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,24 +19,61 @@ export const api = [
   { name: 'world.find', sig: 'world.find({ name, tag, tags, kind, model, owner, near, within, sort = "newest", limit = 64 } = {})', returns: 'entities (Ped / Vehicle / Entity), each with .id .name .tags and .seen = { pos, distanceM, ageS, owner }; the array has .matched .truncated .searched', tags: ['world', 'find', 'earlier', 'previous', 'again', 'existing', 'spawned', 'mine', 'my car', 'last', 'ledger', 'tag', 'name'],
     summary: 'Find what Auteur created or scripts named, from any script: "the car I spawned earlier" is world.find({ kind: "vehicle", limit: 1 }) (newest first). Filters: name, tag (or tags: all of them), kind ("ped" | "vehicle" | "object"), model (a model name), near (a position or entity) with within (metres; with no near: of the player), owner ("auteur": created through Auteur; "user": named or tagged by a script; "ambient": only seen by a scan; "any"; default auteur and user). It searches the ledger, not the world: for everything around use world.scan() or world.pools(). The array says how many matched and whether the limit cut it.',
     example: 'const [car] = await world.find({ kind: "vehicle", limit: 1 }); if (!car) return "nothing spawned yet"; return [car.id, car.label, car.seen.distanceM]' },
-  { name: 'state', sig: 'state.get(key, fallback?)  |  state.set(key, value)  |  state.delete(key)  |  state.keys()', returns: 'the value | void | boolean | string[]', tags: ['state', 'remember', 'memory', 'variable', 'between scripts', 'earlier', 'keep', 'store'],
-    summary: 'Values kept between scripts: a script\'s variables end with it, state does not. Any JSON value, and entities (kept by handle and given back as entities; an entity that is gone comes back as null). Kept for as long as the same game process runs, also across a restart of this server; a new game process starts empty, because nothing from the old world exists in it.',
+  { name: 'state', sig: 'state.get(key, fallback?)  |  state.set(key, value)  |  state.delete(key)  |  state.keys()', returns: 'the value | { key, kept } | boolean | string[]', tags: ['state', 'remember', 'memory', 'variable', 'between scripts', 'earlier', 'keep', 'store'],
+    summary: 'Values kept between scripts: a script\'s variables end with it, state does not. Any JSON value, and entities (kept by handle and given back as entities; an entity that is gone comes back as null). Every client of the game that uses the same data folder reads and writes the same values: a value another one stored is seen at once, and of two that write the same key at the same time the later has it. Kept for as long as the same game process runs, also across a restart of this server or a reload of the addon; a new game process starts empty, because nothing from the old world exists in it.',
     example: 'await state.set("stage", { centre: await me.pos(), built: true });  // a later script: const stage = await state.get("stage")' },
 ];
 
 export function install(ctx) {
   const { E, s, req, op, typed, handleOf, GtaError, round, Entity, Ped, Vehicle } = ctx;
 
-  // ---- state: one file per data folder, valid for one game process ----
-  const file = path.join(DATA, 'state.json');
-  const load = () => {
-    if (E.stateStore && E.stateStore.pid === s.h.pid) return E.stateStore;
-    let saved = null;
-    try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
-    E.stateStore = saved && saved.pid === s.h.pid && saved.values && typeof saved.values === 'object' ? saved : { pid: s.h.pid, values: {} };
-    return E.stateStore;
+  // ---- state: a folder per run of the game, a file per key ----
+  // Several clients keep values for one game at the same time. Nothing is remembered here: every read reads the file, and a
+  // write replaces the file of its own key in one step. So writers of different keys never meet, of two writers of one key
+  // the later has it whole, and a client that dies while writing leaves neither half a value nor a lock behind.
+  const ALL = path.join(DATA, 'state'), began = () => Number(s.h.started) || 0;
+  // Windows gives a process number out again, so the folder also carries when the process began. Not the addon's instance id:
+  // that is a new one after every reload, which these values outlive. An older addon does not say when: then the number alone.
+  const run = () => String(s.h.pid) + (began() ? '-' + began() : ''), folder = () => path.join(ALL, run());
+  const fileOf = key => path.join(folder(), createHash('sha256').update(key).digest('hex').slice(0, 40) + '.json');  // any text is a key
+  // Windows refuses a file for a moment while somebody else replaces or scans it.
+  const patient = async act => {
+    for (let i = 0; ; i++) try { return act(); } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i >= 60) throw e;
+      await new Promise(r => setTimeout(r, 5 + Math.random() * 20));
+    }
   };
-  const save = store => { try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(file, JSON.stringify(store)); } catch { /* kept in memory */ } };
+  const readFile = async file => {
+    try { return JSON.parse(await patient(() => fs.readFileSync(file, 'utf8'))); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  };
+  const write = async (key, value) => {
+    const file = fileOf(key), fresh = `${file}.${process.pid}-${randomUUID()}.new`;
+    try {
+      fs.mkdirSync(folder(), { recursive: true });
+      fs.writeFileSync(fresh, JSON.stringify({ key, value }));
+      await patient(() => fs.renameSync(fresh, file));
+    } catch (e) { fs.rmSync(fresh, { force: true }); throw new GtaError(`state could not keep "${key}": ${e.message}`); }
+  };
+  const files = () => { try { return fs.readdirSync(folder()).filter(f => f.endsWith('.json')); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+  const runs = pid => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+  // Once for each run of the game: take over what an earlier version kept for it in one file, and drop what belongs to games
+  // that are gone: their process is, or it began before the one that has their number now.
+  const open = async () => {
+    if (E.stateOpen === run()) return;
+    const one = path.join(DATA, 'state.json'), old = await readFile(one).catch(() => null);
+    if (old) {
+      const ours = old.pid === s.h.pid, written = fs.statSync(one, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+      if (ours && written >= began()) for (const [key, value] of Object.entries(old.values ?? {})) if (!fs.existsSync(fileOf(key))) await write(key, value);
+      if (ours || !runs(old.pid)) fs.rmSync(one, { force: true });
+    }
+    try {
+      for (const name of fs.readdirSync(ALL)) {
+        const [, pid, at = 0] = /^(\d+)(?:-(\d+))?$/.exec(name) ?? [];
+        if (pid && name !== run() && (pid === String(s.h.pid) ? Number(at) < began() : !runs(pid))) fs.rmSync(path.join(ALL, name), { recursive: true, force: true });
+      }
+    } catch { /* none yet, or another client is at it */ }
+    E.stateOpen = run();
+  };
   const online = what => { if (s.offline || !s.h || !s.h.pid) throw new GtaError(`${what} belongs to a running game, and the game is not reachable.`); };
   // Entities are kept as { $entity: handle } and given back as entities; everything else must be plain JSON.
   const pack = v => {
@@ -54,10 +92,10 @@ export function install(ctx) {
     return v;
   };
   const state = {
-    async get(key, fallback) { online('state'); const v = load().values[String(key)]; return v === undefined ? fallback : await unpack(v); },
-    async set(key, value) { online('state'); const store = load(); store.values[String(key)] = pack(value); save(store); },
-    async delete(key) { online('state'); const store = load(); const had = String(key) in store.values; delete store.values[String(key)]; save(store); return had; },
-    async keys() { online('state'); return Object.keys(load().values); },
+    async get(key, fallback) { online('state'); await open(); const v = (await readFile(fileOf(String(key))))?.value; return v === undefined ? fallback : await unpack(v); },
+    async set(key, value) { online('state'); const packed = pack(value); await open(); await write(String(key), packed); return { key: String(key), kept: files().length }; },
+    async delete(key) { online('state'); await open(); try { await patient(() => fs.unlinkSync(fileOf(String(key)))); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } },
+    async keys() { online('state'); await open(); return (await Promise.all(files().map(f => readFile(path.join(folder(), f))))).filter(Boolean).map(x => x.key).sort(); },
   };
 
   // ---- entities by id or name ----
@@ -98,12 +136,13 @@ export function install(ctx) {
         // Give it a name a later script can ask for; with no argument, the name it has.
         async name(name) {
           if (name === undefined) return (await op('entity.resolve', { entity: await handleOf(this) })).name ?? null;
+          if (name === null || !['string', 'number'].includes(typeof name)) throw new GtaError('entity.name(name): a text.');
           const r = await op('entity.name', { entity: await handleOf(this), name: String(name) });
           this.id = r.id;
           return { name: r.name, id: r.id, handle: r.handle, ...(r.movedFrom ? { movedFrom: r.movedFrom } : {}) };
         },
-        async tag(...tags) { return (await op('entity.tag', { entity: await handleOf(this), add: tags.flat().map(String) })).tags; },
-        async untag(...tags) { return (await op('entity.tag', { entity: await handleOf(this), remove: tags.flat().map(String) })).tags; },
+        async tag(...tags) { if (!tags.flat().every(t => ['string', 'number'].includes(typeof t))) throw new GtaError('entity.tag(...tags): texts.'); return (await op('entity.tag', { entity: await handleOf(this), add: tags.flat().map(String) })).tags; },
+        async untag(...tags) { if (!tags.flat().every(t => ['string', 'number'].includes(typeof t))) throw new GtaError('entity.untag(...tags): texts.'); return (await op('entity.tag', { entity: await handleOf(this), remove: tags.flat().map(String) })).tags; },
       },
       world: {
         async find(q = {}) {

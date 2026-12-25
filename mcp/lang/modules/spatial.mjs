@@ -13,8 +13,8 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export function boxSubject(value) {
   if (!value || typeof value !== 'object' || value.handle || !Object.hasOwn(value, 'entity')) return { entity: value };
   if (Object.keys(value).some(k => k !== 'entity' && k !== 'scale') ||
-      !Number.isFinite(value.scale) || value.scale <= 0 || value.scale >= 2)
-    throw Error('A scaled subject expects { entity: prop, scale } with a numeric scale above 0 and below 2.');
+      !Number.isFinite(value.scale) || value.scale <= 0 || value.scale > 20)
+    throw Error('A scaled subject expects { entity: prop, scale } with a numeric scale above 0 and at most 20.');
   return { entity: value.entity, scale: value.scale };
 }
 
@@ -227,7 +227,7 @@ export const api = [{
   name: 'spatial.box', sig: 'await spatial.box(entity, { scale }?)',
   returns: '{ model, min, max, size: [w, l, h], centre, pivot, pivotFromCentre, corners: [8 x [x,y,z]], frame: { pos, rot, right, forward, up }, scale?, scaleSource?: "supplied" }',
   tags: ['dimensions', 'bounds', 'bounding box', 'size', 'obb', 'corners', 'pivot', 'spatial', 'how big', 'scaled prop'],
-  summary: 'An entity\'s model box in one request: GET_MODEL_DIMENSIONS (min/max in the model\'s own frame: +X right, +Y front, +Z up), the entity\'s position and rotation, and from them the 8 world corners (bottom face first), the world centre, size in metres (width along X, length along Y, height along Z) and the pivot (the entity position) as an offset from the box centre in the model frame (a ped\'s pivot sits near its middle; a prop\'s often at its base). For an object, optional scale (0 < scale < 2) estimates the box about its pivot without changing the object; use fit.scaleApplied ?? fit.scale after a successful place.fit. Not a current size measurement.',
+  summary: 'An entity\'s model box in one request: GET_MODEL_DIMENSIONS (min/max in the model\'s own frame: +X right, +Y front, +Z up), the entity\'s position and rotation, and from them the 8 world corners (bottom face first), the world centre, size in metres (width along X, length along Y, height along Z) and the pivot (the entity position) as an offset from the box centre in the model frame (a ped\'s pivot sits near its middle; a prop\'s often at its base). For an object, optional scale (above 0, at most 20: 2 to 5 are proven in the game, 10 and 20 were tried once) estimates the box about its pivot without changing the object; use fit.scaleApplied ?? fit.scale after a successful place.fit. Not a current size measurement.',
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.box(car)',
 }, {
   name: 'spatial.axes', sig: 'await spatial.axes(entity)  |  spatial.toWorld(frame, [x,y,z])  |  spatial.toLocal(frame, [x,y,z])',
@@ -408,7 +408,7 @@ export function install({ globals, GtaError, s, req, handleOf, sleep }) {
       const list = names || POINT_NAMES[b.kind] || [];
       const v = list.length ? await e.bones(list) : { bones: [], missing: [] };
       const points = {}, local = {};
-      for (const x of v.bones) { points[x.name] = r3(x.pos); local[x.name] = r3(toLocal(b.frame, x.pos)); }
+      for (const x of v.bones) if (x.pos) { points[x.name] = r3(x.pos); local[x.name] = r3(toLocal(b.frame, x.pos)); }
       return { kind: b.kind, points, local, missing: v.missing || list.filter(n => !(n in points)) };
     },
     // Where each material of the model is, from the bounds its geometry was authored with (the addon reads them
@@ -694,7 +694,7 @@ export const checks = [{
   code: 'const m = { ...spatial.axesFromRotation([0, 0, 0]), hfov: 60, vfov: 2 * Math.atan(Math.tan(Math.PI / 6) * 9 / 16) * 180 / Math.PI }; const F = p => ({ pos: p, ...spatial.axesFromRotation([0, 0, 0]) }); const close = spatial.modelScreenBox(spatial.obbCorners(F([0, 1.5, -1]), [-1, -1, 0], [1, 1, 2]), [0, 0, 0], m); const far = spatial.modelScreenBox(spatial.obbCorners(F([0, 20, -0.5]), [-0.5, -0.5, 0], [0.5, 0.5, 1]), [0, 0, 0], m); const straddle = spatial.modelScreenBox(spatial.obbCorners(F([0, 0, -1]), [-1, -1, 0], [1, 3, 0.5]), [0, 0, 0], m); const gone = spatial.modelScreenBox(spatial.obbCorners(F([0, -10, 0]), [-1, -1, 0], [1, 1, 1]), [0, 0, 0], m); log(close, far, straddle, gone); return close.join() === "0,0,1,1" && Math.abs(far[2] - far[0] - 0.0433) < 0.002 && straddle[1] > 0.5 && straddle[3] === 1 && gone === null',
 }, {
   name: 'the player box, frame, points, relation and shot are read from the game', in: ['game'],
-  code: 'const b = await spatial.box(me); const f = await spatial.axes(me); const p = await spatial.points(me); const rel = await spatial.relation(me, me); const [s] = await spatial.inShot([me]); log(b.size, Object.keys(p.points).length, rel.inside, s); return b.size[2] > 1 && b.size[2] < 2.5 && Math.abs(Math.hypot(...f.forward) - 1) < 1e-3 && "skel_head" in p.points && rel.inside && typeof s.onScreen === "boolean"',
+  code: 'const b = await spatial.box(me); const f = await spatial.axes(me); const p = await spatial.points(me); const rel = await spatial.relation(me, me); const [s] = await spatial.inShot([me]), v = await spatial.view(), q = await me.pos(); const [behind] = await native.batch([{ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [v.pos.map((x, i) => x - v.forward[i] * 5), { buf: 8 }, { buf: 8 }] }]); log(b.size, Object.keys(p.points).length, rel.inside, s, "a place behind the camera", behind); await expect("the box is round the player and its middle is where the game has them", Math.hypot(...b.centre.map((x, i) => x - q[i])) < 0.6); await expect("the player is in the shot, a place behind the camera is not", s.onScreen === true && Array.isArray(s.screenBox) && !(behind.ret ?? behind.value ?? behind.result)); return b.size[2] > 1 && b.size[2] < 2.5 && Math.abs(Math.hypot(...f.forward) - 1) < 1e-3 && "skel_head" in p.points && rel.inside',
 }, {
   name: 'a scripted camera 4 m in front of the player sees it, and its straight-ahead point projects at the centre', in: ['game'], changes: true,
   code: `const f = await spatial.axes(me); const head = f.toWorld([0, 0, 0.6]), cp = f.toWorld([0, 4, 0.6]);

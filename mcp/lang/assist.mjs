@@ -3,6 +3,7 @@
 // natives database, the knowledge base. Each one that looks at the game does so by running a script of the language.
 import { API } from './api.mjs';
 import { commandEntry, sceneRoutes, routeLines } from './scene-routes.mjs';
+import { areaCard, card, production as productionCard } from './card.mjs';
 import { productionClauses } from './production-leads.mjs';
 import { MODULE_PROBLEMS } from './modules.mjs';
 import * as files from '../gamefiles.mjs';
@@ -42,6 +43,13 @@ const statusOf = (a, ev) => {
   return e.ok ? `checked ${e.where === 'game' ? 'in game' : 'against the simulator'} ${String(e.at).slice(0, 10)}` : `FAILED its check ${e.where === 'game' ? 'in game' : 'against the simulator'} ${String(e.at).slice(0, 10)}: ${e.note || ''}`;
 };
 const apiLine = (a, ev) => `${a.sig}${a.returns && a.returns !== 'void' && a.returns !== 'class' ? '  -> ' + a.returns : ''}\n    ${a.summary}  [${statusOf(a, ev)}]${a.example ? '\n    e.g. ' + a.example : ''}`;
+
+// help() with nothing asked: every call by name and where to go on. help("all") is the reference itself, all of it.
+export async function overview(engine) {
+  const K = await engine.know();
+  const kinds = K ? '\n\nRecords facts.query(kind, ...) knows: ' + Object.entries(K.schema()).filter(([, v]) => v.records).map(([k, v]) => `${k} ${v.records}`).join(', ') + '.' : '';
+  return 'The GTA language: a script for the run tool is the body of an async JavaScript function with these as globals. help("name") prints one in full, help("vehicles") (any word in [brackets], or a namespace such as "law") lists an area with a line each, help("production") the offline planning tools, help("all") the whole reference (long).\n\n' + card() + kinds;
+}
 
 export async function reference(engine) {
   await engine.hello().catch(() => {});
@@ -93,6 +101,16 @@ function nowLine(v, K) {
 }
 
 export async function orient(engine, goal) {
+  const word = String(goal).trim().toLowerCase();
+  if (word === 'all' || word === 'reference') return await reference(engine);
+  if (word === 'card') return await overview(engine);
+  if (word === 'production') return productionCard();
+  // An area or a namespace: its calls, a line each, with the entry of the same name in full above it ("cam").
+  const area = /^[a-z]\w*$/i.test(word) && !['entity', 'ped', 'vehicle', 'me'].includes(word) ? areaCard(word) : null;
+  if (area) {
+    const own = API.find(a => a.name.toLowerCase() === word);
+    return (own ? apiLine(own, engine.evidence().verified) + '\n\n' : '') + area;
+  }
   // Pure authored production requests neither need nor benefit from probing
   // the current game. Exact method help retains its original path and evidence.
   const production = productionClauses(goal);
@@ -184,6 +202,9 @@ export async function status(engine) {
     return `Game: not reachable. ${e.message}\n${gone.length ? gone.join('\n') + '\n' : ''}What is known still answers with the game closed (help, find, wiki, and in run: facts.*, scripts.search / source / callers, anim.clips, native.find / info).\n${await indexesLine()}`;
   }
   lines.push(`Game: connected (build ${h.game_build}, ViceHook ${h.vicehook}, Auteur engine addon ${h.auteur}, protocol ${h.protocol || 1}${h.frame_ms ? `, ${Math.round(1000 / h.frame_ms)} fps` : ''})`);
+  const stop = await engine.bridge.request('pause.status', {}, { timeout: 3000 }).then(r => r?.value ?? r, () => null);
+  if (stop?.paused || stop?.dialogs?.length) lines.push(`PAUSED${stop.why ? ` by ${stop.why}` : ''}${stop.forMs ? ` for ${Math.round(stop.forMs / 1000)} s` : ''}: the world stands still, reads are answered, and what waits goes on afterwards.${(stop.dialogs || []).map(d => ` On the screen: "${d.heading}" ${d.text.replace(/\s+/g, ' ')} [${d.buttons.map(k => k.text).join(' | ')}].`).join('')} game.resume() ends it.`);
+  if (h.sound_older) lines.push(`Sound: ${h.sound_older}.`);
   if ((h.protocol || 1) < 4) lines.push('The addon in the game is older than this server: run tools\\sync.ps1.');
   const K = await engine.know();
   const v = await look(engine);

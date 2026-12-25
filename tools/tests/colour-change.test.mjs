@@ -41,6 +41,7 @@ function fixture(sequence) {
     async call(cmd, q) {
       if (cmd === 'ping') return { graphicsCapture: true, clockMs: now };
       assert.equal(cmd, 'still');
+      if (q.maxWidth === 160 && !q.fresh) return { black: false };   // the look at whether the window gives a picture
       const sample = sequence[i++];
       if (sample instanceof Error) throw sample;
       const r = { ...png(sample.target, sample.control, i % 2 === 0), mimeType: 'image/png',

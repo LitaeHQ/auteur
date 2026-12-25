@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {api,install} from '../../mcp/lang/modules/assembly_breakdown.mjs';
+import {install} from '../../mcp/lang/modules/assembly_breakdown.mjs';
 import {install as makeLayout} from '../../mcp/lang/modules/set_layout.mjs';
 import {install as makeManeuver} from '../../mcp/lang/modules/maneuver.mjs';
 

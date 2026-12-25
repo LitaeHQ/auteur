@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { modelKey, hex } from './natives.mjs';
 
@@ -20,6 +20,18 @@ export function configuredModsDir() {
     }
   } catch { /* not configured */ }
   return null;
+}
+// ViceHook 0.32 and newer leave a plugin out of the next start after its code ended the game or kept faulting. Its list has a
+// line for each: file|size and write time|kind|time|where. Another Auteur.asi than the one that crashed gets a new chance.
+// null: it is not on the list. h needs mods_dir.
+export function setAside(h) {
+  try {
+    const line = fs.readFileSync(path.join(h.mods_dir, 'ViceHook-setaside.txt'), 'utf8').split(/\r?\n/).map(l => l.split('|')).find(l => /^auteur\.asi$/i.test(l[0]));
+    if (!line) return null;
+    const now = fs.statSync(path.join(h.mods_dir, line[0]), { bigint: true }), written = now.mtimeNs / 100n + 116444736000000000n, word = v => v.toString(16).toUpperCase().padStart(8, '0');
+    if (line[1] !== '-' && line[1] !== `${now.size.toString(16).toUpperCase()}-${word(written >> 32n)}${word(written & 0xffffffffn)}`) return null;
+    return { kind: line[2], time: line[3] || '', where: line[4] || '' };
+  } catch { return null; }
 }
 export function logSize(h) { try { return fs.statSync(logPath(h)).size; } catch { return 0; } }
 
@@ -77,7 +89,36 @@ function loadModels() {
 export function modelRecord(key) { loadModels(); return models.map.get(String(key)) || null; }
 export function modelName(key) {
   const r = modelRecord(key);
-  return r ? (r.title ? `${r.title} (${r.model})` : r.model) : null;
+  return r ? (r.title ? `${r.title} (${r.model})` : r.model) : propNames().get(String(key)) || null;
+}
+
+// The names of everything else that has a model: props, buildings, map pieces (some 99,000). A key is a hash of the
+// name, so they are hashed once and kept beside the knowledge base (hashing takes a second, reading them back 30 ms).
+let props = null;
+function propNames() {
+  if (props) return props;
+  props = new Map();
+  const at = f => path.join(HERE, 'knowledge', 'data', f), sources = ['facts-models.json', 'instances.json'].map(at).filter(f => fs.existsSync(f));
+  if (!sources.length) return props;
+  const file = at('model-names.tsv'), newest = Math.max(...sources.map(f => fs.statSync(f).mtimeMs));
+  try {
+    if (fs.existsSync(file) && fs.statSync(file).mtimeMs > newest) {
+      for (const l of fs.readFileSync(file, 'utf8').split('\n')) { const i = l.indexOf('\t'); if (i > 0) props.set(l.slice(0, i), l.slice(i + 1)); }
+      return props;
+    }
+    for (const f of sources) {
+      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+      for (const n of f.endsWith('instances.json') ? (j.models || []).map(m => m[0]) : (j.records || j || []).map(r => r.model || r.id)) {
+        if (typeof n !== 'string' || /^0x|^hash_/i.test(n)) continue;
+        const key = hex(modelKey(n));
+        if (!props.has(key)) props.set(key, n);
+      }
+    }
+    const tmp = file + '.' + process.pid;
+    fs.writeFileSync(tmp, [...props].map(([k, n]) => k + '\t' + n).join('\n'));
+    fs.renameSync(tmp, file);
+  } catch { /* names are a help, never a reason to fail */ }
+  return props;
 }
 
 // Weapon list: [{ hash (number), name }], from the knowledge base (facts.json).
@@ -110,22 +151,6 @@ function journalLines(h) {
   }
   return out;
 }
-export function lastUnfinished(h, { exceptPid } = {}) {
-  try {
-    const open = new Map();  // pid and request number -> the request waiting for its mark
-    for (const l of journalLines(h)) {
-      if (l.mark === '#') continue;
-      const key = l.pid + ' ' + l.seq;
-      if (l.mark === '>') open.set(key, { at: l.at, pid: Number(l.pid), request: l.text });
-      else open.delete(key);
-    }
-    // Only a process's newest open request: older ones were waiting (a parked wait is not what stopped a game).
-    const last = new Map();
-    for (const o of open.values()) last.set(o.pid, o);
-    return [...last.values()].filter(o => o.pid !== exceptPid);
-  } catch { return []; }
-}
-
 // "died process N stopped inside native 0x..": written by the addon at its next start when the marker file shows the
 // process before it never came back from a native.
 export function diedInside(h) {
@@ -176,7 +201,10 @@ export function crashes() {
 // What is known of game processes that are gone: the requests the journal shows unanswered, the operations the
 // marker had in flight, and the launcher's crash entry for that process when there is one. Newest last.
 // h needs mods_dir (a hello, or what the bridge kept of the last game that answered).
-export function deadProcesses(h, { exceptPid } = {}) {
+// Two games can run from one folder and then share the journal and the marker: a process that still runs, or that wrote
+// on after a note called it ended, has not ended, whatever it left open at this moment.
+const runs = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+export function deadProcesses(h, { exceptPid, isRunning = runs } = {}) {
   let lines;
   try { lines = journalLines(h); } catch { return []; }
   const procs = new Map();
@@ -188,7 +216,7 @@ export function deadProcesses(h, { exceptPid } = {}) {
     if (l.mark === '>') p.open.set(l.seq, { at: l.at, request: l.text });
     else p.open.delete(l.seq);
   }
-  for (const e of endedInFlight(h)) of(e.pid).inFlight = e.ops;
+  for (const e of endedInFlight(h)) { const p = of(e.pid); if (!(p.lastAt > e.at)) p.inFlight = e.ops; }
   // "started process N addon built <stamp>": which build of the addon each process ran (older journals have none).
   for (const l of lines) {
     const m = l.mark === '#' && /^started process (\d+) addon built (\S+)/.exec(l.text);
@@ -199,6 +227,8 @@ export function deadProcesses(h, { exceptPid } = {}) {
   for (const p of procs.values()) {
     if (p.pid === exceptPid) continue;
     const crash = crashed.filter(c => c.pid === p.pid).pop() || null;
+    // Windows gives numbers out again: a crash logged after the last thing this process wrote means it is gone all the same.
+    if (!(crash && crash.atMs + 1000 >= Date.parse(p.lastAt.replace(' ', 'T'))) && isRunning(p.pid)) continue;
     const unfinished = [...p.open.values()];
     if (!unfinished.length && !p.inFlight.length && !crash) continue;
     out.push({ pid: p.pid, lastAt: p.lastAt, unfinished, inFlight: p.inFlight, crash, built: p.built || null });
@@ -228,6 +258,25 @@ export function markedProcess(h) {
   } catch { return null; }
 }
 
+// The running game when nothing has answered yet (still loading, at a menu, or stuck): the process the marker names,
+// else the one started from the configured game folder. A title's launcher is not the game. null when there is none.
+export function runningGame() {
+  const where = configuredModsDir();
+  if (!where) return null;
+  const marked = markedProcess(where);
+  const dir = path.basename(where.mods_dir).toLowerCase() === 'mods' ? path.dirname(where.mods_dir) : where.mods_dir;
+  let names = [];
+  // mods, or runtime\mods: the program is beside it, or beside runtime. Never the folder above, which holds other games.
+  const dirs = path.basename(dir).toLowerCase() === 'runtime' ? [dir, path.dirname(dir)] : [dir];
+  try { names = dirs.flatMap(d => fs.readdirSync(d)).filter(f => /\.exe$/i.test(f) && !/launcher|setup|install|unins/i.test(f)).map(f => f.toLowerCase()); } catch { return marked; }
+  try {
+    const rows = execFileSync('tasklist.exe', ['/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 8 << 20 })
+      .split(/\r?\n/).map(l => /^"([^"]+)","(\d+)"/.exec(l)).filter(m => m && names.includes(m[1].toLowerCase()));
+    const pids = rows.map(m => Number(m[2]));
+    return pids.includes(marked) ? marked : pids[0] || null;
+  } catch { return marked; }
+}
+
 // The marker (Auteur.now): the native this game process is inside right now, or null when it is between calls.
 // When the game stops answering, this says where it is stuck.
 export function insideNative(h) {
@@ -243,6 +292,7 @@ export function insideNative(h) {
 export function screenshot(h, { maxWidth = 1280 } = {}) {
   // The headless simulator exercises attachment transport with a labelled, one-pixel fixture.
   if (h.simulator) return { mimeType: 'image/png', note: 'Simulator fixture', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
+  if (!h.pid) return Promise.reject(new Error('the game is not running, so there is no window to picture'));
   const out = path.join(os.tmpdir(), `auteur-shot-${process.pid}-${Date.now()}.jpg`);
   return new Promise((resolve, reject) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'screenshot.ps1'),

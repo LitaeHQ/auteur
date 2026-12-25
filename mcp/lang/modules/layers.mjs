@@ -31,9 +31,10 @@ const PARTS = {
   head: ['skel_head'],
   legs: ['skel_l_foot', 'skel_r_foot', 'skel_l_calf', 'skel_r_calf'],
 };
-// A part "moved" from 0.08 m of travel; it "stayed" when it travelled at most 0.04 m, or under 30% of what the
-// whole-body reference moved it. Idle breathing reads 0.00-0.02 m.
-const MOVED_M = 0.08, STILL_M = 0.04, STILL_RATIO = 0.3;
+// A part "moved" from 0.08 m of travel; it "stayed" when it travelled at most 0.04 m, or under half of what the
+// whole-body reference moved it. Idle breathing reads 0.00-0.02 m, a shift of weight up to 0.13 m (feet and head), and a
+// filter the game does not take 80% of the reference or more.
+const MOVED_M = 0.08, STILL_M = 0.04, STILL_RATIO = 0.5;
 const hashOf = x => {
   if (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 0xffffffff) return x >>> 0;
   if (typeof x !== 'string' || !x.trim()) return null;
@@ -46,23 +47,23 @@ const round = (n, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
 export const api = [{
   name: 'anim.layer',
   sig: 'await anim.layer(ped, dict, clip, { layer = "full" | "upper" | "arms", filter?, loop = false, hold = false, durationMs = 5500, blendIn = 0.125, blendOut = 0.125, rate, phase, flags, fields, checkMs = 250, confirm = false | true | { ms = 1200 } } = {})',
-  returns: '{ state, layer, dict, clip, playing, phase, flags, filter, effect?: { confirmed: true | false | null, measured, reference, stayed, moved, reason? }, reason?, cleanup() }',
+  returns: '{ state, layer, dict, clip, playing, phase, flags, filter, orders?: how many it took when the game ignored the first, effect?: { confirmed: true | false | null, measured, reference, stayed, moved, measuredTimes?, reason? }, reason?, cleanup() }',
   tags: ['animation', 'layer', 'upper body', 'partial body', 'arms', 'filter', 'bone mask', 'phase', 'rate', 'blend', 'clip', 'rig'],
-  summary: 'Play a clip on the whole body or on part of it and read back that the pair plays and its phase (0..1) after checkMs. layer: "full" drives every bone; "upper" (Hash("Upperbody_filter"), as the game\'s scripts pass it) drives arms, spine and head while legs and pelvis stay with the ped\'s own motion; "arms" (the filter 0x52768EF6 of the game\'s club scripts) drives the arms only. filter: a name or hash overrides the layer\'s filter; a name the game does not know silently plays the whole body, so a custom filter is only "verified" with confirm. confirm: true first plays the clip on the whole body as a reference, then on the layer, measures how far each body part travelled both times (anim.motion) and judges the layer: effect.confirmed true (the parts the layer should leave alone stayed and the arms moved), false (they moved: state "failed"), or null with the reason when it cannot be told, for example when the clip itself does not move the legs, the rig has no readable bones, or the clip ended first (state "partial"). Without confirm a partial layer answers "partial": playback alone cannot say which bones moved. loop repeats the clip until durationMs, hold keeps its last frame; rate (0..10) scales playback and phase (0..1) is where it starts, both visible in the phase read back. flags: [a, b, c] sets the three flag words raw and fields: [{ offset, f32 | u32 | u8 }] any other field of the parameter block (0x10..0x8F) for what has no name yet. cleanup() stops the clip.',
+  summary: 'Play a clip on the whole body or on part of it and read back that the pair plays and its phase (0..1) after checkMs. layer: "full" drives every bone; "upper" (Hash("Upperbody_filter"), as the game\'s scripts pass it) drives arms, spine and head while legs and pelvis stay with the ped\'s own motion; "arms" (the filter 0x52768EF6 of the game\'s club scripts) drives the arms only. filter: a name or hash overrides the layer\'s filter; a name the game does not know silently plays the whole body, so a custom filter is only "verified" with confirm. confirm: true first plays the clip on the whole body as a reference, then on the layer, measures how far each body part travelled both times (anim.motion) and judges the layer: effect.confirmed true (the parts the layer should leave alone stayed and the arms moved), false (they moved: state "failed"), which is only said when they did so three times in a row, because the player also shifts their legs with no clip playing (measuredTimes says how often it was measured), or null with the reason when it cannot be told, for example when the clip itself does not move the legs, the rig has no readable bones, or the clip ended first (state "partial"). Without confirm a partial layer answers "partial": playback alone cannot say which bones moved. loop repeats the clip until durationMs, though some clips end after one pass all the same (squats exit_front and pool outro_fwd_0 do, var04 and the dance loops do not), hold keeps its last frame; rate (0..10) scales playback and phase (0..1) is where it starts, both visible in the phase read back. flags: [a, b, c] sets the three flag words raw and fields: [{ offset, f32 | u32 | u8 }] any other field of the parameter block (0x10..0x8F) for what has no name yet. cleanup() stops the clip.',
   example: 'const r = await anim.layer(me, "ambient@scenarios@stand@squats@male_a@average@stand_exit", "exit_front", { layer: "upper", confirm: true }); await r.cleanup(); return [r.state, r.effect]',
 }, {
   name: 'anim.layers',
   sig: 'await anim.layers(ped, [[dict, clip], ...])',
-  returns: '[{ dict, clip, playing, phase }]',
+  returns: '[{ dict, clip, playing, phase, gameMs }]',
   tags: ['animation', 'layer', 'readback', 'phase', 'playing', 'clip'],
-  summary: 'Read in one frame which of the given clips play on the ped and at what phase (IS_ENTITY_PLAYING_ANIM, GET_ENTITY_ANIM_CURRENT_TIME). The game cannot list unknown clips, so name the pairs to ask about.',
+  summary: 'Read in one frame which of the given clips play on the ped and at what phase (IS_ENTITY_PLAYING_ANIM, GET_ENTITY_ANIM_CURRENT_TIME). gameMs is the game\'s own time in that frame, so two reads give the speed a clip really runs at: (phase2 - phase1) / (gameMs2 - gameMs1). The game cannot list unknown clips, so name the pairs to ask about.',
   example: 'return await anim.layers(me, [["gameplay@sports@pool@proto@outro", "outro_fwd_0"]])',
 }, {
   name: 'anim.motion',
   sig: 'await anim.motion(ped, { ms = 1200, everyMs = 50 } = {})',
-  returns: '{ state, samples, ms, parts: { arms, head, legs, pelvis }, bones: { name: metres }, moved: [part], reason? }',
+  returns: '{ state, how, samples, ms, parts: { arms, head, legs, pelvis }, bones: { name: metres }, moved: [part], reason? }',
   tags: ['animation', 'motion', 'bones', 'measure', 'moved', 'performing', 'pose', 'verify', 'partial body'],
-  summary: 'Measure which parts of a ped\'s body move over ms: its bone positions are read every everyMs and each part\'s largest travel is reported in metres: arms, head and legs relative to the pelvis (so walking or being carried does not count as a pose change) and the pelvis against the ped itself. moved lists the parts that travelled 0.08 m or more; a ped standing idle reads 0.00-0.02. Use it to tell whether an actor is really performing, and which part of it: a clip can report "playing" while the ped\'s own motion still owns its legs. A rig without these bones (most animals) answers state "unsupported" with the reason.',
+  summary: 'Measure which parts of a ped\'s body move over ms: its bone positions are read in every frame of the game (from outside, every everyMs, where that cannot be done: how says which) and each part\'s largest travel is reported in metres: arms, head and legs relative to the pelvis (so walking or being carried does not count as a pose change) and the pelvis against the ped itself. moved lists the parts that travelled 0.08 m or more; a ped standing idle reads 0.00-0.02. Use it to tell whether an actor is really performing, and which part of it: a clip can report "playing" while the ped\'s own motion still owns its legs. A rig without these bones (most animals) answers state "unsupported" with the reason.',
   example: 'return await anim.motion(me, { ms: 800 })',
 }, {
   name: 'anim.stopLayer',
@@ -73,17 +74,17 @@ export const api = [{
   example: 'return await anim.stopLayer(me, "gameplay@sports@pool@proto@outro", "outro_fwd_0")',
 }];
 
-export function install({ globals, req, handleOf, Ped, GtaError, sleep }) {
+export function install({ globals, req, handleOf, Ped, GtaError, sleep, s }) {
   async function layers(ped, pairs) {
     if (!(ped instanceof Ped) || !Array.isArray(pairs) || !pairs.length || !pairs.every(p => Array.isArray(p) && p.length === 2))
       throw new GtaError('Expected a ped and a list of [dict, clip] pairs');
     const hashes = pairs.map(([d, c]) => [hashOf(d), hashOf(c)]);
     if (hashes.some(([d, c]) => !d || !c)) throw new GtaError('Each pair needs a dictionary and clip name or a 32-bit hash (0x + 1..8 hex digits)');
-    const calls = hashes.flatMap(([d, c]) => [['IS_ENTITY_PLAYING_ANIM', ped, d, c, 1], ['GET_ENTITY_ANIM_CURRENT_TIME', ped, d, c]]);
+    const calls = [...hashes.flatMap(([d, c]) => [['IS_ENTITY_PLAYING_ANIM', ped, d, c, 1], ['GET_ENTITY_ANIM_CURRENT_TIME', ped, d, c]]), ['GET_GAME_TIMER']];
     const r = (await globals.native.batch(calls)).map(unwrap);
     return pairs.map(([dict, clip], i) => {
       const playing = r[2 * i] === true || r[2 * i] === 1;
-      return { dict, clip, playing, phase: playing && Number.isFinite(r[2 * i + 1]) ? Math.round(r[2 * i + 1] * 1000) / 1000 : null };
+      return { dict, clip, playing, phase: playing && Number.isFinite(r[2 * i + 1]) ? Math.round(r[2 * i + 1] * 1e4) / 1e4 : null, gameMs: r.at(-1) };
     });
   }
   async function stopLayer(ped, dict, clip) {
@@ -94,6 +95,24 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep }) {
     const state = stopped.state !== 'verified' && stopped.state !== 'partial' ? stopped.state : read.playing ? 'failed' : 'verified';
     return { state, stop: stopped.state, playing: read.playing, phase: read.phase, ...(stopped.reason && { reason: stopped.reason }) };
   }
+  // The bones in the ped's own frame, in every frame of the game: the addon reads them there (cam.trace). Asked for one at a
+  // time from outside, a busy game answers so seldom that a clip of a second is over after two readings.
+  async function everyFrame(ped, ms) {
+    const { spatial, cam, native } = globals, names = ['skel_pelvis', ...Object.values(PARTS).flat()];
+    const index = (await native.batch(names.map(n => ['GET_ENTITY_BONE_INDEX_BY_NAME', ped, joaat(n)]))).map(unwrap);
+    const have = names.map((n, i) => [n, index[i]]).filter(([, i]) => Number.isInteger(i) && i >= 0);
+    if (have[0]?.[0] !== 'skel_pelvis' || have.length < 5) return null;
+    const t = await cam.trace({ seconds: ms / 1000, read: [['GET_ENTITY_COORDS', ped, false], ['GET_ENTITY_ROTATION', ped, 2], ...have.map(([, i]) => ['GET_WORLD_POSITION_OF_ENTITY_BONE', ped, i])] });
+    await sleep(ms + 30);
+    let r = await t.rows();
+    for (let i = 0; i < 40 && r.running; i++) { await sleep(50); r = await t.rows(); }  // the game's time may run slower than ours
+    const whole = r.rows.filter(row => Array.isArray(row.read) && row.read.length === have.length + 2 && row.read.every(Array.isArray));
+    if (whole.length < 3) return null;
+    return whole.map(row => {
+      const [pos, rot, ...at] = row.read, frame = { pos, ...spatial.axesFromRotation(s?.h?.simulator ? rot : rot.map(v => v * 180 / Math.PI)) };
+      return Object.fromEntries(have.map(([n], i) => [n, spatial.toLocal(frame, at[i])]));
+    });
+  }
   // The largest travel of each body part over ms, from the ped's bones in its own frame.
   async function motion(ped, { ms = 1200, everyMs = 50 } = {}) {
     if (!(ped instanceof Ped)) throw new GtaError('anim.motion needs a ped');
@@ -103,9 +122,10 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep }) {
     const t0 = Date.now();
     let first, samples = 0, pelvis = 0;
     const travel = Object.create(null);
+    const seen = await everyFrame(ped, ms).catch(() => null), how = seen ? 'every frame' : 'polled';
     for (;;) {
       let local;
-      try { local = (await globals.spatial.points(ped)).local; }
+      try { local = seen ? seen[samples] : (await globals.spatial.points(ped)).local; }
       catch (e) { return { state: 'failed', samples, ms: Date.now() - t0, reason: e?.message || String(e) }; }
       const root = local?.skel_pelvis;
       const have = Object.values(PARTS).flat().filter(k => local?.[k]);
@@ -115,12 +135,13 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep }) {
       pelvis = Math.max(pelvis, d3(root, first.root));
       for (const k of have) if (first.rel[k]) travel[k] = Math.max(travel[k] || 0, d3(rel[k], first.rel[k]));
       samples++;
+      if (seen) { if (samples < seen.length) continue; break; }
       if (Date.now() - t0 >= ms) break;
       if (everyMs) await sleep(everyMs);
     }
     const parts = Object.fromEntries(Object.entries(PARTS).map(([part, bones]) => [part, round(Math.max(0, ...bones.map(k => travel[k] || 0)))]));
     parts.pelvis = round(pelvis);
-    return { state: samples >= 3 ? 'verified' : 'partial', samples, ms: Date.now() - t0, parts,
+    return { state: samples >= 3 ? 'verified' : 'partial', how, samples, ms: Date.now() - t0, parts,
       bones: Object.fromEntries(Object.entries(travel).map(([k, v]) => [k, round(v)])),
       moved: Object.keys(parts).filter(k => parts[k] >= MOVED_M), ...(samples < 3 && { reason: 'Fewer than three samples: raise ms' }) };
   }
@@ -167,11 +188,25 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep }) {
     const words = flags ?? [loop ? 1 : hold ? 2 : 0, 1, 0];
     const cleanup = () => stopLayer(ped, dict, clip);
     const base = { layer, dict, clip, playing: false, phase: null, flags: words, filter: used === 0 ? 0 : '0x' + hashOf(used).toString(16).toUpperCase().padStart(8, '0'), cleanup };
-    const load = await globals.anim.dictionary(dict, 'load');
+    // Three waits of three seconds: a game that is busy streaming the street has been seen to need more than one.
+    let load = await globals.anim.dictionary(dict, 'load');
+    for (let i = 0; i < 2 && load.state === 'timed_out'; i++) load = await globals.anim.dictionary(dict, 'load');
     if (!load.value?.loaded) return { ...base, state: load.state === 'verified' ? 'failed' : load.state, reason: load.reason || 'Dictionary did not load' };
-    const start = async (f, w) => await req('anim.play', { ped: await handleOf(ped), dict, clip, action: 'play', durationMs: loop ? 600000 : durationMs,
-      blendIn, blendOut, flags: w, ...(rate !== undefined && { rate }), ...(phase !== undefined && { phase }),
-      ...(f !== 0 && { filter: f }), ...(fields !== undefined && { fields }) });
+    let orders = 0;
+    const start = async (f, w) => {
+      const go = async () => await req('anim.play', { ped: await handleOf(ped), dict, clip, action: 'play', durationMs: loop ? 600000 : durationMs,
+        blendIn, blendOut, flags: w, ...(rate !== undefined && { rate }), ...(phase !== undefined && { phase }),
+        ...(f !== 0 && { filter: f }), ...(fields !== undefined && { fields }) });
+      let r = await go(); orders = 1;
+      // The game lets go of clips nobody plays, also between two of these orders: asking again cures that. Now and then a person
+      // takes no clip at all for some seconds (3 of 40 checks on 2026-12-24, cause unknown); a second order has helped once,
+      // and three were not enough three times. A clip that cannot play fails all three too.
+      while (!r.value?.playing && orders < 3 && /load the dictionary|did not start/.test(r.reason ?? '')) {
+        await globals.anim.dictionary(dict, 'load');
+        r = await go(); orders++;
+      }
+      return r;
+    };
     let started, effect, reference;
     try {
       if (confirm && (custom ? used !== 0 : spec.still.length > 0)) {
@@ -184,11 +219,25 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep }) {
           effect = { confirmed: null, reason: reference?.reason || ref.reason || 'The whole-body reference did not start, so there is nothing to compare the layer with' };
       }
       started = await start(used, words);
-      if (!started.value?.playing) return { ...base, state: started.state === 'verified' ? 'failed' : started.state, reason: started.reason || 'Did not start', ...(effect && { effect }) };
+      if (!started.value?.playing) return { ...base, state: started.state === 'verified' ? 'failed' : started.state, reason: started.reason || 'Did not start', ...(orders > 1 && { orders }), ...(effect && { effect }) };
       if (confirm && !effect) {
         const measured = await motion(ped, { ms: measureMs });
         if (measured.state !== 'verified') effect = { confirmed: null, reason: measured.reason };
         else effect = judge(spec, reference ?? { parts: { arms: 0, head: 0, legs: 0, pelvis: 0 } }, measured, custom && used !== 0);
+        // The player also moves on their own: with no clip playing at all, their legs travelled 0.58 m and their pelvis 0.42 m in
+        // some of the windows (measured on 2026-12-24). A filter that lets the body through does so each time the clip plays, so
+        // "it moved the legs" is only said when it did so three times in a row; measured is the last time.
+        let times = 1;
+        while (effect.confirmed === false && times < 3) {
+          await stopLayer(ped, dict, clip).catch(() => {});
+          await sleep(Math.max(700, Math.round((blendOut + .2) * 1000)));
+          started = await start(used, words);
+          const again = started.value?.playing ? await motion(ped, { ms: measureMs }) : null;
+          if (again?.state !== 'verified') break;
+          effect = judge(spec, reference ?? { parts: { arms: 0, head: 0, legs: 0, pelvis: 0 } }, again, custom && used !== 0);
+          times++;
+        }
+        if (times > 1) effect.measuredTimes = times;
       } else if (checkMs) await sleep(checkMs);
     } finally { if (load.value?.waitedMs != null) await globals.anim.dictionary(dict, 'remove'); }
     const [read] = await layers(ped, [[dict, clip]]);
@@ -201,7 +250,7 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep }) {
     const reason = [started.state === 'partial' && started.reason, ended && 'Started, but ended before checkMs',
       unmeasured && `Playback alone cannot show that the ${custom ? 'filter' : layer + ' layer'} left the rest of the body alone: pass confirm: true to measure it`,
       effect?.confirmed !== true && effect?.reason].filter(Boolean).join('; ');
-    return { ...base, state, playing: read.playing, phase: read.phase, sent: started.value, ...(effect && { effect }), ...(reason && { reason }) };
+    return { ...base, state, playing: read.playing, phase: read.phase, sent: started.value, ...(orders > 1 && { orders }), ...(effect && { effect }), ...(reason && { reason }) };
   }
   return { into: { anim: { layer, layers, stopLayer, motion } } };
 }
@@ -218,57 +267,103 @@ export const checks = [
     log(read, stop, up.state, up.filter);
     return /layer must be/.test(a) && /pairs/.test(b) && /exclude/.test(c) && typeof up.state === "string" &&
       up.flags.join() === "0,1,0" && up.filter === "0x35B1D869" && typeof up.cleanup === "function";` },
-  // Each rig plays a clip that moves the whole body (a squat exit). The whole-body layer must move the legs; the upper
-  // and arms layers must leave legs and pelvis where the ped's own motion has them while the arms follow the clip,
-  // judged against a whole-body reference on the same ped; a filter name the game does not know must be reported as
-  // not applied; rate and start phase must show in the phase read back. An animal has no such bones: it must say so.
-  { name: 'whole-body, upper-body and arms layers are confirmed by measured bone motion per rig (male, female, player, animal)', in: ['game'], changes: true, code: `
-    const d = "ambient@scenarios@stand@squats@male_a@average@stand_exit", c = "exit_front";
-    const made = [], rigs = { player: me }, out = {};
+  // One check per rig, one per claim, each with its own numbers and its own control. The clip library is dropped first and
+  // read as gone where nothing else holds it, so that every run also loads it.
+  ...[['male', 'const ped = await spawn.ped("cs_cal", { hold: true });'], ['female', 'const ped = await spawn.ped("cs_mandy", { hold: true });'], ['player', 'const ped = me;']].map(([rig, make]) => ({
+    name: `game: ${rig} rig: the upper layer leaves legs and pelvis alone, the arms layer the head too, and a filter the game does not know is caught`, in: ['game'], changes: true, code: `
+    const pair = ["ambient@scenarios@stand@squats@male_a@average@stand_exit", "exit_front"];
+    ${make}
     try {
-      const female = await spawn.ped("cs_mandy"); made.push(female); rigs.female = female;
-      const male = await spawn.ped("cs_cal"); made.push(male); rigs.male = male;
-      out.sex = { female: await female.$.IS_PED_MALE(), male: await male.$.IS_PED_MALE() };
-      const animal = (await world.peds(60, { human: false }))[0];
-      if (animal) rigs.animal = animal;
-      await sleep(1200);
-      for (const [rig, ped] of Object.entries(rigs)) {
-        const row = out[rig] = {};
-        if (rig === "animal") {
-          const m = await anim.motion(ped, { ms: 300 });
-          const r = await anim.layer(ped, d, c, { layer: "upper", confirm: { ms: 600 } });
-          await r.cleanup();
-          row.motion = m.state; row.state = r.state; row.reason = r.reason; row.confirmed = r.effect?.confirmed ?? null;
-          continue;
-        }
-        for (const layer of ["full", "upper", "arms"]) {
-          const r = await anim.layer(ped, d, c, { layer, confirm: true });
-          const stop = await r.cleanup();
-          row[layer] = { state: r.state, confirmed: r.effect?.confirmed, parts: r.effect?.measured, ref: r.effect?.reference, stopped: !stop.playing, reason: r.reason };
-          await sleep(700);
-        }
-        const unknown = await anim.layer(ped, d, c, { filter: "auteur_no_such_filter", confirm: true });
-        await unknown.cleanup(); await sleep(700);
-        row.unknown = { state: unknown.state, confirmed: unknown.effect?.confirmed };
+      const male = await ped.$.IS_PED_MALE(); await sleep(1000);
+      await anim.dictionary(pair[0], "remove"); const fresh = (await anim.dictionary(pair[0], "status")).value.loaded === false;
+      const got = {};
+      for (const [name, opts] of [["full", { layer: "full" }], ["upper", { layer: "upper" }], ["arms", { layer: "arms" }], ["unknown", { filter: "auteur_no_such_filter" }]]) {
+        const r = await anim.layer(ped, ...pair, { ...opts, confirm: true }), stop = await r.cleanup(); await sleep(600);
+        got[name] = { state: r.state, confirmed: r.effect?.confirmed, m: r.effect?.measured, ref: r.effect?.reference, stopped: stop.playing === false, why: r.reason, times: r.effect?.measuredTimes ?? 1, orders: r.orders ?? 1 };
       }
-      // Rate and start phase, on the spawned ped: half rate advances about half as far, phase 0.5 starts past the middle.
-      const g = ["0xF72F8FF5", "var04"], step = async opts => {
-        const r = await anim.layer(female, ...g, { checkMs: 0, ...opts });
-        const [a] = await anim.layers(female, [g]); await sleep(600); const [b] = await anim.layers(female, [g]);
-        await r.cleanup(); await sleep(400);
-        return [a.phase, b.phase];
+      const line = p => p ? Object.values(p).join("/") : "none";
+      log("${rig}", male ? "(male)" : "(female)", "library", fresh ? "freshly loaded" : "held by the game", "| metres arms/head/legs/pelvis: full", line(got.full.m), "| upper", line(got.upper.m), "of", line(got.upper.ref), "| arms", line(got.arms.m), "of", line(got.arms.ref), "| unknown filter", line(got.unknown.m), got.unknown.state, "| measured", Object.values(got).map(g => g.times).join("/"), "times, ordered", Object.values(got).map(g => g.orders).join("/"));
+      const { full, upper, arms, unknown } = got;
+      ${rig === 'player' ? '' : `await expect("the ped has the ${rig} rig", male === ${rig === 'male'});`}
+      await expect("the whole-body clip moves the legs and the arms " + (full.why ?? ""), full.state === "verified" && full.m.legs >= 0.08 && full.m.arms >= 0.08);
+      await expect("upper: the arms move, legs and pelvis stay " + (upper.why ?? ""), upper.state === "verified" && upper.m.arms >= 0.08 && upper.m.legs < 0.5 * upper.ref.legs && upper.m.pelvis < 0.5 * upper.ref.pelvis);
+      await expect("arms: the arms move, legs, pelvis and head stay " + (arms.why ?? ""), arms.state === "verified" && arms.m.arms >= 0.08 && ["legs", "pelvis", "head"].every(k => arms.m[k] < 0.5 * arms.ref[k]));
+      await expect("control: with a filter the game does not know the legs move and the call says so", unknown.state === "failed" && unknown.confirmed === false && unknown.m.legs >= 0.08 && unknown.times === 3);
+      await expect("every clip stopped when asked", Object.values(got).every(g => g.stopped));
+      return true;
+    } finally { ${rig === 'player' ? '' : 'await ped.delete().catch(() => {});'} }` })),
+  { name: 'game: an animal asked for a human clip on part of its body is never called done, and the same call on a person is', in: ['game'], changes: true, code: `
+    const pair = ["ambient@scenarios@stand@squats@male_a@average@stand_exit", "exit_front"], made = [], got = {};
+    try {
+      const dog = await spawn.ped("crm_dog_shepherdgerman_m_00", { hold: true }); made.push(dog); const person = await spawn.ped("cs_mandy", { hold: true }); made.push(person);
+      await sleep(1000);
+      for (const [who, ped] of Object.entries({ dog, person })) {
+        await anim.dictionary(pair[0], "remove");
+        const human = await ped.$.IS_PED_HUMAN(), bones = await anim.motion(ped, { ms: 300 }), r = await anim.layer(ped, ...pair, { layer: "upper", confirm: true }), stop = await r.cleanup();
+        got[who] = { human, bones: bones.state, state: r.state, playing: r.playing, confirmed: r.effect?.confirmed ?? null, why: r.reason ?? null, orders: r.orders ?? 1, stopped: stop.playing === false };
+      }
+      log("animal", got.dog, "| person", got.person);
+      await expect("the one is an animal, the other a person", got.dog.human === false && got.person.human === true);
+      await expect("the animal's answer is not verified, confirms nothing and says why", got.dog.state !== "verified" && got.dog.confirmed !== true && typeof got.dog.why === "string" && got.dog.why.length > 20);
+      await expect("control: the person's is verified", got.person.state === "verified" && got.person.confirmed === true);
+      await expect("nothing is left playing on either", got.dog.stopped && got.person.stopped);
+      return true;
+    } finally { for (const e of made) await e.delete().catch(() => {}); }` },
+  // The speed is read in the game's own time: phase and game timer of one frame against those of a later one, so neither a
+  // slow frame nor the time a request takes counts.
+  { name: 'game: rate is the speed a clip runs at: half, double and standing still against the plain one', in: ['game'], changes: true, code: `
+    const g = ["0xF72F8FF5", "var04"]; const ped = await spawn.ped("cs_mandy", { hold: true });
+    try {
+      await sleep(800); await anim.dictionary(g[0], "remove"); const fresh = (await anim.dictionary(g[0], "status")).value.loaded === false;
+      const speed = async rate => {
+        const r = await anim.layer(ped, ...g, { rate, checkMs: 0 }), seen = [];
+        for (let i = 0; i < 60 && (seen.length < 2 || seen.at(-1).gameMs - seen[0].gameMs < 450); i++) { const [a] = await anim.layers(ped, [g]); if (a.playing) seen.push(a); await sleep(25); }
+        const stop = await r.cleanup(); await sleep(400); const a = seen[0], b = seen.at(-1);
+        return { perS: seen.length > 1 ? +((b.phase - a.phase) / (b.gameMs - a.gameMs) * 1000).toFixed(4) : null, from: a?.phase, to: b?.phase, ms: b?.gameMs - a?.gameMs, orders: r.orders ?? 1, state: r.state, why: seen.length ? null : r.reason, stopped: stop.playing === false };
       };
-      const one = await step({}), half = await step({ rate: .5 }), mid = await step({ phase: .5 });
-      out.rate = { one, half, mid };
-      log(out);
-      const human = k => out[k] && out[k].full.state === "verified" && out[k].full.parts.legs >= .08 &&
-        out[k].upper.state === "verified" && out[k].upper.confirmed === true && out[k].upper.parts.legs < .3 * out[k].upper.ref.legs &&
-        out[k].upper.ref.legs >= .08 && out[k].upper.parts.arms >= .08 && out[k].arms.parts.head < .3 * out[k].arms.ref.head &&
-        out[k].arms.state === "verified" && out[k].arms.confirmed === true &&
-        out[k].unknown.confirmed === false && out[k].unknown.state === "failed" &&
-        ["full", "upper", "arms"].every(l => out[k][l].stopped);
-      const rateOk = one[1] - one[0] > 0 && (half[1] - half[0]) < .7 * (one[1] - one[0]) && (half[1] - half[0]) > .3 * (one[1] - one[0]) && mid[0] >= .5;
-      const animalOk = !out.animal || (out.animal.state !== "verified" && out.animal.confirmed !== true && typeof out.animal.reason === "string");
-      return out.sex.female === false && out.sex.male === true && human("female") && human("player") && human("male") && rateOk && animalOk;
-    } finally { for (const p of made) await p.delete().catch(() => {}); }` },
+      const stood = await ped.pos(), got = {}; for (const rate of [1, 0.5, 2, 0]) got[rate] = await speed(rate);
+      // A clip that was gone at once: was the person pushed, by a car for one?
+      const moved = +(await ped.distance(stood)).toFixed(2);
+      const of = rate => +(got[rate].perS / got[1].perS).toFixed(3);
+      log("library", fresh ? "freshly loaded" : "held by the game", "| phase per second at 1:", got[1].perS, "| against it: half", of(0.5), "double", of(2), "nought", of(0), "| they were moved", moved, "m |", got);
+      await expect("the clip runs", got[1].perS > 0.05);
+      await expect("rate 0.5 runs at half that speed, 2 at double, within a tenth", Math.abs(of(0.5) - 0.5) < 0.05 && Math.abs(of(2) - 2) < 0.2);
+      await expect("control: at rate 0 the clip plays and its phase stands still", Math.abs(of(0)) < 0.02);
+      await expect("each stopped when asked", Object.values(got).every(x => x.stopped));
+      return true;
+    } finally { await ped.delete(); }` },
+  { name: 'game: phase is where a clip starts: 0, a quarter, half and three quarters, read back in its first frames', in: ['game'], changes: true, code: `
+    const g = ["0xF72F8FF5", "var04"]; const ped = await spawn.ped("cs_cal", { hold: true });
+    try {
+      await sleep(800); await anim.dictionary(g[0], "remove"); const fresh = (await anim.dictionary(g[0], "status")).value.loaded === false, got = [];
+      // At rate 0 the clip stays where it starts, so what is read is the start itself and not the start and some time after it.
+      for (const [phase, rate] of [[0, 0], [0.25, 0], [0.5, 0], [0.75, 0], [0.5, 1]]) {
+        const r = await anim.layer(ped, ...g, { phase, rate, checkMs: 120 }), [a] = await anim.layers(ped, [g]); await r.cleanup(); await sleep(350);
+        got.push({ asked: phase, rate, read: a.phase, orders: r.orders ?? 1, why: a.playing ? null : r.reason });
+      }
+      log("library", fresh ? "freshly loaded" : "held by the game", "|", got.map(x => x.asked + " at rate " + x.rate + " -> " + x.read + (x.orders > 1 ? " (order " + x.orders + ")" : "") + (x.why ? " " + x.why : "")).join(", "));
+      await expect("each start is read back within 0.02", got.slice(0, 4).every(x => x.read !== null && Math.abs(x.read - x.asked) < 0.02));
+      await expect("control: a clip that runs has gone on from its start", got[4].read > 0.5 + 0.005);
+      return true;
+    } finally { await ped.delete(); }` },
+  { name: 'game: stopLayer ends a clip on one person, and the same clip on another goes on', in: ['game'], changes: true, code: `
+    const pair = ["0xF72F8FF5", "var04"]; const made = [];
+    try {
+      // Two people play the same looped clip; it is stopped on one of them. The other is the control. It has to be a clip that
+      // goes on: many end after one pass, loop or not, and then the other stops by itself.
+      const a = await spawn.ped("cs_mandy", { hold: true }), b = await spawn.ped("cs_mandy", { hold: true }); made.push(a, b); await sleep(800); await anim.dictionary(pair[0], "remove");
+      const stood = [await a.pos(), await b.pos()], began = [];
+      for (const e of [a, b]) { const r = await anim.layer(e, ...pair, { layer: "upper", loop: true, checkMs: 0 }); began.push([r.playing, r.orders ?? 1]); }
+      await sleep(500); const read = async e => (await anim.layers(e, [pair]))[0], before = [await read(a), await read(b)];
+      const stop = await anim.stopLayer(a, ...pair); await sleep(700);
+      const after = [await read(a), await read(b)], [ma, mb] = await Promise.all([anim.motion(a, { ms: 1500 }), anim.motion(b, { ms: 1500 })]);
+      const again = await anim.stopLayer(b, ...pair);
+      log("began", began, "moved", +(await a.distance(stood[0])).toFixed(2), +(await b.distance(stood[1])).toFixed(2), "m | before", before.map(x => [x.playing, x.phase]), "| stop", stop.state, "| after", after.map(x => [x.playing, x.phase]), "| arms move", ma.parts?.arms, "m on the stopped one,", mb.parts?.arms, "m on the other");
+      await expect("both played before", before.every(x => x.playing && x.phase !== null));
+      await expect("the stopped one no longer plays and has no phase", stop.state === "verified" && !after[0].playing && after[0].phase === null);
+      await expect("control: the other still plays", after[1].playing);
+      await expect("the stopped one's arms are at rest while the other's still move", ma.parts.arms < 0.5 * mb.parts.arms && mb.parts.arms >= 0.08);
+      await expect("the other stops too when asked", again.state === "verified");
+      return true;
+    } finally { for (const e of made) await e.delete().catch(() => {}); }` },
 ];

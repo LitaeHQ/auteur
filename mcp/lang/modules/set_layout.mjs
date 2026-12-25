@@ -7,7 +7,7 @@ const example = 'const spec={anchors:{floor:{pos:[10,20,1],yawDeg:90},table:{fro
 export const api = [{
   name: 'setLayout.plan', sig: 'setLayout.plan({anchors, assets, props, keepOut={}, clearanceM=0})', tags,
   returns: '{ok,state:"planned"|"blocked",anchors,marks,conflictCount,conflicts,visualConfirmed:null,worldClearance:null}',
-  summary: 'Offline static prop layout. World anchors {pos,yawDeg?} or chained {from,offset,yawDeg?}. Assets {model?,label?,source:"model"|"estimate"|"placeholder",box:{min,max}} use UNSCALED local model metres around the pivot. Props {asset,anchor,offset,yawDeg?,scale?,on?,insetM?}; on puts the lower face on another prop and checks containment, not physical support. Keep-out boxes are anchored {anchor,offset,yawDeg?,box} or world {pos,yawDeg?,box}. Check upright rotated solid boxes and 3D clearances. No native calls or visual proof. See docs/set-layout.md.',
+  summary: 'Offline static prop layout. World anchors {pos,yawDeg?} or chained {from,offset,yawDeg?}. Assets {model?,label?,source:"model"|"estimate"|"placeholder",box:{min,max}} use UNSCALED local model metres around the pivot. Props {asset,anchor,offset,yawDeg?,scale?,on?,insetM?}; scale: 0.01 to 20 (2 to 5 are proven in the game, 10 and 20 were tried once). on puts the lower face on another prop and checks containment, not physical support. Keep-out boxes are anchored {anchor,offset,yawDeg?,box} or world {pos,yawDeg?,box}. Check upright rotated solid boxes and 3D clearances. No native calls or visual proof. See docs/set-layout.md.',
   example: example+'return setLayout.plan(spec)',
 }, {
   name: 'setLayout.rebase', sig: 'setLayout.rebase(spec,{anchor,at,yawDeg,worldKeepOut?})', tags,
@@ -193,7 +193,7 @@ export function install({GtaError}) {
       props:map(props,1,32,'props',(p,k)=>{
         fields(p,['asset','anchor','offset','yawDeg','scale','on','insetM'],k);
         need(typeof p.asset==='string' && typeof p.anchor==='string',k+' needs asset and anchor names');
-        const offset=vec(p.offset,k+' offset'), scale=number(p.scale===undefined?1:p.scale,.01,1.99,k+' scale');
+        const offset=vec(p.offset,k+' offset'), scale=number(p.scale===undefined?1:p.scale,.01,20,k+' scale');
         const on=p.on!==undefined;
         need(on ? typeof p.on==='string' && offset[2]===0 : p.insetM===undefined,
           k+' on needs a prop name and zero Z offset; insetM needs on');
@@ -452,7 +452,7 @@ export function install({GtaError}) {
         // never the mesh size or an acknowledgement of the requested scale.
         const m=(scale.point[2]-row.pos[2])/base.max[2];
         const local=rotate(sub(scale.point,row.pos),-row.rotDeg[2]);
-        if (within(m,.001,4) && local.slice(0,2).every((x,k)=>x>=base.min[k]*m-.002 && x<=base.max[k]*m+.002))
+        if (within(m,.001,21) && local.slice(0,2).every((x,k)=>x>=base.min[k]*m-.002 && x<=base.max[k]*m+.002))
           used=m;
       }
       if (used===null)

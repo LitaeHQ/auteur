@@ -1,4 +1,4 @@
-// Auteur - Named Groups, Formations, Scene Lifecycle, and Declarative Reactive Rules.
+// Auteur - Named Groups, Formations and Scene Lifecycle. (A rule is a job with a trigger: job.start "when" in auteur.cpp.)
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
 
@@ -6,6 +6,8 @@
 #include <cmath>
 #include <map>
 #include <memory>
+
+extern int ksStopJob(const std::string& name);  // auteur.cpp
 
 namespace ks {
 namespace {
@@ -31,135 +33,9 @@ struct Scene {
 };
 std::map<std::string, Scene> g_scenes;
 
-struct Rule {
-    std::string name;
-    int connId = -1;
-    uint64_t connGen = 0;
-    std::string state = "running";  // running, done, stopped, timed_out
-    std::string triggerType;        // near | far | dead | native
-    Ent subject;
-    Vec3 point{};
-    float radius = 10.0f;
-    uint64_t nativeId = 0;
-    std::vector<uint64_t> nativeArgs;
-    std::string cmp = "==";
-    double targetVal = 1.0;
-    std::string edge = "rising";    // rising | falling | level
-    bool prevCond = false;
-    bool hasPrev = false;
-    double cooldownMs = 500.0;
-    double debounceMs = 0.0;
-    double condTrueSince = 0.0;
-    double lastFiredMs = -1e9;
-    int maxFires = 1;
-    int fires = 0;
-    double endAtMs = 0.0;
-    Json actions;  // array of {op, ...}
-    std::map<std::string, double> vars;
-};
-std::map<std::string, Rule> g_rules;
-
-bool evalCmp(double lhs, const std::string& cmp, double rhs) {
-    if (cmp == "==") return lhs == rhs;
-    if (cmp == "!=") return lhs != rhs;
-    if (cmp == "<") return lhs < rhs;
-    if (cmp == "<=") return lhs <= rhs;
-    if (cmp == ">") return lhs > rhs;
-    if (cmp == ">=") return lhs >= rhs;
-    return false;
-}
-
-bool evalRuleCond(Rule& r) {
-    if (r.triggerType == "near" || r.triggerType == "far") {
-        Ent who = r.subject;
-        if (!who.valid()) callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &who);
-        if (!entityExists(who)) return false;
-        Vec3 pos{};
-        uint64_t a3[3] = {who.a, who.b, 0};
-        if (!callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &pos)) return false;
-        const float d = dist3(pos, r.point);
-        return r.triggerType == "near" ? (d <= r.radius) : (d >= r.radius);
-    }
-    if (r.triggerType == "dead") {
-        if (!entityExists(r.subject)) return true;
-        bool dead = false;
-        uint64_t a2[2] = {r.subject.a, r.subject.b};
-        callBool(b1794606036::nat::kIsEntityDead, a2, 2, &dead);
-        return dead;
-    }
-    if (r.triggerType == "native" && r.nativeId) {
-        uint64_t out[16] = {};
-        if (rawCall(r.nativeId, r.nativeArgs.data(), r.nativeArgs.size(), out) != 0) return false;
-        return evalCmp(double(static_cast<int32_t>(out[0] & 0xFFFFFFFFull)), r.cmp, r.targetVal);
-    }
-    return false;
-}
-
-Json ruleJson(const Rule& r) {
-    return Json::object()
-        .set("name", r.name)
-        .set("state", r.state)
-        .set("trigger", r.triggerType)
-        .set("edge", r.edge)
-        .set("fires", r.fires)
-        .set("maxFires", r.maxFires);
-}
-
 }  // namespace
 
 void groupsClearAll() { g_groups.clear(); g_scenes.clear(); }
-void rulesStopAll() {
-    for (auto& kv : g_rules) if (kv.second.state == "running") kv.second.state = "stopped";
-}
-
-void tickRules(double deadlineMs) {
-    const double now = nowMs();
-    for (auto& kv : g_rules) {
-        if (nowMs() >= deadlineMs) break;
-        Rule& r = kv.second;
-        if (r.state != "running") continue;
-        if (r.endAtMs > 0 && now >= r.endAtMs) {
-            r.state = "timed_out";
-            continue;
-        }
-        const bool cond = evalRuleCond(r);
-        bool trigger = false;
-        if (!r.hasPrev) {
-            r.hasPrev = true;
-            r.prevCond = cond;
-            if (cond) r.condTrueSince = now;
-            if (cond && r.edge == "level") trigger = true;
-        } else {
-            if (cond && !r.prevCond) {
-                r.condTrueSince = now;
-                if (r.edge == "rising") trigger = true;
-            } else if (!cond && r.prevCond) {
-                if (r.edge == "falling") trigger = true;
-            } else if (cond && r.edge == "level") {
-                trigger = true;
-            }
-            r.prevCond = cond;
-        }
-        if (trigger && r.debounceMs > 0 && (now - r.condTrueSince) < r.debounceMs) trigger = false;
-        if (trigger && (now - r.lastFiredMs) < r.cooldownMs) trigger = false;
-        if (trigger) {
-            r.lastFiredMs = now;
-            ++r.fires;
-            if (r.actions.isArr()) {
-                for (const Json& act : r.actions.a) {
-                    const std::string aop = act.str("op");
-                    if (aop == "notify") {
-                        showNotification(act.str("text", "Rule triggered").c_str());
-                    } else if (isRuntimeOp(aop) && aop != "rule.start") {
-                        std::string ignored;
-                        dispatchRuntimeOp(aop, act, r.connId, r.connGen, ignored);
-                    }
-                }
-            }
-            if (r.maxFires > 0 && r.fires >= r.maxFires) r.state = "done";
-        }
-    }
-}
 
 // ---- Groups ---------------------------------------------------------------------------------
 Json opGroupCreate(const Json& req, std::string& err) {
@@ -251,13 +127,15 @@ Json opGroupLayout(const Json& req, std::string& err) {
             float gz = 0;
             onGround = sampleGroundZ(p.x, p.y, &gz, nullptr);
             if (onGround) {
-                p.z = gz + groundLift(entityKind(e));
+                p.z = gz + standHeight(e);
                 ++groundSnapped;
                 one.set("groundZ", gz);
             } else {
                 ++groundMissed;
             }
             one.set("groundSnapped", onGround);
+        } else if (feetOnFloor(p)) {
+            p.z += standHeight(e);
         }
         const float h = facingHeadingDeg(facing, p, headingDeg);
         Json mv = Json::object().set("entity", entStr(e)).set("pos", Json::array().push(p.x).push(p.y).push(p.z)).set("heading", h);
@@ -427,6 +305,10 @@ Json opGroupApply(const Json& req, std::string& err) {
         else if (action == "freeze") r = opEntityFreeze(sub, sErr);
         else if (action == "calm") r = opPedCalm(sub, sErr);
         else r = opEntityDelete(sub, sErr);
+        // What a member's own action read counts as read here: it read it from a copy.
+        for (const auto& kv : req.o)
+            for (const auto& own : sub.o)
+                if (own.second.read && own.first == kv.first) kv.second.read = true;
         if (!sErr.empty() || !r.isObj() || r.str("state").empty())
             r = envelope("failed", "engine.groups", ledgerIdOf(e), {}, {}, {}, sErr.empty() ? "the action gave no answer for this member" : sErr);
         if (scenario && r.str("state") == "dispatched") pending.push_back(i);
@@ -510,10 +392,7 @@ Json opSceneStop(const Json& req, std::string& err) {
     const bool cleanup = req.boolean("cleanup", true);
     int deleted = 0;
     if (cleanup) {
-        for (const std::string& r : it->second.rules) {
-            auto rit = g_rules.find(r);
-            if (rit != g_rules.end()) rit->second.state = "stopped";
-        }
+        for (const std::string& r : it->second.rules) ksStopJob(r);  // a rule is a job with a trigger (game.when)
         for (const std::string& g : it->second.groups) {
             Json dr = Json::object().set("name", g).set("deleteEntities", true);
             std::string ig;
@@ -526,57 +405,6 @@ Json opSceneStop(const Json& req, std::string& err) {
     }
     it->second.state = "stopped";
     return envelope("verified", "engine.groups", "scene:" + name, Json::object().set("stopped", true).set("deletedEntities", deleted));
-}
-
-// ---- Declarative Reactive Rules -------------------------------------------------------------
-Json opRuleStart(const Json& req, int connId, uint64_t connGen, std::string& err) {
-    const std::string name = req.str("name");
-    if (name.empty()) { err = "rule.start: \"name\" required"; return {}; }
-    Rule r;
-    r.name = name;
-    r.connId = connId;
-    r.connGen = connGen;
-    r.triggerType = req.str("trigger", "near");
-    r.edge = req.str("edge", "rising");
-    r.radius = float(std::max(0.5, req.num("radius", 10.0)));
-    r.cooldownMs = std::max(0.0, req.num("cooldownMs", 500.0));
-    r.debounceMs = std::max(0.0, req.num("debounceMs", 0.0));
-    r.maxFires = int(req.num("maxFires", 1.0));
-    const double forMs = std::max(100.0, std::min(3600000.0, req.num("forMs", 60000.0)));
-    r.endAtMs = nowMs() + forMs;
-    if (req.has("subject")) {
-        std::string ig;
-        parseReqEnt(req, "subject", r.subject, ig);
-    }
-    if (req.has("pos")) {
-        if (!parseReqVec3(req, "pos", r.point, err)) return {};
-    }
-    if (req.has("then") && req.get("then")->isArr()) r.actions = *req.get("then");
-    else r.actions = Json::array();
-    g_rules[name] = r;
-    return envelope("verified", "engine.rules", name, ruleJson(g_rules[name]));
-}
-
-Json opRuleList(const Json& req) {
-    const std::string name = req.str("name");
-    Json arr = Json::array();
-    for (const auto& kv : g_rules)
-        if (name.empty() || kv.first == name) arr.push(ruleJson(kv.second));
-    return envelope("verified", "engine.rules", "rules", Json::object().set("rules", std::move(arr)));
-}
-
-Json opRuleStop(const Json& req, std::string& err) {
-    const std::string name = req.str("name");
-    const bool all = req.boolean("all", false);
-    if (name.empty() && !all) { err = "rule.stop: \"name\" or \"all\": true required"; return {}; }
-    int n = 0;
-    for (auto& kv : g_rules) {
-        if (kv.second.state == "running" && (all || kv.first == name)) {
-            kv.second.state = "stopped";
-            ++n;
-        }
-    }
-    return envelope("verified", "engine.rules", all ? "all" : name, Json::object().set("stopped", n));
 }
 
 }  // namespace ks

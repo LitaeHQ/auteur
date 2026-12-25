@@ -20,7 +20,6 @@ const raster=(d=0,fn=pattern)=>{
 const base=b=>({rgb8:b.toString('base64')});
 const fixture=extra=>({width:w,height:h,focalPx:50,unitM:.001,reference:base(raster()),primary:{offsetM:.24,raster:base(raster(4))},
   witnesses:[{offsetM:-.36,raster:base(raster(-6))},{offsetM:.48,raster:base(raster(8))}],disparityPx:[1,12],...extra});
-const approx=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<tol,JSON.stringify({a,b,tol}));
 function chunk(t,d){
   const b=Buffer.alloc(d.length+12);
   b.writeUInt32BE(d.length);b.write(t,4,4,'ascii');d.copy(b,8);

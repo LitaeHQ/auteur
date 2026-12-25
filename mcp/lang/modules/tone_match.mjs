@@ -59,10 +59,10 @@ function inspect(report) {
         !int(sourceWidth, width, Number.MAX_SAFE_INTEGER) || !int(sourceHeight, height, Number.MAX_SAFE_INTEGER))
       return reject('uncertain-size-or-crop');
     if (typeof hdr?.display !== 'boolean' || typeof hdr.toneMapped !== 'boolean' ||
-        ((hdr.display || hdr.toneMapped) && (!positive(hdr.sdrWhiteNits) || !positive(hdr.peakNits))))
+        ((hdr.display || hdr.toneMapped) && !positive(hdr.sdrWhiteNits)) || (hdr.toneMapped && !positive(hdr.mappedToNits ?? hdr.peakNits)))
       return reject('unknown-hdr');
     if (!validTones(t, width, height)) return reject('need-consistent-tones-at-least-16-pixels');
-    const key = [width, height, sourceWidth, sourceHeight, ...t.regionPx, hdr.display, hdr.toneMapped, hdr.sdrWhiteNits, hdr.peakNits];
+    const key = [width, height, sourceWidth, sourceHeight, ...t.regionPx, hdr.display, hdr.toneMapped, hdr.sdrWhiteNits, hdr.mappedToNits ?? hdr.peakNits];
     if (format && !same(format, key)) return reject('region-size-or-hdr-changed');
     format = key;
     frames.push({ image: f.image, clockMs: f.clockMs, p05: t.p05, median: t.median, p95: t.p95,

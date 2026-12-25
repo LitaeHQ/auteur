@@ -5,6 +5,8 @@ import { install, api } from '../../mcp/lang/modules/capture.mjs';
 const rendering = (framing = {}, value = {}) => ({ ok: true, state: 'verified', value: {
   rendering: true, framing: { onScreen: true, occlusionChecked: true, occluded: false, ...framing }, ...value
 } });
+// Before the first picture of a game's window comes one small look at whether that window gives any picture at all.
+const isLook = q => q.maxWidth === 160 && q.overlay === false;
 const context = (answer = rendering(), { reply = {}, helperFailure = null, sleepFailure = null } = {}) => {
   const events = [], s = { h: { pid: 3 }, images: [] };
   const still = {
@@ -14,6 +16,7 @@ const context = (answer = rendering(), { reply = {}, helperFailure = null, sleep
     frame: { clockMs: 42, ageMs: 0 }, ...reply
   };
   const cap = { built: () => true, async call(cmd, request) {
+    if (isLook(request)) return { black: false };
     events.push(['still', cmd, request.fresh]); if (helperFailure) throw helperFailure; return still;
   } };
   const ctx = {
@@ -24,6 +27,7 @@ const context = (answer = rendering(), { reply = {}, helperFailure = null, sleep
     sleep: async ms => { events.push(['wait', ms]); if (sleepFailure) throw sleepFailure; },
     req: async name => {
       events.push([name]); if (name === 'camera.lookAt') return answer;
+      if (name === 'frame.save') return { ok: false, state: 'unsupported', reason: 'no frame of the game here' };
       assert.equal(name, 'camera.release'); return { state: 'verified' };
     }
   };
@@ -89,7 +93,7 @@ test('verified aim does not cause a stale, minimized or fallback still to gain f
   assert.equal(b.frame, undefined);
   assert.equal(b.opticalFocusVerified, null);
   assert.equal(b.framingEvidence.synchronizedToCapture, false);
-  assert.deepEqual(f.events, [['camera.lookAt'], ['wait', 3000], ['still', 'still', true], ['fallback'], ['camera.release']]);
+  assert.deepEqual(f.events, [['camera.lookAt'], ['wait', 3000], ['still', 'still', true], ['frame.save'], ['fallback'], ['camera.release']]);
 });
 
 test('an aborted timed settle releases the camera without a helper call or attachment', async () => {

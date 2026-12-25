@@ -263,7 +263,11 @@ export function sceneRoutes(goal, plan, api) {
   } else if (/\b(?:weather|rain(?:ing|y)?|fog(?:gy)?|thunder(?:storm)?|sunny|overcast|drizzle|hail)\b/.test(q))
     add('Weather', 'game.weather', { before: ['game.snapshot'], verify: ['game.weather'], undo: 'game.restore',
       note: 'Read the shown variant after the transition. Restore only weather.' });
-  if (shell) {
+  // A car made of buildings: whole ones as body and cabin read as a car, flat pieces round its sides as a cage.
+  if (shell && has('prefab.car') && /\b(?:cars?|vehicles?|trucks?|vans?|drivable|driveable)\b/.test(q) && /\b(?:buildings?|houses?|skyscrapers?|towers?)\b/.test(q)) {
+    add('Shell', 'prefab.car', { before: ['prefab.pieces'], verify: ['me.seat', 'shot'], replaces: ['build', 'placement', 'spatial'],
+      note: 'One call: body, cabin, wheels, window colour, player at the wheel. Then look at it. Assembly.delete({ includeRoot: true }) removes it. For pieces of your own on each face: place.around.' });
+  } else if (shell) {
     add('Shell', 'place.around', { before: ['spatial.box', has('prefab.parts') ? 'prefab.parts' : 'facts.query', 'spawn.model'],
       verify: ['spatial.relation', 'shot'], undo: 'place.undo', replaces: ['build', 'placement', 'spatial'],
       note: 'One entity per face. Recheck after moving and turning. Undo in the same script.' });

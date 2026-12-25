@@ -1,3 +1,6 @@
+import {RUNWAYS} from './runways.mjs'
+import {vehicleVersions,versionAliases} from './vehicle_versions.mjs'
+import {trailerOf,couplingsOf,PULLS} from './trailers.mjs'
 import {joaat} from '../natives.mjs'
 import fs from 'node:fs'
 import {candidates,norm} from './wiki.mjs'
@@ -5,6 +8,10 @@ import {headers} from './network.mjs'
 import {applyGameData,viData} from './sources.mjs'
 import {applyAssets} from './assets.mjs'
 import {applyInstances,applyBones} from './instances.mjs'
+import {applyArrivals} from './arrivals.mjs'
+import {readPedName} from './ped_names.mjs'
+import {recoveredNames,applyPedTraits} from './ped_traits.mjs'
+import {classify,wordsOf} from './clothing_classes.mjs'
 const path=f=>new URL(f,import.meta.url)
 const read=f=>fs.readFileSync(path(f),'utf8')
 async function dump(name){
@@ -126,6 +133,10 @@ export async function buildFacts(problems){
         r.class=norm(d.VehicleClass?.replace(/^VC_/,''))
         r.type=norm(d.Type?.replace(/^VEHICLE_TYPE_/,''))
         r.tags.push(r.class,r.type)
+        // A trailer has no engine and hangs behind something: what it is, and what pulls it.
+        const trailer=trailerOf(id),pulls=couplingsOf(id)
+        if(trailer){r.name=trailer.name;r.type='trailer';r.tags=['trailer',...trailer.words];r.towedBy=PULLS[trailer.pull].by}
+        if(pulls.length)r.tows=pulls.map(k=>({hitch:'small trailers (box, boat, car, livestock...)',bed:'the gooseneck trailer',fifth:'semi-trailers',farm:'farm trailers',airport:'baggage and air cargo carts'}[k])).join(', ')
         Object.assign(r,{year:d.Year,layout:d.Layout,bodyHealth:d.DefaultBodyHealth})
       }else{
         Object.assign(r,{ageGroup:d.AgeGroup,size:d.PedSize,scale:d.Scale})
@@ -146,6 +157,36 @@ export async function buildFacts(problems){
       }
       enrich(r,wiki)
     }
+  }
+  // The peds the game itself has kits for (raw/game/catalogue.json): the lists above hold fewer than half of them.
+  let cat=null
+  try{cat=JSON.parse(read('raw/game/catalogue.json'))}catch{problems.push('raw/game/catalogue.json is missing: only the ped models the community lists name are known. Run node tools/extract-assets.mjs catalogue')}
+  if(cat){
+    const have=new Set(records.filter(r=>r.kind==='ped').map(r=>r.id.toLowerCase()))
+    const pedDump=await dump('peds')
+    for(const id of [...cat.peds,...recoveredNames(cat,pedDump,problems)])if(!have.has(id)){
+      const r=record('ped',id,id,undefined,'game files (vicerpf catalog)')
+      r.model=id
+      r.hash='0x'+(joaat(id)>>>0).toString(16).toUpperCase().padStart(8,'0')
+    }
+    // Those without a known name, by what the game's files say about them; and what every ped wears and is cast in.
+    console.log('ped traits',JSON.stringify(applyPedTraits(records,cat,pedDump,record,problems)))
+  }
+  // What each ped's model name says: the job, the dress, the district, the breed.
+  for(const r of records.filter(r=>r.kind==='ped')){
+    const n=readPedName(r.id)
+    if(!n.group)continue
+    r.group=n.group
+    if(n.gender&&!r.gender)r.gender=n.gender
+    if(n.gender&&!n.animal)r.tags.push(n.gender)
+    if(n.animal)r.animal=true
+    if(n.group==='story')r.isStory=true
+    if(n.area)r.district=n.area
+    if(n.wealth)r.wealth=n.wealth
+    if(n.age&&!r.ageGroup)r.age=n.age
+    if(n.name)r.aliases.push(n.name)
+    r.tags=[...new Set([...r.tags.filter(Boolean),...n.tags])]
+    r.aliases=[...new Set([...r.aliases,...r.tags])].filter(a=>a!==r.name)
   }
   // Weapons and clothing: the game's own item catalog has them, under the item ids the engine's calls take.
   const catalog=await viData('items',problems)
@@ -183,6 +224,12 @@ export async function buildFacts(problems){
     }else if(it.category==='clothing'||it.category==='cosmetic'){
       const r=record('clothing',id32(it.id),name,it.category,'vi-data/items.json')
       r.hash=r.id
+      // Hat, dress, watch, tattoo...: what the piece is, where that comes from and how sure it is.
+      const c=classify(it)
+      if(c){
+        Object.assign(r,{class:c.class,type:c.type,for:c.for,colourName:c.colours[0],gameCategory:c.gameCategory,classFrom:c.from,classSure:c.sure})
+        r.tags.push(...wordsOf(c));r.aliases.push(...wordsOf(c))
+      }else problems.push('clothing '+r.id+' '+name+': category '+it.subcategoryHash+' has no class')
     }
   }
   // Scenarios the game's files name or group: what a ped can be told to do by hash.
@@ -222,6 +269,13 @@ export async function buildFacts(problems){
   // Dictionary names are evidence of assets only. Keep them separate from playable scenarios.
   fs.writeFileSync(path('data/dicts.json'),JSON.stringify(await dump('animDicts')))
   const vehicles=records.filter(r=>r.kind==='vehicle')
+  // Police cars and taxis are versions of ordinary models: found by those words, and spawn.vehicle() takes the name.
+  for(const v of vehicleVersions()){
+    const r=vehicles.find(r=>r.model===v.model)
+    if(!r)continue
+    r.versions=[...(r.versions||[]),v.name]
+    r.aliases.push(...versionAliases(v).filter(a=>!r.aliases.includes(a)))
+  }
   // An optional local file of measurements made in the running game. Match the exact model and build.
   if(fs.existsSync(path('raw/observations.json'))){
     const models=new Map(vehicles.map(r=>[r.model,r]))
@@ -248,7 +302,12 @@ export async function buildFacts(problems){
   console.log('assets',JSON.stringify(game.counts.assets))
   // Where buildings and props stand (data/instances.bin, read on demand), rooms with names and centres, and the
   // runways, cranes, piers and bridges the placements make up.
+  // The runways as places to start from and land on, with the way they run.
+  for(const r of RUNWAYS)records.push({kind:'place',id:r.id,name:r.name,category:'runway',tags:['runway','airstrip','landing strip','airport','airfield','take off','land a plane'],aliases:[r.id],sources:['measured in the running game'],pos:r.from,x:r.from[0],y:r.from[1],z:r.from[2],coords:r.from,heading:r.heading,lengthM:r.lengthM,end:r.to,posKind:'the middle of the paving at the end planes start from and come in over; heading is the way they go',measured:'from straight above and on the ground'})
   game.counts.instances=applyInstances(records,problems)
+  // Where one really can stand and walk away from, as the running game showed it, over the points of the files.
+  game.counts.arrivals=applyArrivals(records,problems)
+  console.log('arrivals',JSON.stringify(game.counts.arrivals))
   console.log('instances',JSON.stringify(game.counts.instances))
   game.counts.bones=applyBones(records,problems)
   console.log('bones',JSON.stringify(game.counts.bones))

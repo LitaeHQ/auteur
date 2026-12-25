@@ -8,6 +8,7 @@
 //
 // This file is only the tools' faces. The language, the game connection and the knowledge base live in the
 // language's own thread (lang/worker.mjs), so nothing a script does can hang the server.
+import fs from 'node:fs';
 import { LanguageHost } from './lang/host.mjs';
 import { suppliedReview, suppliedSourceKinds } from './lang/supplied-review.mjs';
 
@@ -40,7 +41,7 @@ function compact(v) {
 const TOOLS = [
   {
     name: 'help',
-    description: 'Auteur (GTA VI Engine Cockpit). Two uses. (1) A name of the language ("prefab.build", "me.goto", "timeline", "until") prints that entry in full: options, units, what the answer holds, an example. Do this for a call you are about to use and have not read. (2) A goal in the user\'s words ("fastest motorcycle", "glass buildings taller than 50 m", "how does the game start a handshake") answers with where the player is and what is around, the records and figures the game\'s data holds about it, the calls that fit, the game\'s own scripts about it, and known limits. With no goal: the whole language reference. Explicit scope "supplied" offers offline guidance for already supplied or authored sources, without inspecting the game or files. Works with the game closed for everything that is knowledge.',
+    description: 'Auteur (GTA VI Engine Cockpit). Three uses. (1) A name of the language ("prefab.build", "me.goto", "timeline", "until") prints that entry in full: options, units, what the answer holds, an example. Do this for a call you are about to use and have not read. (2) A goal in the user\'s words ("fastest motorcycle", "glass buildings taller than 50 m", "how does the game start a handshake") answers with where the player is and what is around, the records and figures the game\'s data holds about it, the calls that fit, the game\'s own scripts about it, and known limits. (3) An area or namespace ("vehicles", "people", "world", "screen", "game", "law", "production") lists its calls with a line each. With no goal: every call by name. Explicit scope "supplied" offers offline guidance for already supplied or authored sources, without inspecting the game or files. Works with the game closed for everything that is knowledge.',
     inputSchema: { type: 'object', properties: {
       goal: { type: 'string', description: 'What the user wants, in plain words; or a name of the language.' },
       scope: { type: 'string', enum: ['supplied'], description: 'Use supplied for an offline review of already provided media or authored models. It never queries the game, opens files or executes a plan.' },
@@ -51,7 +52,7 @@ const TOOLS = [
   },
   {
     name: 'run',
-    description: 'Run a script in the GTA language against the game: the body of an async JavaScript function whose globals are the game (the server\'s instructions list them: the player, entities, spawning and prefabs, the world, camera and timelines, capture, the game\'s natives and scripts, what is known). One script does a whole request: look up, act, wait for the outcome, check it, return what happened. It answers with the return value, the log lines, each check(label, fn) as passed or failed, what was sent but not confirmed, the game\'s own messages and any pictures; when it fails part-way, also what the game had already been asked and what the script left in the world. A script\'s variables end with it: name what you will want again (await car.name("getaway"), later await entity("getaway")) or keep values with state.set. Angles are degrees and distances metres. Knowledge calls (facts.*, wiki.*, game.routes, scripts.search / source / callers, native.find / info) also run with the game closed.',
+    description: 'Run a script in the GTA language against the game: the body of an async JavaScript function whose globals are the game (the server\'s instructions list them, help() prints them again: the player, entities, spawning and prefabs, the world, police, camera and timelines, capture, HUD and sound, story and events, the game\'s natives and scripts, what is known). One script does a whole request: look up, act, wait for the outcome, check it, return what happened. It answers with the return value, the log lines, each check(label, fn) as passed or failed, what was sent but not confirmed, the game\'s own messages and any pictures; when it fails part-way, also what the game had already been asked and what the script left in the world. A script\'s variables end with it: name what you will want again (await car.name("getaway"), later await entity("getaway")) or keep values with state.set. Angles are degrees and distances metres. Knowledge calls (facts.*, wiki.*, game.routes, scripts.search / source / callers, native.find / info) also run with the game closed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -241,6 +242,10 @@ const handlers = {
 //  MCP over stdio
 // ---------------------------------------------------------------------------------------------
 function send(msg) { process.stdout.write(JSON.stringify(msg) + '\n'); }
+// Whether an Auteur listens, read from the list of pipes: looking there opens none. A session without a game stays small.
+function gameIsUp() {
+  try { return fs.readdirSync('//./pipe/').includes((process.env.AUTEUR_PIPE || 'auteur').replace(/^.*[\\/]/, '')); } catch { return false; }
+}
 
 async function onMessage(msg) {
   const { id, method, params } = msg;
@@ -250,6 +255,7 @@ async function onMessage(msg) {
     case 'notifications/cancelled': if (params?.requestId != null) lang.cancel(params.requestId); return;
     case 'initialize': {
       const asked = params && params.protocolVersion;
+      if (gameIsUp()) setTimeout(() => lang.warm(), 50).unref();
       return reply({
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },

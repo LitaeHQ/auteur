@@ -56,14 +56,14 @@ const SimGarageV1* simGarage() {
 }
 bool simMode() { return simAdapter() != nullptr; }
 
-// ---- the game's routines (build 1794606036), each switched on by its first bytes, off for good after a fault ----
+// ---- the game's routines, each switched on by its first bytes, off for good after a fault ----
 struct RoutineState { int state = 0; };  // 0 unchecked, 1 usable, -1 not
 RoutineState g_rResolve, g_rPartGet, g_rLists, g_rAdd;
 
-bool routineMatches(const gb::Routine& r) { return checkSig(r.rva, r.bytes, r.len); }
+bool routineMatches(const gb::Routine& r) { return fits(r.rva); }
 bool usable(RoutineState& s, std::initializer_list<const gb::Routine*> rs) {
     if (s.state == 0) {
-        s.state = checkBuild1794606036(nullptr) ? 1 : -1;
+        s.state = buildKnows(GamePart::car_parts) ? 1 : -1;
         for (const gb::Routine* r : rs)
             if (s.state > 0 && !routineMatches(*r)) s.state = -1;
     }
@@ -276,13 +276,14 @@ bool slotParts(Ent v, uint32_t slot, std::vector<uint32_t>& out) {
 
 // A managed array the game hands back through an out pointer (vehpresets.cpp readHashes): count at +0x10, 4-byte
 // hashes from +0x28.
-std::vector<uint32_t> readManagedHashes(uint64_t nativeId, Ent veh) {
+std::vector<uint32_t> readManagedHashes(uint64_t nativeId, std::initializer_list<uint64_t> of) {
     std::vector<uint32_t> out;
     if (!hasNative(nativeId)) return out;
     alignas(16) uint64_t buf[8] = {};
-    uint64_t args[3] = {veh.a, veh.b, reinterpret_cast<uint64_t>(buf)};
+    std::vector<uint64_t> args(of);
+    args.push_back(reinterpret_cast<uint64_t>(buf));
     uint64_t r[16] = {};
-    if (rawCall(nativeId, args, 3, r) != 0) return out;
+    if (rawCall(nativeId, args.data(), args.size(), r) != 0) return out;
     const uint64_t arr = buf[0];
     uint64_t head[5] = {};
     if (!arr || !readMem(arr, head, sizeof head)) return out;
@@ -292,6 +293,41 @@ std::vector<uint32_t> readManagedHashes(uint64_t nativeId, Ent veh) {
     if (!readMem(arr + 0x28, raw.data(), raw.size() * 4)) return out;
     for (uint32_t h : raw) if (h) out.push_back(h);
     return out;
+}
+std::vector<uint32_t> readManagedHashes(uint64_t nativeId, Ent veh) { return readManagedHashes(nativeId, {veh.a, veh.b}); }
+
+bool contains(const std::vector<uint32_t>& l, uint32_t h) { return std::find(l.begin(), l.end(), h) != l.end(); }
+
+// ---- hooks on a rope --------------------------------------------------------------------------------------------
+// Eight parts hang an object of their own under the vehicle: a tow truck's hook, the winch hook of an off-road pickup,
+// a helicopter's cargo hook. The game makes that object in the frame the part goes on and counts on its model being in
+// memory (a vehicle of its own is made with all of it loaded): without it the game stops with an access violation, 6
+// times of 6 with the Cargobob's hook (2026-12-23). The game's own preload of a part brings the model in, in ~0.13 s.
+constexpr const char* kHookParts[] = {"cmn_towhook_crane_01",  "cmn_towhook_xlarge_01", "cmn_towhook_large_01", "cmn_towhook_medium_01",
+                                      "cmn_towhook_small_01",  "cmn_towhook_xsmall_01", "cmn_towrope_large_01", "cmn_towrope_small_01"};
+constexpr double kHookWaitMs = 3000.0;
+constexpr const char* kNoHookModel = "it hangs a hook under the vehicle, whose model did not load within 3 s, and the game stops when a hook is made without it: try again";
+
+// Every hook's model in memory? Asks the game for the ones that are not: call again in a later frame.
+bool hooksLoaded() {
+    if (simMode() || !hasNative(gb::kNatPreloadItem) || !hasNative(b1794606036::nat::kHasModelLoaded)) return true;
+    bool all = true;
+    for (const char* part : kHookParts) {
+        uint64_t key[1] = {modelKey(part)};
+        bool in = false;
+        if (callBool(b1794606036::nat::kHasModelLoaded, key, 1, &in) && in) continue;
+        uint64_t item[1] = {joaat(part)};
+        callVoid(gb::kNatPreloadItem, item, 1);
+        all = false;
+    }
+    return all;
+}
+// Does this part bring a hook: is it one, or is one among the items that come along with it?
+bool bringsHook(uint32_t item) {
+    const std::vector<uint32_t> linked = readManagedHashes(gb::kNatLinkedItems, {uint64_t(item)});
+    for (const char* part : kHookParts)
+        if (const uint32_t h = joaat(part); h == item || contains(linked, h)) return true;
+    return false;
 }
 
 // Every part on the car. source: "engine" (the component's own list: every part), "native" (_GET_MOD_ITEMS_ON_VEHICLE,
@@ -401,7 +437,7 @@ bool catalogStep(double budgetMs) {
             for (int i = 0; i < n; ++i) c.items[size_t(i)] = {h[size_t(i)], s[size_t(i)], h[size_t(i)], 1u};
         } else {
             std::string why;
-            if (!checkBuild1794606036(&why)) { c.state = -1; c.why = why; return true; }
+            if (!buildKnows(GamePart::car_parts, &why)) { c.state = -1; c.why = why; return true; }
             constexpr int kCap = 131072;
             c.items.resize(kCap);
             const int n = sehCatalog(gameBaseAddr(), c.items.data(), kCap, &c.total);
@@ -484,7 +520,6 @@ uint32_t parseU32(const Json& v) {
     return 0;
 }
 Json hexOrUnknown(int64_t x) { return x < 0 ? Json("unknown") : Json(hex32(uint32_t(x))); }
-bool contains(const std::vector<uint32_t>& l, uint32_t h) { return std::find(l.begin(), l.end(), h) != l.end(); }
 
 bool garageAvailable(std::string* why) {
     if (const SimAdapterV1* sim = simAdapter()) {
@@ -526,6 +561,15 @@ Json asyncAnswer(const Json& req, AsyncOp aop, const std::string& target) {
 }
 
 // ---- garage.inspect ------------------------------------------------------------------------------------------------
+// A panel from another car: a fender, bonnet or boot lid that keeps its colour whatever the car is painted. The part's
+// definition says what kind of part it is, and these are of two kinds.
+bool keepsOwnColour(uint32_t item) {
+    constexpr uint32_t kKindOff = 0x58;
+    uint32_t kind = 0;
+    const uint64_t def = simMode() ? 0 : defOf(item);
+    return def && readMem(def + kKindOff, &kind, 4) && (kind == 5 || kind == 7);
+}
+
 Json opInspect(const Json& req, int, uint64_t, std::string& err) {
     Ent v{};
     Json bad;
@@ -555,6 +599,7 @@ Json opInspect(const Json& req, int, uint64_t, std::string& err) {
         Json o = Json::object().set("slot", hex32(s)).set("item", hexOrUnknown(cur));
         uint8_t rgb[3];
         if (cur > 0 && itemRgb(uint32_t(cur), rgb)) o.set("rgb", rgbHex(rgb));
+        if (cur > 0 && keepsOwnColour(uint32_t(cur))) o.set("ownColour", true);
         if (!fromList) o.set("listed", false);
         if (withParts && fromList) {
             std::vector<uint32_t> ps;
@@ -734,12 +779,14 @@ struct FitJob {
     std::vector<uint32_t> removeLoose;   // restore: parts the snapshot did not have, taken off by item
     std::shared_ptr<Json> snapshot;      // restore: what to put back
     int phase = 0;
-    double at = 0;
+    double at = 0, t0 = 0;
+    bool noHooks = false;                // the hooks' models did not come: a part that brings one is left off
     std::vector<std::string> warnings;
 };
 
 void actFit(FitJob& j, FitItem& f) {
     const char* via = "";
+    if (j.noHooks && f.item && bringsHook(f.item)) { f.done = true; f.note = kNoHookModel; return; }
     // The game puts an item in its own slot whatever slot was asked: that slot is the one read back.
     if (const uint32_t own = itemSlot(f.item ? f.item : f.removeItem); own && own != f.slot) {
         if (f.slot) f.note = "this item goes in slot " + hex32(own) + ", not " + hex32(f.slot) + ": read there";
@@ -892,6 +939,9 @@ bool fitStep(const std::shared_ptr<FitJob>& jp, AsyncOp& self) {
     const double now = nowMs();
     if (!entityExists(j.v)) return finishOperation(self, envelope("failed", kProv, j.target, {}, {}, j.warnings, "the vehicle is gone"));
     if (j.phase == 0) {
+        if (!j.t0) j.t0 = now;
+        j.noHooks = !hooksLoaded();
+        if (j.noHooks && now - j.t0 < kHookWaitMs) return false;
         if (j.snapshot) planRestore(j);
         {
             // What is on the car before anything is asked: a part that lands in other slots shows against this.
@@ -945,6 +995,7 @@ bool fitStep(const std::shared_ptr<FitJob>& jp, AsyncOp& self) {
     }
     Json value = Json::object().set("fits", std::move(arr)).set("took", took).set("missed", missed).set("unknown", unknown);
     if (!j.removeLoose.empty()) value.set("removedLoose", std::move(removedLoose));
+    if (j.snapshot) { const Json* e = j.snapshot->get("exact"); value.set("exact", e ? *e : Json()); }  // vehicle.restore() paints it
     Json fittedNow = Json::array();
     if (haveFitted) { for (uint32_t h : fitted) fittedNow.push(hex32(h)); value.set("fittedAfter", std::move(fittedNow)); }
     const int total = int(j.fits.size() + j.removeLoose.size());
@@ -1040,8 +1091,12 @@ Json takeSnapshot(Ent v, std::vector<std::string>& warnings, std::string* why) {
     Json parts = Json::array();
     for (uint32_t h : fitted) parts.push(hex32(h));
     const uint32_t kit = kitOf(v);
+    int own[3];
+    // A colour of its own is in no slot: the slot holds the catalogue paint under it.
+    Json exact = ownPaintOf(v, own) ? Json::array().push(own[0]).push(own[1]).push(own[2]) : Json();
     return Json::object()
         .set("vehicle", ledgerIdOf(v))
+        .set("exact", std::move(exact))
         .set("kit", kit ? Json(hex32(kit)) : Json())
         .set("slots", std::move(slotObj))
         .set("parts", std::move(parts))
@@ -1073,7 +1128,10 @@ Json opRestore(const Json& req, int connId, uint64_t connGen, std::string& err) 
     jp->v = v;
     jp->target = ledgerIdOf(v);
     jp->what = "restore";
-    if (const Json* s = req.get("snapshot"); s && s->isObj() && s->has("slots")) {
+    if (const Json* s = req.get("snapshot"); s && !(s->isObj() && s->has("slots"))) {
+        err = "garage.restore: snapshot is the object garage.snapshot gave (it has slots), not " + s->dump().substr(0, 80) + "; leave it out for the last one taken here";
+        return {};
+    } else if (s) {
         jp->snapshot = std::make_shared<Json>(*s);
     } else {
         const auto it = g_snapshots.find(v);
@@ -1121,6 +1179,12 @@ bool presetStep(const std::shared_ptr<PresetJob>& jp, AsyncOp& self) {
     std::vector<uint32_t> cur;
     const char* src = "";
     if (j.phase == 0) {
+        if (!j.t0) j.t0 = now;
+        if (!hooksLoaded()) {  // which parts a preset brings cannot be asked beforehand
+            if (now - j.t0 < kHookWaitMs) return false;
+            return finishOperation(self, envelope("failed", kProv, j.target, {}, {}, j.warnings,
+                                                  "not applied: the models of the tow and winch hooks did not load within 3 s, and the game stops when a preset brings a hook without them: try again"));
+        }
         fittedParts(j.v, j.before, &src);
         j.src = src;
         j.kitBefore = kitOf(j.v);
@@ -1201,19 +1265,39 @@ Json opApplyPreset(const Json& req, int connId, uint64_t connGen, std::string& e
 }
 
 // ---- garage.dirt ---------------------------------------------------------------------------------------------------
-Json opDirt(const Json& req, int, uint64_t, std::string& err) {
+// The level lives in the vehicle's own component (+0xA4), 0 clean .. 1 filthy, and GET_VEHICLE_DIRT_LEVEL reads it from
+// there. The setter leaves a level outside 0..1 alone without a word, so nothing outside it is sent.
+Json opDirt(const Json& req, int connId, uint64_t connGen, std::string& err) {
     Ent v{};
     Json bad;
     if (!vehicleFrom(req, v, err, bad)) return bad;
-    if (!hasNative(gb::kNatSetDirt)) return envelope("unsupported", kProv, ledgerIdOf(v), {}, {}, {}, "SET_VEHICLE_DIRT_LEVEL is not in this game");
+    const std::string target = ledgerIdOf(v);
+    const bool canRead = !simMode() && hasNative(gb::kNatGetDirt);  // the simulator keeps no dirt level
+    auto read = [v](float* out) { uint64_t c[2] = {v.a, v.b}; return callFloat(gb::kNatGetDirt, c, 2, out) && std::isfinite(*out); };
+    float before = 0;
+    const bool haveBefore = canRead && read(&before);
+    if (!req.has("level")) {
+        if (!canRead) return envelope("unsupported", kProv, target, {}, {}, {}, "there is no GET_VEHICLE_DIRT_LEVEL here");
+        if (!haveBefore) return envelope("failed", kProv, target, {}, {}, {}, "GET_VEHICLE_DIRT_LEVEL gave no number");
+        return envelope("verified", kProv, target, Json::object().set("level", double(before)), Json::object().set("read", "GET_VEHICLE_DIRT_LEVEL"));
+    }
+    if (!hasNative(gb::kNatSetDirt)) return envelope("unsupported", kProv, target, {}, {}, {}, "SET_VEHICLE_DIRT_LEVEL is not in this game");
     const double asked = req.num("level", 0);
-    const double level = (std::max)(0.0, (std::min)(15.0, asked));
+    const double level = (std::max)(0.0, (std::min)(1.0, asked));
     std::vector<std::string> warnings;
-    if (level != asked) warnings.push_back("level clamped to the game's 0..15 (asked " + std::to_string(asked) + ")");
+    if (level != asked) warnings.push_back("level clamped to the game's 0..1 (asked " + std::to_string(asked) + ")");
     uint64_t c[3] = {v.a, v.b, fCell(float(level))};
-    if (!callVoid(gb::kNatSetDirt, c, 3)) return envelope("failed", kProv, ledgerIdOf(v), {}, {}, warnings, "SET_VEHICLE_DIRT_LEVEL faulted");
-    return envelope("dispatched", kProv, ledgerIdOf(v), Json::object().set("level", level), {}, warnings,
-                    "sent; this build has no dirt getter (GET_VEHICLE_DIRT_LEVEL is absent), so it cannot be read back");
+    if (!callVoid(gb::kNatSetDirt, c, 3)) return envelope("failed", kProv, target, {}, {}, warnings, "SET_VEHICLE_DIRT_LEVEL faulted");
+    if (!canRead) return envelope("dispatched", kProv, target, Json::object().set("level", level), {}, warnings, "sent; there is no GET_VEHICLE_DIRT_LEVEL here to read it back with");
+    return settleLater("garage.dirt", kProv, target, connId, connGen, 2, [=]() -> Json {
+        float now = 0;
+        const bool ok = read(&now);
+        Json value = Json::object().set("asked", level).set("before", haveBefore ? Json(double(before)) : Json()).set("level", ok ? Json(double(now)) : Json());
+        // Driving through mud or rain moves it a little between the two frames.
+        const bool took = ok && std::fabs(double(now) - level) < 0.01;
+        return envelope(took ? "verified" : "failed", kProv, target, std::move(value), Json::object().set("read", "GET_VEHICLE_DIRT_LEVEL, 2 frames later"), warnings,
+                        took ? "" : "the game reads another level back than was sent");
+    });
 }
 
 // ---- garage.item: what the game says about one mod item, for research (read only) -----------------------------
@@ -1271,12 +1355,14 @@ static const OpModule kGarage{kProv, garageAvailable, {
     {"garage.snapshot", opSnapshot, "vehicle: handle", "reads every slot and the fitted parts now", false},
     {"garage.restore", opRestore, "vehicle: handle; snapshot?: the object garage.snapshot returned (default: the last one taken here)",
      "puts back every slot and loose part that differs and reads them back 0.4 s later", true},
-    {"garage.dirt", opDirt, "vehicle: handle; level: 0..15", "none: dispatch only (no dirt getter in this build)", false},
+    {"garage.dirt", opDirt, "vehicle: handle; level?: 0..1 (without it: read)", "reads the level back 2 frames later (GET_VEHICLE_DIRT_LEVEL)", true},
 }};
 
 const uint32_t kPaintLayers[3] = {gb::kSlotPaint1, gb::kSlotPaint2, gb::kSlotPaint3};
 
 }  // namespace
+
+int64_t paintItemOf(Ent v) { return readSlot(v, gb::kSlotPaint1); }
 
 // ---- the operations runtime.cpp names (vehicle.*): the same work, under their old parameters ----------------------
 bool vmodsAvailable(std::string* why) { return garageAvailable(why); }

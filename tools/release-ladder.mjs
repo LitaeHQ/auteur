@@ -14,7 +14,6 @@ import { portablePath } from '../mcp/lang/modules/delivery_bag.mjs';
 import { decodeReviewJSON,sha,digest } from './read-review-bag.mjs';
 
 const need=(x,msg)=>{if(!x)throw new Error('Release Ladder: '+msg);};
-const same=(a,b)=>stableReviewJSON(a)===stableReviewJSON(b);
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const maxSource=124*1024*1024,maxReference=384*1024*1024;
 const inputMOV=['-protocol_whitelist','file,pipe','-f','mov','-enable_drefs','0','-use_absolute_path','0'];

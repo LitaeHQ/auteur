@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import { planFor, withoutActions } from './intents.mjs';
 import { API, operations } from '../lang/api.mjs';
 import { sceneRoutes, routeLines, commandEntry } from '../lang/scene-routes.mjs';
+import { callIndex, rankApi, stem as apiStem } from './api_search.mjs';
 import { FIELDS, KIND_USE } from './fields.mjs';
 import { norm as normText, localSearch, wikiInfo, wikiPage, wikiSearch } from './wiki.mjs';
 // The same as wiki.mjs's norm, faster: plain ASCII (nearly every name, tag and category) skips Unicode
@@ -136,16 +137,39 @@ const hasAll = (hay, ws) => ws.every(w => hay.includes(' ' + w) || hay.includes(
 // with it or its singular (what hasAll tests), and those named by the query's initials. Built once per kind from the
 // same fields() text, so it finds exactly what a scan would; a scan of 24,000 objects per query is what it saves.
 const tokenIndex = new Map();
+function* indexing(kind) {
+  const rows = groups[kind] || [], post = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const f = fields(rows[i]);
+    // A call's name is read in its parts too ("reviewRelay" as "review relay"), as score() does.
+    for (const t of new Set((f.all + f.description + (f.api ? ' ' + f.api.call : '')).split(' '))) if (t) (post.get(t) || post.set(t, []).get(t)).push(i);
+    if (i % 1500 === 1499) yield;
+  }
+  tokenIndex.set(kind, { post, tokens: [...post.keys()].sort() });
+}
+const INDEXED_FROM = 150;  // fewer records than this are looked through as they are
+const underWay = new Map();
+function indexOf(kind) {
+  if (!tokenIndex.has(kind)) for (const step of underWay.get(kind) ?? indexing(kind)) void step;
+  return tokenIndex.get(kind);
+}
+// Everything a first question has to build, in steps of a few milliseconds each: a caller with nothing else to do runs it
+// before anybody asks (lang/worker.mjs). A question that comes in between finishes what it needs itself.
+export function* warming() {
+  for (const kind of KINDS) {
+    if (tokenIndex.has(kind) || (groups[kind] || []).length < INDEXED_FROM || kind === 'native') continue;
+    const work = indexing(kind);
+    underWay.set(kind, work);
+    yield* work;
+    underWay.delete(kind);
+  }
+  yield rankApi('warm up');
+  yield orient('drive a car to the beach');
+}
 function candidates(kind, ws, acr) {
   const rows = groups[kind] || [];
-  if (rows.length < 3000) return rows;
-  let ix = tokenIndex.get(kind);
-  if (!ix) {
-    const post = new Map();
-    rows.forEach((r, i) => { const f = fields(r); for (const t of new Set((f.all + f.description).split(' '))) if (t) (post.get(t) || post.set(t, []).get(t)).push(i); });
-    ix = { post, tokens: [...post.keys()].sort() };
-    tokenIndex.set(kind, ix);
-  }
+  if (rows.length < INDEXED_FROM) return rows;
+  const ix = indexOf(kind);
   const withPrefix = p => {
     const out = new Set();
     let lo = 0, hi = ix.tokens.length;
@@ -206,7 +230,7 @@ function hit(r, s) {
 }
 function nativeHits(q, limit) {
   if (!nativesDb) return [];
-  return nativesDb.search(q, limit).map((n, i) => ({ kind: 'native', id: n.name, name: n.name, aliases: [], summary: `${nativesDb.signature(n)}${n.desc ? ' — ' + n.desc : ''}`, trust: trustOf(n.name), score: 60 - i, use: `await native.${n.name}(${n.params.map((t, k) => (n.pnames && n.pnames[k]) || t).join(', ')})` }));
+  return nativesDb.search(q, limit).map((n, i) => ({ kind: 'native', id: n.name, name: n.name, aliases: n.also || [], summary: `${nativesDb.signature(n)}${n.desc ? ' — ' + n.desc : ''}`, trust: trustOf(n.name), score: 60 - i, use: `await native.${n.name}(${n.params.map((t, k) => (n.pnames && n.pnames[k]) || t).join(', ')})` }));
 }
 
 // With no explicit family, equally ranked related methods should not fill
@@ -255,7 +279,7 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
     const pages = localSearch(q, { limit, game });
     for (const [title, h] of [...related].slice(0, 3)) if (!pages.some(p => p.title === title)) pages.unshift({ title, snippet: h.summary, games: [] });
     for (const w of pages) {
-      results.push({ kind: 'wiki', id: w.title, name: w.title, wikiTitle: w.title, aliases: [], summary: w.snippet,
+      results.push({ kind: 'wiki', id: w.title, name: w.title, wikiTitle: w.title, aliases: [], get summary() { return w.snippet; },
         score: related.has(w.title) ? 124 : norm(w.title) === q ? 121 : w.games.includes(game) ? 68 : 33, use: 'await wiki.page(' + JSON.stringify(w.title) + ')' });
     }
   }
@@ -272,7 +296,7 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
   // Every word of the query had to fit one record. When nothing of the game's own did ("scootmobile mobility
   // scooter": one word nobody knows), the words are tried apart: a record that fits some of them is a better answer
   // than none, ranked by how many it fits and said as partial.
-  if (relax && ws.length > 1 && !results.some(h => h.kind !== 'wiki')) {
+  if (relax && !apiOnly && ws.length > 1 && !results.some(h => h.kind !== 'wiki')) {
     const by = new Map();
     // All words but one first ("VCIA terminal" of "VCIA terminal departures"), then each word alone.
     const kept = [...new Set(ws.filter(x => x.length >= 3 && !STOP.test(x)))];
@@ -290,7 +314,16 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
     for (const h of by.values()) results.push({ ...h, partial: true, matched: h.words, score: Math.round(h.score * 0.5) + h.words.length * 30, words: undefined });
   }
   const ranked=results.sort((a,b)=>b.score-a.score);
-  return (apiOnly?rankApiTies(ranked,q):ranked).slice(0,limit);
+  if(!apiOnly)return ranked.slice(0,limit);
+  // Exact and whole-phrase matches first; a request in ordinary words is answered by the calls whose words fit it.
+  const list=rankApiTies(ranked,q);
+  if(list.length>=limit||!relax)return list.slice(0,limit);
+  const have=new Set(list.map(h=>h.id));
+  for(const x of rankApi(query,{limit}))if(!have.has(x.a.name)&&list.length<limit){
+    const r=groups.api.find(a=>a.id===x.a.name);
+    if(r)list.push({...hit(r,Math.min(60,Math.round(x.score))),partial:true,matched:x.words});
+  }
+  return list;
 }
 
 // ---- one filter over any kind ---------------------------------------------------------------------------------
@@ -318,7 +351,8 @@ function placementRows(f, where, q) {
     ...modelsMatching(q.split(' ').map(stem))])];
   if (names && !names.length) return [];
   const within = f.within ?? (names ? undefined : 500);
-  const rows = placements({ models: names, near: f.near, within, limit: f.near ? f.limit ?? 200 : f.limit, interior, room });
+  // The filters and the count come after this: rows are cut here only when nothing else can still drop one, and the limit is known.
+  const rows = placements({ models: names, near: f.near, within, limit: Object.keys(rest).length || f.sort ? 0 : f.limit ?? 0, interior, room });
   return select('placement', { where: rest, near: f.near, within, sort: f.sort, limit: f.limit, source: rows }).rows;
 }
 export const all = (kind, f = {}) => (groups[singular(kind)] ? records(singular(kind), f) : []);
@@ -534,6 +568,8 @@ export function readGoal(goal, { near } = {}) {
   for (let n = 3; n >= 1; n--) for (let i = 0; i + n <= toks.length; i++) {
     const key = toks.slice(i, i + n).join(' ');
     let list = V.facet.get(key);
+    // "top 2 supercars", "on top of the roof": only "tops" is the clothing.
+    if (key === 'top' && !/\btops\b/i.test(goal)) list = undefined;
     // A compound the data has no word for is read by its last part: "motorbike" as "bike", "speedboat" as "boat".
     if (!list && n === 1 && !V.kind.has(key) && key.length >= 7) {
       for (let cut = key.length - 4; cut >= 3 && !list; cut--) { const tail = key.slice(cut); if (V.facet.has(tail) && tail.length >= 4) list = V.facet.get(tail); }
@@ -610,6 +646,68 @@ export function readGoal(goal, { near } = {}) {
   return out.sort((a, b) => Number(b.explicit) - Number(a.explicit) || b.weight - a.weight);
 }
 
+// A question about one named thing ("what is the top speed of the Emerus", "how much does a Granger weigh"): the record of
+// that name and the field asked for, or null. Only a question, or nothing but the name and the field: "make the Emerus
+// heavier" asks for a change. The fields' own words are used, and these, for how people ask after a figure.
+const ASKED = [
+  ['topSpeedKmh', /\bhow (?:fast|quick)\b|\btop speed\b|\bmax(?:imum)? speed\b|\bspeed\b/], ['accel0to60s', /\b(?:0|zero) to 60\b|\baccelerat\w*/],
+  ['massKg', /\bhow heavy\b|\bweigh(?:s|t)?\b|\bmass\b/], ['price', /\bhow much (?:is|are|does|do|for)\b(?!.*\bweigh)|\bpric(?:e|es|ed)\b|\bcosts?\b|\bworth\b|\bexpensive\b/], ['sellPrice', /\bsell(?:s|ing)?\b/],
+  ['seats', /\bseats?\b|\bhow many (?:people|passengers)\b/], ['seatSlots', /\bseats?\b|\bhow many (?:people|passengers)\b/], ['year', /\b(?:what|which) year\b|\bhow old\b|\bmodel year\b/],
+  ['make', /\bwho (?:makes|made|builds|built)\b|\b(?:brand|make|manufacturer)\b/], ['manufacturer', /\bwho (?:makes|made|builds|built)\b|\b(?:brand|manufacturer)\b/], ['class', /\b(?:class|kind|type|sort) of\b|\bwhat class\b/],
+  ['caliber', /\bcalib(?:er|re)\b/], ['fireMode', /\bfire mode\b|\bautomatic\b/], ['floorCount', /\bhow many (?:floors|storeys|stories)\b/], ['roomCount', /\bhow many rooms\b/],
+  ['lengthM', /\bhow long\b/], ['widthM', /\bhow wide\b/], ['heightM', /\bhow (?:tall|high)\b/],
+  ['brakingM', /\bbraking\b/], ['turnRadiusM', /\bturning (?:circle|radius)\b/], ['electric', /\belectric\b/],
+];
+let byName_ = null;
+export function readQuestion(goal) {
+  const q = norm(goal), asks = ASKED.filter(([, re]) => re.test(q)).map(([f]) => f);
+  if (!asks.length) return null;
+  if (!byName_) {
+    byName_ = new Map();
+    for (const k of ['vehicle', 'weapon', 'place', 'interior']) for (const r of groups[k] || []) for (const n of new Set([norm(r.name), norm(r.id), norm(`${r.make || r.manufacturer || ''} ${r.name}`)])) if (n.length > 2 && !STOP.test(n)) byName_.set(n, [...(byName_.get(n) || []), r]);
+  }
+  const w = q.split(' ');
+  for (let n = Math.min(6, w.length); n >= 1; n--) for (let i = 0; i + n <= w.length; i++) {
+    const said = w.slice(i, i + n).join(' ');
+    // A word for a whole kind ("the car", "a pistol") names no one thing.
+    if (n === 1 && vocabulary().kind.has(stem(said))) continue;
+    const named = (byName_.get(said) || byName_.get(said.replace(/s$/, '')) || []).filter((r, k, l) => l.indexOf(r) === k);
+    if (!named.length) continue;
+    const kind = named[0].kind, rows = named.filter(r => r.kind === kind), fields = asks.filter(f => FIELDS[kind]?.[f] && rows.some(r => r[f] !== undefined && r[f] !== null));
+    if (!fields.length) continue;
+    const others = [...w.slice(0, i), ...w.slice(i + n)].join(' '), left = ASKED.reduce((s, [, re]) => s.replace(new RegExp(re.source, 'g'), ' '), others).split(' ').filter(x => x && !STOP.test(x) && !/^(?:what|whats|how|which|who|does|do|have|has|got|much|many|can|go|carry|fit|in|tell|me)$/.test(x));
+    if (!/^(?:what|whats|how|which|who|is|does|do|can|tell me|do you know)\b/.test(q) && left.length) continue;
+    // Seats are known from two sources: one is enough.
+    return { kind, rows, fields: fields.filter(f => f !== 'seatSlots' || !fields.includes('seats')), left };
+  }
+  return null;
+}
+
+// The calls that the things named in a goal are used with, where only the game's own records know the word: "dolphins" are
+// somebody the game can make. A word counts when a record of that kind has it in its name and it stands there as a thing
+// ("a giant duck", "with dolphins"), not as something to do ("duck behind the car").
+const MADE_WITH = { ped: 'spawn.ped', vehicle: 'spawn.vehicle', object: 'spawn.model', weapon: 'me.give' };
+let nouns = null;
+export function callsForThings(goal) {
+  if (!nouns) {
+    nouns = new Map();
+    for (const kind of Object.keys(MADE_WITH)) for (const r of groups[kind] || []) for (const w of new Set(words([r.name, ...(kind === 'ped' || kind === 'weapon' ? r.aliases || [] : [])].join(' ').replace(/_/g, ' ')))) {
+      if (w.length < 4 || /\d/.test(w)) continue;
+      const k = stem(w), c = nouns.get(k) || {}; c[kind] = (c[kind] || 0) + 1; nouns.set(k, c);
+    }
+  }
+  const w = words(goal), out = [];
+  w.forEach((x, i) => {
+    const known = nouns.get(stem(x));
+    const asThing = /^(?:an?|some|any|two|three|four|five|ten|many|with|these|those)$/.test(w[i - 1] || '') || (i > 1 && /^(?:an?|some|any|two|three)$/.test(w[i - 2]) && !STOP.test(w[i - 1]));
+    if (!known || STOP.test(x) || !asThing) return;
+    // A duck is an animal and a toy: every kind that knows the word is offered, unless it is only a stray mention there.
+    const most = Math.max(...Object.values(known));
+    for (const [kind, n] of Object.entries(known)) if (n * 8 >= most && !out.includes(MADE_WITH[kind])) out.push(MADE_WITH[kind]);
+  });
+  return out;
+}
+
 function overlap(goalToks, text) {
   const t = new Set(words(text).filter(w => !STOP.test(w)).map(stem));
   if (!t.size) return 0;
@@ -666,10 +764,34 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
 
   // 3. Queries the goal amounts to, answered where the figures are on file. A goal that is an action is read without
   // its action words: "spawn" and "in a line" say what to do, not which records are meant.
-  let queries = readGoal(goal, { near }).slice(0, 1);
-  if (acts && (!queries.length || queries[0].unread.length)) {
-    const asked = withoutActions(goal, plan.tags);
+  // Calls the goal names itself come before everything that is read into its words, and "ped.fly" asks for no fly.
+  const question = acts || routed ? null : readQuestion(goal);
+  if (question) {
+    const { kind, rows, fields } = question, F = FIELDS[kind], unit = f => (/^\$$/.test(F[f].unit || '') ? ' dollars' : F[f].unit ? ' ' + F[f].unit : ''), source = [...new Set(fields.map(f => F[f].from))];
+    put('answer', `From what is on file (${source.map(s => ({ files: "the game's files", catalog: "the game's item catalog", dump: 'a dump of the game data', wiki: 'gta.wiki', live: 'the running game' })[s] || s).join(', ')}):\n  `
+      + rows.slice(0, 5).map(r => `${r.name} [${r.id}]: ` + fields.filter(f => r[f] != null).map(f => `${f} ${r[f]}${unit(f)}`).join(', ')).join('\n  ')
+      + `\n  All of it: await facts.get(${JSON.stringify(kind)}, ${JSON.stringify(rows[0].id)})${rows.length > 1 ? ` (${rows.length} records have that name)` : ''}`);
+    found++;
+    wantApi('facts.get');
+    if (KIND_USE[kind]) wantApi(KIND_USE[kind]({ id: '', name: '' }).replace(/^await /, '').split('(')[0]);
+  }
+  const named = [];
+  const rest = String(goal).replace(/[A-Za-z]\w*(?:\.[A-Za-z]\w*)+/g, n => {
+    const a = operations.get(n) || byName.get(n) || byName.get(n[0].toUpperCase() + n.slice(1));
+    if (a) named.push(a);
+    return a ? ' ' : n;
+  });
+  let queries = norm(rest) && !question ? readGoal(rest, { near }).slice(0, 1) : [];
+  if (!question && acts && (!queries.length || queries[0].unread.length)) {
+    const asked = withoutActions(rest, plan.tags);
     queries = asked && norm(asked) !== q ? readGoal(asked, { near }).slice(0, 1) : queries.filter(Q => Q.explicit);
+  }
+  // A query that left words of the goal unread is dropped when a call is about just those words: "make the police stop
+  // chasing me" is no question about piers near a truck stop.
+  const extra = callsForThings(goal), best = rankApi(goal, { limit: 1, extra })[0];
+  if (best && queries.length && queries[0].unread.length && !queries[0].explicit) {
+    const unread = queries[0].unread.flatMap(u => norm(u).split(' ')).map(apiStem);
+    if (unread.some(w => best.words.includes(w)) && (best.phrase || best.score >= 18)) queries = [];
   }
   for (const Q of queries) {
     const F = FIELDS[Q.kind] || {};
@@ -711,7 +833,7 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
   const things = [...whole, ...hits].filter((h, i, l) => l.findIndex(x => x.kind === h.kind && x.id === h.id) === i)
     .filter(h => THINGS.includes(h.kind) && h.score >= (queries.length ? 130 : 65));
   const top = things[0]?.score ?? 0;
-  const shown = things.filter(h => h.score >= top - 30).slice(0, example || queries.length || acts ? 2 : 4);
+  const shown = question ? [] : things.filter(h => h.score >= top - 30).slice(0, example || queries.length || acts ? 2 : 4);
   const thingLines = [];
   for (const h of shown) {
     // What a hit is, said exactly: a clip dictionary is an asset, a scenario is something a ped can be given.
@@ -719,7 +841,7 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
     thingLines.push([`${label} ${h.name}`, h.use, h.summary && h.summary.slice(0, 240), h.wikiTitle && `wiki.page(${JSON.stringify(h.wikiTitle)})`].filter(Boolean).join(' | '));
     if (h.use) wantApi(h.use.replace(/^await /, '').split('(')[0]);
   }
-  const rivals = things.filter(h => h.score >= top - 5 && h.score < 135).length;
+  const rivals = question ? 0 : things.filter(h => h.score >= top - 5 && h.score < 135).length;
   if (rivals > 1 && top < 135) thingLines.push(`(${rivals} things match those words about equally: name the one you mean exactly, or pass a record from facts.query.)`);
   put('things', thingLines.join('\n'));
   found += shown.length;
@@ -735,12 +857,21 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
   }
 
   // 5. The language's own calls for it: what the plan and the things above use, then calls whose words match.
-  const apiToks = toks.filter(t => t !== 'game' && t !== 'gta');  // "how does the game ..." is not a question about game.*
-  const apiHits = API.map(a => ({ a, s: overlap(apiToks, a.name.replace(/[.]/g, ' ') + ' ' + a.tags.join(' ')) * 3 + overlap(apiToks, a.summary) }))
-    .filter(x => x.s >= 3).sort((a, b) => b.s - a.s).slice(0, 4);
-  if (!routed) for (const x of apiHits) wantApi(x.a.name);
-  const entries = [...apis.keys()].map(n => operations.get(n) || byName.get(n) || byName.get(n.split('.')[0]) || API.find(a => a.sig.includes('.' + n.split('.').pop() + '('))).filter(Boolean)
-    .filter((a, i, l) => l.indexOf(a) === i).slice(0, 7);
+  // The calls whose own words fit the goal (api_search.mjs) are taken in turn with those: a plan's first call leads,
+  // and what a half-read query brought in comes after them.
+  const best5 = rankApi(goal, { limit: 5, extra }),
+    // What a scene lead stands in for (a car built of props has no paint job) is not offered beside it.
+    replaced = new Set(plan.steps.filter(s => routes.replaced.has(s.tag)).flatMap(s => s.apis)),
+    // Asked for in just these words, with nothing of the goal left over: that call leads, whatever else was made of it.
+    exact = best5.filter(x => x.phrase && x.whole && x.said > 1).map(x => x.a),
+    ranked = best5.filter(x => !routed || ((x.phrase || x.whole) && !replaced.has(x.a.name))).map(x => x.a);
+  const asEntry = n => operations.get(n) || byName.get(n) || byName.get(n.split('.')[0]) || API.find(a => a.sig.includes('.' + n.split('.').pop() + '('));
+  const uncertain = queries.some(Q => Q.unread.length);
+  const lead = [], after = [];
+  for (const [n, why] of apis) (why === 'plan' || !uncertain ? lead : after).push(asEntry(n));
+  const turns = [];
+  for (let i = 0; i < Math.max(lead.length, ranked.length); i++) turns.push(lead[i], ranked[i]);
+  const entries = [...named, ...exact.slice(0, 2), ...turns, ...after].filter(Boolean).filter((a, i, l) => l.indexOf(a) === i).slice(0, 8);
   // A long signature is cut to the room there is, never the list: every call named stays visible, and help(name)
   // prints one in full.
   const callsHead = 'Calls (current API; help("name") prints one in full):';
@@ -758,14 +889,14 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
 
   // 7. Natives, when nothing above covers the goal well.
   const covered = !!(scripts && scripts.hits && scripts.hits.length);  // the game's own scripts answer it
-  const thin = !example && !queries.length && !shown.length && !covered;
+  const thin = !example && !queries.length && !shown.length && !covered && !question;
   if (nativesDb && (thin || /\bnative/.test(q))) {
     const nh = nativesDb.search(toks.join(' '), 5).concat(toks.length > 1 ? nativesDb.search(toks.slice(0, 2).join(' '), 3) : []).filter((n, i, l) => l.indexOf(n) === i).slice(0, 5);
     if (nh.length) { put('natives', 'Natives:\n  ' + nh.map(n => `${nativesDb.signature(n)}  {${trustOf(n.name)}}`).join('\n  ')); found++; }
   }
 
   // The wiki.
-  if (!queries.length && !example && !shown.length && !covered) {
+  if (!queries.length && !example && !shown.length && !covered && !question) {
     // Pages about GTA VI only: the wiki covers every GTA, and another game's facts are not this game's.
     const articles = hits.filter(h => h.kind === 'wiki' && h.score >= 60);
     if (!articles.length && wiki.mirrored) articles.push(...localSearch(toks.slice(-3).join(' '), { limit: 4 }).filter(w => w.games.includes('VI')).slice(0, 2).map(w => ({ name: w.title, summary: w.snippet })));
@@ -792,5 +923,12 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
     out.push(text);
     used += text.length + 1;
   }
-  return { text: out.join('\n') };
+  // The names of all calls are added when no call clearly fits: a guess from a few shared words sends an agent the wrong
+  // way, and the list is short. Clear is: a call that people ask for in just these words, most of the goal's words in it, a
+  // written recipe, or a question about the data that was read whole.
+  // A plan or a scene lead is one reading of the goal and the words are another: they have to name a call in common.
+  const best0 = best5[0], share = best0 ? best0.words.length / Math.max(1, best0.said) : 0, agree = lead.some(a => best5.slice(0, 3).some(x => x.a === a));
+  const sure = named.length || question || example || queries.some(Q => !Q.unread.length) || (best0?.phrase && share >= 0.6) || (best0?.whole && best0.said > 1) || ((acts || routed) && agree);
+  if (!sure) out.push('Not sure these are what is meant. Everything the language does in the running game (help("Name.call") prints one):\n  ' + callIndex());
+  return { text: out.join('\n'), sure: !!sure };
 }

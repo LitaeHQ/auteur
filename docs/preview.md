@@ -47,7 +47,7 @@ For an automated check of the real MCP client and server, run
 
 ## Fetch the exact candidate on Windows
 
-Use [PowerShell 7 and the Windows build tools](install.md#requirements). Get the approved
+Use [PowerShell 7 and the Windows build tools](install.md#what-you-need). Get the approved
 branch and full commit ID from the release owner. In an existing Auteur checkout with
 `origin` pointing to the project and an initialised ViceHook submodule, run from the root:
 

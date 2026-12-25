@@ -1180,11 +1180,20 @@ static BOOL spawnAny(int kind, uint64_t key, Vector3 pos, float heading, Entity*
 VH_API BOOL spawnObject(uint64_t key, Vector3 pos, Object* out) { return spawnAny(3, key, pos, 0, out); }
 VH_API BOOL spawnVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out) { return spawnAny(2, key, pos, heading, out); }
 VH_API BOOL spawnPed(uint64_t key, Vector3 pos, float heading, Ped* out) { return spawnAny(1, key, pos, heading, out); }
-VH_API uint32_t getGameVersion() { return getenv("AUTEUR_SIM_ALT_BUILD") ? 2 : 1; }
+// AUTEUR_SIM_BUILD: a made-up timestamp, to see what Auteur does on a build nobody described (tools/verify-unknown-build.mjs).
+VH_API uint32_t getGameVersion() { const char* made = getenv("AUTEUR_SIM_BUILD"); return made ? uint32_t(strtoul(made, nullptr, 10)) : getenv("AUTEUR_SIM_ALT_BUILD") ? 2 : 1; }
+VH_API BOOL gameInView() { return FALSE; }  // the simulator has no window
 VH_API uint32_t getHookVersion() { return 0x000304; }
 VH_API void logLine(const char* utf8) { logText(utf8 ? utf8 : ""); }
 VH_API void* getGameBase() { return GetModuleHandleW(nullptr); }
 extern "C" __declspec(dllexport) uint64_t simDraws() { return g_draws; }
+// The free places in the store for what is drawn (engine/drawn.h): it runs empty around [2400, 2400] and fills up again elsewhere.
+extern "C" __declspec(dllexport) int auteurSimDrawnRoom() {
+    static int room = 22000;
+    const Ent& me = g_world[kPlayer];
+    room = std::hypot(me.x - 2400.0f, me.y - 2400.0f) < 100.0f ? std::max(0, room - 1500) : std::min(22000, room + 1500);
+    return room;
+}
 
 // Loads Auteur.asi from this folder and runs it for `seconds` (0: until a file named sim.stop appears here).
 static int runSim(int seconds, bool stageMotionFixture) {

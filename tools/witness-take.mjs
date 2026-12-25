@@ -2,7 +2,7 @@
 // Review an independently supplied original movie. No platform, capture or game calls.
 import {createHash} from 'node:crypto';
 import {createReadStream,lstatSync,readFileSync,realpathSync,linkSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
-import {basename,dirname,join,relative,resolve,sep} from 'node:path';
+import {dirname,join,relative,resolve,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {spawn,spawnSync} from 'node:child_process';
 import {install,limits,witnessDigest} from '../mcp/lang/modules/take_witness.mjs';

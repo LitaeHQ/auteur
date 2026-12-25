@@ -9,7 +9,7 @@
 //            into:    members added to (or replacing those of) what exists: a namespace (world, cam, game, spawn,
 //                     anim, native is not one), or a class (Entity, Ped, Vehicle, Player, Group) whose methods use
 //                     `this` as the entity. { world: { raycast() {} }, Entity: { async scale(n) {} } }
-//   checks   scripts for tools/verify.mjs, in its format ({ name, code, in?: ['sim' | 'game'], changes?: true }).
+//   checks   scripts for tools/verify.mjs, in its format ({ name, code, in?: ['sim' | 'game'], changes?: true, timeoutS?: 90 }).
 //
 // ctx (see scope() in engine.mjs for each): E the engine, s the session, req(op, params, opts) one request to the
 // addon, op(name, params, opts) the same with its envelope settled (throws with the reason when the addon says

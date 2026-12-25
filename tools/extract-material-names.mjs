@@ -10,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+// The same game folder and the same (newest) vicerpf that pictures of your own use, the launcher's settings included.
+const { GAME = null, VICERPF = null } = await import('./vicerpf-client.mjs').catch(() => ({}));
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -58,7 +60,7 @@ function findGameFiles() {
       if (j.gameFiles) return j.gameFiles;
     } catch {}
   }
-  return null;
+  return GAME;
 }
 
 function findFileRecursive(dir, targetName) {
@@ -78,8 +80,8 @@ function extractSpsdb() {
   if (!gameFiles) throw new Error('Game files directory not found. Pass --game-files <dir> or set gameFiles in auteur.local.json.');
   const commonRpf = path.join(gameFiles, 'common.rpf');
   if (!fs.existsSync(commonRpf)) throw new Error(`common.rpf not found under ${gameFiles}`);
-  const vicerpf = findVicerpf();
-  if (!vicerpf) throw new Error('vicerpf.exe not found under tools/ext/vicerpf/.');
+  const vicerpf = VICERPF && fs.existsSync(VICERPF) ? VICERPF : findVicerpf();
+  if (!vicerpf) throw new Error('vicerpf.exe not found: unpack its Windows release (github.com/0x000NULL/vicerpf) into tools/ext/vicerpf/.');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-matnames-'));
   execFileSync(vicerpf, ['extract', '-p', '*presets.spsdb', '-o', tmp, commonRpf], { stdio: 'pipe' });

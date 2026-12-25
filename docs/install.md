@@ -1,34 +1,90 @@
 # Install Auteur, the GTA 6 MCP server for Windows
 
-Auteur uses a local Node.js process over MCP stdio.
-Check the [tested game build](status.md) before building the ViceHook add-on.
+Auteur has three parts, and the steps below set up all of them: an addon in the game (`Auteur.asi`), a small capture program for pictures
+and sound, and a server that your agent starts by itself (Node.js, MCP over stdio). All three run on your computer.
 
-## Requirements
+## What you need
 
-- Your own copy of the game, with [ViceHook](https://github.com/0x000NULL/vicehook) (0.11.0 or newer under larp) installed in its `mods` folder.
-- Windows, Visual Studio or the Build Tools with "Desktop development with C++", git, PowerShell 7.
-- Node 22 or newer (the wiki mirror uses `node:sqlite`). There is no `npm install`.
+- Windows 10 (2004 or newer) or 11, 64-bit. Its N editions also need Microsoft's free Media Feature Pack, for pictures and clips.
+- Your own copy of the game, in the [build Auteur is made for](status.md): GTA VI Xbox Series 1.0.2.1.
+- [ViceHook](https://github.com/0x000NULL/vicehook#install) 0.32.0 or newer in the game's `mods` folder. Follow its own guide and start the
+  game once with it. (0.29.2 was used until December 24; it lacks `brakeBias` in `vehicle.handling`.) (With ViceHook 0.11.0 to 0.29.1 the addon runs, but handling, police, HUD, sound, story, outfits and more answer
+  `unsupported`.)
+- [Node.js](https://nodejs.org) 22.13 or newer. There is no `npm install`.
+- About 300 MB of disk space, most of it for the data the second step downloads.
+
+That is all for a release: no Visual Studio, no git, no PowerShell 7, no Visual C++ runtime. To build Auteur yourself you
+also need git and Visual Studio or the Build Tools with "Desktop development with C++".
 
 ## Install
+
+### From a release
+
+1. **Unpack** `auteur-<version>-win64.zip` into a folder that can stay where it is: your agent starts Auteur from there. To
+   check the download first, compare `Get-FileHash auteur-<version>-win64.zip` with the `.sha256` file beside it.
+2. **Start the game,** so that its folder is found, or have the folder at hand: the one with the `mods` folder in it.
+3. **Open a terminal in the unpacked folder,** the one with `README.md`. In Windows 11: right-click the folder, *Open in Terminal*.
+   Then run these lines, one after the other:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\sync.ps1
+node mcp\knowledge\build.mjs --all
+node tools\mcp-call.mjs --init
+```
+
+If the game isn't running, add `-GameDir "C:\Path\To\Game"` to the first line. `-ExecutionPolicy Bypass` is for that one
+run: without it Windows refuses scripts that came out of a downloaded zip.
+
+What you should see:
+
+| Line | What it does | It ends with |
+|---|---|---|
+| 1 | Checks the two ready-made programs in `prebuilt\` against their sums. Then it copies `Auteur.asi` beside `ViceHook.dll`, and the capture program into `capture\build\`. | `Installed Auteur.asi.` and `Capture helper ready.` In between it says when the game takes up the addon. If it says `Live reload unconfirmed`, press Insert in the game or start the game again. |
+| 2 | Downloads what `facts`, `find` and `wiki` answer from. About four minutes. Run it again if it stops: it goes on where it was. | A list of `problems` that name files under `raw/game` and `data/arrivals`. That is normal. They come from your own game files and are [optional](#optional-more-from-your-own-game-files). |
+| 3 | Starts the server the way an agent does. | A line of tools: `help, run, find, status, …` |
+
+Without line 2 Auteur starts and controls the game, but finds no vehicle, place or person by name.
+
+4. **[Connect your agent](#connect-an-ai-agent).**
+
+### From source
 
 ```powershell
 git clone --recurse-submodules https://github.com/LitaeHQ/auteur.git
 cd auteur
-pwsh tools\sync.ps1                       # finds the game while it runs; or: -GameDir C:\Path\To\Game
-node mcp\knowledge\build.mjs --all        # the wiki mirror (resumable), game data, facts
+powershell -ExecutionPolicy Bypass -File tools\sync.ps1    # finds the game while it runs; or: -GameDir "C:\Path\To\Game"
+node mcp\knowledge\build.mjs --all                        # the wiki mirror (resumable), game data, facts
+node tools\mcp-call.mjs --init                            # lists the tools
 ```
 
 In a clone made without `--recurse-submodules`: `git submodule update --init`.
 
-`sync.ps1` builds `Auteur.asi`, copies it into the folder that holds `ViceHook.dll` and asks a running game to
+In a clone, `sync.ps1` builds `Auteur.asi`, copies it into the folder that holds `ViceHook.dll` and asks a running game to
 reload its plugins. Nothing else in the game's folder is touched. It also builds the capture helper
 (`capture\build.bat`), the small program behind fast pictures, contact sheets, clips and sound of the game window.
 If that build fails, stills fall back to a slower path and there are no clips or sound; the install goes on.
 
-`build.mjs --all` downloads the public data the knowledge base is built from (see [knowledge.md](knowledge.md)) into
-ignored folders. `--facts` rebuilds the records only, `--wiki` the wiki mirror only. `--assets` reads the game's own
-asset files (interiors, entrances, floors, model materials) with vicerpf and then rebuilds the records: it is not part
-of `--all` because its first run takes about 45 minutes.
+### Optional: more from your own game files
+
+This works the same for a release and a clone. Skip it at first: the call that needs one of these says so.
+
+It takes [vicerpf](https://github.com/0x000NULL/vicerpf) 0.8 or newer, a program that reads the game's archives. Unpack its Windows release into
+`tools\ext\vicerpf\`; the newest version found there is used. The game's files are found through the Vodka launcher's
+settings, or name the folder with `levels.rpf` in `auteur.local.json`: `"gameFiles": "D:/Games/GTA6"`.
+
+With vicerpf there, pictures and shapes of your own work at once (`entity.setPicture`, `picture.hang`, `mesh.spawn`). The rest takes one line
+each. Run it again after a game update:
+
+| Line | Time | What it is for |
+|---|---|---|
+| `node tools\extract-material-names.mjs` | seconds | A color on a prop, a building piece or a person (`entity.setMaterial({ color })`). It tells a car's paint and printed labels from plain surfaces. Without it such a color is refused. |
+| `node tools\extract-venues.mjs` | under a minute | What goes on in bars, shops and other venues (`world.venue`, `world.venues`). |
+| `node mcp\knowledge\build.mjs --assets` | about 45 minutes, once | Entrances, floors, rooms, and where every building and prop stands. |
+
+The names and maps they write come from the game, so no release holds them.
+
+`build.mjs` can also do one part alone: `--facts` rebuilds the records, `--wiki` the wiki mirror. [knowledge.md](knowledge.md) says where
+everything comes from.
 
 ## Connect an AI agent
 
@@ -36,7 +92,7 @@ Auteur works with any agent that supports local MCP servers over stdio. In your
 client’s MCP settings, name the server `auteur`, set the command to `node` and pass
 the absolute path to `mcp\server.mjs` as its only argument.
 
-For Codex, Claude Code or Gemini CLI, you can register the server from the clone root
+For Codex, Claude Code or Gemini CLI, you can register the server from the unpacked or cloned folder
 with one of these PowerShell commands. PowerShell expands
 `$PWD` to an absolute path, so the server can start from another directory.
 
@@ -48,12 +104,12 @@ gemini mcp add auteur node "$PWD\mcp\server.mjs"
 
 Start a new session after registration or tool changes. Check that the client lists
 `auteur`, then [try a first prompt](examples.md). If the client cannot find Auteur,
-run `node tools\mcp-call.mjs --init` from the clone root. A tool list confirms the
+run `node tools\mcp-call.mjs --init` in Auteur's folder. A tool list confirms the
 server can start independently of the client. Use `status` to check the game connection.
 
 ## Configuration
 
-Nothing has to be configured by hand. What a machine can set:
+Nothing has to be set by hand. What you can set, in the file or as environment variables of the server:
 
 | Setting | What |
 |---|---|
@@ -69,23 +125,46 @@ Nothing has to be configured by hand. What a machine can set:
 
 ## Updating
 
-After updating Auteur or ViceHook, run `pwsh tools\sync.ps1` again. With ViceHook 0.3.3 or later, sync asks
-the running addon to clean up on its last script frame and checks for a new instance in the same process.
-It leaves `ViceConsole.run` alone. If the pipe is unavailable, use Insert or restart the game.
-Names and ids persist across reloads in `Auteur.ledger`.
+With a release: unpack the new one over the old folder, or into a new folder and register that one with your agent. Then,
+and after an update of ViceHook, run `sync.ps1` again as above. It replaces the older `Auteur.asi`; end the agent
+sessions that use Auteur afterwards, so that they start with the new version.
 
-After a game update: delete `mcp\knowledge\raw\vi-data` and run `node mcp\knowledge\build.mjs --facts` to fetch the
-new build's data. The live bridge requires a native database whose `build.pe_timestamp` matches the game.
-It checks `AUTEUR_NATIVES`, then `natives-<build>.json` in `mcp/data` and `upstream/vicehook/data`.
-What the game taught (`mcp\data`) starts empty for the new build by itself. The addon's engine
-adapters are tied to one game build (`addon/src/engine/builds/`): on another build they report themselves
-unavailable until that build's addresses and signatures are added.
+If the game runs, sync asks the addon to clean up and reload, and says whether a new one answered. If none did, press Insert in the game or
+start the game again. Names and ids you gave to things stay across a reload.
+
+For newer upstream data run `node mcp\knowledge\build.mjs --refresh`. It fetches every file again and keeps the one that is there when a
+download fails or is not whole.
+
+**After a game update** much of Auteur is off until the new build is described, because it works with the game's own code. It says which
+parts are off and why (`game.build()`). It also refuses to run without a list of natives made for that build. [A new build](new-build.md) has the steps. No
+second build has been tried yet.
 
 ## Uninstall
 
 ```powershell
-pwsh tools\sync.ps1 -RemoveAddon
+powershell -ExecutionPolicy Bypass -File tools\sync.ps1 -RemoveAddon
 ```
 
-This takes `Auteur.asi` out. The addon's files beside `ViceHook.dll` (`Auteur.journal`, `Auteur.now`,
-`Auteur.refused`, `Auteur.ledger`) stay; delete them by hand if you want them gone.
+This takes `Auteur.asi` out, also when ViceHook is already gone. The addon's files beside `ViceHook.dll`
+(`Auteur.journal`, `Auteur.now`, `Auteur.refused`, `Auteur.ledger`) stay; delete them by hand if you want them gone. Then
+take the server out of your agent (`claude mcp remove auteur`, `codex mcp remove auteur`, `gemini mcp remove auteur`) and
+delete Auteur's folder. Pictures and clips you made are in it, under `build\captures`: move the ones you want to keep. Some working files
+(`auteur-…`) can remain in Windows' temporary folder.
+
+## When the install stops
+
+| It says | Do |
+|---|---|
+| `running scripts is disabled` or `is not digitally signed` | Use the line above with `-ExecutionPolicy Bypass`. |
+| `Where is the game?` | Start the game and run it again, or add `-GameDir`. |
+| `No mods\ViceHook.dll under ...` | Install ViceHook into that game first, or name the right folder. |
+| `prebuilt\... is missing` or `is not the file the release was made with` | An antivirus took the file away, or the download is damaged. Unpack the release again. Nothing was changed in the game. |
+| `could not be changed` | The game has the file open: close it and run the line again. |
+| `Node.js was not found` or `is too old` | The addon is in. Install Node.js 22.13 or newer, open a new terminal, go on with the second line. |
+
+## Making a release
+
+`pwsh tools\pack-release.ps1` (PowerShell 7, git and the build tools) builds both programs and writes
+`build\release\auteur-<version>-win64.zip` and its `.sha256`. It stops when a program needs a library that a clean
+Windows doesn't have. `node tools\check-release.mjs <zip> --vicehook <ViceHook.dll>` then installs that zip the way a newcomer
+does, with no compiler, git or PowerShell 7 to be found, and tries what works without the game. Neither uploads anything.

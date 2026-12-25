@@ -56,8 +56,9 @@ for(const [q,match] of [
   ['call an engine method',/scripts\.call/],
   ['somethingxyz123',/No direct catalog/]
 ]){
-  const {text}=K.orient(q)
-  test('orient '+q,text.length<=2500&&match.test(text),text.split('\n')[0].slice(0,95))
+  // An unclear goal also gets the names of all calls, at most 3,000 characters more.
+  const {text}=K.orient(q), body=text.split('\nNot sure these are what is meant')[0]
+  test('orient '+q,body.length<=2500&&text.length<=5500&&match.test(text),text.split('\n')[0].slice(0,95))
 }
 const AsyncFunction=Object.getPrototypeOf(async()=>{}).constructor
 const methods=new Set(API.map(a=>a.name))

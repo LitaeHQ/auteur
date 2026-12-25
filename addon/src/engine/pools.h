@@ -24,6 +24,18 @@ Json opPoolsWalk(const Json& req, std::string& err);
 bool collectPoolEntities(bool wantPeds, bool wantVehs, bool wantObjs, Vec3 origin, float radius, size_t maxPerKind,
                          std::vector<Ent>& outRefs, Json& statsOut);
 
+// The object behind an object pool handle, as the engine's own records keep one. false: none, or it is gone.
+// createRef: give it a script reference when it has none (under the reserve rule); ref stays empty otherwise.
+struct PoolObject {
+    Ent ref{};
+    Vec3 pos{};
+    uint64_t model = 0;  // the archetype's 64-bit key
+};
+bool objectOfPoolHandle(uint32_t handle, bool createRef, PoolObject& out);
+// The slots in use of an engine pool of the common shape (header behind the global at globalRva): the address of every
+// element. false: the pool is not there or does not have the expected element size (why says which).
+bool poolElements(uint64_t globalRva, uint32_t stride, std::vector<uint64_t>& out, uint32_t* capacity, const char** why);
+
 // { ped?, all?: false, limit?: 64 } -> one ped's suspicion level and its tracker entry, and/or every entry of the
 // local player's suspicion tracker.
 Json opPedSuspicion(const Json& req, std::string& err);

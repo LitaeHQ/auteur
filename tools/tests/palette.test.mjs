@@ -10,7 +10,7 @@ const initial = (entity, neon = false) => {
   return { entity, shaderGroup: group, sharedShaderGroup: group, modelKey: group, drawable: group,
     clonedInstance: false, perInstance: { canCloneShaderGroup: true }, shaderCount: 2,
     shaders: [0, 1].map(index => ({
-      index, hash: '0x6' + index, role: index ? 'surface' : neon ? 'emissive' : 'glass',
+      index, hash: '0x6' + index, name: index ? 'standard' : neon ? 'standard_emissive' : 'standard_glass_breakable', role: index ? 'surface' : neon ? 'emissive' : 'glass',
       params: neon && !index ? [{ hash: '0x7AB0FD74', decoded: true, value: [1, 0, 0] }] : [],
       textures: [{ bound: true, paramHash: '0xC8E8C282', texObj: '0xD' + index }],
     })) };
@@ -29,7 +29,7 @@ function scene(panelCount) {
   engine._helloKey = String(Number(engine._helloKey) + 1);
   engine.hello = async () => ({ simulator: true, player: 'stub', protocol: 4 });
   engine.bridge = {
-    connect: async () => {}, notices: [], noticesTold: 0,
+    connect: async () => {}, notices: [], noticesTold: 0, clock: () => Date.now(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
     async request(name, body) {
       io.operations.push(name);
       const ok = value => ({ state: 'verified', value: structuredClone(value) });

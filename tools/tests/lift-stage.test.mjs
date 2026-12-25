@@ -18,7 +18,6 @@ const close=(a,b,tol=1e-8)=>Math.hypot(...a.map((v,k)=>v-b[k]))<tol;
 const near=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<tol,a+' != '+b);
 const files=name=>fileURLToPath(new URL('../'+name,import.meta.url));
 const yaw=37,a=yaw*Math.PI/180, at=[20,31,2];
-const world=([x,y,z])=>[at[0]+x*Math.cos(a)-y*Math.sin(a),at[1]+x*Math.sin(a)+y*Math.cos(a),at[2]+z];
 const A=Math.cos(a),B=Math.sin(a);
 const local=([x,y,z])=>[(x-at[0])*A+(y-at[1])*B,-(x-at[0])*B+(y-at[1])*A,z-at[2]];
 function fixture(mode='curtain'){

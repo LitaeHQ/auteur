@@ -12,20 +12,25 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace ks {
 namespace {
 
-// Verified GTA VI build 1794606036 RVAs & signatures.
+// Where they are is in the description of the build (engine/builds). The bytes below are the ones the stubs run a copy of,
+// so on any build they have to be exactly these.
 constexpr uint64_t kRvaTextStart     = 0x00001000ull;
-constexpr uint64_t kRvaTextEnd       = 0x05F40966ull;
-constexpr uint64_t kRvaNativeLock    = 0x0AAD44E0ull;
-constexpr uint64_t kRvaLockRelease   = 0x04D9DAB0ull;
-constexpr uint64_t kRvaVmCallWindow  = 0x03DE7503ull;
-constexpr uint64_t kRvaVmCallResume  = 0x03DE7511ull;
-constexpr uint64_t kRvaNativeBase    = 0x098C1810ull;
+struct TextEnd { operator uint64_t() const { return codeEnd(); } };
+constexpr TextEnd kRvaTextEnd{};
+constexpr AdrOf kRvaNativeLock    = adr::native_lock;
+constexpr AdrOf kRvaLockRelease   = adr::lock_release;
+constexpr AdrOf kRvaVmCallWindow  = adr::vm_native_call;
+struct AfterWindow { operator uint64_t() const { return whereIs(Addr::vm_native_call) + 14; } };
+constexpr AfterWindow kRvaVmCallResume{};
 
 constexpr uint8_t kSigVmCallWindow[14] = {
     0x48, 0x8D, 0x8C, 0x24, 0xA8, 0x00, 0x00, 0x00,
@@ -133,6 +138,26 @@ struct SimWatch {
     std::map<uint64_t, uint64_t> overrides;
 };
 SimWatch g_simWatch;
+
+// What one hook.watch armed, until when, and which part of the ring is its own. A watch whose time is up is disarmed on
+// the next frame: one that a script forgot would otherwise go on recording, at a cost to every native call, for as long
+// as the game runs. The last 16 that ended stay here, so their events can still be read by name.
+struct Watch {
+    std::string name;
+    double startMs = 0, endMs = 0;       // nowMs() clock; endMs 0: until it is stopped
+    bool running = true, all = false, methods = false;
+    struct Native { uint64_t id = 0; uint32_t slot = 0; bool on = true; };
+    std::vector<Native> natives;         // off once hook.unwatch named it: its events up to then stay readable
+    uint64_t firstSeq = 0, lastSeq = 0;  // the ring's sequence when it began and when it ended
+    int conn = -1;                       // whose it is: only that client ends it, and it ends when that client leaves
+    uint64_t gen = 0;
+    bool of(int c, uint64_t g) const { return conn == c && gen == g; }
+};
+std::vector<Watch> g_watches;
+// Where each client's own reading begins after its hook.clear: the rings are shared, so nothing is taken from the others.
+struct Cleared { uint64_t natives = 0, methods = 0; };
+std::map<std::pair<int, uint64_t>, Cleared> g_cleared;
+uint32_t g_watchNo = 0;
 
 // ---- Helpers --------------------------------------------------------------------------------
 inline uint32_t hashRva(uint32_t rva) {
@@ -659,7 +684,7 @@ bool ensureVmHookInstalled(std::string& err) {
     }
 
     if (!checkSig(kRvaVmCallWindow, kSigVmCallWindow, sizeof(kSigVmCallWindow))) {
-        err = "VM native call window at 0x03DE7503 failed 14-byte signature verification";
+        err = "VM native call window at " + hex(kRvaVmCallWindow) + " failed 14-byte signature verification";
         return false;
     }
 
@@ -731,15 +756,15 @@ bool ensureVmHookInstalled(std::string& err) {
 // hold no rip-relative operand, so they run verbatim from a trampoline. The detour jumps to a permanent stub page
 // that calls methodPreHook with the five arguments and then jumps to the trampoline: no frame of ours is on the
 // stack while the method runs, so unloading the addon never leaves a return address into freed code.
-constexpr uint64_t kRvaMethodInvoker   = 0x03DE2250ull;
-constexpr uint64_t kRvaMethodResume    = 0x03DE2261ull;
-constexpr uint64_t kRvaMethodDescTable = 0x098C4848ull;
-constexpr uint64_t kRvaMethodRecTable  = 0x0ABC3CB0ull;
-constexpr uint64_t kRvaInvokerResolve  = 0x03DE229Bull;
-constexpr uint64_t kRvaInvokerDispatch = 0x03DE2344ull;
+constexpr AdrOf kRvaMethodInvoker   = adr::method_invoker;
+struct AfterHead { operator uint64_t() const { return whereIs(Addr::method_invoker) + 17; } };
+constexpr AfterHead kRvaMethodResume{};
+constexpr AdrOf kRvaMethodDescTable = adr::method_table;
+constexpr AdrOf kRvaMethodRecTable  = adr::method_records;
+constexpr AdrOf kRvaInvokerResolve  = adr::method_invoker_resolve;
+constexpr AdrOf kRvaInvokerDispatch = adr::method_invoker_dispatch;
 constexpr uint8_t kSigMethodInvoker[17] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC,
                                            0x40, 0x8B, 0xAC, 0x24, 0x90, 0x00, 0x00, 0x00};
-constexpr uint8_t kSigInvokerResolve[5] = {0xE8, 0x60, 0x48, 0x7E, 0x01};  // call 0x055C6B00 (token resolver)
 constexpr uint8_t kSigInvokerDispatch[2] = {0xFF, 0x10};                   // call qword [rax] (the handler)
 constexpr uint64_t kMethodStubMagic = 0x4155544555523032ull;               // "AUTEUR02"
 // Stub page layout.
@@ -887,7 +912,7 @@ void buildDetour17(uint8_t out[17], uint64_t target) {
 bool ensureMethodHookInstalled(std::string& err) {
     if (simAdapter()) { err = "the simulator has no engine method invoker"; return false; }
     if (g_methodHookInstalled.load(std::memory_order_acquire)) return true;
-    if (!checkBuild1794606036(&err)) return false;
+    if (!buildKnows(GamePart::method_watch, &err)) return false;
     const uint64_t base = gameBaseAddr();
     if (!base) { err = "game image base unknown"; return false; }
     const uint64_t target = base + kRvaMethodInvoker;
@@ -905,13 +930,13 @@ bool ensureMethodHookInstalled(std::string& err) {
             g_methodHookInstalled.store(true, std::memory_order_release);
             return true;
         }
-        err = "the method invoker at RVA 0x03DE2250 is already patched by something else";
+        err = "the method invoker at RVA " + hex(kRvaMethodInvoker) + " is already patched by something else";
         return false;
     }
     if (!checkSig(kRvaMethodInvoker, kSigMethodInvoker, sizeof kSigMethodInvoker) ||
-        !checkSig(kRvaInvokerResolve, kSigInvokerResolve, sizeof kSigInvokerResolve) ||
+        !fits(kRvaInvokerResolve) ||
         !checkSig(kRvaInvokerDispatch, kSigInvokerDispatch, sizeof kSigInvokerDispatch)) {
-        err = "the engine method invoker at RVA 0x03DE2250 does not match build 1794606036";
+        err = "the engine method invoker at RVA " + hex(kRvaMethodInvoker) + " is not the code the hook was written for";
         return false;
     }
 
@@ -979,6 +1004,64 @@ bool removeMethodHook(std::string& err) {
     }
     g_methodHookInstalled.store(false, std::memory_order_release);
     return true;
+}
+
+void endWatch(Watch& w) {
+    if (!w.running) return;
+    w.running = false;
+    w.lastSeq = g_ringSeq.load(std::memory_order_acquire);
+    bool allStays = false, methodsStay = false;
+    std::unordered_set<uint64_t> stays;  // natives another running watch still records
+    for (const Watch& o : g_watches) {
+        if (&o == &w || !o.running) continue;
+        allStays |= o.all;
+        methodsStay |= o.methods;
+        for (const auto& n : o.natives) if (n.on) stays.insert(n.id);
+    }
+    if (w.all && !allStays) {
+        if (simAdapter()) g_simWatch.watchAll = false;
+        else g_watchAll.store(false, std::memory_order_release);
+    }
+    for (const auto& n : w.natives) {
+        if (!n.on || stays.count(n.id)) continue;
+        if (simAdapter()) g_simWatch.flags[n.id] &= ~(kFlagLog | kFlagInspectObj);
+        else g_watchFlags[n.slot].fetch_and(~(kFlagLog | kFlagInspectObj), std::memory_order_acq_rel);
+    }
+    std::string why;
+    if (w.methods && !methodsStay) removeMethodHook(why);
+}
+
+// The running watch of that name, or the last one that had it.
+Watch* findWatch(const std::string& name) {
+    Watch* found = nullptr;
+    for (Watch& w : g_watches)
+        if (w.name == name && (!found || w.running || !found->running)) found = &w;
+    return found;
+}
+bool readForce(const Json& req, const char* op, bool& force, std::string& err) {
+    const Json* f = req.get("force");
+    if (f && f->t != Json::Bool) { err = std::string(op) + ": force is true or false"; return false; }
+    force = f && f->b;
+    return true;
+}
+
+void addWatch(Watch w) {
+    size_t ended = std::count_if(g_watches.begin(), g_watches.end(), [](const Watch& o) { return !o.running; });
+    for (auto it = g_watches.begin(); ended > 16 && it != g_watches.end();) {
+        if (it->running) { ++it; continue; }
+        it = g_watches.erase(it);
+        --ended;
+    }
+    g_watches.push_back(std::move(w));
+}
+
+Json watchJson(const Watch& w) {
+    Json j = Json::object().set("name", w.name).set("running", w.running).set("owner", runtimeWho(w.conn, w.gen));
+    if (w.all) j.set("all", true);
+    if (w.methods) j.set("methods", true);
+    if (!w.natives.empty()) j.set("natives", double(w.natives.size()));
+    if (w.running && w.endMs > 0) j.set("leftMs", std::floor(std::max(0.0, w.endMs - nowMs())));
+    return j;
 }
 
 bool resolveSlotFromJson(const Json& item, uint32_t& slotOut, uint64_t& idOut, uint32_t& rvaOut) {
@@ -1090,7 +1173,7 @@ bool parsePattern(const std::string& pat, std::vector<uint8_t>& bytes, std::vect
 // ---- Public API -----------------------------------------------------------------------------
 bool hooksMemAvailable(std::string* why) {
     if (simAdapter()) return true;
-    if (!checkBuild1794606036(why)) return false;
+    if (!buildKnows(GamePart::native_watch, why)) return false;
     const uint64_t base = gameBaseAddr();
     if (!checkSig(kRvaVmCallWindow, kSigVmCallWindow, sizeof(kSigVmCallWindow)) &&
         !g_patchApplied && !detectExistingStub(base, nullptr)) {
@@ -1105,6 +1188,13 @@ void hooksMemTick() {
     if (!simAdapter() && g_tlsSlot.load(std::memory_order_relaxed) < 0 && g_scanned && g_scanOk) {
         findGameTlsBlock();
     }
+    for (Watch& w : g_watches)
+        if (w.running && w.endMs > 0 && nowMs() >= w.endMs) endWatch(w);
+}
+
+void hooksReleaseForConn(int connId, uint64_t connGen) {
+    for (Watch& w : g_watches) if (w.of(connId, connGen)) endWatch(w);
+    g_cleared.erase({connId, connGen});
 }
 
 void hooksMemShutdown() {
@@ -1193,7 +1283,14 @@ Json opHookStatus(const Json& /*req*/, std::string& /*err*/) {
                     Json::object().set("method", "vm-dispatch-hook"), {}, why);
 }
 
-Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::string& err) {
+Json opHookWatch(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    bool force = false;
+    if (!readForce(req, "hook.watch", force, err)) return {};
+    if (const Watch* w = findWatch(req.str("name")); w && w->running && !w->of(connId, connGen) && !force) {
+        const std::string who = runtimeWho(w->conn, w->gen);
+        return envelope("refused", "engine.hooks", "watch", Json::object().set("name", w->name).set("owner", who), {}, {},
+                        "a watch \"" + w->name + "\" of " + who + " is running, and the same name would end it: take another name, or force: true");
+    }
     const bool all = req.boolean("all", false);
     const bool methods = req.boolean("methods", false);
     const bool inspectObjects = req.boolean("inspectObjects", false);
@@ -1207,6 +1304,17 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
         const std::string why = err; err.clear();
         return envelope("unsupported", "engine.hooks", "watch", {}, {}, {}, why);
     }
+    Watch w;
+    w.conn = connId;
+    w.gen = connGen;
+    w.name = req.str("name");
+    if (w.name.empty()) w.name = "watch-" + std::to_string(++g_watchNo);
+    w.startMs = nowMs();
+    if (const double forMs = req.num("for_ms", 0.0); forMs > 0) w.endMs = w.startMs + std::min(600000.0, forMs);
+    w.firstSeq = g_ringSeq.load(std::memory_order_acquire);
+    w.all = all;
+    // The same name again: the earlier one ends here, so a script that runs twice does not leave two.
+    if (Watch* before = findWatch(w.name)) endWatch(*before);
 
     if (simAdapter()) {
         g_simWatch.active = true;
@@ -1217,12 +1325,16 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
                 uint32_t sl = 0, rv = 0; uint64_t id = 0;
                 if (resolveSlotFromJson(item, sl, id, rv) && id) {
                     g_simWatch.flags[id] |= kFlagLog | (inspectObjects ? kFlagInspectObj : 0);
+                    w.natives.push_back({id, 0u});
                     armed.push(hex(id));
                 }
             }
         }
+        w.methods = methods;
+        Json named = watchJson(w);
+        addWatch(std::move(w));
         return envelope("verified", "engine.hooks", "watch",
-                        Json::object().set("installed", true).set("watchAll", g_simWatch.watchAll).set("armed", std::move(armed)),
+                        named.set("installed", true).set("watchAll", g_simWatch.watchAll).set("armed", std::move(armed)),
                         Json::object().set("method", "sim-vm-hook"));
     }
 
@@ -1244,6 +1356,7 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
             g_methodRingName.store(uint32_t(rn), std::memory_order_release);
             if (!g_watchMethods.load(std::memory_order_acquire)) resetMethodCensus();
             g_watchMethods.store(true, std::memory_order_release);
+            w.methods = true;
         }
     }
     if (all) {
@@ -1260,11 +1373,14 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
             }
             const uint32_t add = kFlagLog | (inspectObjects ? kFlagInspectObj : 0);
             g_watchFlags[slot].fetch_or(add, std::memory_order_acq_rel);
+            w.natives.push_back({id, slot});
             armed.push(Json::object().set("id", hex(id)).set("rva", hex32(rva)));
         }
     }
+    Json named = watchJson(w);
+    addWatch(std::move(w));
     return envelope("verified", "engine.hooks", "watch",
-                    Json::object()
+                    named
                         .set("installed", g_vmHookInstalled.load(std::memory_order_acquire) ||
                                               g_methodHookInstalled.load(std::memory_order_acquire))
                         .set("watchAll", g_watchAll.load(std::memory_order_relaxed))
@@ -1274,45 +1390,113 @@ Json opHookWatch(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::str
                         .set("inspectObjects", inspectObjects)
                         .set("armed", std::move(armed))
                         .set("ringSeq", double(g_ringSeq.load(std::memory_order_acquire))),
-                    Json::object().set("method", "vm-dispatch-hook-0x03DE7503"), std::move(warnings));
+                    Json::object().set("method", "vm-dispatch-hook"), std::move(warnings));
 }
 
-Json opHookUnwatch(const Json& req, std::string& /*err*/) {
-    const bool all = req.boolean("all", !req.has("natives") && !req.has("methods"));
-    if (simAdapter()) {
-        if (all) {
-            g_simWatch.watchAll = false;
-            for (auto& kv : g_simWatch.flags) kv.second &= ~(kFlagLog | kFlagInspectObj);
-        } else if (const Json* list = req.get("natives"); list && list->isArr()) {
-            for (const auto& item : list->a) {
-                uint64_t id = 0;
-                if (parseU64Field(item, id)) g_simWatch.flags[id] &= ~(kFlagLog | kFlagInspectObj);
-            }
-        }
-        return envelope("verified", "engine.hooks", "unwatch", Json::object().set("unwatched", true));
-    }
+// The watches that run now, for the answer to a name that is none of them.
+std::string runningWatches() {
+    std::string out;
+    for (const Watch& w : g_watches) if (w.running) out += (out.empty() ? "" : ", ") + ("\"" + w.name + "\" of " + runtimeWho(w.conn, w.gen));
+    return out.empty() ? "no watch is running" : "running now: " + out;
+}
 
+Json opHookUnwatch(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    // Everything here ends only what this client began; what is of another client ends with force: true. And all of them
+    // only when "all" says so: a name that got lost on the way must not do it.
+    bool force = false;
+    if (!readForce(req, "hook.unwatch", force, err)) return {};
+    auto may = [&](const Watch& w) { return force || w.of(connId, connGen); };
+    auto refuse = [&](const std::string& what, const Watch& w) {
+        const std::string who = runtimeWho(w.conn, w.gen);
+        return envelope("refused", "engine.hooks", "unwatch", Json::object().set("name", w.name).set("owner", who), {}, {}, what + " is of " + who + "; force: true ends it all the same");
+    };
+    const Json* given = req.get("name");
+    if (given && (!given->isStr() || given->s.empty())) {
+        err = "hook.unwatch: name is the name of a watch, not " + given->dump().substr(0, 80) + " (" + runningWatches() + "); \"all\": true ends every one of yours";
+        return {};
+    }
+    // By the name the watch was given; "natives" beside it are what to stop when no watch has that name.
+    if (const std::string name = req.str("name"); !name.empty()) {
+        if (Watch* w = findWatch(name)) {
+            const bool was = w->running;
+            if (was && !may(*w)) return refuse("the watch \"" + w->name + "\"", *w);
+            endWatch(*w);
+            return envelope("verified", "engine.hooks", "unwatch",
+                            watchJson(*w).set("cleared", was ? double(w->natives.size()) : 0.0).set("wasRunning", was));
+        }
+        if (!req.has("natives")) {
+            err = "hook.unwatch: no watch is named \"" + name + "\" (" + runningWatches() + "; hook.list has those that ended too)";
+            return {};
+        }
+    }
+    const bool all = req.boolean("all", false);
+    const bool methods = req.boolean("methods", false) || all;
+    if (!all && !methods && !req.has("natives")) { err = "hook.unwatch: \"name\", \"natives\", \"methods\": true, or \"all\": true (" + runningWatches() + ")"; return {}; }
+    if (const Json* list = req.get("natives"); list && !all) {
+        uint32_t slot = 0, rva = 0; uint64_t id = 0;
+        if (!list->isArr() || std::none_of(list->a.begin(), list->a.end(), [&](const Json& n) { return resolveSlotFromJson(n, slot, id, rva); })) {
+            err = "hook.unwatch: natives is a list of native ids, and " + list->dump().substr(0, 80) + " names none";
+            return {};
+        }
+    }
     int cleared = 0;
     std::vector<std::string> warnings;
-    if (req.boolean("methods", false) || all) {
+    if (methods) {
+        const Watch* others = nullptr;
+        bool mine = false;
+        for (Watch& w : g_watches) {
+            if (!w.running || !w.methods) continue;
+            if (may(w)) { w.methods = false; mine = true; }
+            else others = &w;
+        }
+        if (others && !mine && !all && !req.has("natives")) return refuse("the watch \"" + others->name + "\" on methods", *others);
         std::string why;
-        if (!removeMethodHook(why)) warnings.push_back("method invoker detour left in place, passing through: " + why);
+        if (!others && !removeMethodHook(why)) warnings.push_back("method invoker detour left in place, passing through: " + why);
     }
     if (all) {
-        g_watchAll.store(false, std::memory_order_release);
-        for (uint32_t i = 0; i < g_slotCount; ++i) {
-            const uint32_t prev = g_watchFlags[i].fetch_and(~(kFlagLog | kFlagInspectObj), std::memory_order_acq_rel);
-            if (prev & kFlagLog) ++cleared;
+        const Watch* others = nullptr;
+        for (Watch& w : g_watches) {
+            if (may(w)) { cleared += w.running ? int(w.natives.size()) : 0; endWatch(w); }
+            else if (w.running) others = &w;
+        }
+        // What an earlier load of this addon armed has no name here: it is cleared too, unless somebody still records.
+        if (others) {
+            warnings.push_back("still " + runningWatches());
+        } else if (simAdapter()) {
+            g_simWatch.watchAll = false;
+            for (auto& kv : g_simWatch.flags) kv.second &= ~(kFlagLog | kFlagInspectObj);
+        } else {
+            g_watchAll.store(false, std::memory_order_release);
+            for (uint32_t i = 0; i < g_slotCount; ++i)
+                if (g_watchFlags[i].fetch_and(~(kFlagLog | kFlagInspectObj), std::memory_order_acq_rel) & kFlagLog) ++cleared;
         }
     } else if (const Json* list = req.get("natives"); list && list->isArr()) {
+        const Watch* others = nullptr;  // somebody else's watch that records one of these too
         for (const auto& item : list->a) {
             uint32_t slot = 0, rva = 0; uint64_t id = 0;
-            if (resolveSlotFromJson(item, slot, id, rva)) {
-                const uint32_t prev = g_watchFlags[slot].fetch_and(~(kFlagLog | kFlagInspectObj), std::memory_order_acq_rel);
-                if (prev & kFlagLog) ++cleared;
+            if (!resolveSlotFromJson(item, slot, id, rva)) { warnings.push_back("not a native of this build: " + item.dump().substr(0, 80)); continue; }
+            bool stays = false, mine = false;
+            for (Watch& w : g_watches) {
+                if (!w.running) continue;
+                for (auto& n : w.natives) {
+                    if (n.id != id || !n.on) continue;
+                    if (may(w)) { n.on = false; mine = true; }
+                    else { stays = true; others = &w; }
+                }
             }
+            if (mine && stays) ++cleared;
+            if (stays) continue;
+            uint32_t& simFlags = g_simWatch.flags[id];
+            const uint32_t prev = simAdapter() ? std::exchange(simFlags, simFlags & ~(kFlagLog | kFlagInspectObj))
+                                               : g_watchFlags[slot].fetch_and(~(kFlagLog | kFlagInspectObj), std::memory_order_acq_rel);
+            if (prev & kFlagLog) ++cleared;
         }
+        if (others && !cleared) return refuse("the watch \"" + others->name + "\" on it", *others);
+        if (others) warnings.push_back("still " + runningWatches());
     }
+    // A watch with nothing left to record has ended.
+    for (Watch& w : g_watches)
+        if (w.running && !w.all && !w.methods && std::none_of(w.natives.begin(), w.natives.end(), [](const auto& n) { return n.on; })) endWatch(w);
     return envelope("verified", "engine.hooks", "unwatch",
                     Json::object()
                         .set("cleared", cleared)
@@ -1477,8 +1661,11 @@ static Json methodEvents(const Json& req, uint64_t since, size_t limit, uint64_t
                     Json::object().set("method", "method-invoker-ring"));
 }
 
-Json opHookEvents(const Json& req, std::string& /*err*/) {
-    const uint64_t since = uint64_t(std::max(0.0, req.num("since", 0.0)));
+Json opHookEvents(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    const auto forgot = g_cleared.find({connId, connGen});
+    const Cleared floor = forgot == g_cleared.end() ? Cleared{} : forgot->second;
+    const uint64_t asked = uint64_t(std::max(0.0, req.num("since", 0.0)));
+    const uint64_t since = std::max(asked, req.boolean("methods", false) ? floor.methods : req.str("name").empty() ? floor.natives : uint64_t(0));
     const size_t limit = size_t(std::max(1.0, std::min(1000.0, req.num("limit", 200.0))));
     uint64_t filterNative = 0;
     if (const Json* fn = req.get("native")) parseU64Field(*fn, filterNative);
@@ -1486,9 +1673,20 @@ Json opHookEvents(const Json& req, std::string& /*err*/) {
     if (const Json* fs = req.get("scriptHash")) parseU64Field(*fs, filterScript);
     if (req.boolean("methods", false)) return methodEvents(req, since, limit, filterScript);
 
-    const uint64_t head = g_ringSeq.load(std::memory_order_acquire);
-    const uint64_t oldest = head > kRingCap ? (head - kRingCap) : 0;
-    uint64_t cur = std::max(since, oldest);
+    // By name: what that watch recorded, from its start to its end.
+    const std::string name = req.str("name");
+    const Watch* watch = nullptr;
+    std::unordered_set<uint64_t> own;
+    if (!name.empty()) {
+        watch = findWatch(name);
+        if (!watch) { err = "hook.events: no watch is named \"" + name + "\" (hook.list has the names)"; return {}; }
+        if (!watch->all) for (const auto& n : watch->natives) own.insert(n.id);
+    }
+
+    const uint64_t ringHead = g_ringSeq.load(std::memory_order_acquire);
+    const uint64_t oldest = ringHead > kRingCap ? (ringHead - kRingCap) : 0;
+    const uint64_t head = watch && !watch->running ? std::min(ringHead, watch->lastSeq) : ringHead;
+    uint64_t cur = std::max({since, oldest, watch ? watch->firstSeq : uint64_t(0)});
 
     Json events = Json::array();
     uint64_t nextSeq = cur;
@@ -1526,6 +1724,7 @@ Json opHookEvents(const Json& req, std::string& /*err*/) {
 
         if (filterNative && natId != filterNative && uint64_t(rva) != filterNative) continue;
         if (filterScript && uint64_t(sh) != filterScript) continue;
+        if (watch && !watch->all && !own.count(natId)) continue;
 
         Json aArr = Json::array();
         for (uint32_t i = 0; i < argc; ++i) aArr.push(hex(args[i]));
@@ -1556,8 +1755,10 @@ Json opHookEvents(const Json& req, std::string& /*err*/) {
     }
 
     const int evCount = int(events.a.size());
+    Json out = Json::object();
+    if (watch) out.set("watch", watchJson(*watch));
     return envelope("verified", "engine.hooks", "events",
-                    Json::object()
+                    out
                         .set("events", std::move(events))
                         .set("count", evCount)
                         .set("headSeq", double(head))
@@ -1566,7 +1767,7 @@ Json opHookEvents(const Json& req, std::string& /*err*/) {
                     Json::object().set("method", "lockfree-ring"));
 }
 
-Json opHookList(const Json& /*req*/, std::string& /*err*/) {
+Json opHookList(const Json& /*req*/, int connId, uint64_t connGen, std::string& /*err*/) {
     Json items = Json::array();
     if (simAdapter()) {
         for (const auto& kv : g_simWatch.flags) {
@@ -1594,20 +1795,52 @@ Json opHookList(const Json& /*req*/, std::string& /*err*/) {
         }
     }
     const int hookCount = int(items.a.size());
+    Json watches = Json::array();
+    for (const Watch& w : g_watches) watches.push(watchJson(w).set("mine", w.of(connId, connGen)));
     return envelope("verified", "engine.hooks", "list",
                     Json::object()
+                        .set("watches", std::move(watches))
                         .set("watchAll", simAdapter() ? g_simWatch.watchAll : g_watchAll.load(std::memory_order_relaxed))
                         .set("hooks", std::move(items))
                         .set("count", hookCount));
 }
 
-Json opHookClear(const Json& /*req*/, std::string& /*err*/) {
+// Forgets what was recorded. The rings are shared by all clients: for one client its own reading begins anew here (and its
+// watches that ended go), while the others still read everything. force: true empties the rings for everybody.
+Json opHookClear(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    bool force = false;
+    if (!readForce(req, "hook.clear", force, err)) return {};
+    if (const Json* given = req.get("name")) {
+        Watch* w = given->isStr() && !given->s.empty() ? findWatch(given->s) : nullptr;
+        if (!w) { err = "hook.clear: no watch is named " + given->dump().substr(0, 80) + " (" + runningWatches() + "; hook.list has those that ended too)"; return {}; }
+        if (!force && !w->of(connId, connGen)) {
+            const std::string who = runtimeWho(w->conn, w->gen);
+            return envelope("refused", "engine.hooks", "clear", Json::object().set("name", w->name).set("owner", who), {}, {},
+                            "what the watch \"" + w->name + "\" recorded is of " + who + "; force: true forgets it all the same");
+        }
+        w->firstSeq = w->running ? g_ringSeq.load(std::memory_order_acquire) : w->lastSeq;
+        return envelope("verified", "engine.hooks", "clear", Json::object().set("cleared", true).set("name", w->name));
+    }
+    if (!force) {
+        const uint64_t head = g_ringSeq.load(std::memory_order_acquire);
+        g_cleared[{connId, connGen}] = Cleared{head, g_methodSeq.load(std::memory_order_acquire)};
+        g_watches.erase(std::remove_if(g_watches.begin(), g_watches.end(), [&](const Watch& w) { return !w.running && w.of(connId, connGen); }), g_watches.end());
+        int mine = 0, others = 0;
+        for (Watch& w : g_watches) {
+            if (w.of(connId, connGen)) { w.firstSeq = head; ++mine; }
+            else ++others;
+        }
+        return envelope("verified", "engine.hooks", "clear", Json::object().set("cleared", true).set("watches", mine).set("othersKept", others));
+    }
+    g_cleared.clear();
     for (uint64_t i = 0; i < kRingCap; ++i) g_ring[i].readySeq.store(0, std::memory_order_relaxed);
     g_ringSeq.store(0, std::memory_order_release);
     for (uint64_t i = 0; i < kMethodRingCap; ++i) g_methodRing[i].readySeq.store(0, std::memory_order_relaxed);
     g_methodSeq.store(0, std::memory_order_release);
     g_totalObserved.store(0, std::memory_order_relaxed);
     g_hookStartMs = nowMs();
+    g_watches.erase(std::remove_if(g_watches.begin(), g_watches.end(), [](const Watch& w) { return !w.running; }), g_watches.end());
+    for (Watch& w : g_watches) w.firstSeq = 0;
     return envelope("verified", "engine.hooks", "clear", Json::object().set("cleared", true));
 }
 
@@ -1787,6 +2020,16 @@ static Json readTypedValue(uint64_t addr, const std::string& type, size_t sizeRe
         if (!readMem(addr, &v, 1)) { why = "unreadable"; return {}; }
         return Json(double(v));
     }
+    if (type == "i8") {
+        int8_t v = 0;
+        if (!readMem(addr, &v, 1)) { why = "unreadable"; return {}; }
+        return Json(double(v));
+    }
+    if (type == "i16") {
+        int16_t v = 0;
+        if (!readMem(addr, &v, 2)) { why = "unreadable"; return {}; }
+        return Json(double(v));
+    }
     if (type == "u16") {
         uint16_t v = 0;
         if (!readMem(addr, &v, 2)) { why = "unreadable"; return {}; }
@@ -1849,9 +2092,18 @@ Json opMemRead(const Json& req, std::string& err) {
     uint64_t addr = 0;
     if (!resolveMemAddr(req, addr, err)) return {};
     const std::string type = req.str("type", "bytes");
-    const size_t sz = size_t(std::max(1.0, std::min(4096.0, req.num("size", 64.0))));
+    const size_t sz = size_t(std::max(1.0, std::min(65536.0, req.num("size", 64.0))));
     std::string why;
-    Json data = readTypedValue(addr, type, sz, why);
+    // count: that many values of the type, one after the other.
+    static const std::map<std::string, size_t> kWide{{"u8", 1}, {"i8", 1}, {"u16", 2}, {"i16", 2}, {"u32", 4}, {"i32", 4}, {"u64", 8}, {"i64", 8}, {"ptr", 8}, {"f32", 4}, {"f64", 8}, {"vec3", 12}};
+    const size_t count = size_t(std::max(1.0, std::min(4096.0, req.num("count", 1.0))));
+    const auto wide = kWide.find(type);
+    Json data;
+    if (count > 1) {
+        if (wide == kWide.end()) { err = "mem.read: count goes with a type of a fixed size, not with " + type; return {}; }
+        data = Json::array();
+        for (size_t i = 0; i < count && why.empty(); ++i) data.push(readTypedValue(addr + i * wide->second, type, sz, why));
+    } else data = readTypedValue(addr, type, sz, why);
     if (!why.empty()) {
         return envelope("failed", "engine.mem", hex(addr), {}, {}, {}, "memory unreadable at " + hex(addr));
     }

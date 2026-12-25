@@ -3,6 +3,7 @@
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
 #include "engine/hooks_mem.h"
+#include "engine/pause.h"
 #include "engine/pools.h"
 #include "engine/weapons.h"
 
@@ -119,6 +120,7 @@ void runtimeInit() {
 }
 
 void runtimeShutdown() {
+    pauseShutdown();
     // Stop observers before cleanup can dispatch further native calls.
     hooksMemShutdown();
     for (auto& op : g_ops) {
@@ -133,7 +135,6 @@ void runtimeShutdown() {
         if (m.hooks.shutdown) m.hooks.shutdown();
     scriptObjectsReleaseAll();
     cameraForceReleaseAll();
-    rulesStopAll();
     groupsClearAll();
     leaseReleaseAll();
     policyResetAll();
@@ -154,8 +155,24 @@ void runtimeOnClientDisconnect(int connId, uint64_t connGen) {
         if (m.hooks.disconnect) m.hooks.disconnect(connId, connGen);
     cameraReleaseForConn(connId, connGen);
     traceReleaseForConn(connId, connGen);
+    hooksReleaseForConn(connId, connGen);
     leaseReleaseForConn(connId, connGen);
 }
+
+// The world stands still: an operation that waits for it is left exactly where it is, and its clock stands still too
+// (nowMs). Those of engine/pause.cpp are about the pause itself and go on.
+void runtimeTickPaused(double deadlineMs) {
+    for (size_t left = g_runningOps ? g_ops.size() : 0; left && nowMs() < deadlineMs; --left) {
+        auto it = g_ops.begin();
+        g_ops.splice(g_ops.end(), g_ops, it);
+        if (it->state != "running" || it->provider != "engine.pause" || !it->step) continue;
+        if (!it->step(*it, deadlineMs)) continue;
+        if (it->state == "running") it->state = it->error.empty() ? "verified" : "failed";
+        if (g_runningOps > 0) --g_runningOps;
+    }
+}
+
+void ownMaterialsTick();  // materials.cpp
 
 void runtimeTick(double deadlineMs) {
     // Advance resumable async operations fairly within the frame budget. Skip scanning completed ops when idle.
@@ -200,8 +217,8 @@ void runtimeTick(double deadlineMs) {
         lastFlight.clear();
     }
     if (nowMs() < deadlineMs) tickAppearancePolicies();
-    if (nowMs() < deadlineMs) tickRules(deadlineMs);
     ledgerTick();
+    ownMaterialsTick();  // whatever the time: a frame without it could end the game
     for (auto& m : registeredModules())
         if (m.hooks.tick && nowMs() < deadlineMs) m.hooks.tick(deadlineMs);
     hooksMemTick();
@@ -486,7 +503,7 @@ Json opCapabilities() {
     add("engine.camera", camOk, camOk && simAdapter() ? "implemented" : "experimental", why, {"camera.acquire", "camera.lookAt", "camera.status", "camera.release"});
 
     add("engine.groups", true, "implemented", "", {"group.create", "group.apply", "group.layout", "group.inspect", "group.destroy", "scene.start", "scene.status", "scene.stop"});
-    add("engine.rules", true, "implemented", "", {"rule.start", "rule.list", "rule.stop"});
+    add("engine.rules", true, "implemented", "", {"job.start", "job.list", "job.stop"});
 
     why.clear();
     const bool scOk = scriptVmAvailable(&why);
@@ -604,7 +621,8 @@ Json opRuntimeStats() {
         .set("failedOps", double(g_failedOps))
         .set("ledgerActive", double(ledgerActive().size()))
         .set("activeLeases", double(g_leases.size()))
-        .set("operations", double(g_ops.size()));
+        .set("operations", double(g_ops.size()))
+        .set("memoryQueries", regionStats());
 }
 
 // ---- Protocol 4 Op Classification & Dispatch ------------------------------------------------
@@ -632,7 +650,6 @@ bool isRuntimeOp(const std::string& op) {
         "group.create", "group.apply", "group.layout", "group.inspect", "group.destroy",
         "scene.start", "scene.status", "scene.stop",
         "camera.acquire", "camera.lookAt", "camera.status", "camera.release",
-        "rule.start", "rule.list", "rule.stop",
         "script.threads", "script.describe", "script.start", "script.status", "script.stop",
         "script.types", "script.type", "object.describe", "object.release", "object.methods",
         "anim.dictionary", "anim.play", "anim.state",
@@ -651,7 +668,7 @@ bool isAsyncRuntimeOp(const std::string& op) {
     // Ops that return an async operation id when requested with "async": true (or naturally multi-frame).
     return op == "metaped.strip" || op == "metaped.batch" || op == "world.teleport" || op == "looks.apply" ||
            op == "looks.copy" || op == "protagonist.switch" || op == "spawn.many" || op == "ped.scenario" ||
-           op == "group.apply" || op == "script.start" || op == "anim.dictionary" || op == "anim.play" || op == "ped.giveWeapon" ||
+           op == "group.apply" || op == "script.start" || op == "anim.dictionary" || op == "anim.play" || op == "ped.giveWeapon" || op == "spawn.create" ||
            (findRegisteredOp(op) && findRegisteredOp(op)->mayPark);
 }
 
@@ -748,9 +765,9 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (op == "ped.suspicion") { res = opPedSuspicion(req, err); return true; }
     if (op == "stealth.set") { res = opStealthSet(req, err); return true; }
     if (op == "ped.giveWeapon") { res = opPedGiveWeapon(req, connId, connGen, err); return true; }
-    if (op == "blip.add") { res = opBlipAdd(req, err); return true; }
-    if (op == "blip.update") { res = opBlipUpdate(req, err); return true; }
-    if (op == "blip.remove") { res = opBlipRemove(req, err); return true; }
+    if (op == "blip.add") { res = opBlipAdd(req, connId, connGen, err); return true; }
+    if (op == "blip.update") { res = opBlipUpdate(req, connId, connGen, err); return true; }
+    if (op == "blip.remove") { res = opBlipRemove(req, connId, connGen, err); return true; }
     if (op == "group.create") { res = opGroupCreate(req, err); return true; }
     if (op == "group.apply") { res = opGroupApply(req, err); return true; }
     if (op == "group.layout") { res = opGroupLayout(req, err); return true; }
@@ -763,9 +780,6 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (op == "camera.lookAt") { res = opCameraLookAt(req, connId, connGen, err); return true; }
     if (op == "camera.status") { res = opCameraStatus(req, err); return true; }
     if (op == "camera.release") { res = opCameraRelease(req, connId, connGen, err); return true; }
-    if (op == "rule.start") { res = opRuleStart(req, connId, connGen, err); return true; }
-    if (op == "rule.list") { res = opRuleList(req); return true; }
-    if (op == "rule.stop") { res = opRuleStop(req, err); return true; }
 
     // Script VM, AnimScenes, Scenarios, Probes, Trace
     if (op == "script.threads") { res = opScriptThreads(req, err); return true; }
@@ -794,17 +808,17 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (op == "probe.plan") { res = opProbePlan(req, err); return true; }
     if (op == "probe.run") { res = opProbeRun(req, err); return true; }
     if (op == "trace.start") { res = opTraceStart(req, connId, connGen, err); return true; }
-    if (op == "trace.status") { res = opTraceStatus(req); return true; }
+    if (op == "trace.status") { res = opTraceStatus(req, connId, connGen); return true; }
     if (op == "trace.stop") { res = opTraceStop(req, connId, connGen, err); return true; }
 
     // VM native wiretap hooks, direct SEH native calls, and memory workbench
     if (op == "hook.status") { res = opHookStatus(req, err); return true; }
     if (op == "hook.watch") { res = opHookWatch(req, connId, connGen, err); return true; }
-    if (op == "hook.unwatch" || op == "hook.stop") { res = opHookUnwatch(req, err); return true; }
+    if (op == "hook.unwatch" || op == "hook.stop") { res = opHookUnwatch(req, connId, connGen, err); return true; }
     if (op == "hook.override") { res = opHookOverride(req, connId, connGen, err); return true; }
-    if (op == "hook.events" || op == "hook.read") { res = opHookEvents(req, err); return true; }
-    if (op == "hook.list") { res = opHookList(req, err); return true; }
-    if (op == "hook.clear") { res = opHookClear(req, err); return true; }
+    if (op == "hook.events" || op == "hook.read") { res = opHookEvents(req, connId, connGen, err); return true; }
+    if (op == "hook.list") { res = opHookList(req, connId, connGen, err); return true; }
+    if (op == "hook.clear") { res = opHookClear(req, connId, connGen, err); return true; }
     if (op == "native.callDirect") { res = opNativeCallDirect(req, err); return true; }
     if (op == "mem.base" || op == "mem.module") { res = opMemBase(req, err); return true; }
     if (op == "mem.read") { res = opMemRead(req, err); return true; }
@@ -814,6 +828,7 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
     if (const OpInfo* info = findRegisteredOp(op)) {
         const RegisteredModule& mod = registeredModules()[registeredOps()[op].first];
         std::string why;
+        if (info->judge && !info->judge(req, err)) return true;
         if (mod.available && !mod.available(&why)) {
             res = envelope("unsupported", mod.provider, "", Json(), Json(), {}, why.empty() ? "not available in this game build" : why);
             return true;
@@ -847,6 +862,12 @@ bool runtimeNameConn(int connId, uint64_t connGen, const std::string& label) {
 std::string runtimeConnClient(int connId, uint64_t connGen) {
     const auto it = g_connClients.find(std::make_pair(connId, connGen));
     return it == g_connClients.end() ? std::string() : it->second;
+}
+
+std::string runtimeWho(int connId, uint64_t connGen) {
+    if (connId < 0) return "a job of the addon";
+    const std::string name = runtimeConnClient(connId, connGen);
+    return name.empty() ? "a client without a name (connection " + std::to_string(connId) + ")" : "client \"" + name + "\"";
 }
 
 const std::string& runtimeRequestClient() { return g_requestClient; }

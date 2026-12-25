@@ -10,19 +10,19 @@ export const api = [
     name: 'observations.open', sig: 'await observations.open(value)', returns, required,
     tags: ['observation', 'snapshot', 'truncated', 'cut', 'large result', 'page', 'paging', 'cursor', 'json', 'readback', 'material slots'],
     summary: 'Return a large read without cutting JSON. Pass plain JSON, not an Entity or a promise. Return this page alone. Same MCP worker: follow next with observations.page, or filter the frozen input with observations.read(snapshot). Each record holds the value at path (numbers index arrays), exact JSON text in json if normal display would change it, or a long string in ordered text chunks with offset. All pages cover only your input. Carry upstream counts, limits and warnings through; no guarantee of world coverage, freshness, or undo. No game calls. Last four snapshots, ten minutes, 2 MiB each; narrow larger inputs.',
-    example: 'const car = await entity("getaway"); return await observations.open({ handle: car.handle, materials: await car.materials() })',
+    example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan"); return await observations.open({ handle: car.handle, materials: await car.materials() })',
   },
   {
     name: 'observations.page', sig: 'observations.page(cursor)', returns, required,
     tags: ['observation', 'next page', 'continue', 'cursor', 'truncated', 'pagination'],
     summary: 'Return just this page. Pass next from the previous page, or snapshot for page 1. Retryable, not a new game read. next is null on the last page. Require pages 1 through pages with the same snapshot to cover the input. See observations.open for record formats. On eviction or restart take a new observation, never splice snapshots.',
-    example: 'return observations.page("paste the next token here")',
+    example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan"); const o = await observations.open({ materials: await car.materials() }); return o.next ? observations.page(o.next) : o',
   },
   {
     name: 'observations.read', sig: 'observations.read(snapshot)', returns: 'a detached copy of the input to observations.open, for use inside a script',
     tags: ['observation', 'filter', 'snapshot', 'query', 'large result'],
     summary: 'Analyse the original evidence without polling again. Pass the snapshot id from observations.open. Filter, compare or aggregate locally, then return a small result or open a new set of pages. Returning the whole copy directly is subject to normal truncation. Historical data, never a current entity or a rollback plan.',
-    example: 'const m = observations.read("paste the snapshot id here").materials; return { counted: m.shaders.length, reported: m.shaderCount }',
+    example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan"), o = await observations.open({ materials: await car.materials() }); const m = observations.read(o.snapshot).materials; return { counted: m.shaders.length, reported: m.shaderCount }',
   },
 ];
 

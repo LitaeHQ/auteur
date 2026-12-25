@@ -2,7 +2,7 @@
 // Only materials.inspect/overrides/set/restore through the existing language calls.
 // A changed binding is evidence of a binding, not a particular colour on screen.
 import { createHash, randomUUID } from 'node:crypto';
-import { describeSwatch, matchShaderLocal, parseColour } from './materials.mjs';
+import { colourPlan, describeSwatch, matchShaderLocal, parseColour } from './materials.mjs';
 
 export const api = [
   {
@@ -12,7 +12,7 @@ export const api = [
     required: ['state', 'edits', 'controls', 'visualConfirmed', 'undo'],
     changes: 'only with apply:true: per-instance material overrides and temporary swatch props',
     tags: ['palette', 'materials', 'colour', 'color', 'recolour', 'glass', 'pink', 'windows', 'neon', 'emissive', 'isolation', 'control', 'swatch', 'undo'],
-    summary: 'Preview an entire colour plan against live shaders without spawning or writing. Each target is an Entity. Select by role, name substring, hash, index, "all" or list. Splits mixed selections into emissive RGB and opaque DiffuseTex swatches (names can share a swatch). Requires clean targets and no shared overrides. apply:true requires instance scope, checks every binding again after the last edit and compares any untouched copies in controls. Missing controls leave isolation unknown. Verified means mechanical readback, not visual colour. Inspect pictures. On failure check problems, rollback and any remaining undo token.',
+    summary: 'Preview an entire colour plan against live shaders without spawning or writing. Each target is an Entity. Select by role, name substring, hash, index, "all" or list. Splits mixed selections into emissive RGB and opaque textures of the exact colour (edits[].exact; without the texture tool the nearest swatch, which names can share). Requires clean targets and no shared overrides. apply:true requires instance scope, checks every binding again after the last edit and compares any untouched copies in controls. Missing controls leave isolation unknown. Verified means mechanical readback, not visual colour. Inspect pictures. On failure check problems, rollback and any remaining undo token.',
     example: 'const g = await spawn.model("ds_13_bglass02"); try { return await materials.palette([{ target: g, shader: "glass", color: "pink" }]); } finally { await g.delete(); }',
   },
   {
@@ -28,7 +28,6 @@ export const api = [
 ];
 
 const EMISSION = '0x7ab0fd74';
-const DIFFUSE = '0xc8e8c282';
 const id = x => String(x).toLowerCase();
 const validId = x => typeof x === 'string' && /^0x[0-9a-f]+$/i.test(x) && !/^0x0+$/i.test(x);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -57,26 +56,35 @@ function route(s) {
     if (p.length !== 1 || !p[0].decoded || !rgb(p[0].value)) return { problem: 'missing readable emissive RGB' };
     return { route: 'emissive_constant', hash: EMISSION, before: p[0].value };
   }
-  const t = s.textures.filter(t => id(t.paramHash) === DIFFUSE);
-  if (t.length !== 1 || !t[0].bound || !validId(t[0].texObj)) return { problem: 'missing readable, bound DiffuseTex' };
-  return { route: 'texture_swatch', hash: DIFFUSE, before: t[0].texObj };
+  // The slot a flat colour goes in: DiffuseTex, or the first layer's own on a layered shader.
+  const plan = colourPlan(s), t = plan.base?.length ? s.textures.filter(t => id(t.paramHash) === id(plan.base[0])) : [];
+  if (['replace', 'palette', 'liquid'].includes(plan.via)) return { problem: 'its colour does not go in a texture that can be compared before and after: use entity.setMaterial({ shader: ' + s.index + ', color })' };
+  if (t.length !== 1 || !t[0].bound || !validId(t[0].texObj)) return { problem: 'missing readable, bound DiffuseTex' + (plan.why ? ` (${plan.why})` : '') };
+  return { route: 'texture_colour', hash: id(plan.base[0]), before: t[0].texObj };
 }
+// Every slot setMaterial may write on a shader for one colour. Anything else that changes is a collateral edit.
+const written = s => { const p = colourPlan(s); return [EMISSION, ...(p.base || []), ...(p.overlay || []), ...(p.factor || []), ...(p.set || []), ...(p.grey ? [p.grey] : [])]; };
 
 function inspectResult(job, result) {
   const { rows, route } = job;
   const changes = result.changes || [];
   const fail = why => { throw new Error(why + (result.warnings?.length ? ': ' + result.warnings.join('; ') : '')); };
-  if (result.entity !== job.target.m.entity || result.state !== 'verified' || result.scope !== 'per_instance' || result.clonedInstance !== true ||
-      result.route !== route || result.confirmed !== rows.length || result.changedCount !== rows.length ||
-      changes.length !== rows.length) fail('not every requested shader was confirmed per-instance');
+  // A nearest colour is partial for setMaterial. Here it is a plan that was shown as such: what counts is that it was bound.
+  // So is a light whose picture could not be made white: its colour is what was planned, and that was written.
+  const settled = result.state === 'verified' || (result.route === 'emissive_constant' && result.writes === 'verified' && !result.temporarySource && result.perShader?.some(s => s.result === 'multiplied') && result.perShader.every(s => ['exact', 'multiplied'].includes(s.result))) || (result.route === 'texture_swatch' && !result.temporarySource && result.perShader?.length > 0 && result.perShader.every(s => s.result === 'nearest'));
+  if (result.entity !== job.target.m.entity || !settled || result.scope !== 'per_instance' || result.clonedInstance !== true ||
+      !(result.route === route || (route === 'texture_colour' && result.route === 'texture_swatch')) ||
+      changes.length < rows.length || changes.some(c => !c.confirmed) || result.confirmed !== changes.length || result.changedCount !== changes.length ||
+      changes.some(c => !rows.some(r => r.index === c.shaderIndex))) fail('not every requested shader was confirmed per-instance');
   for (const row of rows) {
     const c = changes.find(c => c.shaderIndex === row.index && id(c.paramHash) === row.hash);
     if (!c?.confirmed) fail('missing confirmation for shader ' + row.index);
     row.scope = result.scope;
-    if (row.swatch) {
-      const expected = result.source?.texObj;
-      if (result.swatchModel !== row.swatch.model || !validId(expected) ||
-          c.askedTexObj !== expected || c.afterTexObj !== expected) fail('swatch source and binding differ');
+    if (row.route === 'texture_colour') {
+      const expected = c.askedTexObj;
+      row.exact = result.route === 'texture_colour';
+      if (row.exact) delete row.swatch;
+      if (!validId(expected) || c.afterTexObj !== expected || (!row.exact && result.swatchModel !== row.swatch.model)) fail('colour source and binding differ');
       row.expected = expected;
     } else {
       if (!close(row.rgb, c.after)) fail('emissive RGB did not match');
@@ -91,7 +99,7 @@ function measure(row, m) {
   row.after = binding?.before ?? null;
   row.changed = row.after === null ? null : !same(row.before, row.after);
   row.confirmed = !!(row.expected && binding?.route === row.route && m.clonedInstance &&
-    (row.swatch ? row.expected === row.after : close(row.expected, row.after)));
+    (row.route === 'texture_colour' ? row.expected === row.after : close(row.expected, row.after)));
   return row.confirmed;
 }
 
@@ -137,6 +145,7 @@ export function install({ Entity, GtaError, handleOf, globals, E }) {
       validId(m.shaderGroup) && validId(m.sharedShaderGroup) && typeof m.clonedInstance === 'boolean' &&
       m.shaders.every(s => Number.isInteger(s.index) && Array.isArray(s.params) && Array.isArray(s.textures)),
       'incomplete material readback for ' + e.handle);
+    for (const s of m.shaders) s.of = m.kind;  // colourPlan: a car's paint is not a prop's
     return m;
   }
   async function noShared() {
@@ -180,7 +189,7 @@ export function install({ Entity, GtaError, handleOf, globals, E }) {
         if (binding.problem) { report.problems.push(label + ': ' + binding.problem); continue; }
         if (target.rows.some(r => r.index === s.index)) { report.problems.push(label + ' selected twice'); continue; }
         const row = { target: handle, index: s.index, role: s.role, ...binding, rgb: parsed.rgba.slice(0, 3),
-          ...(binding.hash === DIFFUSE ? { swatch: describeSwatch(parsed) } : {}), confirmed: null };
+          ...(binding.route === 'texture_colour' ? { swatch: describeSwatch(parsed) } : {}), confirmed: null };
         target.rows.push(row);
         report.edits.push(row);
         if (!groups.has(row.route)) groups.set(row.route, []);
@@ -258,7 +267,7 @@ export function install({ Entity, GtaError, handleOf, globals, E }) {
         const snap = pending.get(handle) || { original };
         require(signature(await read(ref)) === (snap.post || original), handle + ' changed since planning');
         pending.set(handle, snap);
-        for (const row of rows) t.slots.add(key(row.index, row.hash));
+        for (const row of rows) for (const h of written(t.m.shaders.find(s => s.index === row.index))) t.slots.add(key(row.index, h));
         // Capture the clone even when the setter lost its reply after writing.
         // Never take ownership of an edit outside our selected slots.
         let result;

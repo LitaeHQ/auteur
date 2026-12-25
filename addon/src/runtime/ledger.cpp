@@ -579,8 +579,27 @@ struct MoveAsked {
     float wantDeg = 0;
 };
 static bool moveApply(const Json& req, MoveAsked& m, Json& early, std::string& err) {
-    if (!parseReqEnt(req, "entity", m.e, err) || !parseReqVec3(req, "pos", m.pos, err)) return false;
+    // [x, y] with no height is the floor there: the one nearest to the height the entity has now.
+    const Json* where = req.get("pos");
+    const bool flat = where && where->isArr() && where->a.size() == 2 && where->a[0].isNum() && where->a[1].isNum();
+    if (!parseReqEnt(req, "entity", m.e, err) || (!flat && !parseReqVec3(req, "pos", m.pos, err))) return false;
     if (!entityExists(m.e)) { early = envelope("failed", "engine.ledger", ledgerIdOf(m.e), {}, {}, {}, "entity does not exist"); return false; }
+    const std::string kind = entityKind(m.e);
+    if (flat) {
+        const uint64_t a3[3] = {m.e.a, m.e.b, 0};
+        Vec3 now{};
+        callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &now);
+        float floorZ = 0;
+        m.pos = Vec3{float(where->a[0].n), float(where->a[1].n), now.z};
+        if (!simAdapter() && !floorNear(m.pos, floorZ)) {
+            early = envelope("failed", "engine.ledger", ledgerIdOf(m.e), {}, {}, {}, "no floor could be read at [x, y] (nothing is loaded there, or it is far above or below): give the height too");
+            return false;
+        }
+        if (!simAdapter()) m.pos.z = floorZ + standHeight(m.e);
+    } else if (kind == "ped" && !simAdapter() && !req.boolean("exact", false)) {
+        Vec3 on = m.pos;
+        if (feetOnFloor(on)) m.pos.z = on.z + standHeight(m.e);
+    }
     uint64_t c0 = 0, c1 = 0;
     packVec3(m.pos, c0, c1);
     uint64_t args[8] = {m.e.a, m.e.b, c0, c1, 0, 0, 0, fCell(-1.0f)};
@@ -712,8 +731,12 @@ static bool faceApply(const Json& req, FaceAsked& f, Json& early, std::string& e
     if (targetDeg < 0) targetDeg += 360.0f;
 
     const bool clearTasks = req.boolean("clearTasks", false);
-    const bool keepFrozen = req.boolean("freeze", false);
-    // Unfreeze before turning so frozen entities actually accept SET_ENTITY_HEADING.
+    // Unfreeze before turning so frozen entities actually accept SET_ENTITY_HEADING. What was frozen is frozen again
+    // afterwards unless the caller says otherwise: it used to stay loose, and the answer did not say so.
+    uint64_t frozenArgs[2] = {e.a, e.b};
+    bool wasFrozen = false;
+    if (!callBool(0xA848BFF0F7C2B682ull /* _IS_ENTITY_FROZEN */, frozenArgs, 2, &wasFrozen)) wasFrozen = false;
+    const bool keepFrozen = req.has("freeze") ? req.boolean("freeze", false) : wasFrozen;
     uint64_t unfreeze[3] = {e.a, e.b, 0};
     callVoid(b1794606036::nat::kFreezeEntityPosition, unfreeze, 3);
     if (clearTasks && entityKind(e) == "ped") {

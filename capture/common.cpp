@@ -296,6 +296,102 @@ void scaleHalf(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, 
     }
 }
 
+// ---- HDR10: PQ (SMPTE ST 2084) over BT.2020 ----
+namespace {
+double pqToNits(double e) {
+    const double p = std::pow(std::clamp(e, 0.0, 1.0), 1 / 78.84375);
+    return 10000 * std::pow(std::max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1 / 0.1593017578125);
+}
+double nitsToPq(double nits) {
+    const double y = std::pow(std::clamp(nits / 10000, 0.0, 1.0), 0.1593017578125);
+    return std::pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
+}
+const float* pqTable() {  // the nits of each of the 1024 steps
+    static float t[1024];
+    static std::once_flag once;
+    std::call_once(once, [] { for (int i = 0; i < 1024; ++i) t[i] = float(pqToNits(i / 1023.0)); });
+    return t;
+}
+// Linear light between the two sets of primaries (both D65).
+void to709(float& r, float& g, float& b) {
+    const float R = r, G = g, B = b;
+    r = 1.660491f * R - 0.587641f * G - 0.072850f * B;
+    g = -0.124550f * R + 1.132900f * G - 0.008349f * B;
+    b = -0.018151f * R - 0.100579f * G + 1.118730f * B;
+}
+void to2020(float& r, float& g, float& b) {
+    const float R = r, G = g, B = b;
+    r = 0.627404f * R + 0.329283f * G + 0.043313f * B;
+    g = 0.069097f * R + 0.919540f * G + 0.011362f * B;
+    b = 0.016391f * R + 0.088013f * G + 0.895595f * B;
+}
+}  // namespace
+
+void scalePq10(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, ImageF& dst, int dw, int dh) {
+    const float* nits = pqTable();
+    dst.w = dw;
+    dst.h = dh;
+    dst.px.assign(size_t(dw) * dh * 4, 0.f);
+    std::vector<int> xl, xh, yl, yh;
+    spans(sx, sw, dw, xl, xh);
+    spans(sy, sh, dh, yl, yh);
+    for (int y = 0; y < dh; ++y) {
+        float* out = dst.px.data() + size_t(y) * dw * 4;
+        for (int r = yl[y]; r < yh[y]; ++r) {
+            const uint32_t* line = reinterpret_cast<const uint32_t*>(src + size_t(r) * sstride);
+            for (int x = 0; x < dw; ++x)
+                for (int c = xl[x]; c < xh[x]; ++c) {
+                    const uint32_t v = line[c];
+                    out[x * 4] += nits[v & 1023];
+                    out[x * 4 + 1] += nits[v >> 10 & 1023];
+                    out[x * 4 + 2] += nits[v >> 20 & 1023];
+                }
+        }
+        for (int x = 0; x < dw; ++x) {
+            const float n = 80.f * float((yh[y] - yl[y]) * (xh[x] - xl[x]));  // scRGB: 1.0 is 80 nits
+            float* p = out + x * 4;
+            p[0] /= n; p[1] /= n; p[2] /= n; p[3] = 1.f;
+            to709(p[0], p[1], p[2]);
+        }
+    }
+}
+
+Nits measurePq10(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, float white) {
+    const float* nits = pqTable();
+    uint64_t of[1024] = {};
+    for (int y = sy; y < sy + sh; ++y) {
+        const uint32_t* line = reinterpret_cast<const uint32_t*>(src + size_t(y) * sstride);
+        for (int x = sx; x < sx + sw; ++x) ++of[std::max({line[x] & 1023, line[x] >> 10 & 1023, line[x] >> 20 & 1023})];
+    }
+    // The step nearest white is white: a white written in 10 bits must not count as above itself.
+    const int whiteStep = int(std::lround(nitsToPq(white) * 1023));
+    Nits n;
+    uint64_t above = 0;
+    for (int i = 0; i < 1024; ++i) if (of[i]) {
+        n.peak = nits[i];
+        if (i > whiteStep) above += of[i];
+    }
+    n.above = double(above) / std::max<uint64_t>(1, uint64_t(sw) * sh);
+    return n;
+}
+
+Nits measureHalf(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, float white) {
+    float peak = 0;
+    uint64_t above = 0;
+    for (int y = sy; y < sy + sh; ++y) {
+        const uint16_t* line = reinterpret_cast<const uint16_t*>(src + size_t(y) * sstride);
+        for (int x = sx; x < sx + sw; ++x) {
+            float r = halfToFloat(line[x * 4]) * 80, g = halfToFloat(line[x * 4 + 1]) * 80, b = halfToFloat(line[x * 4 + 2]) * 80;
+            to2020(r, g, b);
+            const float m = std::max({r, g, b});
+            if (!std::isfinite(m)) continue;
+            peak = std::max(peak, m);
+            above += m > white * 1.004f;  // the same margin as a step of the other format
+        }
+    }
+    return {peak, double(above) / std::max<uint64_t>(1, uint64_t(sw) * sh)};
+}
+
 void toneMap(const ImageF& src, Image& dst, float sdrWhiteNits, float peakNits) {
     static uint8_t lut[4097];
     static std::once_flag once;
@@ -368,6 +464,24 @@ IWICImagingFactory* wic() {
 template <class T> struct Rel { T* p = nullptr; ~Rel() { if (p) p->Release(); } T** operator&() { return &p; } T* operator->() { return p; } };
 }  // namespace
 
+bool decodeImage(const std::wstring& path, Image& out, std::string& why) {
+    IWICImagingFactory* f = wic();
+    if (!f) { why = "WIC is not available"; return false; }
+    Rel<IWICBitmapDecoder> dec;
+    Rel<IWICBitmapFrameDecode> frame;
+    Rel<IWICFormatConverter> conv;
+    UINT w = 0, h = 0;
+    HRESULT hr = f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
+    if (SUCCEEDED(hr)) hr = dec->GetFrame(0, &frame);
+    if (SUCCEEDED(hr)) hr = f->CreateFormatConverter(&conv);
+    if (SUCCEEDED(hr)) hr = conv->Initialize(frame.p, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom);
+    if (SUCCEEDED(hr)) hr = conv->GetSize(&w, &h);
+    if (SUCCEEDED(hr) && (!w || !h || w > 16384 || h > 16384)) hr = E_INVALIDARG;
+    if (SUCCEEDED(hr)) { out.alloc(int(w), int(h)); hr = conv->CopyPixels(nullptr, w * 4, UINT(out.px.size()), out.px.data()); }
+    if (FAILED(hr)) { why = "the picture could not be read: " + hresultText(hr); return false; }
+    return true;
+}
+
 bool encodeImage(const Image& img, bool png, int quality, std::vector<uint8_t>& out, std::string& why) {
     IWICImagingFactory* f = wic();
     if (!f) { why = "WIC is not available"; return false; }
@@ -409,6 +523,64 @@ bool encodeImage(const Image& img, bool png, int quality, std::vector<uint8_t>& 
     const size_t n = size_t(st.cbSize.QuadPart);
     void* p = GlobalLock(g);
     out.assign(static_cast<uint8_t*>(p), static_cast<uint8_t*>(p) + n);
+    GlobalUnlock(g);
+    return true;
+}
+
+bool encodeHdrPng(const ImageF& img, std::vector<uint8_t>& out, std::string& why) {
+    std::vector<uint16_t> px(size_t(img.w) * img.h * 3);
+    for (size_t i = 0, n = size_t(img.w) * img.h; i < n; ++i) {
+        float r = img.px[i * 4] * 80, g = img.px[i * 4 + 1] * 80, b = img.px[i * 4 + 2] * 80;
+        to2020(r, g, b);
+        px[i * 3] = uint16_t(std::lround(nitsToPq(r) * 65535));
+        px[i * 3 + 1] = uint16_t(std::lround(nitsToPq(g) * 65535));
+        px[i * 3 + 2] = uint16_t(std::lround(nitsToPq(b) * 65535));
+    }
+    IWICImagingFactory* f = wic();
+    if (!f) { why = "WIC is not available"; return false; }
+    Rel<IStream> stream;
+    Rel<IWICBitmapEncoder> enc;
+    Rel<IWICBitmapFrameEncode> frame;
+    HRESULT hr = CreateStreamOnHGlobal(nullptr, TRUE, &stream);
+    if (SUCCEEDED(hr)) hr = f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc);
+    if (SUCCEEDED(hr)) hr = enc->Initialize(stream.p, WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr)) hr = enc->CreateNewFrame(&frame, nullptr);
+    if (SUCCEEDED(hr)) hr = frame->Initialize(nullptr);
+    if (SUCCEEDED(hr)) hr = frame->SetSize(img.w, img.h);
+    WICPixelFormatGUID pf = GUID_WICPixelFormat48bppRGB;
+    if (SUCCEEDED(hr)) hr = frame->SetPixelFormat(&pf);
+    if (SUCCEEDED(hr) && !IsEqualGUID(pf, GUID_WICPixelFormat48bppRGB)) hr = E_NOTIMPL;
+    if (SUCCEEDED(hr)) hr = frame->WritePixels(img.h, img.w * 6, UINT(px.size() * 2), reinterpret_cast<BYTE*>(px.data()));
+    if (SUCCEEDED(hr)) hr = frame->Commit();
+    if (SUCCEEDED(hr)) hr = enc->Commit();
+    HGLOBAL g = nullptr;
+    if (SUCCEEDED(hr)) hr = GetHGlobalFromStream(stream.p, &g);
+    if (FAILED(hr)) { why = "encoding failed: " + hresultText(hr); return false; }
+    STATSTG st{};
+    stream->Stat(&st, STATFLAG_NONAME);
+    const size_t n = size_t(st.cbSize.QuadPart);
+    const uint8_t* p = static_cast<uint8_t*>(GlobalLock(g));
+    // WIC cannot say PQ. Its chunks are taken over without the ones that say something else of the colours, and cICP goes
+    // in behind the header: BT.2020 primaries (9), PQ (16), RGB (0), full range (1). The last four bytes are its CRC.
+    out.assign(p, p + 8);
+    for (size_t i = 8; i + 12 <= n;) {
+        const size_t len = size_t(p[i]) << 24 | p[i + 1] << 16 | p[i + 2] << 8 | p[i + 3], all = len + 12;
+        if (all > n - i) break;
+        const std::string kind(reinterpret_cast<const char*>(p + i + 4), 4);
+        if (kind != "gAMA" && kind != "sRGB" && kind != "cHRM" && kind != "iCCP") out.insert(out.end(), p + i, p + i + all);
+        if (kind == "IHDR") {
+            uint8_t c[16] = {0, 0, 0, 4, 'c', 'I', 'C', 'P', 9, 16, 0, 1};
+            uint32_t crc = 0xFFFFFFFFu;
+            for (int k = 4; k < 12; ++k) {
+                crc ^= c[k];
+                for (int bit = 0; bit < 8; ++bit) crc = crc & 1 ? crc >> 1 ^ 0xEDB88320u : crc >> 1;
+            }
+            crc = ~crc;
+            for (int k = 0; k < 4; ++k) c[12 + k] = uint8_t(crc >> (24 - 8 * k));
+            out.insert(out.end(), c, c + 16);
+        }
+        i += all;
+    }
     GlobalUnlock(g);
     return true;
 }

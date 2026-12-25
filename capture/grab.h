@@ -1,11 +1,13 @@
 // Windows Graphics Capture of one window, kept warm, and what a window looks like from outside (minimised, covered,
 // in front). Nothing here runs in the captured process or touches its graphics device: the desktop compositor hands
 // over a copy of what the window shows, into a D3D11 device of this helper's own.
+// The other source is the game's own frames (tap.cpp): what it draws, when Windows has no picture of its window.
 #pragma once
 #include "common.h"
 
 #include <condition_variable>
 #include <d3d11.h>
+#include <thread>
 #include <winrt/base.h>
 
 struct WinState {
@@ -34,12 +36,25 @@ struct Raw {
     int fullW = 0, fullH = 0;  // the frame's size; w and h are smaller when a reduced level was read
     int level = 0;             // 0: the frame itself; n: the GPU halved it n times (a box filter) before reading
     bool half = false;       // FP16 RGBA (HDR) instead of BGRA8
+    bool pq = false;         // R10G10B10A2 as the game presented it: HDR10, PQ over BT.2020
+    bool guessed = false;    // 10 bits a colour in a colour space nobody saw being set: HDR10 on a screen in HDR mode, else SDR
     uint64_t index = 0;      // which frame of this capture (1 = the first)
     int64_t t = 0;           // the compositor's timestamp of the frame (QPC, 100 ns)
 };
 
-class Cap {
+// A graphics device of this helper's own; its context is used from frame callbacks and request threads.
+struct Gpu {
+    winrt::com_ptr<ID3D11Device> dev;
+    winrt::com_ptr<ID3D11DeviceContext> ctx;
+    std::mutex lock;
+};
+
+class Cap : public std::enable_shared_from_this<Cap> {
 public:
+    // The game's own frames, which its Auteur addon shares (addon/src/frametap.h). They come while this is in use.
+    static std::shared_ptr<Cap> openTap(DWORD pid, std::string& why);
+    bool isTap() const { return tap_ != nullptr; }
+    std::string tapWhy();     // why no frame comes, when none does
     // A capture of a window; hdr asks for FP16 frames (needed to keep an HDR picture's range).
     static std::shared_ptr<Cap> open(HWND h, bool hdr, std::string& why);
     ~Cap();
@@ -59,10 +74,18 @@ public:
     bool hdr() const { return hdr_; }
     std::string borderNote;   // whether the yellow capture border could be turned off
     std::atomic<int64_t> lastUse{0};
+    std::atomic<bool> hdrScreen{false};  // the game's own frames: its window is on a screen in HDR mode
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
+    struct Tap;
+    std::shared_ptr<Tap> tap_;
+    std::shared_ptr<Gpu> gpu_;
+    void tapLoop();
+    void closeTap();
+    void tapTake();
+    void keepLatest(ID3D11Texture2D* tex, const D3D11_TEXTURE2D_DESC& d, int w, int h, int64_t t);
     HWND hwnd_ = nullptr;
     bool hdr_ = false;
     std::atomic<bool> gone_{false};
@@ -73,6 +96,7 @@ private:
     int lw_ = 0, lh_ = 0;
     uint64_t frames_ = 0;
     int64_t frameT_ = 0;
+    uint32_t space_ = 0;  // the game's own frames: their colour space, as in TapHeader
     void onFrame();
     friend struct CapAccess;
 };
@@ -81,6 +105,7 @@ bool captureInit(std::string& why);
 extern std::string g_initTimes;
 // One warm capture per window, shared; idle ones are closed after a while.
 std::shared_ptr<Cap> capFor(HWND h, bool hdr, std::string& why);
+std::shared_ptr<Cap> tapFor(DWORD pid, std::string& why);  // the same for a game's own frames
 void closeIdleCaps(int64_t idle100ns);
 void closeAllCaps();
 

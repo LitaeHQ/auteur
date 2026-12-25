@@ -34,7 +34,6 @@ const list=(x,n,m)=>Array.isArray(x)&&x.length>=n&&x.length<=m;
 const vec=(x,k,lo,hi)=>list(x,k,k)&&x.every(v=>n(v,lo,hi));
 const add=(a,b)=>a.map((v,i)=>v+b[i]),sub=(a,b)=>a.map((v,i)=>v-b[i]),mul=(a,d)=>a.map(v=>v*d);
 const norm=a=>Math.hypot(...a),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),unit=a=>mul(a,1/norm(a));
-const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 const interp=(a,b,u)=>add(a,mul(sub(b,a),u));
 function yaw([x,y,z],deg){const t=deg*Math.PI/180,c=Math.cos(t),s=Math.sin(t);return [c*x-s*y,s*x+c*y,z];}
 const overlap=(a,b)=>Math.max(0,Math.min(a[1],b[1])-Math.max(a[0],b[0]));

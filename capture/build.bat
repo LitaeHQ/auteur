@@ -17,11 +17,13 @@ where cl >nul 2>&1 || (echo cl.exe is still not available. & exit /b 1)
 :have_cl
 
 set "OUT=build"
+rem Another folder, so a new helper can be tried while the built one is in use.
+if defined AUTEUR_CAPTURE_OUT set "OUT=%AUTEUR_CAPTURE_OUT%"
 if not exist "%OUT%" mkdir "%OUT%"
 cl /nologo /std:c++20 /O2 /EHsc /MT /utf-8 /W3 /MP /permissive- /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"%OUT%\\" ^
-  capture.cpp grab.cpp media.cpp common.cpp ^
+  capture.cpp grab.cpp tap.cpp hudtext.cpp soundtap.cpp media.cpp common.cpp ^
   /Fe:"%OUT%\auteur-capture.exe" /link /NOLOGO /SUBSYSTEM:CONSOLE ^
-  d3d11.lib dxgi.lib dwmapi.lib user32.lib gdi32.lib ole32.lib oleaut32.lib windowscodecs.lib runtimeobject.lib ^
+  d3d11.lib dxgi.lib d2d1.lib dwrite.lib dwmapi.lib user32.lib gdi32.lib ole32.lib oleaut32.lib windowscodecs.lib runtimeobject.lib ^
   mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib mmdevapi.lib propsys.lib winmm.lib
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"%OUT%\\" testwin.cpp ^

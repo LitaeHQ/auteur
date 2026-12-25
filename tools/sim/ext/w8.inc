@@ -80,6 +80,12 @@ SIM_NATIVE(GET_ENTITY_ROTATION) {
     constexpr float kToDeg = 57.29577951308232f;
     if (e->attachedTo && g_world.count(e->attachedTo)) {
         const Ent& host = g_world[e->attachedTo];
+        // The right wheel bones of a vehicle are turned half round about its length (live, Dec 2026: roll 3.142 on wheel_rf, 0 on wheel_lf).
+        const int bone = int(e->ext["attachBone"]);
+        if (host.kind == 2 && (bone == w8Bone(&host, w8Joaat("wheel_rf")) || bone == w8Bone(&host, w8Joaat("wheel_rr")))) {
+            putVec(r, 0, 180, host.heading * kToDeg - float(e->ext["attachRotRadZ"]) * kToDeg);
+            return;
+        }
         putVec(r, float(e->ext["attachRotRadX"]) * kToDeg, float(e->ext["attachRotRadY"]) * kToDeg,
                host.heading * kToDeg + float(e->ext["attachRotRadZ"]) * kToDeg);
         return;

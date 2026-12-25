@@ -205,7 +205,10 @@ export function install({E,s,req,calls,Entity,globals,GtaError,sleep}) {
       const camera=await wire('camera.status');
       need(cameraIdle(camera),'camera is busy or unreadable');
       const jobs=await wire('job.list');
-      need(Array.isArray(jobs?.jobs) && jobs.jobs.length === 0,'other jobs are active or unreadable');
+      // The list keeps jobs that have ended (done, fired, stopped, failed...): those never run again and don't stand in the way.
+      const list=Array.isArray(jobs?.jobs) ? jobs.jobs : null, on=(list ?? []).filter(j => j?.state === 'running').map(j => j.name);
+      need(list && list.every(j => typeof j?.state === 'string' && j.state && j.state !== 'running'),
+        'other jobs are active or unreadable' + (on.length ? ': ' + on.join(', ').slice(0,120) + ' (game.stopJob(name) ends one)' : ''));
     }
     async function measure() {
       const rows=await inspect([...receipts.map(r=>r.handle),s.player]);
@@ -288,6 +291,9 @@ export function install({E,s,req,calls,Entity,globals,GtaError,sleep}) {
         out.beats.push({beat:move.beat,firstS:first,lastS:v.seconds,...r});
         need(r.ok,'measured pose did not match beat '+move.beat);
       }
+      // The last pose is held as long as the score says, too: the caller stops the timeline, and that puts the props back.
+      const left=plan.moves.at(-1).untilS-v.seconds;
+      if (left > 0) await sleep(left*1000);
     }
     async function remove(r) {
       const [before]=await inspect([r.handle]);

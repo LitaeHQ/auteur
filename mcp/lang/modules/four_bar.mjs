@@ -36,7 +36,6 @@ const perp=([x,y])=>[-y,x];
 const unit=(a)=>mul(a,1/norm(a));
 const clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
 const spin=([x,y],a)=>[x*Math.cos(a)-y*Math.sin(a),x*Math.sin(a)+y*Math.cos(a)];
-const cross=([x,y],[X,Y])=>x*Y-y*X;
 const status=(state,x={})=>({...evidence,state,...x});
 const LINK_IDS=['crank','coupler','rocker'];
 function copy(input,need){

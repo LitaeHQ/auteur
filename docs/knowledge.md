@@ -10,7 +10,8 @@ on your machine by `node mcp\knowledge\build.mjs` and the tools, into folders gi
 | Names for every native, parameter names, descriptions | ViceHook's NativeDB (ScriptHook VI, CC BY 4.0), then [ragetools/vi-natives](https://github.com/ragetools/vi-natives) for the ones it leaves unnamed | `mcp/knowledge/raw/vi-natives` |
 | Articles | [gta.wiki](https://gta.wiki) (CC BY-NC-SA 3.0) | `mcp/knowledge/raw/wiki`, `data/wiki.sqlite` |
 | Interiors (rooms, portals, doors), where each interior stands, the archetype of every model (box, extensions, lights), the shaders of 42,000 models | Your own copy of the game, read with vicerpf by `node mcp\knowledge\build.mjs --assets` (`tools/extract-assets.mjs`) | `mcp/knowledge/raw/game` |
-| The game's scripts, decompiled; animation clip names | Your own copy of the game, with OpenRage and vicerpf (downloaded to `tools/ext/`) | `mcp/knowledge/data/scripts-<build>/`, `clips-<build>.*` |
+| The game's scripts, decompiled; animation clip names; the outfits of every ped kit (`node tools/ped-kits.mjs`) | Your own copy of the game, with OpenRage and vicerpf (downloaded to `tools/ext/`) | `mcp/knowledge/data/scripts-<build>/`, `clips-<build>.*`, `peds-catalogue-<build>.tsv` |
+| Venues (`world.venue`): their activities with hours, their people and crowds | Your own copy of the game, read with vicerpf by `node tools\extract-venues.mjs` | `mcp/knowledge/data/venues.json` |
 | Parameter names, units, common values, call sites and struct layouts of natives | The decompiled scripts above, the natives databases and, when there is a local clone, the argument names in [Kerosene](https://github.com/ACDevkit/Kerosene)'s source; `node tools\mine-natives.mjs` | `mcp/knowledge/data/native-meta-<build>.json` |
 | Names of vehicle mod slots, parts, kits and presets | A local clone of Kerosene (MIT) in `build/kerosene`, copied by `node mcp\knowledge\garage_names.mjs` (also on the garage's first use) | `mcp/knowledge/data/garage-names.txt` |
 | A model's size and seat slots | The running game, one explicitly requested model at a time | `mcp/data/observed-<build>.json` |
@@ -29,9 +30,29 @@ kind, which is not held in memory: it is read from `data/instances.bin` when a q
 its source, and the everyday words that mean "order by this". `mcp/knowledge/index.mjs` is the runtime: search,
 filter, schema and the goal reading behind `help`.
 
-A ped model the dumps list by hash only is named from the game's kit list; one that neither names is not in the
-catalog (it can still be spawned by its model name). Clothing and weapons are the game's own catalog items, under
-the item ids the engine's calls take; the catalog gives clothing no readable category.
+Clothing and weapons are the game's own catalog items, under the item ids the engine's calls take.
+
+**People without a name.** The game's kit list gives 2,715 ped models; for 218 of them it gives only the 64-bit key of the
+name (the low half of MurmurHash3 x64_128 of the lowercase name). `ped_recovered.mjs` holds the names found for 65 of those:
+candidates built from the parts of the known names were hashed, and one counts only when both that key and the 32-bit
+joaat of the same model in the ped dump agree (96 bits: a chance match is about one in 10^14 for all tries together).
+The other 153 are records under their key (`0x...`, which `spawn.ped` takes) with `unnamed: true` and what the files say:
+sex, age group, size, `personality`, `wears`, `castIn` (scenes and missions), `usedByScripts` and `dressesLike` (the named
+model whose kit shares most pieces, with the share). The files name a voice for two models only, so there is no voice field.
+
+**Clothing by class.** `clothing_classes.mjs` gives each of the 6,151 pieces a `class` (hat, trousers, watch, tattoo...), a
+`type` (cowboy hat), `colourName` and `for` (men or women). The class comes from the item's category in the game's
+catalog: 36 of its 43 category names were recovered from their hashes, the rest are named by what is filed under them.
+`classFrom` says which, `classSure` how sure: certain (the category holds one class), high (it holds several and the
+piece's name decides) or low (name and category disagree).
+
+The outfits come from `data/peds-catalogue-<build>.tsv`: one row per outfit of every kit file in `packs.rpf`
+(kit, character, tags, parts as slot/item/pack/drawable, source), as `openrage-cli rpf9 catalogue peds` prints them,
+with kits and drawables always by key. `node tools/ped-kits.mjs` makes the file; with `--check` it reads the game again
+and compares. On 1.0.2.1 all 33,644 rows of 2,715 kits came out the same (OpenRage 0.2.0).
+
+Rebuild after new game files, in this order: `node tools/ped-kits.mjs`, `node tools/extract-assets.mjs catalogue`, `node mcp/knowledge/ped_traits.mjs`
+(with `--scenes` to read the scene and mission files again, which takes the extractor), `node mcp/knowledge/build.mjs --facts`.
 
 ## What the running game teaches
 
@@ -41,7 +62,7 @@ Per game build, in `mcp/data/` (never in git):
 - `learned-<build>.json`: what ran and what faulted, natives the game stopped inside, and operations that were under
   way when a game process ended (see [language.md](language.md)).
 - `verified-<build>.json`: which entries of the language passing checks exercised (`tools/verify.mjs`).
-- `extensions.json`: the calls kept with `ext.define`; `state.json`: values kept with `state.set`.
+- `extensions.json`: the calls kept with `ext.define`; `state/<game process>/`: values kept with `state.set`, a file for each.
 
 The source dump uses a different build identifier from ViceHook. Status and explained queries warn about this.
 File figures can differ from the live game. Observations, learning and verification files bearing another build
@@ -59,9 +80,13 @@ and a second run only reads what is missing (about 1 minute when nothing is):
 | `placements` | every `*_milo_*.zmap` (2,507): where each interior is placed, and its rotation | `placements.json` | 9 min |
 | `rooms` | the 1,139 `.ztyp` files that hold interiors again, keeping each interior's 401,155 entities and the room each is in | `interior-entities.json` | 20 min |
 | `roomnames` | nothing from the game: joaat of candidate strings against the room hashes | `room-names.json` | 1.5 min |
+| `catalogue` | the names of every ped model and its outfits | `catalogue.json` | seconds |
 | `materials` | the model entries of 359 archives: the texture slots of each shader, part and bone names | `materials.json` | 3 min |
 | `instances` | every map archive (74 that place named models, a whole archive converted at a time): 4.6 million placements | `cache/instances/` | 15 min |
 | `bones` | the glTF of every vehicle and every fragment prop at least 2 m across: its skeleton | `bones.json` | 40 min |
+
+Ped names are read from their parts (`mcp/knowledge/ped_names.mjs`): sex, group, clothes and trade stand in the name of the
+model, so "nurse" or "lifeguard" finds the models. 2,562 of the 2,715 peds have a name; 153 are known by their key only.
 
 GTA VI's map files name most members by hash; `mcp/knowledge/pso.mjs` lists the ones used and how each was
 identified. `mcp/knowledge/shaders.mjs` reads a model's shader parameter blocks (vicerpf writes no shader data).
@@ -85,9 +110,14 @@ roof). Where the files allow it they also carry:
 A place takes the entrance of its interiors (same name within 250 m, or filed at its label within 150 m), street
 level first. Coverage on
 1.0.2.1: of 1,357 interiors, 1,355 are placed; 75 have a door entrance, 1,263 an opening, 12 an estimate, 5 only an
-elevator. Of 717 places, 579 have an entrance from data, 3 an estimate, 135 the map label only. Unproven until run
-in the game: that the portal's bottom is walkable floor on the outside side, and that an `opening` is a doorway
-and not a tall window.
+elevator. Of 717 places, 579 have an entrance from data, 3 an estimate, 135 the map label only.
+
+The files do not say whether one can stand there. `tools/survey-arrivals.mjs` finds that out in the game, for one build at a
+time: `plan`, then `run` as often as needed (each run goes on where the others stopped), `repair` for the ones that
+failed, `ways` for those without a road or doorway (their own door, more roads, longer routes in legs, lifts, boats),
+`export`, and the facts build. A record then carries `arrivalProven` (with the build and the way out that was
+found) or `arrivalException` (why nobody can stand there), and where a better point was found `arrival` is that one, with
+`arrivalSource` saying what it is and `arrivalFiled` keeping the point from the files. A record without either was not surveyed.
 
 **Models.** Object, vehicle and `building` records carry `materials` (`glass`, `emissive`, `layered`),
 `glass` / `glassBy` / `glassShaders`, `emissive` / `emissiveShaders`, `tintSlot`, `lightSources`,
@@ -129,6 +159,15 @@ is read on first use (about 0.4 s); a model's placements take about 0.1 s, a 60 
   piers, 402 bridges, 58 car parks, 13 helipads, 70 hangars, 66 marinas, 9 lighthouses, 30 water towers, 7 stadiums,
   57 fuel stations. Only the airport has runway lights placed in the map files read.
 
+**Runways to fly from.** The lights give a line, not where the paving begins or which end is clear. So the four runways
+`ped.fly` uses (`mcp/knowledge/runways.mjs`: two at VCIA, Edwards, Wild Hog) were measured in the running game, from
+straight above and on the ground: both ends in the middle of the paving, the heading planes go, the length. They are also
+`place` records of category `runway` (`facts.places("runway")`). All 11 plane types take off within 248 to 451 m.
+
+**What fits what.** `mcp/knowledge/trailers.mjs` lists the trailers and the vehicles with a coupling for them,
+`vehicle_versions.mjs` the working versions of ordinary models (police car, taxi, tow truck) with the parts that make them
+so, `effects.mjs` the particle effects with the plain words for them, `ped_names.mjs` the names of ped models.
+
 Unproven: the heading's sign (GTA V stored map rotations inverted); that every batch matrix row is laid out as read
 (positions agree with the map pieces around them). Props of the terrain archives (`*_instance_placement.rpf`,
 vegetation scatter) are not read.
@@ -137,7 +176,7 @@ vegetation scatter) are not read.
 box on its floor, in the world. The files keep a room's name only as its joaat; `roomnames` hashes candidates (the
 strings and identifiers of the decompiled scripts, the words of every model name, a list of room words, and pairs and
 triples of the words already found, with numbers) and keeps the ones a room has. On 1.0.2.1, 727 of 2,052 distinct room hashes resolve, naming 2,979 of
-4,266 rooms (70%; the outside "limbo" room is not counted). A room no candidate
+4,266 rooms (70%; the outside "limbo" room is not counted). `roomPoints` holds 3,958 of them, 2,976 with a name: a room with an empty box in the files, or of an interior without a record, has no point. Boxes of rooms overlap: a corridor that bends round a hall has a box that holds part of the hall. A room no candidate
 matched is "unnamed 0x...".
 
 **Bones.** Vehicles and fragment props at least 2 m across carry `bones`: [[name, parent index, x, y, z]] in the

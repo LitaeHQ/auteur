@@ -1,10 +1,20 @@
 // Auteur MCP - the pipe to the game: one JSON request per line, one JSON response per line (see addon/src/auteur.cpp).
 import net from 'node:net';
+import { configuredModsDir, setAside } from './gamefiles.mjs';
 
 export const PIPE = process.env.AUTEUR_PIPE || '\\\\.\\pipe\\auteur';
 
+// A person can leave the pause menu open all evening: a wait ends then, and says why.
+const MAX_PAUSE_MS = 10 * 60000;
+
 // Lifecycle and waiting ops always travel on their own line so cancellation and parking order stay exact.
 const NO_COALESCE = new Set(['hello', 'cancel', 'wait', 'until', 'reload']);
+
+// Signal 0 asks only whether the process exists; EPERM means it does and belongs to someone else.
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
 
 export class GameError extends Error {}
 // The pipe closed while a request was on its way. Nobody knows whether the game acted on it: that is a third
@@ -29,6 +39,39 @@ export class Bridge {
     this.lost = null;   // the last time the pipe closed under us: { at, pid, inFlight: [op] }
     this.notices = [];  // what the game reported of its own doing: { seq, kind, text, at }, oldest first
     this.noticesTold = 0;  // how many of those a script has been shown
+    this.paused = null;    // while the game is paused: { why, at }. The addon says when a pause begins and ends.
+    this.pausedMs = 0;     // how long it was paused in all, up to the pause that goes on now
+    this.onPause = null;   // told the same (the language's thread passes it on to whoever waits for a script)
+    this.timers = new Set();
+  }
+
+  // Milliseconds that stand still while the game is paused: what a wait for the game counts in.
+  clock() { return (this.paused?.at ?? Date.now()) - this.pausedMs; }
+
+  // setTimeout in that clock. Gives what cancels it. A pause that goes on for longer than MAX_PAUSE_MS ends the wait too.
+  after(ms, fn) {
+    const t = { left: ms, armed: 0, timer: null };
+    const run = () => { this.timers.delete(t); fn(); };
+    t.go = () => { clearTimeout(t.timer); t.armed = Date.now(); t.timer = setTimeout(run, Math.max(0, t.left)); };
+    t.hold = () => { clearTimeout(t.timer); t.left -= Date.now() - t.armed; t.timer = setTimeout(run, MAX_PAUSE_MS); };
+    this.timers.add(t);
+    t.armed = Date.now();
+    if (this.paused) t.hold(); else t.go();
+    return () => { clearTimeout(t.timer); this.timers.delete(t); };
+  }
+
+  #setPaused(p) {
+    if (p?.paused) {
+      if (this.paused) { this.paused.why = p.why || this.paused.why; return; }
+      // A client that comes into a pause waits from now on; what the game stood still before is none of its business.
+      this.paused = { why: p.why || 'something on its screen', at: Math.max(Date.now() - Math.max(0, p.forMs || 0), this.connectedAt || 0) };
+      for (const t of this.timers) t.hold();
+    } else if (this.paused) {
+      this.pausedMs += Date.now() - this.paused.at;
+      this.paused = null;
+      for (const t of this.timers) t.go();
+    } else return;
+    this.onPause?.(this.paused);
   }
 
   connected() { return !!this.sock; }
@@ -77,7 +120,7 @@ export class Bridge {
     // The pipe is there and nothing answers on it: the game runs, but not its scripts. That is a pause, a loading
     // screen, or a dialog waiting for a key (the game shows "Couldn't autosave" that way), not a game that is gone.
     if (last && last.code !== 'ENOENT' && /didn't answer/.test(last.message || '')) {
-      const e = new GameError('The game is running but not answering: its script thread is not being run, which means a pause menu, a loading screen, or a dialog on its screen that waits for a key. Nothing can be asked of it until that is over; status shows a picture of its window so you can see which it is.');
+      const e = new GameError('The game is running but not answering: its script thread is not being run, which means a loading screen, or a pause or a dialog that this addon could not go on in. Nothing can be asked of it until that is over; status shows a picture of its window so you can see which it is.');
       e.silent = true;
       throw e;
     }
@@ -85,7 +128,15 @@ export class Bridge {
     // the reader after the wrong problem.
     if (this.last) {
       const since = new Date(this.last.at).toISOString().slice(11, 19);
+      // The process can outlive its pipe: the addon was taken out or is being reloaded, and the game plays on.
+      if (processAlive(this.last.pid)) {
+        throw new GameError(`The game still runs (process ${this.last.pid}), but Auteur is not in it any more: it answered until ${since} UTC and its pipe is closed now. The addon was taken out or is being loaded again, or the game is just closing. If it does not come back within a few seconds, tools\\sync.ps1 installs it again.`);
+      }
       throw new GameError(`The game is gone: process ${this.last.pid} answered until ${since} UTC and its pipe is closed now (it quit or crashed, or it is restarting). Nothing can be asked of it until it runs again; status tells what its journal says it was doing.`);
+    }
+    const aside = setAside(configuredModsDir() || {});
+    if (aside && last?.code === 'ENOENT') {
+      throw new GameError(`Can't reach the game. ViceHook has set Auteur aside after ${{ crash: 'a crash', script: 'faults in its script', search: 'its search for a faulty mod' }[aside.kind] ?? 'faults'}${aside.time ? ' (' + aside.time + ')' : ''}, so the game starts without it. To turn it on again, type "mods on Auteur.asi" in ViceHook's console, or choose it on ViceMenu's Mods page, and start the game again. A newer Auteur.asi is loaded by itself.`);
     }
     const why = last && last.code === 'ENOENT'
       ? 'the game is not running, or Auteur.asi is not in its mods folder'
@@ -95,6 +146,7 @@ export class Bridge {
 
   #attach(sock) {
     this.sock = sock;
+    this.connectedAt = Date.now();
     this.buf = '';
     sock.setEncoding('utf8');
     sock.on('data', chunk => {
@@ -108,10 +160,12 @@ export class Bridge {
         if (this.last) this.last.at = Date.now();
         // What the game did by itself since this client was last told (the player died, the scripts stood still...).
         if (Array.isArray(msg.notices)) { this.notices.push(...msg.notices); if (this.notices.length > 200) this.notices.splice(0, this.notices.length - 200); }
+        if (msg.event === 'pause') { this.#setPaused(msg.pause); continue; }
         const p = this.pending.get(msg.id);
         if (!p) continue;
         this.pending.delete(msg.id);
-        clearTimeout(p.timer);
+        p.disarm();
+        if (p.op === 'hello' && msg.ok) this.#setPaused(msg.result?.paused);
         if (msg.ok) p.resolve(msg.result);
         else p.reject(new GameError(msg.error || 'the game refused the request'));
       }
@@ -130,8 +184,9 @@ export class Bridge {
     this.flushing = false;
     if (lostNow) this.lost = { at: Date.now(), pid: this.hello?.pid, inFlight: [...this.pending.values()].map(p => p.op).filter(op => op !== 'hello' && op !== 'cancel') };
     this.hello = null;
+    this.#setPaused(null);  // whoever answers next says whether it is paused
     for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
+      p.disarm();
       p.reject(err || (lostNow
         ? new GameLostError(`the game went away while "${p.op}" was on its way (it quit or crashed, or its plugins are reloading): whether "${p.op}" took effect is unknown`, p.op)
         : new GameError('the connection to the game closed')));
@@ -165,6 +220,8 @@ export class Bridge {
   }
 
   async request(op, params = {}, { timeout = 20000, noConnect = false, signal, onSend } = {}) {
+    // "id" is the request's own number on the wire: a field of that name would replace it and the answer would never be matched.
+    if (params && Object.hasOwn(params, 'id')) throw new GameError(`"${op}": a request can't have a field "id"`);
     if (!noConnect) await this.connect();
     if (!this.sock) throw new GameError('not connected to the game');
     signal?.throwIfAborted();
@@ -175,7 +232,7 @@ export class Bridge {
         const p = this.pending.get(id);
         if (p) {
           this.pending.delete(id);
-          clearTimeout(p.timer);
+          p.disarm();
           p.reject(new GameError('cancelled'));
         }
         return;
@@ -184,12 +241,14 @@ export class Bridge {
     };
     signal?.addEventListener('abort', cancel, { once: true });
     return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const disarm = this.after(timeout, () => {
+        const paused = this.paused;
         cancel();
         this.pending.delete(id);
+        if (paused) return reject(new GameError(`the game has been paused for ${Math.round((Date.now() - paused.at) / 60000)} min by ${paused.why}, so "${op}" was given up. game.resume() ends a pause.`));
         reject(new GameError(`the game didn't answer "${op}" within ${Math.round(timeout / 1000)} s: it is paused, loading or frozen (requests are served once per game frame). What was asked may still happen when it resumes.`));
-      }, timeout);
-      this.pending.set(id, { resolve, reject, timer, op });
+      });
+      this.pending.set(id, { resolve, reject, disarm, op });
       if (noConnect || NO_COALESCE.has(op) || !this.hello?.multi) {
         sentToWire = true;
         this.sent++;

@@ -1,11 +1,12 @@
 // The normal verifier accumulates historical coverage. Focused runs instead report
 // one invocation; no prior credits can satisfy, or be updated by, this path.
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 export function verifyOptions(args) {
   const options = { sim: { type: 'boolean' }, all: { type: 'boolean' },
-    only: { type: 'string' }, one: { type: 'string' }, expect: { type: 'string' } };
+    only: { type: 'string' }, one: { type: 'string' }, expect: { type: 'string' }, part: { type: 'string' } };
   const { values, tokens } = parseArgs({ args, options, tokens: true });
   const seen = new Set();
   for (const token of tokens) {
@@ -22,7 +23,32 @@ export function verifyOptions(args) {
     if (only?.length !== 1 || !/^[0-9a-f]{40}$/.test(expect ?? ''))
       throw Error('--one needs --only ONE_FRAGMENT and --expect FULL_COMMIT_SHA');
   } else if (expect !== undefined) throw Error('--expect requires --one game or --one sim');
-  return { only, one, expect, sim, all };
+  // --part 2/4: the second of four shares of the checks, for simulators that run side by side (tools/verify-sim.mjs), or
+  // with --all for a run in the game that goes on in pieces: a game that ends then costs one piece, not the whole run.
+  const part = values.part === undefined ? null : /^([1-9]\d?)\/([1-9]\d?)$/.exec(values.part)?.slice(1).map(Number);
+  if (values.part !== undefined && (!part || part[0] > part[1] || !sim && !all || only || one !== undefined))
+    throw Error('--part K/N goes with --sim or --all, without --only or --one, K from 1 to N');
+  return { only, one, expect, sim, all, ...(part && { part }) };
+}
+
+// One share of the checks. A module's checks stay together, in order: later ones may use what earlier ones set up. The
+// shares are evened out by how long each module took in the last whole run (its evidence file), else by their number.
+export function partOf(checks, [k, n], lastRun) {
+  let took = {};
+  try { took = JSON.parse(readFileSync(lastRun, 'utf8')).checks ?? {}; } catch { /* the first run: every check counts the same */ }
+  const groups = new Map();
+  for (const c of checks) {
+    const g = groups.get(c.module) ?? groups.set(c.module, { list: [], ms: 0 }).get(c.module);
+    g.list.push(c); g.ms += took[c.name]?.ms ?? 100;
+  }
+  // The last share also runs the storm of requests (tools/sim/stress.mjs), which counts as one more module (without times
+  // of an earlier run every check counts 100 ms, and 15 s would leave that share empty).
+  const shares = Array.from({ length: n }, (_, i) => ({ ms: i === n - 1 && Object.keys(took).length ? 15000 : 0, list: new Set() }));
+  for (const g of [...groups.values()].sort((a, b) => b.ms - a.ms)) {
+    const share = shares.reduce((a, b) => (b.ms < a.ms ? b : a));
+    share.ms += g.ms; for (const c of g.list) share.list.add(c);
+  }
+  return shares[k - 1].list;
 }
 
 export function selectOne(checks, problems, { only, one, all }) {

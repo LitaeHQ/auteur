@@ -16,6 +16,7 @@ struct Json {
     enum Type : uint8_t { Null, Bool, Num, Str, Arr, Obj };
     Type t = Null;
     bool b = false;
+    mutable bool read = false;  // somebody asked for this field: what nobody asked for was not used (auteur.cpp)
     double n = 0;
     std::string s;
     std::vector<Json> a;
@@ -53,7 +54,7 @@ struct Json {
     const Json* get(const char* key) const {
         if (t != Obj) return nullptr;
         for (auto& kv : o)
-            if (kv.first == key) return &kv.second;
+            if (kv.first == key) { kv.second.read = true; return &kv.second; }
         return nullptr;
     }
     bool has(const char* key) const { return get(key) != nullptr; }

@@ -2,7 +2,7 @@
 
 Auteur can place one existing light-emitting game prop, the hanging bulb
 `mint_light_hangingbulb_01b`. This is a night-time prop with a fixed emitter,
-not a new spotlight. There is no beam, power, falloff, shadow-shape, or colour
+not a new spotlight. There is no beam, power, falloff, shadow-shape, or color
 readback control. It does not fix a daylight lighting request, and it does not
 replace a surface-material edit.
 
@@ -30,10 +30,11 @@ return await practical.take(spec);
 
 Use `practical.plan(spec)` first if you want to check syntax and the intended
 RGB without a connection. The smallest RGB channel is mapped to zero, the
-largest to 255. Black is reserved for the two baseline commands. The prop's
-settings cannot be read back; `off` and `colour` label the commands, not measured
-lamp states. Keep the fixture off camera to avoid measuring its own model or
-bloom instead of the surface you intended to illuminate.
+largest to 255. Black is reserved for the two baseline commands. The take
+does not read the lamp back (`entity.settings()` can, on a build it knows); `off`
+and `colour` label the commands, not measured lamp states. Keep the fixture off
+camera to avoid measuring its own model or bloom instead of the surface you
+intended to illuminate.
 
 Before it creates anything, a take asks the helper for the current game window
 and rechecks the held camera and night-time conditions. That window check

@@ -26,7 +26,8 @@ const planKeys = ['radiusM', 'settleMs'];
 const watchKeys = [...planKeys, 'passenger', 'timeoutMs', 'stallMs', 'everyMs'];
 const driveKeys = [...watchKeys, 'speedKmh', 'style'];
 
-export function install({ E, s, Ped, Vehicle, files, handleOf, calls, sleep, GtaError, deg }, now = () => performance.now()) {
+export function install({ E, s, Ped, Vehicle, files, handleOf, calls, sleep, GtaError, deg }, now = () => E?.bridge?.clock?.() ?? performance.now()) {
+  const scriptClock = () => E?.bridge?.clock?.() ?? Date.now();  // the clock of s.deadline: it stands still while the game is paused
   const active = new Set();
   const fail = why => { throw new GtaError('journey: ' + why); };
   function options(value, keys) {
@@ -157,7 +158,7 @@ export function install({ E, s, Ped, Vehicle, files, handleOf, calls, sleep, Gta
         if (drive) {
           // Ped.drive can spend 12 s on its initial speed check and retry. Never start a
           // new task close to the hard run deadline, where cleanup would be cancelled.
-          if (s.deadline && s.deadline - Date.now() < 15000) return finish('script_deadline', 'Raise timeout_s before starting this leg.');
+          if (s.deadline && s.deadline - scriptClock() < 15000) return finish('script_deadline', 'Raise timeout_s before starting this leg.');
           try {
             const task = await driver.drive(car, { to: [...stop.at], speedKmh, style });
             dispatched = true;
@@ -170,7 +171,7 @@ export function install({ E, s, Ped, Vehicle, files, handleOf, calls, sleep, Gta
         }
         let prev = first, anchor = first.pos, movedAt = now(), quietSince, prevAt;
         while (true) {
-          const left = Math.min(timeoutMs - elapsed(), s.deadline ? s.deadline - Date.now() - 1500 : Infinity);
+          const left = Math.min(timeoutMs - elapsed(), s.deadline ? s.deadline - scriptClock() - 1500 : Infinity);
           if (left <= 0) return finish(elapsed() >= timeoutMs ? 'timeout' : 'script_deadline');
           await sleep(Math.min(everyMs, left));
           const current = await sample(driver, car, passenger, passengerSeat);
@@ -234,4 +235,16 @@ export const checks = [{
       const [d,w] = await Promise.all([journey.drive(driver,car,route,{ passenger }),journey.watch(driver,car,route,{ passenger })]);
       return [d,w].every(r => r.arrived && r.reached === 2 && r.legs[1].settledMs >= 750 && r.legs[1].last.distanceM <= 15);
     } finally { try { await driver?.delete() } finally { try { await passenger?.delete() } finally { await car.delete() } } }`,
-}];
+}, { name: 'game: a driver brings the player to three stops along a street, in order', in: ['game'], changes: true, code: `
+      const home = await me.pos(); await me.teleport([-1078, 959, 6.5]); await sleep(2500);
+      const line = (await world.street(await me.pos(), { lineM: 260 })).line, from = line.findIndex(q => Math.hypot(q[0] + 1221.6, q[1] - 946.3) < 25), start = line[from], stops = [];
+      let last = start; for (const q of line.slice(from)) if (Math.hypot(q[0] - last[0], q[1] - last[1]) > 110 && stops.length < 3) { stops.push(q); last = q; }
+      await me.teleport([start[0], start[1] - 12]); await sleep(2000);
+      const car = await spawn.vehicle("bogan", { at: start, heading: Math.atan2(-(line[from + 2][0] - start[0]), line[from + 2][1] - start[1]) * 180 / Math.PI, inside: false }), driver = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { at: [start[0] + 4, start[1], start[2]] });
+      try {
+        await car.put(driver, "driver"); await car.put(me, "passenger");
+        const r = await journey.drive(driver, car, stops.map(at => ({ at, radiusM: 20 })), { passenger: me, speedKmh: 45, timeoutMs: 150000, stallMs: 30000 });
+        log(r.reached, r.reason, r.elapsedMs);
+        return r.arrived && r.reached === 3;
+      } finally { await me.leave().catch(() => {}); await driver.delete(); await car.delete(); await me.teleport(home); }` },
+];

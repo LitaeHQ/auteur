@@ -1,0 +1,20 @@
+{
+  "name": "Make a drivable car out of buildings",
+  "aliases": [
+    "car out of buildings",
+    "car made of buildings",
+    "building car",
+    "scaled-down buildings",
+    "pink windows",
+    "house on wheels"
+  ],
+  "query": "car out of buildings",
+  "summary": "Two whole buildings make it read as a car: one long and low (hood, sides and boot in one), one shorter on top (the cabin), with wheels standing outside the body. Single walls round a car read as a cage. prefab.car picks them from what the game can make where you are; prefab.pieces lists the candidates to choose your own. If report.reason says the colour may not show, go where it says and build it there.",
+  "api": [
+    "prefab.car",
+    "prefab.pieces",
+    "me.press",
+    "shot"
+  ],
+  "use": "const car = await prefab.car({ windows: \"pink\", inside: true }); await expect(\"at the wheel\", async () => (await me.seat()) === -1); for (const angleDeg of [35, 90, 215]) await shot({ focus: car.root, distance: 7, height: 1.6, angleDeg }); await me.press({ gas: 0.6 }, { seconds: 3 }); return car.report"
+}

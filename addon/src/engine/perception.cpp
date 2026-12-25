@@ -11,10 +11,12 @@
 // lists from _GET_RADAR_BLIPS_BY_CATEGORY (shared.cs). Every result is a plain buffer (cells, packed vectors): no
 // struct argument is needed.
 #include "engine/perception.h"
+#include "engine/settings.h"
 #include "engine/builds/b1794606036.h"
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <memory>
 #include <set>
 
@@ -30,6 +32,7 @@ constexpr uint64_t kNatInteriorAtCoords = 0xA3B96F8F322C9361ull;    // GET_INTER
 constexpr uint64_t kNatIsValidInterior = 0xA6086093FE83E4CEull;      // IS_VALID_INTERIOR
 constexpr uint64_t kNatIsInteriorReady = 0x2BA240376BEA9F2Dull;     // IS_INTERIOR_READY
 constexpr uint64_t kNatPinInterior = 0x4097FE9742C2CC15ull;         // PIN_INTERIOR_IN_MEMORY
+constexpr uint64_t kNatUnpinInterior = 0x7EB09FAAF802E5F4ull;       // UNPIN_INTERIOR
 constexpr uint64_t kNatInteriorLocation = 0xC3D4FD797BAE1782ull;    // GET_INTERIOR_LOCATION_AND_NAMEHASH
 constexpr uint64_t kNatCollisionAtPos = 0xEC63BA54940423B9ull;      // HAS_COLLISION_LOADED_AROUND_POSITION
 constexpr uint64_t kNatCollisionAroundEntity = 0xAD4630A3414E9FF6ull;  // HAS_COLLISION_LOADED_AROUND_ENTITY
@@ -41,18 +44,16 @@ constexpr uint64_t kNatGetBlipCoords = 0x684259FCDFE3CE68ull;       // GET_BLIP_
 constexpr uint64_t kNatBlipAttached = 0x7072A1E116098987ull;        // _IS_BLIP_ATTACHED_TO_ANY_ENTITY
 constexpr uint64_t kNatFindBlipLocation = 0xF57F32D06A5B1F7Full;    // _FIND_BLIP_LOCATION
 
-constexpr int kProbeOptions = 7;  // what most of the game's own probes pass as their last argument
-
 double r2(float v) { return std::round(double(v) * 100.0) / 100.0; }
 
-bool fire(Vec3 from, Vec3 to, int flags, Ent ignore, int64_t& handle) {
+bool fire(Vec3 from, Vec3 to, int flags, Ent ignore, int options, int64_t& handle) {
     uint64_t a[8] = {};
     packVec3(from, a[0], a[1]);
     packVec3(to, a[2], a[3]);
     a[4] = uint64_t(uint32_t(flags));
     a[5] = ignore.a;
     a[6] = ignore.b;
-    a[7] = uint64_t(kProbeOptions);
+    a[7] = uint64_t(uint32_t(options));
     handle = 0;
     return callInt(kNatProbeLosSync, a, 8, &handle) && handle != 0;
 }
@@ -61,14 +62,14 @@ bool fire(Vec3 from, Vec3 to, int flags, Ent ignore, int64_t& handle) {
 
 Json vec3Json(Vec3 p) { return Json::array().push(r2(p.x)).push(r2(p.y)).push(r2(p.z)); }
 
-bool raycast(Vec3 from, Vec3 to, int flags, Ent ignore, RayHit& out, std::string* why) {
+bool raycast(Vec3 from, Vec3 to, int flags, Ent ignore, RayHit& out, std::string* why, int options) {
     out = RayHit{};
     if (!hasNative(kNatProbeLosSync) || !hasNative(kNatShapeTestResult)) {
         if (why) *why = "this game build has no synchronous line probe (START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE / GET_SHAPE_TEST_RESULT)";
         return false;
     }
     int64_t handle = 0;
-    if (!fire(from, to, flags, ignore, handle)) {
+    if (!fire(from, to, flags, ignore, options, handle)) {
         if (why) *why = "the line probe gave no handle";
         return false;
     }
@@ -96,7 +97,7 @@ bool raycast(Vec3 from, Vec3 to, int flags, Ent ignore, RayHit& out, std::string
         return true;
     }
     // The material comes from the second result native, on a probe of its own (one probe answers once).
-    if (hasNative(kNatShapeTestMaterial) && fire(from, to, flags, ignore, handle)) {
+    if (hasNative(kNatShapeTestMaterial) && fire(from, to, flags, ignore, options, handle)) {
         alignas(16) uint64_t h2[2] = {}, e2[4] = {}, n2[4] = {}, mat[2] = {}, ent2[4] = {};
         const uint64_t a2[6] = {uint64_t(handle), reinterpret_cast<uint64_t>(h2), reinterpret_cast<uint64_t>(e2),
                                 reinterpret_cast<uint64_t>(n2), reinterpret_cast<uint64_t>(mat), reinterpret_cast<uint64_t>(ent2)};
@@ -143,10 +144,38 @@ InteriorInfo interiorAt(Vec3 p) {
     return interiorById(int64_t(int32_t(id)));
 }
 
+// A pinned interior stays in memory until it is unpinned, and the game stops itself ("streaming" break) once some
+// thirty are held. So only the last few asked for are kept: enough for the one the player is in and one being visited.
+namespace {
+std::deque<int64_t> g_pinnedInteriors;
+constexpr size_t kMostPinned = 3;
+void interiorUnpin(int64_t id) {
+    if (!hasNative(kNatUnpinInterior)) return;
+    const uint64_t a1[1] = {uint64_t(uint32_t(id))};
+    callVoid(kNatUnpinInterior, a1, 1);
+}
+}  // namespace
+
 void interiorPin(int64_t id) {
     if (!id || !hasNative(kNatPinInterior)) return;
+    const auto had = std::find(g_pinnedInteriors.begin(), g_pinnedInteriors.end(), id);
+    if (had != g_pinnedInteriors.end()) {
+        g_pinnedInteriors.erase(had);
+        g_pinnedInteriors.push_back(id);
+        return;
+    }
     const uint64_t a1[1] = {uint64_t(uint32_t(id))};
     callVoid(kNatPinInterior, a1, 1);
+    g_pinnedInteriors.push_back(id);
+    while (g_pinnedInteriors.size() > kMostPinned) {
+        interiorUnpin(g_pinnedInteriors.front());
+        g_pinnedInteriors.pop_front();
+    }
+}
+
+void interiorUnpinAll() {
+    for (int64_t id : g_pinnedInteriors) interiorUnpin(id);
+    g_pinnedInteriors.clear();
 }
 
 void requestCollisionAt(Vec3 p) {
@@ -329,6 +358,10 @@ void surfaceStack(float x, float y, float fromZ, float toZ, float hint, SurfaceS
         meet(ii);
     }
     if (std::isfinite(hint)) meet(interiorAt(Vec3{x, y, hint + 1.0f}));
+    // An interior that has not loaded has no floor to be met at: between a roof and the street it would go unnoticed, and
+    // nothing would ask for it. So the gaps between the layers are asked too, every 3 m.
+    for (size_t i = 0, asked = 0; i + 1 < out.layers.size(); ++i)
+        for (float at = out.layers[i].z - 2.0f; at > out.layers[i + 1].z + 2.0f && asked < 24; at -= 3.0f, ++asked) meet(interiorAt(Vec3{x, y, at}));
     // Only the top of the column is open to the sky (a probe from far above met it first). GET_INTERIOR_AT_COORDS
     // answers for an interior's whole bounding box, roofs and the street beside it included (seen in the game), so
     // an interior id alone does not make a layer indoors: the top layer is the ground when nothing one can stand on
@@ -607,7 +640,7 @@ Json opWorldRaycast(const Json& req, int, uint64_t, std::string& err) {
     if (len > 3000.0f) { err = "world.raycast: the segment is " + std::to_string(int(len)) + " m long; at most 3000 m (collision only exists where the world has loaded)"; return {}; }
     RayHit h;
     std::string why;
-    if (!raycast(from, to, flags, ignore, h, &why))
+    if (!raycast(from, to, flags, ignore, h, &why, req.boolean("solid", false) ? kProbeSolid : kProbeSeeing))
         return envelope(h.answered ? "failed" : "unsupported", "engine.perception", "raycast", {}, {}, {}, why);
     Json v = Json::object().set("hit", h.hit).set("flags", flags).set("lengthM", r2(len));
     std::vector<std::string> warnings;
@@ -630,6 +663,7 @@ Json opWorldRaycast(const Json& req, int, uint64_t, std::string& err) {
 struct LoadState {
     float x = 0, y = 0, hint = NAN, top = 0, bottom = 0;
     double startMs = 0, waitMs = 3000, lastStackMs = -1e9;
+    double inSinceMs = -1;  // since when the collision over the point is in
     std::set<int64_t> pinned, met;
 };
 
@@ -701,7 +735,12 @@ bool loadStep(LoadState& st) {
     }
     bool known = false;
     const bool loaded = collisionLoadedAt(Vec3{st.x, st.y, focus}, &known);
-    return ready && (!known || loaded) && probed && st.lastStackMs > st.startMs;
+    // The interiors over the point are met by probes that hit something: a stack read before the collision was in may have met
+    // none, so one read after that has to have asked for them.
+    const bool in = !known || loaded;
+    if (!in) st.inSinceMs = -1;
+    else if (st.inSinceMs < 0) st.inSinceMs = nowMs();
+    return ready && in && probed && st.lastStackMs > st.startMs && st.lastStackMs > st.inSinceMs;
 }
 
 Json startLoad(const char* opName, const char* target, const Json& req, int connId, uint64_t connGen, std::shared_ptr<LoadState> st,
@@ -828,6 +867,8 @@ Json opBlipList(const Json& req, int, uint64_t, std::string&) {
             const bool havePos = callVec3(kNatGetBlipCoords, a, 1, &p);
             bool attached = false;
             const bool haveAtt = hasNative(kNatBlipAttached) && callBool(kNatBlipAttached, a, 1, &attached);
+            uint32_t sprite = 0;
+            const bool haveSprite = readBlipSprite(int(id), sprite) && sprite;
             int64_t loc = 0;
             const bool haveLoc = hasNative(kNatFindBlipLocation) && callInt(kNatFindBlipLocation, a, 1, &loc);
             blips.push(Json::object()
@@ -836,12 +877,12 @@ Json opBlipList(const Json& req, int, uint64_t, std::string&) {
                            .set("pos", havePos ? vec3Json(p) : Json())
                            .set("attachedToEntity", haveAtt ? Json(attached) : Json())
                            .set("entity", Json())
-                           .set("sprite", Json())
+                           .set("sprite", haveSprite ? Json(hex32(sprite)) : Json())
                            .set("location", haveLoc && loc ? Json(hex32(uint32_t(loc))) : Json()));
         }
     }
     std::vector<std::string> warnings = {
-        "sprite and entity are null: this build has no native that reads a blip's sprite (no GET_BLIP_SPRITE) or the entity it follows (GET_BLIP_FROM_ENTITY goes the other way); attachedToEntity says whether it follows one",
+        "sprite is the hash of the blip's icon, read from the blip itself (null: it has none of its own); entity is null: no native names the entity a blip follows (GET_BLIP_FROM_ENTITY goes the other way), attachedToEntity says whether it follows one",
         "only the blips the radar sorts into its eight category lists are here (the player, the destination and six more; most are empty most of the time); every other blip on the map, missions' and Auteur's own blip.add ones included, is not listed by any native of this build"};
     return envelope(live ? "verified" : "partial", "engine.perception", "blips",
                     Json::object().set("blips", std::move(blips)).set("count", live).set("listed", total).set("lists", std::move(lists)),

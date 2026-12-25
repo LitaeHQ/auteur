@@ -1,8 +1,10 @@
 // Auteur - Ped Tasks, Scenarios, Attachments, Map Blips, and Safe Camera Director.
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
+#include "engine/settings.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -99,6 +101,8 @@ constexpr uint64_t kNatIsPedStill = 0x1070FE7F53D6DAC1ull;                  // I
 constexpr uint64_t kNatGetEntitySpeed = 0x5ACC207E04945AEFull;              // GET_ENTITY_SPEED
 constexpr uint64_t kNatGetPedCombatMovement = 0x03514C0A2156DBEDull;        // GET_PED_COMBAT_MOVEMENT
 constexpr uint64_t kNatGetPedCombatRange = 0x2471D05F0626080Dull;           // GET_PED_COMBAT_RANGE
+constexpr uint64_t kNatGetPedCombatAttribute = 0x91D61B1C33D4DFA6ull;       // _GET_PED_COMBAT_ATTRIBUTE
+constexpr uint64_t kNatGetBlipFromEntity = 0x4292902F92D3BE57ull;           // GET_BLIP_FROM_ENTITY
 
 // One promise of an operation and how to read it: 1 confirmed, 0 not (yet), -1 can't be read in this build.
 struct Promise {
@@ -126,12 +130,23 @@ Promise promiseBool(const std::string& what, uint64_t id, const char* name, Ent 
     return p;
 }
 
-Promise promiseUnreadable(const std::string& what, const std::string& why) {
+// A setting no native says back, read from the ped's own records (engine/settings.cpp).
+Promise promiseSetting(const std::string& what, const char* native, Ent ped, std::function<int(const PedSettings&)> read) {
     Promise p;
     p.what = what;
-    p.unreadable = why;
-    p.read = [] { return -1; };
+    p.unreadable = std::string("what ") + native + " writes could not be read here (settings.read says why)";
+    p.read = [ped, read]() -> int { PedSettings s; return readPedSettings(ped, s) ? read(s) : -1; };
     return p;
+}
+Promise promiseKeepTask(const std::string& what, Ent ped, bool want) {
+    return promiseSetting(what, "SET_PED_KEEP_TASK", ped, [want](const PedSettings& s) { return !s.flags ? -1 : s.keepTask == want ? 1 : 0; });
+}
+// Falls: from a script, from the player running into them, and for the reasons ped.hold blocks (flags 1 and 16).
+Promise promiseRagdoll(const std::string& what, Ent ped, bool may) {
+    return promiseSetting(what, "SET_PED_CAN_RAGDOLL", ped, [may](const PedSettings& s) {
+        if (!s.flags || !s.ragdoll) return -1;
+        return s.canRagdoll == may && s.ragdollFromPlayer == may && (s.blocking & 17u) == (may ? 0u : 17u) ? 1 : 0;
+    });
 }
 
 float pedSpeedMs(Ent e) {
@@ -226,8 +241,6 @@ Json sentOnly(const std::string& target, Json value, Json sent, std::vector<std:
 
 double readbackWait(const Json& req, double def, double cap) { return std::max(0.0, std::min(cap, req.num("waitMs", def))); }
 
-constexpr const char* kNoKeepTaskGetter = "this build has no getter for SET_PED_KEEP_TASK";
-constexpr const char* kNoRagdollGetter = "this build has no getter for SET_PED_CAN_RAGDOLL or the ragdoll blocking flags";
 }  // namespace
 
 Json opPedHold(const Json& req, std::string& err) {
@@ -257,8 +270,8 @@ Json opPedHold(const Json& req, std::string& err) {
     ps.push_back(promiseBool("eventsBlocked", kNatGetBlockingOfNonTempEvents, "_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS", ped, true));
     if (freeze) ps.push_back(promiseBool("frozen", kNatIsEntityFrozen, "_IS_ENTITY_FROZEN", ped, true));
     ps.push_back(promiseBool("still", kNatIsPedStill, "IS_PED_STILL", ped, true));
-    ps.push_back(promiseUnreadable("keepTask", kNoKeepTaskGetter));
-    if (resist) ps.push_back(promiseUnreadable("resistKnockdown", kNoRagdollGetter));
+    ps.push_back(promiseKeepTask("keepTask", ped, true));
+    if (resist) ps.push_back(promiseRagdoll("resistKnockdown", ped, false));
     return startReadback("ped.hold", ped, target, std::move(ps), std::move(value), readbackWait(req, 500, 3000), {}, req.boolean("async", false));
 }
 
@@ -272,17 +285,21 @@ Json opPedRelease(const Json& req, std::string& err) {
     callVoid(b1794606036::nat::kFreezeEntityPosition, b0, 3);
     callVoid(b1794606036::nat::kSetBlockingOfNonTempEvents, b0, 3);
     callVoid(b1794606036::nat::kSetPedKeepTask, b0, 3);
+    // Everything ped.hold's resistKnockdown forbade: without the last two they never fell from a push or a car again.
     callVoid(b1794606036::nat::kSetPedCanRagdoll, b1, 3);
+    callVoid(b1794606036::nat::kSetPedCanRagdollFromPlayerImpact, b1, 3);
+    uint64_t rf[3] = {ped.a, ped.b, 1 | 16};
+    callVoid(b1794606036::nat::kClearRagdollBlockingFlags, rf, 3);
     uint64_t clr[4] = {ped.a, ped.b, 0, 0};
     callVoid(b1794606036::nat::kClearPedTasks, clr, 4);
     Json value = Json::object().set("held", false);
     if (!req.boolean("readback", false))
-        return sentOnly(target, std::move(value), sentList({"FREEZE_ENTITY_POSITION", "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "SET_PED_KEEP_TASK", "SET_PED_CAN_RAGDOLL", "CLEAR_PED_TASKS"}));
+        return sentOnly(target, std::move(value), sentList({"FREEZE_ENTITY_POSITION", "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "SET_PED_KEEP_TASK", "SET_PED_CAN_RAGDOLL", "SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT", "CLEAR_RAGDOLL_BLOCKING_FLAGS", "CLEAR_PED_TASKS"}));
     std::vector<Promise> ps;
     ps.push_back(promiseBool("unfrozen", kNatIsEntityFrozen, "_IS_ENTITY_FROZEN", ped, false));
     ps.push_back(promiseBool("eventsUnblocked", kNatGetBlockingOfNonTempEvents, "_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS", ped, false));
-    ps.push_back(promiseUnreadable("keepTaskOff", kNoKeepTaskGetter));
-    ps.push_back(promiseUnreadable("canRagdoll", kNoRagdollGetter));
+    ps.push_back(promiseKeepTask("keepTaskOff", ped, false));
+    ps.push_back(promiseRagdoll("canRagdoll", ped, true));
     return startReadback("ped.release", ped, target, std::move(ps), std::move(value), readbackWait(req, 500, 3000), {}, req.boolean("async", false));
 }
 
@@ -575,10 +592,45 @@ Json opPedFly(const Json& req, std::string& err) {
     return startReadback("ped.fly", ped, who, std::move(ps), std::move(value), readbackWait(req, 3000, 8000), std::move(warnings), req.boolean("async", false));
 }
 
+// The game's own names for the four combat settings, in the order of their numbers (builds/b1794606036.h, namespace combat:
+// CombatAbility, CombatMovement, AttackRanges and TargetLossResponse in the game's exe). Its scripts use every one of them.
+struct CombatWords { const char* field; int count; const char* words[4]; };
+constexpr CombatWords kCombatWords[4] = {
+    {"ability", 3, {"poor", "average", "professional"}},
+    {"movement", 4, {"stationary", "defensive", "will advance", "will retreat"}},
+    {"range", 4, {"near", "medium", "far", "very far"}},
+    {"targetLoss", 3, {"exit task", "never lose target", "search for target"}},
+};
+// A whole number the game has, or its word in any case, with or without spaces ("VeryFar"). -1: neither.
+int combatNumber(const CombatWords& c, const Json& v) {
+    if (v.isNum()) return v.n == std::floor(v.n) && v.n >= 0 && v.n < c.count ? int(v.n) : -1;
+    if (!v.isStr()) return -1;
+    auto plain = [](const std::string& t) { std::string o; for (unsigned char ch : t) if (std::isalnum(ch)) o += char(std::tolower(ch)); return o; };
+    const std::string word = plain(v.s);
+    for (int k = 0; k < c.count; ++k) if (word == plain(c.words[k])) return k;
+    return -1;
+}
+
 Json opPedBehavior(const Json& req, std::string& err) {
     Ent ped{};
     if (!parseReqEnt(req, "ped", ped, err)) return {};
     if (!entityExists(ped)) return envelope("failed", "engine.tasks", ledgerIdOf(ped), {}, {}, {}, "ped does not exist");
+    // The natives write whatever number they are given, and a later read says it back: what the game has no meaning for is
+    // refused here, before anything is set. The numbers and the words are the game's own (see kCombatWords).
+    int want[4] = {-1, -1, -1, -1};
+    Json asked = Json::object();
+    for (int i = 0; i < 4; ++i) {
+        const CombatWords& c = kCombatWords[i];
+        const Json* v = req.get(c.field);
+        if (!v) continue;
+        want[i] = combatNumber(c, *v);
+        if (want[i] < 0) {
+            std::string known;
+            for (int k = 0; k < c.count; ++k) known += (k ? ", " : "") + std::to_string(k) + " \"" + c.words[k] + "\"";
+            return envelope("refused", "engine.tasks", ledgerIdOf(ped), {}, {}, {}, std::string("ped.behavior: ") + c.field + " is one of " + known);
+        }
+        asked.set(c.field, Json::object().set("number", want[i]).set("word", c.words[want[i]]));
+    }
     int applied = 0;
     std::vector<Promise> ps;
     Json sent = Json::array();
@@ -592,34 +644,32 @@ Json opPedBehavior(const Json& req, std::string& err) {
         };
     };
     if (req.has("ability")) {
-        uint64_t a[3] = {ped.a, ped.b, uint64_t(int(req.num("ability", 2)))};
+        uint64_t a[3] = {ped.a, ped.b, uint64_t(want[0])};
         if (callVoid(b1794606036::nat::kSetPedCombatAbility, a, 3)) ++applied;
         sent.push("SET_PED_COMBAT_ABILITY");
-        ps.push_back(promiseUnreadable("ability", "this build has no GET_PED_COMBAT_ABILITY"));
+        ps.push_back(promiseSetting("ability", "SET_PED_COMBAT_ABILITY", ped, [want = want[0]](const PedSettings& s) { return !s.mind ? -1 : s.combatAbility == want ? 1 : 0; }));
     }
     if (req.has("movement")) {
-        const int want = int(req.num("movement", 1));
-        uint64_t a[3] = {ped.a, ped.b, uint64_t(want)};
+        uint64_t a[3] = {ped.a, ped.b, uint64_t(want[1])};
         if (callVoid(b1794606036::nat::kSetPedCombatMovement, a, 3)) ++applied;
         sent.push("SET_PED_COMBAT_MOVEMENT");
-        ps.push_back(Promise{"movement", readInt(kNatGetPedCombatMovement, want), "GET_PED_COMBAT_MOVEMENT is not in this build or faulted"});
+        ps.push_back(Promise{"movement", readInt(kNatGetPedCombatMovement, want[1]), "GET_PED_COMBAT_MOVEMENT is not in this build or faulted"});
     }
     if (req.has("range")) {
-        const int want = int(req.num("range", 2));
-        uint64_t a[3] = {ped.a, ped.b, uint64_t(want)};
+        uint64_t a[3] = {ped.a, ped.b, uint64_t(want[2])};
         if (callVoid(b1794606036::nat::kSetPedCombatRange, a, 3)) ++applied;
         sent.push("SET_PED_COMBAT_RANGE");
-        ps.push_back(Promise{"range", readInt(kNatGetPedCombatRange, want), "GET_PED_COMBAT_RANGE is not in this build or faulted"});
+        ps.push_back(Promise{"range", readInt(kNatGetPedCombatRange, want[2]), "GET_PED_COMBAT_RANGE is not in this build or faulted"});
     }
     if (req.has("targetLoss")) {
-        uint64_t a[3] = {ped.a, ped.b, uint64_t(int(req.num("targetLoss", 1)))};
+        uint64_t a[3] = {ped.a, ped.b, uint64_t(want[3])};
         if (callVoid(b1794606036::nat::kSetPedTargetLossResponse, a, 3)) ++applied;
         sent.push("SET_PED_TARGET_LOSS_RESPONSE");
-        ps.push_back(promiseUnreadable("targetLoss", "this build has no getter for SET_PED_TARGET_LOSS_RESPONSE"));
+        ps.push_back(promiseSetting("targetLoss", "SET_PED_TARGET_LOSS_RESPONSE", ped, [want = want[3]](const PedSettings& s) { return !s.mind ? -1 : s.targetLoss == want ? 1 : 0; }));
     }
     const std::string target = ledgerIdOf(ped);
     if (ps.empty()) return envelope("refused", "engine.tasks", target, {}, {}, {}, "ped.behavior: give at least one of ability, movement, range, targetLoss");
-    Json value = Json::object().set("applied", applied);
+    Json value = Json::object().set("applied", applied).set("asked", std::move(asked));
     if (!req.boolean("readback", false)) return sentOnly(target, std::move(value), std::move(sent));
     return startReadback("ped.behavior", ped, target, std::move(ps), std::move(value), readbackWait(req, 200, 2000), {}, req.boolean("async", false));
 }
@@ -689,8 +739,13 @@ Json opPedCalm(const Json& req, std::string& err) {
     ps.push_back(promiseBool("eventsBlocked", kNatGetBlockingOfNonTempEvents, "_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS", ped, true));
     ps.push_back(promiseBool("notFleeing", b1794606036::nat::kIsPedFleeing, "IS_PED_FLEEING", ped, false));
     if (freeze) ps.push_back(promiseBool("frozen", kNatIsEntityFrozen, "_IS_ENTITY_FROZEN", ped, true));
-    ps.push_back(promiseUnreadable("keepTask", kNoKeepTaskGetter));
-    ps.push_back(promiseUnreadable("fleeAttributes", "this build has no GET_PED_COMBAT_ATTRIBUTE to read AlwaysFlee / DisableFleeFromCombat back"));
+    ps.push_back(promiseKeepTask("keepTask", ped, true));
+    ps.push_back(Promise{"fleeAttributes", [ped]() -> int {
+                             bool flees = true, stays = false;
+                             uint64_t a[3] = {ped.a, ped.b, uint64_t(b1794606036::combat::kFlagAlwaysFlee)}, b[3] = {ped.a, ped.b, uint64_t(b1794606036::combat::kFlagDisableFleeFromCombat)};
+                             if (!hasNative(kNatGetPedCombatAttribute) || !callBool(kNatGetPedCombatAttribute, a, 3, &flees) || !callBool(kNatGetPedCombatAttribute, b, 3, &stays)) return -1;
+                             return !flees && stays ? 1 : 0;
+                         }, "_GET_PED_COMBAT_ATTRIBUTE is not in this build or faulted"});
     return startReadback("ped.calm", ped, target, std::move(ps), std::move(value), readbackWait(req, 600, 3000), std::move(warnings), req.boolean("async", false));
 }
 
@@ -937,7 +992,32 @@ bool blipsAvailable(std::string* why) {
     return ok;
 }
 
-Json opBlipAdd(const Json& req, std::string& err) {
+// What the map says about a blip that was asked for: its icon and whom it follows. Each only when it was asked.
+Json readBlipSettings(int id, uint32_t icon, Ent follows, float scale, bool& wrong, bool& unread) {
+    Json v = Json::object();
+    if (scale > 0) {
+        float now = 0;
+        const bool got = readBlipScale(id, now);
+        v.set("scale", got ? Json(std::round(double(now) * 1000) / 1000) : Json());
+        got ? (wrong |= std::fabs(now - scale) > 0.01f) : (unread = true);
+    }
+    if (icon) {
+        uint32_t now = 0;
+        const bool got = readBlipSprite(id, now);
+        v.set("icon", got ? Json(hex32(now)) : Json());
+        got ? (wrong |= now != icon) : (unread = true);
+    }
+    if (follows.valid()) {
+        uint64_t a[3] = {follows.a, follows.b, uint64_t(b1794606036::nat::kBlipAttachHash)};
+        int64_t on = 0;
+        const bool got = hasNative(kNatGetBlipFromEntity) && callInt(kNatGetBlipFromEntity, a, 3, &on);
+        v.set("follows", got ? Json(int(int32_t(on)) == id) : Json());
+        got ? (wrong |= int(int32_t(on)) != id) : (unread = true);
+    }
+    return v;
+}
+
+Json opBlipAdd(const Json& req, int connId, uint64_t connGen, std::string& err) {
     std::string why;
     if (!blipsAvailable(&why)) return envelope("unsupported", "engine.blips", "blip", {}, {}, {}, why);
     const uint32_t style = req.has("style") ? parseHash(*req.get("style")) : joaat("blip_style_enemy");
@@ -970,44 +1050,69 @@ Json opBlipAdd(const Json& req, std::string& err) {
         uint64_t ia[3] = {uint64_t(blipId), uint64_t(parseHash(*req.get("icon"))), 0};
         callVoid(b1794606036::nat::kSetBlipSprite, ia, 3);
     }
-    if (req.has("scale") && hasNative(b1794606036::nat::kSetBlipScale)) {
-        uint64_t sa[2] = {uint64_t(blipId), fCell(float(req.num("scale", 1.0)))};
-        callVoid(b1794606036::nat::kSetBlipScale, sa, 2);
-    }
+    const float scale = req.has("scale") ? float(req.num("scale", 1.0)) : 0.0f;
+    if (scale > 0) sizeBlip(int(blipId), scale);
     g_blips[int(blipId)] = attachEnt;
-    bool ex = false;
-    uint64_t ea[1] = {uint64_t(blipId)};
-    callBool(b1794606036::nat::kDoesBlipExist, ea, 1, &ex);
-    return envelope(ex ? "verified" : "dispatched", "engine.blips", "blip:" + std::to_string(blipId),
-                    Json::object().set("blipId", int(blipId)).set("exists", ex).set("attached", hasEnt),
-                    Json::object().set("method", "DOES_BLIP_EXIST"));
+    const uint32_t icon = req.has("icon") ? parseHash(*req.get("icon")) : 0;
+    return settleLater("blip.add", "engine.blips", "blip:" + std::to_string(blipId), connId, connGen, 3, [blipId, hasEnt, attachEnt, icon, scale]() -> Json {
+        bool ex = false, wrong = false, unread = false;
+        uint64_t ea[1] = {uint64_t(blipId)};
+        callBool(b1794606036::nat::kDoesBlipExist, ea, 1, &ex);
+        Json now = readBlipSettings(int(blipId), icon, hasEnt ? attachEnt : Ent{}, scale, wrong, unread);
+        return envelope(!ex ? "dispatched" : wrong || unread ? "partial" : "verified", "engine.blips", "blip:" + std::to_string(blipId),
+                        Json::object().set("blipId", int(blipId)).set("exists", ex).set("attached", hasEnt).set("read", std::move(now)),
+                        Json::object().set("method", "DOES_BLIP_EXIST, the blip's own icon and size and GET_BLIP_FROM_ENTITY, three frames later"), {},
+                        wrong ? "the map shows another icon or size, or it follows something else" : unread ? "its icon, its size or what it follows could not be read" : "");
+    });
 }
 
-Json opBlipUpdate(const Json& req, std::string& err) {
+bool blipThere(int id) {
+    bool there = false;
+    uint64_t a[1] = {uint64_t(uint32_t(id))};
+    return callBool(b1794606036::nat::kDoesBlipExist, a, 1, &there) && there;
+}
+
+Json opBlipUpdate(const Json& req, int connId, uint64_t connGen, std::string& err) {
     const int id = int(req.num("blipId", 0));
     if (!id) { err = "blip.update: \"blipId\" required"; return {}; }
-    if (req.has("pos")) {
-        Vec3 at{};
+    if (!blipThere(id)) return envelope("failed", "engine.blips", "blip:" + std::to_string(id), {}, {}, {}, "there is no such blip");
+    Vec3 at{};
+    const bool moved = req.has("pos"), scaled = req.has("scale");
+    if (moved) {
         if (!parseReqVec3(req, "pos", at, err)) return {};
         uint64_t c0 = 0, c1 = 0; packVec3(at, c0, c1);
         uint64_t a[3] = {uint64_t(id), c0, c1};
         callVoid(b1794606036::nat::kSetBlipCoords, a, 3);
     }
-    if (req.has("scale")) {
-        uint64_t a[2] = {uint64_t(id), fCell(float(req.num("scale", 1.0)))};
-        callVoid(b1794606036::nat::kSetBlipScale, a, 2);
-    }
-    return envelope("verified", "engine.blips", "blip:" + std::to_string(id), Json::object().set("blipId", id));
+    const float scale = float(req.num("scale", 1.0));
+    if (scaled && !(scale > 0 && scale <= 10)) { err = "blip.update: \"scale\" is above 0 and at most 10"; return {}; }
+    if (scaled) sizeBlip(id, scale);
+    return settleLater("blip.update", "engine.blips", "blip:" + std::to_string(id), connId, connGen, 2, [id, at, moved, scaled, scale]() -> Json {
+        Vec3 now{};
+        uint64_t a[1] = {uint64_t(uint32_t(id))};
+        const bool there = blipThere(id), got = moved && callVec3(b1794606036::nat::kGetBlipCoords, a, 1, &now), ok = there && (!moved || (got && dist2(now, at) < 1.0f));
+        Json v = Json::object().set("blipId", id).set("exists", there);
+        if (got) v.set("pos", Json::array().push(double(now.x)).push(double(now.y)).push(double(now.z)));
+        float size = 0;
+        const bool sized = !scaled || (readBlipScale(id, size) && std::fabs(size - scale) <= 0.01f);
+        if (scaled && size > 0) v.set("scale", double(size));
+        return envelope(!there ? "failed" : !ok || !sized ? "partial" : "verified", "engine.blips", "blip:" + std::to_string(id), std::move(v), Json::object().set("method", "GET_BLIP_COORDS and the blip's own size two frames later"), {},
+                        !there ? "the blip is gone" : !ok ? "it stands elsewhere" : !sized ? "its size could not be set" : "");
+    });
 }
 
-Json opBlipRemove(const Json& req, std::string& err) {
+Json opBlipRemove(const Json& req, int connId, uint64_t connGen, std::string& err) {
     const int id = int(req.num("blipId", 0));
     if (!id) { err = "blip.remove: \"blipId\" required"; return {}; }
+    if (!blipThere(id)) return envelope("failed", "engine.blips", "blip:" + std::to_string(id), Json::object().set("removed", false), {}, {}, "there is no such blip");
     alignas(16) uint64_t cell[2] = {uint64_t(uint32_t(id)), 0};
     uint64_t a[1] = {reinterpret_cast<uint64_t>(cell)};
     callVoid(b1794606036::nat::kRemoveBlip, a, 1);
     g_blips.erase(id);
-    return envelope("verified", "engine.blips", "blip:" + std::to_string(id), Json::object().set("removed", true));
+    return settleLater("blip.remove", "engine.blips", "blip:" + std::to_string(id), connId, connGen, 2, [id]() -> Json {
+        const bool gone = !blipThere(id);
+        return envelope(gone ? "verified" : "failed", "engine.blips", "blip:" + std::to_string(id), Json::object().set("removed", gone), Json::object().set("method", "DOES_BLIP_EXIST two frames later"), {}, gone ? "" : "the map still has it");
+    });
 }
 
 // ---- Safe Camera Director (NO player-noclip fallback!) --------------------------------------
@@ -1220,43 +1325,54 @@ void enableScriptCamRendering() {
 }
 
 // Reads the currently rendered camera's world pose (falls back to active script cam if needed).
-void readRenderedCamPose(Vec3& posOut, Vec3& rotDegOut, float& fovOut) {
+// Cached components are useful for projection, but must never count as readback.
+struct PoseRead {
+    bool pos = false, rot = false, fov = false;
+    bool complete() const { return pos && rot && fov; }
+};
+PoseRead readRenderedCamPose(Vec3& posOut, Vec3& rotDegOut, float& fovOut) {
+    PoseRead read;
     posOut = g_camDir.lastPos;
     rotDegOut = g_camDir.lastRotDeg;
     fovOut = g_camDir.lastFov;
     if (g_camDir.camId >= 0 && camExistsNative(g_camDir.camId)) {
         if (hasNative(kNatGetCamCoord)) {
             uint64_t a[1] = {uint64_t(g_camDir.camId)};
-            callVec3(kNatGetCamCoord, a, 1, &posOut);
+            read.pos = callVec3(kNatGetCamCoord, a, 1, &posOut);
         }
         if (hasNative(kNatGetCamRot)) {
             uint64_t a[2] = {uint64_t(g_camDir.camId), 2};
             Vec3 rRad{};
             if (callVec3(kNatGetCamRot, a, 2, &rRad)) {
+                read.rot = true;
                 rotDegOut = Vec3{rRad.x * kRadToDeg, rRad.y * kRadToDeg, rRad.z * kRadToDeg};
             }
         }
         if (hasNative(kNatGetCamFov)) {
             uint64_t a[1] = {uint64_t(g_camDir.camId)};
             float f = 0;
-            if (callFloat(kNatGetCamFov, a, 1, &f) && f > 1.0f && f < 175.0f) fovOut = f;
+            read.fov = callFloat(kNatGetCamFov, a, 1, &f) && f > 1.0f && f < 175.0f;
+            if (read.fov) fovOut = f;
         }
-        return;
+        return read;
     }
     if (hasNative(b1794606036::nat::kGetFinalRenderedCamCoord)) {
-        callVec3(b1794606036::nat::kGetFinalRenderedCamCoord, nullptr, 0, &posOut);
+        read.pos = callVec3(b1794606036::nat::kGetFinalRenderedCamCoord, nullptr, 0, &posOut);
     }
     if (hasNative(b1794606036::nat::kGetFinalRenderedCamRot)) {
         uint64_t a[1] = {2};
         Vec3 rRad{};
         if (callVec3(b1794606036::nat::kGetFinalRenderedCamRot, a, 1, &rRad)) {
+            read.rot = true;
             rotDegOut = Vec3{rRad.x * kRadToDeg, rRad.y * kRadToDeg, rRad.z * kRadToDeg};
         }
     }
     if (hasNative(kNatGetFinalRenderedCamFov)) {
         float f = 0;
-        if (callFloat(kNatGetFinalRenderedCamFov, nullptr, 0, &f) && f > 1.0f && f < 175.0f) fovOut = f;
+        read.fov = callFloat(kNatGetFinalRenderedCamFov, nullptr, 0, &f) && f > 1.0f && f < 175.0f;
+        if (read.fov) fovOut = f;
     }
+    return read;
 }
 
 bool projectWorldPointMath(Vec3 w, Vec3 camPos, Vec3 camRotDeg, float fovDeg, float& sx, float& sy, bool& inFront) {
@@ -1677,7 +1793,7 @@ void applyPoseToLiveCam(CamApplySpec spec) {
         g_camDir.lastTargetBone = -1;
     } else if (spec.target.kind != TargetSpec::None) {
         Vec3 tgtWorld{};
-        resolveTargetWorldPos(spec.target, tgtWorld);
+        if (!resolveTargetWorldPos(spec.target, tgtWorld)) return;
         g_camDir.lastTarget = tgtWorld;
         g_camDir.lastTargetEnt = spec.target.ent;
         g_camDir.lastTargetBone = spec.target.kind == TargetSpec::BoneTarget ? spec.target.boneId : -1;
@@ -1835,7 +1951,7 @@ Json startCameraApplyAsync(const std::string& opName, const Json& req, int connI
         std::string whyRead;
         Vec3 actual{}, angles{};
         const auto& s = st->spec;
-        bool matched = rend && parseReqVec3(fresh, "pos", actual, whyRead) &&
+        bool matched = rend && fresh.boolean("poseRead", false) && parseReqVec3(fresh, "pos", actual, whyRead) &&
             parseReqVec3(fresh, "rot", angles, whyRead) &&
             (!s.hasPos || dist3(s.pos, actual) < 0.05f) &&
             (!s.hasFov || std::fabs(fresh.num("fov", 0) - s.fov) < 0.1) &&
@@ -2080,7 +2196,7 @@ Json camDirectorReadFresh() {
     }
     Vec3 pos{}, rotDeg{};
     float fov = g_camDir.lastFov;
-    readRenderedCamPose(pos, rotDeg, fov);
+    const PoseRead read = readRenderedCamPose(pos, rotDeg, fov);
 
     Json out = Json::object()
                    .set("active", exists && (activeNative || rend))
@@ -2090,12 +2206,20 @@ Json camDirectorReadFresh() {
                    .set("leaseHeld", g_camDir.leaseHeld)
                    .set("leaseOwner", g_camDir.leaseOwner)
                    .set("ownedCamCount", int(g_camDir.ownedCams.size()))
-                   .set("pos", vec3Json(pos))
-                   .set("rot", vec3Json(rotDeg))
-                   .set("fov", std::round(fov * 100.0) / 100.0)
-                   .set("roll", std::round(rotDeg.y * 100.0) / 100.0);
+                   .set("poseRead", read.complete())
+                   .set("pos", read.pos ? vec3Json(pos) : Json())
+                   .set("rot", read.rot ? vec3Json(rotDeg) : Json())
+                   .set("fov", read.fov ? Json(std::round(fov * 100.0) / 100.0) : Json())
+                   .set("roll", read.rot ? Json(std::round(rotDeg.y * 100.0) / 100.0) : Json());
     if (g_camDir.pointing) {
-        out.set("mode", "lookAt").set("target", vec3Json(g_camDir.lastTarget));
+        TargetSpec target;
+        target.ent = g_camDir.lastTargetEnt;
+        target.offset = g_camDir.lastTargetOffset;
+        target.boneId = g_camDir.lastTargetBone;
+        target.kind = target.boneId >= 0 ? TargetSpec::BoneTarget : TargetSpec::EntityTarget;
+        Vec3 point = g_camDir.lastTarget;
+        const bool resolved = !target.ent.valid() || resolveTargetWorldPos(target, point);
+        out.set("mode", "lookAt").set("target", resolved ? vec3Json(point) : Json());
         if (g_camDir.lastTargetEnt.valid()) out.set("targetEntity", ledgerIdOf(g_camDir.lastTargetEnt));
         if (g_camDir.lastTargetBone >= 0) out.set("targetBone", g_camDir.lastTargetBone);
     } else if (exists) {
@@ -2307,7 +2431,11 @@ Json opCameraFrame(const Json& req, int connId, uint64_t connGen, std::string& e
 }
 
 Json opCameraStatus(const Json& /*req*/, std::string& /*err*/) {
-    return envelope("verified", "engine.camera", "camera", camDirectorReadFresh(),
+    Json fresh = camDirectorReadFresh();
+    if (!fresh.boolean("poseRead", false))
+        return envelope("partial", "engine.camera", "camera", std::move(fresh), {},
+                        {"camera pose readback incomplete; unavailable components are null"});
+    return envelope("verified", "engine.camera", "camera", std::move(fresh),
                     Json::object().set("method", "fresh native readback"));
 }
 
@@ -2326,9 +2454,24 @@ Json opCameraRelease(const Json&, int connId, uint64_t connGen, std::string&) {
                         .set("rendering", false));
 }
 
+// POINT_CAM_AT_* follows the subject on its own. A rolled shot uses SET_CAM_ROT
+// instead, and non-ped bones use a point, so refresh those aims as the subject moves.
+static void tickDirectorAim(double deadline) {
+    if (!g_camDir.pointing || !g_camDir.lastTargetEnt.valid() || nowMs() >= deadline) return;
+    if (std::fabs(g_camDir.lastRoll) <= 0.01f) {
+        if (g_camDir.lastTargetBone < 0 && hasNative(b1794606036::nat::kPointCamAtEntity)) return;
+        if (g_camDir.lastTargetBone >= 0 && hasNative(kNatPointCamAtPedBone) &&
+            entityKind(g_camDir.lastTargetEnt) == "ped") return;
+    }
+    CamApplySpec spec;
+    spec.hasRoll = true;
+    spec.roll = g_camDir.lastRoll;
+    applyPoseToLiveCam(std::move(spec));
+}
+
 static const OpModule kCameraDirectorExtras{"engine.camera", cameraAvailable, {
     {"camera.set", opCameraSet, "pos: [x,y,z] m; target: entity|{entity,bone,offset}|[x,y,z]; rot: [pitch,roll,yaw] deg; fov: deg; roll: deg; frame: bool", "waits across frames until IS_CAM_RENDERING and reads back pose", true},
     {"camera.frame", opCameraFrame, "target: entity|{entity,bone,offset}|[x,y,z]", "projects center and 8 bounding corners via GET_SCREEN_COORD_FROM_WORLD_COORD and checks world.raycast when present", true},
-}};
+}, {tickDirectorAim}};
 
 }  // namespace ks

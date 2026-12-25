@@ -139,7 +139,9 @@ export function install({E,s,req,globals,sleep,GtaError,log=()=>{}}) {
     }
     function sent(settings,want) {
       const l = settings?.lights;
-      require(l?.confirmed === null && equal(l.asked,want) && vec(l.sent,3,0,1) &&
+      // An addon that reads the lamps back says confirmed; an older one only what it sent.
+      const readBack = l?.confirmed === true && Array.isArray(l.read) && l.read.length > 0 && equal(l.asked,want);
+      require(readBack || l?.confirmed === null && equal(l.asked,want) && vec(l.sent,3,0,1) &&
         l.sent.every((n,i)=>Math.abs(n-want[i]/255)<=.001), 'emitter dispatch receipt missing or different');
     }
     async function set(rgb) {

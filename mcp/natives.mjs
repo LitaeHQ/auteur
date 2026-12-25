@@ -80,6 +80,7 @@ export class Natives {
   // The file for this game build: ViceHook's data folder in the repo (upstream/vicehook), or AUTEUR_NATIVES.
   load(gameBuild) {
     if (this.list.length && this.build === gameBuild) return true;
+    if (this.list.length && gameBuild && String(this.dbBuild) === String(gameBuild)) { this.build = gameBuild; return true; }  // read before the game was asked which one it is
     const dirs = [path.join(HERE, 'data'), path.join(HERE, '..', 'upstream', 'vicehook', 'data')];
     // An older local catalogue must never shadow the matching SDK catalogue.
     // Offline search and the simulator (build 1) have no game image of their own.
@@ -128,9 +129,13 @@ export class Natives {
     const byId = new Map(this.list.map(n => [BigInt(n.id), n]));
     const cells = t => (t === 'entity' || t === 'vector3' ? 2 : 1);
     this.named = 0;
+    // Every other name a native goes by, added once all main names are in: a call copied out of the game's decompiled
+    // scripts, or from an older list, finds the same native.
+    const others = [];
     for (const [id, x] of Object.entries(extra)) {
       const n = byId.get(BigInt(id));
       if (!n) continue;
+      others.push([n, [x.n, n.name, ...(x.a || [])]]);
       if (x.d) n.desc = x.d; else if (x.ev) n.note = x.ev;
       if (n.conf !== 'unnamed') {
         if (x.pn && x.pn.length === n.params.length) n.pnames = x.pn;
@@ -149,6 +154,12 @@ export class Natives {
       if (this.byName.get(old) === n) this.byName.set(old, undefined);
       if (!this.byName.get(n.name.toUpperCase())) this.byName.set(n.name.toUpperCase(), n);
       this.named++;
+    }
+    for (const [n, names] of others) for (const name of names) {
+      const key = name.toUpperCase();
+      if (key === n.name.toUpperCase()) continue;
+      (n.also ??= []).includes(name) || n.also.push(name);
+      if (!this.byName.get(key)) this.byName.set(key, n);
     }
   }
 
@@ -201,7 +212,7 @@ export class Natives {
     const showCommon = p => p.common?.length && (p.type !== 'vector3' || p.common[0].n >= 4 || p.common[0].value === '<0, 0, 0>');
     const params = d.params.map(p => [p.type, p.name !== p.type && p.name, p.unit && p.unit !== p.type && '[' + p.unit + ']', p.struct || (p.pointer && 'pointer'),
       showCommon(p) && 'often ' + p.common.map(x => x.value).join('/')].filter(Boolean).join(' '));
-    return `${n.name}(${params.join(', ')})${n.ret ? ' -> ' + n.ret : ''}${d.returnUnit && d.returnUnit !== n.ret ? ' ' + d.returnUnit : ''}  [${n.ns}${n.conf ? ', ' + n.conf : ''}]${d.unit ? `  {unit: ${d.unit}; prefer ${d.preferred}}` : ''}`;
+    return `${n.name}(${params.join(', ')})${n.also ? ` (also ${n.also.slice(0, 3).join(', ')})` : ''}${n.ret ? ' -> ' + n.ret : ''}${d.returnUnit && d.returnUnit !== n.ret ? ' ' + d.returnUnit : ''}  [${n.ns}${n.conf ? ', ' + n.conf : ''}]${d.unit ? `  {unit: ${d.unit}; prefer ${d.preferred}}` : ''}`;
   }
 
   hint(n) {
@@ -217,7 +228,7 @@ export class Natives {
 
   find(name) {
     const u = String(name).trim().toUpperCase();
-    if (/^0X[0-9A-F]{1,16}$/.test(u)) return this.byId(u);
+    if (/^_?0X[0-9A-F]{1,16}$/.test(u)) return this.byId(u.replace('_', ''));  // the scripts write a nameless one as _0x...
     return this.byName.get(u) || this.byName.get('_' + u) || null;
   }
 
@@ -227,7 +238,7 @@ export class Natives {
     const hits = [];
     for (const n of this.list) {
       const hay = n.name.toUpperCase() + ' ' + n.ns;
-      if (!words.every(w => hay.includes(w))) continue;
+      if (!words.every(w => hay.includes(w)) && !(n.also && words.every(w => (n.also.join(' ').toUpperCase() + ' ' + hay).includes(w)))) continue;
       const nameHits = words.filter(w => n.name.toUpperCase().includes(w)).length;
       const rank = RANK[n.conf] ?? (n.borrowed ? (/proven|verified|official|high/.test(n.conf) ? 4 : /low|guess|stub/.test(n.conf) ? 8 : 6) : 5);
       hits.push({ n, score: rank * 10 - nameHits * 3 + n.name.length / 100 });
@@ -275,7 +286,19 @@ function pointer(v, where, need, ref, sizes, depth) {
   }
   if ('use' in v) {
     if (!sizes.has(v.use)) bad('unknown buffer ' + v.use);
-    return { use: v.use, offset: count(v.offset ?? 0, sizes.get(v.use) - 1, where + ' offset') };
+    // as: the value a native wrote there earlier in this batch, not the address of it
+    const width = v.as === undefined ? 1 : FIELD_BYTES.get(v.as);
+    if (!width || width > 8 || v.as === 'text') bad(`as is the type of the value to pass (i32, u32, hash, float, i64, u64), got "${v.as}"`);
+    return { use: v.use, offset: count(v.offset ?? 0, sizes.get(v.use) - width, where + ' offset'), ...(v.as === undefined ? {} : { as: v.as }) };
+  }
+  // A list as the game's own scripts make one: its length at 8, the size of an entry at 16, the entries from 40 on. The
+  // whole stands 8 past a multiple of 16, so that places in the entries are where the game reads them.
+  if ('list' in v) {
+    if (!Array.isArray(v.list) || !v.list.length || v.list.length > 256) bad('list expects 1..256 entries: { struct: {...}, size } or [type, value]');
+    const entries = v.list.map(e => (e?.struct ? e : Array.isArray(e) && e.length === 2 ? { struct: { 0: e }, size: ['vector3', 'entity'].includes(e[0]) ? 16 : FIELD_BYTES.get(e[0]) } : bad('an entry of a list is { struct: {...}, size } or [type, value]')));
+    const stride = entries[0].size;
+    if (!Number.isInteger(stride) || entries.some(e => e.size !== stride)) bad('every entry of a list needs the same size');
+    return pointer({ struct: [[16, 'i32', entries.length], [24, 'i32', stride], ...entries.map((e, i) => [48 + i * stride, 'inline', e])], size: 48 + entries.length * stride, offset: 8 }, where, need, ref, sizes, depth);
   }
   let out, size;
   if ('buf' in v) {
@@ -330,6 +353,7 @@ function pointer(v, where, need, ref, sizes, depth) {
     }) };
     size = out.size = count(v.size ?? end, 65536, where + ' size', Math.max(1, end));
   } else return null;
+  if (v.offset !== undefined) out.offset = count(v.offset, size - 1, where + ' offset');
   if ('name' in v) {
     if (typeof v.name !== 'string' || !v.name || sizes.has(v.name)) bad('empty or repeated buffer name');
     sizes.set(v.name, size);
@@ -397,8 +421,28 @@ function encode(type, value, where, need, ref, sizes = new Map(), depth = 0) {
     }
     case 'vector3': {
       if (value === 'here' || value === 'player') return need('here');
+      // A point worked out when the call is made: on a circle round a place or a thing, aheadDeg further than where `of` is now.
+      if (value && typeof value === 'object' && 'circle' in value) {
+        const { circle: round, of, radiusM, aheadDeg = 40, up = 0, ...stray } = value;
+        if (Object.keys(stray).length) bad(`a circle has no ${Object.keys(stray).join(', ')}: { circle: entity or [x, y, z], of: entity, radiusM, aheadDeg = 40, up = 0 }`);
+        if (!(radiusM > 0 && radiusM <= 5000) || !(Math.abs(aheadDeg) > 0 && Math.abs(aheadDeg) <= 180) || !Number.isFinite(up)) bad('{ circle, of, radiusM, aheadDeg, up }: radiusM is 0 to 5000 metres, aheadDeg up to 180 degrees (negative: clockwise), up is metres above the middle');
+        const mid = Array.isArray(round) ? { at: round.map(Number) } : { round: encode('entity', round, where, need, ref, sizes, depth) };
+        if (mid.at && (mid.at.length !== 3 || !mid.at.every(Number.isFinite))) bad('circle is an entity or [x, y, z]');
+        const spec = { ...mid, of: encode('entity', of, where, need, ref, sizes, depth), r: radiusM, ahead: aheadDeg, up };
+        return [{ circle: spec, part: 0 }, { circle: spec, part: 1 }];
+      }
+      // The same, on a line through points: aheadM further than where `of` is on it now.
+      if (value && typeof value === 'object' && 'route' in value) {
+        const { route, of, aheadM = 100, ...stray } = value;
+        if (Object.keys(stray).length) bad(`a route has no ${Object.keys(stray).join(', ')}: { route: [[x, y, z], ...], of: entity, aheadM = 100 }`);
+        if (!Array.isArray(route) || route.length < 2 || route.length > 64 || !route.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) bad('{ route, of, aheadM }: route is 2 to 64 points [x, y, z]');
+        if (route.some((p, i) => i && Math.hypot(p[0] - route[i - 1][0], p[1] - route[i - 1][1]) < 0.5)) bad('{ route }: two points in a row are the same place');
+        if (!(Math.abs(aheadM) <= 5000)) bad('{ route, of, aheadM }: aheadM is up to 5000 metres');
+        const spec = { points: route, of: encode('entity', of, where, need, ref, sizes, depth), ahead: aheadM };
+        return [{ route: spec, part: 0 }, { route: { ...spec }, part: 1 }];
+      }
       const v = Array.isArray(value) ? value : value && typeof value === 'object' ? [value.x, value.y, value.z] : null;
-      if (!v || v.length !== 3 || v.some(x => typeof x !== 'number' || !Number.isFinite(x))) return bad('expects [x, y, z], or "here"');
+      if (!v || v.length !== 3 || v.some(x => typeof x !== 'number' || !Number.isFinite(x))) return bad('expects [x, y, z], "here", { circle, of, radiusM } for a point on a circle, or { route, of, aheadM } for one on a line through points');
       return [hex(BigInt(floatBits(v[0])) | (BigInt(floatBits(v[1])) << 32n)), floatBits(v[2])];
     }
     default: {  // any
@@ -423,7 +467,8 @@ function decode(ret, cells, str) {
       const signed = BigInt.asIntN(64, c[0]);  // a negative number the game sign-extended to the whole cell
       return signed < 0n && signed >= -0x80000000n ? Number(signed) : hex(c[0]);
     }
-    case 'uint': return c[0] > 0xFFFFFFFFn ? hex(c[0]) : lo(c[0]);
+    // A hash above 0x7FFFFFFF comes back with its sign spread over the whole cell: the 32 bits are the hash.
+    case 'uint': return c[0] > 0xFFFFFFFFn && c[0] < 0xFFFFFFFF80000000n ? hex(c[0]) : lo(c[0]);
     case 'entity': return (c[0] | c[1]) === 0n ? null : `${hex(c[0])}:${hex(c[1])}`;
     case 'vector3': return [round(bitsFloat(lo(c[0]))), round(bitsFloat(Number(c[0] >> 32n))), round(bitsFloat(lo(c[1])))];
     default: {
@@ -492,8 +537,18 @@ export function auditedSignature(n) {
   return { names: ov.names, defaults: Object.fromEntries(Object.entries(ov.defaults || {}).map(([i, v]) => [ov.names[i] ?? i, v])), minArgs, maxArgs: n.params.length };
 }
 
+// The ways to write one value: { model: "maverick" } alone is the argument of a native that takes one, not a list of names.
+const ONE_VALUE = ['model', 'joaat', 'hash', 'str', 'float', 'cell', 'buf', 'struct', 'list', 'ref', 'use', 'cells', 'objectId', 'circle', 'route'];
+// A parameter that takes a model: this build knows models by the 64-bit key of their name, not by its joaat.
+function takesModel(n, p) {
+  const seen = (p?.common || []).map(c => String(c.value)), keys = seen.some(v => /^0x[0-9a-f]{9,16}$/i.test(v));
+  if (!keys && seen.some(v => /^(?:0x[0-9a-f]{5,8}$|Hash\()/i.test(v))) return false;  // the scripts give it a 32-bit hash
+  return /model(?:hash)?$/i.test(p?.name || '') || (p?.from || []).some(f => /^GET_ENTITY_MODEL$|_MODEL_FROM_/.test(f.native)) || (keys && /MODEL/.test(n.name));
+}
+
 function resolveArgs(n, rawArgs, natives, where0) {
   const ov = SIGNATURE_OVERRIDES[n.name];
+  if (n.params.length === 1 && rawArgs && !Array.isArray(rawArgs) && typeof rawArgs === 'object' && ONE_VALUE.some(k => k in rawArgs) && !natives.details(n).params.some(p => p.name in rawArgs)) rawArgs = [rawArgs];
   // Named-argument object form: native.call("GET_ENTITY_MAX_HEALTH", { entity: me, includeModifiers: false })
   if (rawArgs && !Array.isArray(rawArgs) && typeof rawArgs === 'object') {
     const names = natives.details(n).params.map(p => p.name);
@@ -522,6 +577,14 @@ function resolveArgs(n, rawArgs, natives, where0) {
     }
   }
   return arr;
+}
+
+// A parameter the game's scripts always give a place in memory for, and never a number: a native that writes its answer
+// there faults on 0, and some leave the game half way (OPEN_SEQUENCE_TASK: no sequence can be opened any more).
+function wantsPlace(p, cells, where) {
+  if (!p?.pointer || !/never a literal/.test(p.note || '') || cells.length !== 1) return;
+  const c = cells[0], n = typeof c === 'number' ? c : typeof c === 'string' && /^(?:0x[0-9a-f]+|\d+)$/i.test(c) ? Number(c) : null;
+  if (n !== null && n < 0x10000) throw new Error(`${where} is a place in memory the native reads or writes, and it got ${n}. Give it one: { buf: 8, name: "out" } (or { struct: {...}, name: "out" }), and { read: { out: { value: [0, "i32"] } } } as the option of the call to read what it wrote`);
 }
 
 // Turns [{name, args}] into one batch for the game, and its answer back into values. Lookups the arguments ask for
@@ -574,7 +637,10 @@ export function buildCalls(natives, calls) {
             if (nums.some(x => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) > 2 * Math.PI))
               warnings.push(`${n.name} ${p.name || 'argument ' + (i + 1)} expects radians, magnitude exceeds 2π. Convert degrees with * Math.PI / 180.`);
           }
-          cells.push(...encode(type, args[i], `${where0} argument ${i + 1} (${type})`, need, ref, sizes));
+          const plainName = (type === 'uint' || type === 'any') && typeof args[i] === 'string' && !/^(?:0x[0-9a-f]+|-?\d+|\$\d+)$/i.test(args[i].trim());
+          const own = encode(type, plainName && takesModel(n, p) ? { model: args[i] } : args[i], `${where0} argument ${i + 1} (${type})`, need, ref, sizes);
+          if (call.unsafe !== true) wantsPlace(p, own, `${where0} argument ${i + 1}`);
+          cells.push(...own);
         });
       } catch (e) { throw new Error(e.message + '. ' + natives.hint(n)); }
       for (let i = cells.length; i < n.cells; i++) cells.push(0);  // cells the database counts beyond the named parameters

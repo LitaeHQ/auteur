@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { install,api } from '../../mcp/lang/modules/set_layout.mjs';
+import { RUNNING } from './fake-bridge.mjs';
 
 const set = install({GtaError:Error}).globals.setLayout;
 const fixture = {
@@ -153,7 +154,7 @@ test('bad cycles, ambiguous names, scaled or wrong-model snapshots never become 
     s=>{s.props.urn.offset[2]=1},
     s=>{s.props.urn.on='missing'},
     s=>{s.props.urn.asset='missing'},
-    s=>{s.props.urn.scale=2},
+    s=>{s.props.urn.scale=21},
     s=>{s.props.urn.offset=[0,,0]},
     s=>{s.props.urn.rot=[10,20,30]},
     s=>{s.props.URN=s.props.urn},
@@ -192,7 +193,7 @@ test('existing prefab.build consumes the clean request unchanged in a stubbed la
   engine.know=async()=>null;
   engine.hello=async()=>({player:'0x9:0x9',protocol:4,simulator:true,pid:27,instance:'geometry-fixture'});
   const calls=[];
-  engine.bridge={connect:async()=>{},notices:[],noticesTold:0, request:async(op,value)=>{
+  engine.bridge={...RUNNING,connect:async()=>{},notices:[],noticesTold:0, request:async(op,value)=>{
     calls.push({op,value:structuredClone(value)});
     return {ok:true,state:'verified',value:{assembly:'fixture',name:'set-check',partsRead:[]}};
   }};

@@ -1,0 +1,309 @@
+// What each call that may change something does with each of its options: the decisions of tools/audit-setters.mjs that no
+// code can make. Everything else on docs/readback.md is worked out from the language itself.
+//
+// One line per decision: `call | CLASS options : reason`. `$` is the call itself, with what it takes before its options.
+//   G  a setting with a getter: a row of mcp/lang/modules/setters.mjs has to prove it, and names the getter
+//   N  a setting without a getter: the reason says what was looked for
+//   A  an action, or how, how long or on whom one is done: the check that shows its effect is looked up by the audit
+//   O  one-way: it cannot be undone, so no row can put it back; the reason says so, and a check of its own shows it
+//   R  changes nothing: it reads, chooses, limits or waits
+// The audit fails on an option without a line, on a line for an option that does not exist, and on a G without a row.
+export const DECISIONS = `
+log check | R $ : writes to the answer of the script, not to the game
+shot | A $ focus distance height angleDeg fov cutSettleMs : a camera of its own for one picture, given back
+shot | R maxWidth overlay fresh format quality save attach frames hdr : how the picture is taken and kept
+me.teleport | G $
+me.teleport | A layer near exact air watchMs holdMs rollback minRoom : how a place to stand is chosen and the landing watched
+me.goto | A $ arrive exact : a teleport to a named place; the place is me.teleport's row
+me.give Ped.give | A $ equip fillAmmo count fit : a gun handed over once; the call reads carried, in the hand and the rounds back
+me.heal | O $ : what hurt them is gone; nobody gives the wounds back
+me.enter me.leave Ped.getIn Ped.getOut | A $ : gets in or out once; the seat is the row of Vehicle.put
+Ped.getIn | A seat pace seconds : how someone gets in
+Ped.getOut | R seconds : how long it is waited for
+me.switchTo | A $ keepPosition : the player becomes somebody else, and back by the same call
+me.press | A $ seconds amount control : a button held for a moment
+Entity Ped Vehicle looks hooks mem native | R $ : the name of a group of calls; each has a line of its own
++Entity.materials | R $ params textures onlyNamed : reads; at most it asks the game to load the model it reads from
+Entity.exists Entity.pos Entity.heading Entity.speed Entity.model Entity.health Entity.info Entity.inspect Entity.distance | R $ : reads
+Entity.name | G $
++Entity.tag +Entity.untag | G $
+Entity.setPos | G $ heading
+Entity.setPos | A exact : whether the height is taken as given or the floor is looked for
+Entity.move Entity.setHeading Entity.face Ped.face Entity.setHealth Entity.freeze Entity.invincible Entity.detach | G $
+Entity.attachTo | G $ offset rot rotDeg bone rotRad
+Entity.attachTo | A rotOrder : in which order the three turns of rot are taken; what comes out is read as rot
+Entity.attachTo | N collision softPinning fixedRot : the native takes them; GET_ENTITY_COLLISION_DISABLED, a ray through it, GET_ENTITY_ATTACHED_TO and entity.attachments() read the same with and without (see below)
+Entity.delete | O $ force : gone for good; the call reads three frames later whether it still exists
+Ped.looks Ped.body Ped.scenarioState Ped.metaped Ped.vehicle Ped.seat Ped.isPlayer | R $ : reads
+Ped.wearLook looks.wear looks.copy looks.put | A $ : a whole look put on; metaped.components is compared before and after
+Ped.hold | G $ freeze resistKnockdown
+Ped.hold | R waitMs : how long it is waited for
+Ped.release Ped.setBody | G $
+Ped.setBody | G control
+Ped.scenario anim.scenario | A $ : begins something to do; whether they are in it is read
+Ped.behavior | G ability movement range targetLoss
+Ped.behavior | R $ : without a setting it changes nothing
+Ped.strip | G $ categories stayUndressed
+Ped.equip metaped.equip metaped.remove | G $
+Ped.drive | A $ to speedKmh style : a drive begun; that the vehicle moves is read
+Ped.fly | A $ to circle follow land heightM radiusM behindM speedKmh altitude liftIfGrounded : a flight begun; the place is read
+Ped.fly | R wait seconds : how long it is waited for
+Ped.stopDriving Ped.stop | A $ : ends what they do; that they stand still is read
+Ped.stop | A immediate : how at once
+Ped.stop | R waitMs : how long it is waited for
+Vehicle.seats Vehicle.occupants Vehicle.driver Vehicle.type Vehicle.topSpeed Vehicle.facts | R $ : reads
+Vehicle.put Vehicle.engine | G $
+Vehicle.repair | O $ : the damage is gone; the engine's and the body's health are read before and after
+entity | R $ : finds something again
+spawn.vehicle | A $ inside keepPrevious at heading : makes one; place, heading and seat are read
+spawn.ped | A $ at heading hold tags : makes someone
+spawn.peds | A $ formation spacing cols at heading facing hold name tags count : makes several
+spawn.bodyguard | A $ type weapons toughness model at : makes someone who guards the player
+spawn.model | A $ kind at heading : makes a thing
+metaped.strip | G $ categories stayUndressed
+metaped.restore | G $
+looks.list looks.query looks.save looks.worn | R $ : reads
+looks.query | R has lacks where limit : what is looked for
+looks.takeOff | A $ : one piece off, looks.worn says it
+cam.acquire | A $ owner : takes the camera for this script; cam.release gives it back
+cam.lookAt | G $ +distance +height +angleDeg +fov
+cam.closeup cam.frame | A $ : points the camera and reads what is in the picture
+cam.set | G $ +pos +target +rot +fov +roll
+cam.set | A +frame : also works out where the target is in the picture
+cam.release cam.view | G $
+cam.status | R $ : reads
+anim.resolve | R actor : for whom it is looked up
+scripts.callers | R id : which function is meant
+anim.resolve anim.scenarios anim.state anim.playing | R $ : reads
+anim.usePoint | A $ : sends someone to a spot of the game
+anim.dictionary | A $ : loads or lets go a set of clips; HAS_ANIM_DICT_LOADED says it
+anim.play | A $ durationMs blendIn blendOut rate phase flags filter : one clip; that it plays, and how far it is, is read
+anim.stop anim.stopLayer | A $ : ends one clip
+anim.scene.play | A $ roles vars origin at flags release beats reset : a scene with its cast; its phase is read
+anim.scene.play | R wait read checkCast timeoutMs : what is waited for and read
+anim.scene.create | A $ flags : makes a scene that does not run yet
+scripts.threads scripts.describe scripts.status scripts.callers | R $ limit : reads
+scripts.stop | A force : also one that Auteur did not start
+scripts.start scripts.stop | A $ : a script of the game begins or ends; its thread is read
+hooks.watch | A $ for name inspectObjects all : listens for a while; the game itself stays as it is
+hooks.read hooks.top hooks.list hooks.methods | R $ since limit ms script method source : reads
+hooks.stop hooks.clear | A $ force : ends listening
+mem.module mem.read mem.scan | R $ count limit from size : reads
+mem.write | G $
+mem.write | R type confirm allowCode : how the value is written, and that it is meant
+world.scan world.vehicles world.peds world.pools world.footing world.ropes world.activity world.survey world.select world.changes world.surfaces world.raycast world.interior world.listBlips world.ground world.path world.lookValue | R $ * : reads
+world.explode | O $ type size audible : an explosion, over within a second; IS_EXPLOSION_IN_SPHERE sees it while it lasts
+world.clear | O $ radius kinds center keepMine keep : what it takes away is gone; the count before and after is read
+world.bullet | O $ damage weapon by : one shot; the health it costs is read
+world.population | G people scenarioPeople traffic parked
+world.population | A $ seconds : how long it is held; null ends it
+world.fire | G $
+world.fire | A flames spread : how it burns
+world.fire | R wait : whether it is waited for
+world.extinguish world.slowMotion | G $
+world.brawl | A $ radius max peds : sends people at each other; IS_PED_IN_COMBAT says it
+world.look | G $ variable
+world.look | N strength : GET_TIMECYCLE_MODIFIER_INDEX names the look and no native its strength (SET_TIMECYCLE_MODIFIER_STRENGTH has no counterpart among the build's natives); the strength shows in the picture only
+world.field | G +value
+world.field | R $ : without a value it reads
+world.rope | A $ lengthM look thicknessM pulls : makes a rope; what it holds is read
+world.staff | A $ people doing count radius warp : sends people to spots of the game
+world.sides | G $ feeling
+world.sides | A red blue player fight : who is on which side, and whether they begin
+game.clock | R $ : without a time it reads; with one it is game.setClock
+game.setClock | G $ +minutes
+game.notify | N $ : no native says which message is up; hud.objective is read back
+game.hud | A $ for x y size name values : text drawn by a job of the addon
+game.every | G $ name
+game.every | A for until while onStop keep : how long and how it ends
+game.job game.jobs game.paused | R $ : reads
+game.stopJob | G $
+game.resume | A $ choose : ends a pause; game.paused says it
+game.resume | R seconds : how long it tries
+game.dialogs | G auto afterMs closeMenuAfter saveWait
+game.dialogs | A show : puts a dialog of its own up; game.paused reads it
+game.dialogs | R $ : without a setting it reads
+game.pause | A $ seconds freeze : a pause that ends by itself; game.paused and the game's clock say it
+game.lightStudy | A $ region targetLuma settleMs take : a series of pictures under several skies, put back afterwards
+game.weather | G $ transitionS freeze
+game.restore | A $ only : puts clock, weather, place, health and stars back in one go; each has a row of its own
+native.NAME native.call native.batch | A $ read ret unsafe : a raw native answers what the game answers and promises nothing
+native.list native.info | R $ of : reads
+facts.query facts.count facts.vehicles facts.weapons facts.places facts.peds | R $ where sort select limit group near within query explain measure by : the knowledge base, not the game
+anim.pair | A $ spacingM durationMs place hold tries withinM bone picture : a clip for two; the distance of their hands is measured
+anim.perform | A $ attempts durationMs checkMs : plays what the words say
+anim.sequence | A $ * : clips after each other
+blocking.take | A $ tolM tolDeg : a rehearsal with a cast that is taken away again
+capture.observe | R $ frames everyMs maxWidth maxAgeMs overlay region threshold inside ignoreMoving ignoreShading tint previous : takes pictures
+Ped.condition | G drunk wet sweat marks clean limp
+Ped.condition | R $ : without a setting it reads
+Ped.walkStyle Ped.cuff Ped.crouch Ped.side Ped.mood | G $
+Ped.knockOut Ped.wakeUp | G $
+Ped.knockOut | A seconds : how long it lasts
+Ped.ragdoll | A $ seconds up toward kmh : a fall; IS_PED_RAGDOLL says it
+intent.expect intent.journal | R $ : reads, or notes how to go back
+intent.correct | A $ journal budgetMs maxAttempts picture settleMs keepBest : asks other calls again until what was asked is measured
+intent.undo intent.place | A $ : puts things where they were or should be, by the calls that have rows
+cue.play | A $ at count seconds strength : a prepared effect made of other calls
+cue.undo | A $ : takes back what a cue did
+cue.playing cue.list | R $ : reads
+Door.open | G share
+Door.open | A $ away toward instant hold : which way, how fast, and whether it stays
+Door.close Door.lock Door.unlock | G $
+Door.release | A $ : the door is the game's again and shuts by itself
+Door.close | A lock instant : how it shuts
+Vehicle.handling | G mass grip speedCap turnCap brakeForce handbrakeForce steeringLock brakeBias tractionBias lowSpeedTractionLoss upshift wheelMass gearRatios estimatedTopSpeed
+Vehicle.handling | R $ : without a value it reads
+Vehicle.resetHandling | G $
+Vehicle.pedals | A $ gas brake seconds : a pedal held for a while; the speed is read
+Vehicle.plate | O $ : the game takes a plate only in the first second of a vehicle, so an old one cannot be put back; the text is read
+Vehicle.sirenForTraffic | G $
+Entity.field | G +value
+Entity.field | R $ : without a value it reads
+Ped.pose | G +rot +move +scale
+Ped.pose | A $ bone : which bone
+Ped.unpose | G $
+weapons.stats | G accuracy_spread recoil_accuracy_max recoil_error_time recoil_recovery_rate
+weapons.stats | R $ : without a value it reads
+weapons.resetStats | G $
+Ped.magazine | G rounds total
+Ped.magazine | R $ : without a value it reads
+fx.play | A $ at on bone offset scale seconds every colour alpha rot : an effect in the air; that it runs is read
+fx.stop | A $ now : ends an effect
+fx.playing | R $ : reads
+Ped.mood | A seconds body force : how long, with the body or without, and over which other mood
+Ped.expression | A $ seconds : a face pulled for a moment; the clip on the face is read
+Vehicle.paint | G $ layer exact
+Vehicle.windowTint Vehicle.setColour Vehicle.fit Vehicle.removePart Vehicle.wheels Vehicle.restore Vehicle.dirt | G $
+Vehicle.fit | G slot
+Vehicle.fit | R any : whether a part of another kit may be tried
+Vehicle.wheels | G colour
+Vehicle.applyPreset | A $ : many parts in one go; the slots are read
+Ped.shoot | A $ shots perSecond friends : shots; the rounds that went are read
+Ped.aim | A $ seconds : aims for a while
+hud.objective | R title : only a hint has one
+hud.objective | A $ seconds : a text for some seconds; the game's own objective is read
+hud.subtitle hud.hint hud.tip hud.toast | N $ title seconds : the game gives the text a number and no native says which text is up; the pictures of the check on texts show them
+hud.clear | A $ : takes a text off
+hud.ask | A $ seconds : a question; the answer is read
+hud.label | G $
+Ped.ammo Ped.items | R $ : reads
+Ped.calm | G $ freeze
+Ped.calm | A clearTasks : whether a flight that is under way is ended
+journey.drive | A $ passenger speedKmh style radiusM settleMs timeoutMs stallMs everyMs : a drive with stops; each arrival is measured
+law.setWanted | G $ hold
+law.setWanted | A seconds remembered : how long, and whether the police forget the face
+law.clear law.release law.ignorePlayer | G $
+law.dispatch | A $ wait wanted : police come; how near is measured
+law.patrol | A $ car officers siren from speedKmh wait : a police car sent on its way
+law.officers | R $ : reads
+Ped.fight Ped.flee | A $ : sends them at or away from somebody; that they do is read
+Ped.arrest | N $ : the game begins no arrest on this build; both getters say so (see below)
+anim.layer | A $ layer filter loop hold durationMs blendIn blendOut rate phase flags fields : a clip on a part of the body; that it plays is read
+anim.layer | R checkMs confirm : how it is looked at
+Ped.giveItem | O $ : the game's transaction only adds; the count before and after is read
+Entity.setMaterial | R $ : without an option it changes nothing
+Entity.setMaterial | G shader param value color colour texture replace tint
+Entity.setMaterial | A slot : which of a person's materials a param is meant for, by number; what is set is read as param and value
+Entity.setMaterial | A scope path : whether this one or every copy changes, and by which way
+Entity.restoreMaterials | G $
+Entity.restoreMaterials | R param : which change is taken back
+materials.restoreAll materials.undoPalette | A $ : takes back what the materials' calls did
+mesh.spawn | A $ at heading picture heightM up gloss collision name : makes a thing with a shape of its own
+mesh.load | R $ picture heightM up gloss : reads a file
+Ped.goTo Ped.follow Ped.wander Ped.patrol | A $ pace withinM distanceM around radius pauseS loop : a walk; the way they went is measured
+Ped.goTo Ped.follow | R wait seconds : how long it is waited for
+Ped.hand | G $ hand
+Ped.hand | A offset rot : how it lies in the hand
+materials.palette | A $ controls apply : colours for several things in one go; each is read back
+Ped.handsUp | A $ pose facing seconds : a posture; the hands are measured
+Ped.cower | A $ from seconds : a posture
+Ped.takeCover | A $ from behind radius pace seconds : runs behind something
+Ped.takeCover | R wait : how long it is waited for
+Ped.jump Ped.climb Ped.throw | A $ toward over seconds : done once; the height or the way is measured
+Ped.carry Ped.putDown | A $ how walk lift into : lifts someone and puts them down; both are asked what they do
+Vehicle.trunk | A $ : someone into the trunk and out again; the seat and the place are read
+Entity.setPicture | G $
+Entity.setPicture | A shader slot size fit : where and how the picture lies
+picture.hang | A $ at heading widthM shape fit : makes a canvas
+place.fit place.align place.snap place.around place.on | A $ face align inset gap scale offset rot attach tolM parent spot heading settle radius : works out a place and sets it by entity.setPos, attachTo and appearance, which have rows; the gap is measured
+place.settle | A $ freeze : lets it fall and says what it rests on
+place.settle | R timeoutMs : how long it is waited for
+place.undo | A $ : puts things where they were
+practical.plan | R $ at camera colour target control settleMs storyMode : works a lamp out and makes nothing
+practical.take | A $ at camera colour target control storyMode settleMs : a lamp for a picture, taken away again
+prefab.build | A $ root parts at heading name : makes a thing of several
+prefab.car | A $ body cabin base at heading lengthM windows inside wheel name : makes a car of other things
+Entity.appearance | G scale alpha resetAlpha visible collision frozen tint lights color
+Entity.appearance | O material : no native takes a shader vector off again; it is read from the entity's list
+Entity.appearance | R $ : without a setting it changes nothing
+Vehicle.doors | G open close lock
+Vehicle.doors | A instant : at once or as the door swings
+Vehicle.doors | R $ : without a setting it reads
+Vehicle.windows | G $
+Vehicle.lights | G on indicators inside siren alarm
+Vehicle.lights | R $ : without a setting it reads
+Entity.push | A $ kmh direction toward up spin : a shove; the speed and the way are read
+hud.mark | G $ icon scale
+hud.unmark | G $
+Rope.setLength | A $ seconds : winds the rope; no native says its length, so the distance of its two ends is measured
+Rope.cut | O $ atM : a cut rope stays cut; _ROPE_IS_BROKEN says it
+Rope.letGo Rope.delete | O $ : what hung on it is off; the attachment is read
+Rope.read | R $ : reads
+Vehicle.tow | A $ by lengthM lift : hangs one behind the other; the tie is read
+Ped.doing | R $ : reads
+Ped.usePoint | A $ warp : sends someone to a spot of the game
+Entity.viewBox | G min max
+Entity.viewBox | R $ : without a box it reads
+spatial.regions spatial.inPicture | A $ confirm colour : changes a thing for the length of one picture and puts it back
+spatial.regions spatial.inPicture | R lod scale threshold settleMs maxWidth boxOf : how it is measured
+spatial.inShot | R $ occlusion camera : reads
+Ped.speak | A $ variant voice target style : a line of the game; that they talk is read
+stage.motionTake | A $ confirmClearStage : a rehearsal with things that are taken away again
+story.addMoney | G $
+story.addMoney | O to : what goes to the stash stays there; a check of its own reads all four accounts before and after
+story.holdSaves | G $
+story.holdSaves | A everyone keepStory : whose hold ends, and whether a changed story may be saved
+story.flow story.start story.pass story.leave story.fail story.skip story.retry story.restart story.jump | O $ confirm seconds mission result : the story goes on and does not come back but by an old save; the mission that runs is read
+story.pass/leave/fail/skip/retry/restart | R $ : six calls told in one entry; each has a line of its own
+timeline.start controller.start | A $ duration tracks inputs params cues loop hold sheet restoreScene : moves things for a while; every frame is traced
+timeline.status | R $ : reads
+cam.orbit cam.push cam.flyover cam.establish | A $ seconds radius height degrees direction startDeg bone lookHeight fov bob follow from to angleDeg ease lookAt arc elevationDeg sky drift distance : a moving shot; every frame is traced
+cam.inspect | A $ angles elevationDeg fov aspect margin planOnly pictures : a camera from several sides, given back
+Venue.start Venue.fill | A $ : sets people to work in a place
+vision.take | A $ name seconds act perSecond maxWidth film dir hide : pictures for the judge; hidden people are shown again
+Ped.say | A $ voice rate volume range wait face subtitle : says a sentence once
+sound.play | A $ at on offset volume range loop stay : plays a file
+sound.stop | A $ : ends a sound
+sound.set | G volume at
+sound.set | R $ : without a value it reads
+sound.voices radio.now | R $ : reads
+sound.output | G own
+sound.output | R $ : without a value it reads
+radio.tune | G $
+wardrobe.wear wardrobe.takeOff | G $
+wardrobe.wear wardrobe.takeOff | R category type colour name for ped : which piece is meant, and on whom
+wardrobe.wearing | R $ category : reads
+wardrobe.undress wardrobe.dress wardrobe.restore | A $ : all clothes off or on again; the pieces are read
+wardrobe.for | R $ : the same calls for somebody else
+wardrobe.body | A $ control : ped.setBody for the player
++Group.hold +Group.release +Group.face +Group.freeze +Group.strip | G $
+Group.hold | G +freeze +resistKnockdown
+Group.strip | G +categories +stayUndressed
++Group.scenario +Group.delete | A $ * : the same as for one person, for each of them
++Assembly.show +Assembly.hide +Assembly.move | G $
++Assembly.set | G +scale +alpha +resetAlpha +hidden +visible +frozen +collision +tint +lights +offset +rot +rotDeg +bone +against +gap
++Assembly.set | O +material : as in entity.appearance
++Assembly.set | R $ : without a change it changes nothing
++Assembly.clone | A $ * : makes the same thing again
++Assembly.delete | O $ * : gone for good
++state.set +state.delete | G $
++metaped.policy | G stayUndressed
++metaped.policy | R $ : without an option it reads
++game.when | A $ * : calls that wait inside the game for something to happen
++game.stopRule | A $ : ends the waiting
++trace.start +trace.stop | A $ * : listens for a while; the game itself stays as it is
++picture.free +mesh.free | A $ : gives a place in memory back; the list says it
++scripts.call +scripts.release | A $ : a method of the game's own objects, which promises nothing
++scene.start +scene.stop | A $ * : a cast with its rules, and its end
+`;

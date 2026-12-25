@@ -12,6 +12,7 @@ import { MODULES } from '../../mcp/lang/modules.mjs';
 import { install as practical } from '../../mcp/lang/modules/practical.mjs';
 import { install as capture } from '../../mcp/lang/modules/capture.mjs';
 import { install as intent } from '../../mcp/lang/modules/correct.mjs';
+import { RUNNING } from './fake-bridge.mjs';
 
 const width = 24, height = 12, grey = [100,100,100], pink = [240,36,151];
 const MODEL = 'mint_light_hangingbulb_01b', ID = 'obj:17', HANDLE = '0x1:0xF';
@@ -219,7 +220,7 @@ test('normal Engine call refuses camera drift during the ledger read before plac
   e.natives.list=cells.map(([name],i)=>({name,id:hex(i+1),params:[],cells:0,ret:'int',ns:'fixture'}));
   e.natives.find=name=>e.natives.list.find(n=>n.name===name);
   e.learned={ran:()=>{},isStopped:()=>null,endings:()=>null};
-  e.bridge={hello:h,notices:[],noticesTold:0,connect:async()=>{},
+  e.bridge={...RUNNING,hello:h,notices:[],noticesTold:0,connect:async()=>{},
     async request(op,args) {
       ops.push(op);
       if (op==='camera.status') return reply(structuredClone(camera));

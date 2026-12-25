@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { joaat } from '../natives.mjs';
+import { dataFor, onBuildChange } from './build_data.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_BUILD = '1794606036';
@@ -25,7 +26,7 @@ const CACHE_NAME = '.auteur-index.json';
 const CACHE_VERSION = 3;
 const TEXT_CACHE_BYTES = Number(process.env.AUTEUR_SCRIPTS_CACHE_MB || 64) * 1048576;
 
-let config = { build: DEFAULT_BUILD, dir: null };
+let config = { build: null, dir: null };  // build null: the one that runs (build_data.mjs)
 let state = null;       // the listing, once read
 let index = null;       // { natives: Map(name -> [file, count, ...]), literals: Map(text -> [file, count, ...]), norm: Map }
 let building = null;    // the build in flight, shared by everyone waiting for it
@@ -52,12 +53,14 @@ function hashOf(v) {
 // Where the scripts are. AUTEUR_SCRIPTS_DIR names the folder itself; otherwise data/scripts-<build>/ beside this
 // file. configure() forgets what was read (a folder decompiled since is picked up by the next call).
 export function configure({ build, dir } = {}) {
-  config = { build: String(build || config.build || DEFAULT_BUILD), dir: dir || null };
+  config = { build: build || config.build ? String(build || config.build) : null, dir: dir || null };
   reset();
   return scriptsStatus();
 }
 export function reset() { state = null; index = null; building = null; texts.clear(); textBytes = 0; }
-const folder = () => config.dir || process.env.AUTEUR_SCRIPTS_DIR || path.join(HERE, 'data', 'scripts-' + config.build);
+onBuildChange(() => { if (!config.build && !config.dir) reset(); });
+const chosen = () => (config.build ? { file: path.join(HERE, 'data', 'scripts-' + config.build), build: config.build, note: null } : dataFor('scripts'));
+const folder = () => config.dir || process.env.AUTEUR_SCRIPTS_DIR || chosen().file;
 
 function readJson(file, maxBytes = 64 * 1048576) {
   try {
@@ -90,7 +93,8 @@ function walk(dir, base, out) {
 function load() {
   if (state) return state;
   const dir = folder();
-  const fresh = { dir, build: config.build, indexed: false, reason: null, files: [], byKey: new Map(), byHash: new Map(), byFile: new Map(), unread: [], project: null, export: null, bytes: 0 };
+  const set = config.dir || process.env.AUTEUR_SCRIPTS_DIR ? { build: config.build || DEFAULT_BUILD } : chosen();
+  const fresh = { dir, build: set.build || DEFAULT_BUILD, note: set.note || null, indexed: false, reason: null, files: [], byKey: new Map(), byHash: new Map(), byFile: new Map(), unread: [], project: null, export: null, bytes: 0 };
   const where = posix(path.relative(path.join(HERE, '..', '..'), dir)) || dir;
   const hint = `export the game's scripts with OpenRage into ${where.startsWith('..') ? posix(dir) : where} (one .cs per script program, with scripts.json beside them)`;
   if (!fs.existsSync(dir)) { fresh.reason = 'not indexed: the decompiled scripts are not on this machine yet; ' + hint; return (state = fresh); }
@@ -136,7 +140,7 @@ function load() {
 // What is there, without reading a script: { indexed, reason?, dir, build, scripts, named, bytes, export?, project? }.
 export function scriptsStatus() {
   const s = load();
-  return { indexed: s.indexed, ...(s.reason ? { reason: s.reason } : {}), dir: s.dir, build: s.build, scripts: s.files.length,
+  return { indexed: s.indexed, ...(s.reason ? { reason: s.reason } : {}), dir: s.dir, build: s.build, ...(s.note && s.indexed ? { note: s.note } : {}), scripts: s.files.length,
     ...(s.indexed ? { named: s.files.filter(f => !/^0x[0-9a-f]{8}$/i.test(f.name)).length } : {}), bytes: s.bytes,
     ...(s.unread.length ? { listedButNotDecompiled: s.unread.length } : {}), ...(s.export ? { export: s.export } : {}), ...(s.project ? { project: s.project } : {}),
     tablesLoaded: !!index, ...(index ? { nativesCalled: index.natives.size, namesAndTexts: index.literals.size } : {}) };

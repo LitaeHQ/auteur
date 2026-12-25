@@ -43,7 +43,8 @@ pose, even when some subjects are unchanged.
   thickness, and Z height. `source:"model"` or `"estimate"` describe the
   supplied geometry, not readback. An estimate can produce a drawing;
   independent `setLayout.export` still blocks unless you explicitly accept it.
-  The draft chooses one of 1–8 supplied uniform scales (0.01–1.99), smallest
+  The draft chooses one of 1–8 supplied uniform scales (0.01–20; 2 to 5 are
+  proven in the game, 10 and 20 were tried once), smallest
   first. Default: `.5, .75, 1, 1.25, 1.5, 1.8`. No pitch, roll, stretch or
   duplicate panels are authored.
 - Give 1–8 candidate `planes`, each with `id`, world `pos`, optional `yawDeg`,

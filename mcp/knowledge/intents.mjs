@@ -80,13 +80,13 @@ const TAGS = [
     hint: () => 'prefab.parts({ size, material }) finds candidate models by estimated box size in metres and material clues. Pass the selected .part in the parts array of prefab.build({ root, parts }) for one Assembly. Parts can have offset, rot in degrees, scale, alpha, tint, a bone or a layout against a parent face. Check the assembly report and a picture. For one entity: entity.attachTo(parent, { offset, rot, bone }) and entity.appearance({ scale, alpha, visible, collision, tint }).' },
   { tag: 'paint', re: /\b(?:paint(?:ed|ing|job)?|respray|recolou?r\w*|colou?r(?:ed|s)?|tint(?:ed|s|ing)?|(?:hot |neon |bright |dark |light )?(?:pink|red|blue|green|yellow|orange|purple|black|white|gold|silver|chrome)\b(?= |$)|wheels|rims|spoiler|livery|liveries|bodykit|body kit|customi[sz]e\w*|mod(?:s|ded|ify)? (?:the|my|a|this) (?:car|vehicle|bike))\b/,
     apis: ['Vehicle.paint', 'Vehicle.windowTint', 'Vehicle.customs', 'Entity.appearance'],
-    hint: () => 'On a vehicle: vehicle.paint(colour) takes a name, hex or RGB and fits the nearest paint of the game\'s catalogue (it says which and how far off: this game has no free RGB paint), vehicle.windowTint(...), vehicle.wheels / fit / applyPreset, and vehicle.customs() lists everything that can be changed on that vehicle. On props and other entities: entity.appearance({ tint, alpha, lights }) is what the game offers, and its answer says what took.' },
+    hint: () => 'On a vehicle: vehicle.paint(colour) takes a name, hex or RGB and fits the nearest paint of the game\'s catalogue (it says which and how far off; { exact: true } gives the body that very RGB), vehicle.windowTint(...), vehicle.wheels / fit / applyPreset, and vehicle.customs() lists everything that can be changed on that vehicle. On props and other entities: entity.appearance({ tint, alpha, lights }) is what the game offers, and its answer says what took.' },
   { tag: 'again', re: /\b(?:the (?:car|ped|one|thing|vehicle|bike|guy|girl|npc|prop|object)s? (?:i|we|you) (?:just )?(?:spawned|made|created|built|placed|had)|(?:i|we|you) (?:spawned|made|created|built) (?:earlier|before)|earlier|previous(?:ly)?|from before|that (?:same )?(?:car|ped|vehicle|one)|the same (?:car|ped|vehicle|one)|my last (?:car|vehicle|spawn)|still there|what did (?:i|we|you) (?:spawn|make))\b/,
     apis: ['entity', 'world.find', 'state'],
     hint: () => 'A script\'s variables end with it, the world does not: world.find({ kind: "vehicle", limit: 1 }) is the newest thing of that kind Auteur created, world.find({ tag }) / entity("name") find what a script named or tagged (await car.name("getaway") when you make it), state.get / state.set keep values between scripts. Never spawn a replacement for something that still exists.' },
   { tag: 'speech', re: /\b(?:say(?:s|ing)?|speak(?:s|ing)?|talk(?:s|ing)?|voice(?: lines?)?|speech|dialogue|shout(?:s|ing)?|yell(?:s|ing)?|scream(?:s|ing)?|greet(?:s|ing)?|insult(?:s|ing)?)\b/,
-    apis: ['Ped.speak', 'capture.sound'],
-    hint: () => 'ped.speak(cue) plays one of the game\'s own recorded lines (a cue is a hash; scripts.callers("PLAY_PED_AMBIENT_SPEECH_NATIVE") shows which the game uses where) and says whether the voice has it and whether the ped spoke. Text of your own cannot be spoken: only recorded lines exist. capture.sound() records what was said.' },
+    apis: ['Ped.say', 'Ped.speak', 'capture.sound'],
+    hint: () => 'ped.speak(cue) plays one of the game\'s own recorded lines (a cue is a hash; scripts.callers("PLAY_PED_AMBIENT_SPEECH_NATIVE") shows which the game uses where) and says whether the voice has it and whether the ped spoke. For words of your own use ped.say("..."): a computer voice, heard at the ped, not the character\'s own. capture.sound() records what was said.' },
   { tag: 'surface', re: /\b(?:roof(?:top)?s?|inside|interior|indoors|entrance|entry|front door|lobby|floor|storey|story|level \d+|street level|ground level|top of|on top|upstairs|downstairs|basement)\b/,
     apis: ['me.goto', 'world.surfaces', 'world.interior'],
     hint: () => 'Which layer matters: me.goto(place, { arrive: "inside" | "street" | "roof" }) chooses it (the default is the place\'s entrance), world.surfaces(pos) lists every layer over a point (roof, floors of an interior, street, water) with heights, and place records carry entrance, inside and floors where the game\'s files gave them.' },
@@ -149,7 +149,7 @@ const BRIEF = {
   build: "prefab.parts({ size, material }) estimates a fit. Pass .part in prefab.build({ root, parts }); check the assembly and a picture.",
   paint: "vehicle.paint(colour) fits the nearest catalogue paint and says how far off; vehicle.windowTint, vehicle.customs() lists what can change; entity.appearance({ tint, alpha }) on props.",
   again: "world.find({ kind, tag, limit }) / entity(\"name\") find what earlier scripts made; state.get / set keep values; never spawn a replacement.",
-  speech: "ped.speak(cueHash) plays a recorded line and says whether the voice has it; capture.sound() records it.",
+  speech: "ped.say(text) speaks words of your own in a computer voice at the ped; ped.speak(cueHash) plays a recorded line of the game and says whether the voice has it; capture.sound() records it.",
   together: "anim.pair(a, b, \"handshake\", { picture }) plays the game's two-person clip pair at the spacing it needs and measures whether the hands met.",
   surface: "me.goto(place, { arrive: \"inside\" | \"street\" | \"roof\" }); world.surfaces(pos) lists the layers over a point.",
   activity: "anim.perform(ped, words) finds and checks a clip. anim.sequence directs a cast. anim.resolve also finds scenarios.",
@@ -297,5 +297,3 @@ export function intentHint(intent, constraints = {}) {
   const hints = tags.map(t => BY_TAG.get(t)).filter(Boolean).map(t => t.hint(constraints));
   return hints.length ? hints.join(' ') : null;
 }
-
-export const INTENT_TAGS = TAGS.map(t => t.tag);

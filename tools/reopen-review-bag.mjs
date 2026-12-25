@@ -2,7 +2,7 @@
 // Recipient-side acceptance of real Review Press media; no packaging code is called.
 import { readFileSync,writeFileSync,mkdirSync,mkdtempSync,statSync,rmSync,realpathSync,existsSync } from 'node:fs';
 import { join,resolve,dirname,basename } from 'node:path';
-import { fileURLToPath,pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { python } from './python.mjs';

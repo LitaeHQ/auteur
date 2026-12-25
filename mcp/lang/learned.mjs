@@ -18,7 +18,7 @@ export class Learned {
   constructor(build) {
     this.build = String(build);
     this.file = path.join(DIR, `learned-${this.build}.json`);
-    this.data = { game_build: this.build, ran: {}, faulted: {}, stopped: {}, evidence: {}, journalSeen: '' };
+    this.data = { game_build: this.build, ran: {}, faulted: {}, stopped: {}, evidence: {}, journalSeen: '', endingsRule: 2 };
     this.dirty = false;
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
@@ -31,6 +31,13 @@ export class Learned {
       } else {
         Object.assign(this.data, saved);
         this.data.evidence ||= {};
+        // Before rule 2 a second game running from the same folder was counted as ended, again and again. The false
+        // counts can't be told from the real ones, so only what the launcher's crash log confirms is kept.
+        if (saved.endingsRule !== 2) {
+          for (const [op, e] of Object.entries(this.data.endings || {})) { if (e.crashed) e.ended = e.crashed; else delete this.data.endings[op]; }
+          this.data.endingsRule = 2;
+          this.dirty = true;
+        }
       }
     } catch (e) { if (e.code !== 'ENOENT') this.warning = 'Unreadable learned file: ' + e.message; }
   }

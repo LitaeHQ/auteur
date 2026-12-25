@@ -37,9 +37,10 @@ async function study(t, stale = false) {
   const writes = [], images = [png(70, 50), png(30, 120), png(119, 240)];
   const helper = {
     built: () => true, clockMs: () => now,
-    async call(cmd) {
+    async call(cmd, q) {
       if (cmd === 'ping') return { graphicsCapture: true, clockMs: now };
       assert.equal(cmd, 'still');
+      if (q.maxWidth === 160 && !q.fresh) return { black: false };   // the look at whether the window gives a picture
       const b = images[index++];
       now += 20;
       return { data: b.toString('base64'), bytes: b.length, mimeType: 'image/png',

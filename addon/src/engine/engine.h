@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "main.h"  // ViceHook SDK
+#include "engine/builds/build.h"
 #include "json.h"
 
 namespace ks {
@@ -66,7 +67,12 @@ inline Vec3 unpackVec3(uint64_t c0, uint64_t c1) {
     return v;
 }
 
+// Two clocks, in milliseconds. nowMs() stands still while the game is paused or runs no scripts: every deadline, wait and
+// playhead uses it, so a pause costs none of them anything. realMs() goes on (QueryPerformanceCounter): for what is
+// compared with a clock outside the game.
 double nowMs();
+double realMs();
+void clockSkip(double ms);  // this much of realMs() did not count (the frame loop in auteur.cpp says so)
 std::string hex(uint64_t v);
 std::string hex32(uint32_t v);
 bool parseCell(const std::string& s, uint64_t& out);
@@ -88,11 +94,12 @@ void journalWrite(const char* mark, uint64_t seq, const std::string& text);
 // ---- Build & SEH-guarded memory / native calls ----------------------------------------------
 uint32_t gameBuild();
 uint64_t gameBaseAddr();
-bool checkBuild1794606036(std::string* why = nullptr);
+inline bool checkBuild1794606036(std::string* why = nullptr) { return checkBuild(why); }  // the older name: any build there is a description of
 bool readable(uint64_t p, size_t n = 1);
 bool readMem(uint64_t p, void* out, size_t n);
+Json regionStats();  // how often Windows was asked whether memory is readable, and how long that took
 bool checkSig(uint64_t rva, const uint8_t* sig, size_t len);
-unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe = false);
+unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t (&out16)[16], bool unsafe = false);  // the game writes all 16
 bool isNativeRefused(uint64_t id);
 bool hasNative(uint64_t id);
 
@@ -153,5 +160,9 @@ struct SimAdapterV1 {
 };
 
 const SimAdapterV1* simAdapter();
+
+// hostsdk.cpp: a copy of all a ped wears, kept by the game until it is dropped. 0 when it gave none.
+uint32_t outfitKeep(Ent ped);
+void outfitDrop(uint32_t outfit);
 
 }  // namespace ks

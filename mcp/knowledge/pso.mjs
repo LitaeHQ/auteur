@@ -36,7 +36,6 @@ export function parseXml(text) {
   }
   return root;
 }
-export const parseFile = file => parseXml(fs.readFileSync(file, 'utf8'));
 
 export const child = (n, tag) => n?.kids.find(k => k.tag === tag);
 export const items = (n, tag) => child(n, tag)?.kids.filter(k => k.tag === 'Item') ?? [];

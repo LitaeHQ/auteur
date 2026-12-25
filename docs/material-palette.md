@@ -35,8 +35,11 @@ return r
   writers with this operation. Calls involve multiple frames, not an engine lock.
 - **Evidence.** A verified result compares every requested slot after the last edit.
   Emissive RGB is checked within 0.0001 per channel. A texture is checked against
-  the chosen opaque swatch's binding, not its colour. Pink, hot pink and magenta
-  currently share one source model (`swatch.labels`). Read `changed` separately:
+  the texture that was asked for by its binding, not by its pixels. With vicerpf and
+  the game's files that is a texture of exactly your RGB (`exact: true`). Without them
+  it is the nearest of the game's own plain props (`exact: false`, `swatch`), and
+  several names can then share one: pink, hot pink and magenta do (`swatch.labels`).
+  Read `changed` separately:
   a matching binding may have been present already. `visualConfirmed` is always
   null. Review pictures for visibility, transparency and colour.
 - **Isolation.** Controls are distinct, untouched copies sharing an original
@@ -53,6 +56,29 @@ return r
   are never written. If temporary swatch deletion failed, `temporarySource`
   identifies that separate prop; inspect it before cleanup. Cancellation or
   disconnection may interrupt recovery.
+
+## Which materials take a colour
+
+The game's 36,457 props carry 220 kinds of material. `entity.setMaterial({ color })` gives 215 of them any RGB. On 189
+that was seen in a picture of their own; for the other 26 it follows from the same rule and was not seen:
+
+| Material | How | What to know |
+|---|---|---|
+| Plain, layered, glass, cloth of curtains and flags, most others | A texture of the colour | Solid: glass turns opaque |
+| Car parts that are props | The same, after their own paint is switched off | Real vehicles: `vehicle.paint` |
+| Lamps and lit signs | The colour of the light, with white in place of its picture and palette | A tube keeps its shape; a sign with a moving picture becomes one lit plane. To keep the picture and only tint it: `setMaterial({ shader, param: "0x7AB0FD74", value: [r, g, b] })`. See-through lights (`standard_emissive_layer_alpha`, 14 props) say `multiplied`: the ghost ship takes the colour purely, the flames of the UFO's sun stay blue |
+| Distant stand-ins, big rubbish skips, woven bags, shirts and phone cases | A plain material in place of their own | Weave, relief and wear are gone until you restore. A bag must have been in the picture once before |
+| Letters on signs and plaques | Their palette | |
+| Liquid in a bowl, toilet or tank | What the liquid scatters | **Every** thing of that model changes, and light and background show through |
+| Labels and stains | A texture, times their own ink | Left alone unless you name them |
+
+Not possible: numbers that the game prints (`signs`, `signs_emissive`: 97 props) and icons of the map (`radar`: 12). Their colour
+lies in the points of the model, or they have no material that can be drawn. Woven clothes on a person are refused as well:
+another material makes them lose their shape. `materials.palette` takes the textures and lights; use `setMaterial` for the
+others.
+
+`node tools/material-families.mjs <folder>` writes the table of all 220 again, from lists of the game's files and of what
+was measured. `entity.setMaterial({ replace: { from: "model" } })` puts another thing's material on this one.
 
 ## Checks
 

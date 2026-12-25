@@ -28,6 +28,30 @@ export async function viData(name, problems) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { problems.push(`vi-data/${name}.json: ${e.message}`); return null; }
 }
 
+// Fetch every upstream file that is here once more. Returns [{ file, state: 'new' | 'same' | 'kept' }].
+export async function refreshSources(problems) {
+  const DUMPS = 'https://raw.githubusercontent.com/DurtyFree/gta-vi-data-dumps/main/';
+  const list = dir => (fs.existsSync(at(dir)) ? fs.readdirSync(at(dir)).filter(f => f.endsWith('.json')) : []);
+  const jobs = [...list('raw/').map(f => ['raw/' + f, DUMPS + f]), ...list('raw/vi-data/').map(f => ['raw/vi-data/' + f, BASE + f]),
+    ...list('raw/vi-natives/').map(f => ['raw/vi-natives/' + f, 'https://raw.githubusercontent.com/ragetools/vi-natives/dist/' + f])];
+  return await Promise.all(jobs.map(async ([file, url]) => {
+    try {
+      const r = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(120000) });
+      if (!r.ok) throw Error('HTTP ' + r.status);
+      const text = await r.text(), was = fs.readFileSync(at(file), 'utf8');
+      const size = j => (Array.isArray(j) ? j.length : Object.keys(j).length);
+      if (size(JSON.parse(text)) < size(JSON.parse(was)) / 2) throw Error('it holds less than half of what the one here does');
+      if (text === was) return { file, state: 'same' };
+      fs.writeFileSync(at(file) + '.new', text);
+      fs.renameSync(at(file) + '.new', at(file));
+      return { file, state: 'new' };
+    } catch (e) {
+      problems.push(`${file} was not refreshed (${e.message}): the one from before is used.`);
+      return { file, state: 'kept' };
+    }
+  }));
+}
+
 const num = (x, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(d)) : undefined);
 const put = (r, fields) => { for (const [k, v] of Object.entries(fields)) if (v !== undefined && v !== null && v !== '') r[k] = v; };
 const id32 = s => '0x' + String(s).replace(/^0x/i, '').toUpperCase().padStart(8, '0');
@@ -229,6 +253,9 @@ export async function buildNatives(problems) {
       const res = x.research || {};
       const e = { n: x.name, ns, c: x.confidence, p: params.map(p => p.t), ac: res.arg_cells, rc: res.return_cells, r: TYPE[x.return_type] || (x.return_type === 'void' ? null : 'any') };
       if (params.some(p => p.n)) e.pn = params.map(p => p.n || '');
+      // Its other names: the game's decompiled scripts and older lists use them.
+      const also = (x.aliases || []).filter(a => a && a !== x.name);
+      if (also.length) e.a = also;
       if (x.description) e.d = x.description.split('\n')[0].slice(0, 300);
       else if (res.evidence && !/^hash identity/.test(res.evidence)) e.ev = res.evidence.slice(0, 200);
       out[id.toUpperCase().replace('0X', '0x')] = e;

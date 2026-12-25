@@ -4,10 +4,10 @@ import { callbackProblem } from '../callback-report.mjs';
 export const api = [{
   name: 'anim.pair',
   sig: 'await anim.pair(a, b, what = "handshake", { spacingM, durationMs, place = true, hold = true, tries = 4, withinM = 0.3, bone = "SKEL_R_Hand", picture = false } = {})',
-  returns: '{ ok, state: "verified" | "partial" | "failed", reason?, value: { dict, clips: [forA, forB], spacingM, contact: { minM, atMs, heldMs, samples }, bodyM, actors, tried: [{ dict, clips, spacingM, state, contact?, reason? }] } }',
+  returns: '{ ok, state: "verified" | "partial" | "failed", reason?, value: { dict, clips: [forA, forB], spacingM, contact: { minM, atMs, heldMs, samples, longestGapMs, everyFrame, clipsApartMs, bodiesM: [atStart, atClosest], palmsM?, palmsOffM?: [along, across, up] }, bodyM, picture?: { handsM, subjects, warning?, error? }, actors, tried: [{ dict, clips, spacingM, state, contact?, reason? }] } }',
   required: ['state', 'value'],
   tags: ['handshake', 'shake hands', 'shaking hands', 'greet', 'greeting', 'hug', 'high five', 'fist bump', 'two peds', 'two people', 'pair', 'paired', 'together', 'duet', 'synced', 'contact', 'touch', 'animation', 'clip'],
-  summary: 'Two people do one thing together (shake hands, hug, a greeting), in one call: finds the game\'s own two-person clip pair for the words (one dictionary holding ..._ped_00 and ..._ped_01), stands b in front of a at the distance the clips need, turns them to each other, starts both halves in the same frame and MEASURES whether their hands met: the distance between the two right-hand bones through the clip, the closest it got (minM), when (atMs) and for how long it stayed within withinM (heldMs). verified means both clips played and the hands stayed within withinM for half a second or more (hands that only pass each other are partial). It waits until both stand still before it starts, and leaves out clip sets with a car or a prop in them. The clips are made for one spacing and the files do not say which, so it is found by trying: each clip pair at 1.25 m (spacingM fixes it), once more closer by the measured gap after a near miss, and the next clip pair after a wide one, up to tries attempts; every attempt is in tried. a keeps its place and b is moved, unless b is the player (place: false moves nobody and only turns them). Peds other than the player are held in place first (hold: false leaves them to their own will). picture: true takes shot({ focus: [a, b] }) the moment the hands first meet. what: words ("handshake", "hug") or { dict, clips: [forA, forB] }. Spawn the two with spawn.ped(model, { at, hold: true }) or take two from world.peds(r, { human: true }).',
+  summary: 'Two people do one thing together (shake hands, hug, a greeting), in one call: finds the game\'s own two-person clip pair for the words (one dictionary holding ..._ped_00 and ..._ped_01), stands b in front of a at the distance the clips need, turns them to each other, starts both halves in the same frame and MEASURES whether their hands met: the distance between the two right-hand bones through the clip, the closest it got (minM), when (atMs) and for how long it stayed within withinM (heldMs). verified means both clips played, the hands stayed within withinM for half a second or more, and in a handshake the palms were together (0.1 m or less between the palm bones, height counted; at 0.12 m a picture shows a gap; palms that could not be measured are partial) (hands that only pass each other are partial). It waits until both stand still before it starts, and leaves out clip sets with a car or a prop in them. The clips are made for one spacing and the files do not say which, so it is found by trying: each clip pair at 1.25 m (spacingM fixes it), once more closer by the measured gap after a near miss, and the next clip pair after a wide one, up to tries attempts; every attempt is in tried. The hand bone is the wrist, so the palms are measured too: contact.palmsM is how far they were apart while the hands were together (0.06 to 0.08 m in a good grip) and palmsOffM in which direction [along the line between the two, across, up]; when they passed or missed each other by more than 3 cm along that line, the clips are played once more with the spacing put right and the better one counts. a keeps its place and b is moved, unless b is the player (place: false moves nobody and only turns them). Peds other than the player are held in place before every attempt (hold: false: told to stand still for 8 s instead). picture: true plays the clasp once more with the camera already standing on the side where their hands meet, and takes the picture in the middle of it. Who grips: the game has handshake clips for two men only, and they fit two people of one height (cs_cal with cs_brian_heder: verified); a man and a shorter woman do not grip and come back partial. When a tall and a short one miss each other\'s palm in height the two change halves of the clip once (value.clips is [for a, for b]), which brings the hands nearer but seldom together, and what still misses is partial, with the centimetres in the reason. what: words ("handshake", "hug") or { dict, clips: [forA, forB] }. Spawn the two with spawn.ped(model, { at, hold: true }) or take two from world.peds(r, { human: true }).',
   example: 'const a = await spawn.ped("cs_cal", { hold: true }), b = await spawn.ped("cs_brian_heder", { hold: true }); const r = await anim.pair(a, b, "handshake"); return { state: r.state, contact: r.value.contact, spacingM: r.value.spacingM }',
 }, {
   name: 'anim.perform',
@@ -277,13 +277,16 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError, me }) {
       }
       for (const dict of release) await clean({ label: dict, kind: 'dictionary' }, () => globals.anim.dictionary(dict, 'remove'));
     }
-    const partial = [...results, ...cleanup].some(({ kind, error, result }) => {
+    const open = [...results, ...cleanup].filter(({ kind, error, result }) => {
       if (error || result?.ok === false) return true;
       if (kind === 'run' && !result?.state) return false; // callbacks may return nothing
+      // Letting go of a dictionary is only ever "dispatched": others may still hold it, so there is nothing to read back.
+      if (kind === 'dictionary' && result?.state === 'dispatched') return false;
       return result?.state !== 'verified';
-    });
+    }), partial = open.length > 0;
     const skipped = failure ? batches.flatMap(b => b.jobs.map(j => j.event)).slice(results.length) : [];
-    return { state: failure ? 'failed' : partial ? 'partial' : 'completed', reason: failure, cues: results, skipped, cleanup };
+    return { state: failure ? 'failed' : partial ? 'partial' : 'completed',
+      reason: failure ?? (partial ? 'not confirmed: ' + open.slice(0, 4).map(c => `${c.kind} ${c.label ?? c.actor ?? c.index ?? ''}`.trim() + ` (${c.error || c.result?.reason || c.result?.state || 'no answer'})`).join('; ') : undefined), cues: results, skipped, cleanup };
   }
   // ---- two people, one clip pair ------------------------------------------------------------------------------
   // The two halves of a two-person clip: two clips of one dictionary whose names differ only in ped_00 / ped_01.
@@ -339,77 +342,220 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError, me }) {
     if (!candidates.length) return { ok: false, state: 'failed', reason: `no two-person clip pair (..._ped_00 and ..._ped_01 in one dictionary, with no car or prop in it) for ${JSON.stringify(what)} in this game's files; anim.clips(words) lists what there is`
       + (candidates.skipped?.length ? `. Left out because their clips include a vehicle or an object: ${candidates.skipped.slice(0, 3).join(', ')} (give { dict, clips } to use one anyway)` : ''), value: { actors: [ha, hb], tried } };
     // The spacing the clips were made for is not in the files. Each clip pair is tried at the usual one; a near miss
-    // (the hands passed within 0.6 m) is tried once more that much closer, a wide miss means this pair does not
-    // bring the hands together face to face, and the next pair is tried.
+    // (the hands passed within 0.6 m) is tried again that much closer for as long as that brings them nearer, a wide miss
+    // means this pair does not bring the hands together face to face, and the next pair is tried.
     const first = spacingM ?? 1.25, order = candidates.slice(0, 4);
     const mover = hb === hme ? a : b, anchor = mover === b ? a : b;
-    if (hold) for (const [p, h] of [[a, ha], [b, hb]]) if (h !== hme) await p.hold();
+    // Before every attempt, not once: a clip that is cut off leaves a person without the task of standing still, and the
+    // next clip then plays on the spot instead of carrying them along. Measured in the game on December 24: from 1.25 m the
+    // greeting brings the two to 0.82 m in 3 of 3 after a hold, and in 0 of 7 after a clip that was stopped halfway.
+    const standStill = async () => {
+      for (const [p, h] of [[a, ha], [b, hb]]) if (h !== hme) await (hold ? p.hold() : globals.native.batch([['TASK_STAND_STILL', p, 8000]]));
+    };
     const r2 = v => Math.round(v * 100) / 100;
     const between = async () => { const [p, q] = [await a.pos(), await b.pos()]; return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+    // The two bones and how far each clip is, read by the addon in every frame of the game (cam.trace): asked for from
+    // outside, a busy game answers too seldom to tell a clasp of half a second from hands that pass. null where the
+    // game cannot be watched so (the simulator).
+    const handsEveryFrame = async (p, q, name, ms, c) => {
+      try {
+        const id = n => ({ joaat: String(n) }), hash = v => /^(0x[0-9a-f]+|\d+)$/i.test(String(v)) ? Number(v) : id(v);
+        // The palm of a hand has a bone of its own (PH_R_Hand): the bone called the hand is the wrist.
+        const palm = /^SKEL_([LR])_Hand$/i.exec(name), palmBone = palm && `PH_${palm[1].toUpperCase()}_Hand`;
+        const [ip, iq, pp, pq] = (await globals.native.batch([name, ...(palmBone ? [palmBone] : [])].flatMap(n => [p, q].map(who => ['GET_ENTITY_BONE_INDEX_BY_NAME', who, id(n)])))).map(Number);
+        if (!(ip >= 0 && iq >= 0)) return null;
+        const palms = pp >= 0 && pq >= 0;
+        const t = await globals.cam.trace({ seconds: Math.min(120, ms / 1000 + 2), read: [['GET_WORLD_POSITION_OF_ENTITY_BONE', p, ip], ['GET_WORLD_POSITION_OF_ENTITY_BONE', q, iq],
+          ['GET_ENTITY_ANIM_CURRENT_TIME', p, hash(c.dict), hash(c.clips[0])], ['GET_ENTITY_ANIM_CURRENT_TIME', q, hash(c.dict), hash(c.clips[1])], ['GET_ENTITY_COORDS', p, false], ['GET_ENTITY_COORDS', q, false],
+          ...(palms ? [['GET_WORLD_POSITION_OF_ENTITY_BONE', p, pp], ['GET_WORLD_POSITION_OF_ENTITY_BONE', q, pq]] : [])] });
+        let over = null;
+        return { stop: () => over ??= (async () => {
+          const { rows } = await t.stop(), both = rows.filter(r => Array.isArray(r.read?.[0]) && Array.isArray(r.read?.[1]) && r.read[2] > 0 && r.read[3] > 0);
+          const apart = both.map(r => (r.read[2] - r.read[3]) * (c.duration || 0) * 1000).sort((x, y) => x - y);
+          // Time is the clip's own where its length is known: a touch is as long as the clip makes it, at any speed of the game.
+          let turns = 0, before = -1;
+          const clock = r => { if (!c.duration) return r.gameMs; if (r.read[2] < before - 0.5) turns++; before = r.read[2]; return (turns + r.read[2]) * c.duration * 1000; };
+          const times = both.map(clock), minus = (u, v) => u.map((x, i) => x - v[i]);
+          return { samples: both.map((r, k) => {
+            const [hp, hq, , , cp, cq, wp, wq] = r.read, line = cp && cq ? [cq[0] - cp[0], cq[1] - cp[1]] : null, body = line && Math.hypot(...line);
+            const one = { t: Math.round(times[k] - times[0]), d: Math.hypot(...minus(hq, hp)), body, phase: r.read[2] };
+            if (!(body > 0.05)) return one;
+            // From the one palm to the other, along the line between the two bodies, across it and up; and on which side
+            // of that line the hands are.
+            const u = line.map(x => x / body), across = v => v[1] * u[0] - v[0] * u[1];
+            one.mid = [(cp[0] + cq[0]) / 2, (cp[1] + cq[1]) / 2]; one.line = u; one.side = across([(hp[0] + hq[0] - cp[0] - cq[0]) / 2, (hp[1] + hq[1] - cp[1] - cq[1]) / 2]);
+            if (Array.isArray(wp) && Array.isArray(wq)) { const v = minus(wq, wp); one.palms = [v[0] * u[0] + v[1] * u[1], across(v), v[2]]; }
+            return one;
+          }), apartMs: apart.length && c.duration ? Math.round(apart[apart.length >> 1]) : null };
+        })().catch(() => null) };
+      } catch { return null; }
+    };
+    // The two turned to each other and standing so. Loose, also when they were held: the clips carry the two along.
+    const faceEachOther = async turn => {
+      const RAD = Math.PI / 180;
+      const look = async () => {
+        const [p, q, hp, hq] = [await a.pos(), await b.pos(), await a.heading(), await b.heading()];
+        const to = (u, v) => Math.atan2(-(v[0] - u[0]), v[1] - u[1]) / RAD, off = (h, w) => Math.abs((((h - w) % 360) + 540) % 360 - 180);
+        return { at: [p, q], off: [off(hp, to(p, q)), off(hq, to(q, p))] };
+      };
+      const t0 = Date.now();
+      let was = null, now = null, calm = 0;
+      while (Date.now() - t0 < 4000) {
+        if (!was || turn && now.off.some(d => d > 2)) {
+          await a.face(b, { freeze: false }); await b.face(a, { freeze: false });
+          now = await look();
+          calm = 0;
+        }
+        await sleep(200);
+        was = now; now = await look();
+        const still = now.at.every((q, i) => Math.hypot(q[0] - was.at[i][0], q[1] - was.at[i][1], q[2] - was.at[i][2]) < 0.02);
+        // Twice in a row: someone who was walking or sitting, or was just moved here, takes a moment to stand.
+        calm = still && (!turn || now.off.every(d => d <= 2)) ? calm + 1 : 0;
+        if (calm >= 2) return { settledMs: Date.now() - t0, offDeg: now.off.map(d => Math.round(d * 10) / 10) };
+      }
+      return { settledMs: null, offDeg: now.off.map(d => Math.round(d * 10) / 10) };
+    };
+    // A handshake is palm to palm. For a hug or a bumped fist the hands being within reach is all that is asked.
+    const grips = /hand_?shak|shak(e|ing)_?\s?hand/i.test([typeof what === 'string' ? what : '', ...candidates.map(c => c.dict)].join(' '));
     let done = null;
-    const attempt = async (c, sp) => {
-      const row = { dict: c.dict, clips: c.clips, spacingM: sp };
-      tried.push(row);
+    const mean = list => list.reduce((m, v) => m + v, 0) / list.length;
+    // The picture of a clasp. Where, when and on which side of the two their hands meet is known from the attempt before, so
+    // the camera stands there before the clips begin, and the picture itself takes some 20 ms: a clasp is over in a second.
+    const cameraFor = async clasp => {
+      const [p, q] = [await a.pos(), await b.pos()], v = [q[0] - p[0], q[1] - p[1]], far = Math.hypot(...v) || 1, line = Math.atan2(-v[0], v[1]) * 180 / Math.PI;
+      const from = far / 2 + (clasp.shift ?? 0), target = [p[0] + v[0] / far * from, p[1] + v[1] / far * from, (p[2] + q[2]) / 2];
+      return await globals.cam.lookAt(target, { angleDeg: ((line + (clasp.side < 0 ? -90 : 90)) % 360 + 360) % 360, distance: 2.6, height: 0.35, fov: 45 });
+    };
+    const picturedAt = async (c, fraction) => {
+      const id = n => ({ joaat: String(n) }), t0 = Date.now(), limit = (c.duration || 4.5) * 1000 + 1500;
+      const phase = async () => Number((await globals.native.batch([['GET_ENTITY_ANIM_CURRENT_TIME', a, id(c.dict), id(c.clips[0])]]))[0]);
+      try {
+        let now = 0;
+        while ((now = await phase()) < fraction) { if (Date.now() - t0 > limit) return { error: 'the clip did not reach the clasp' }; await sleep(15); }
+        const im = await globals.shot({ fresh: true }), [ha1, hb1] = await Promise.all([a.bones([bone]), b.bones([bone])]), u = ha1.bones?.[0]?.pos, v = hb1.bones?.[0]?.pos;
+        const heads = [a, b], at = await Promise.all(heads.map(x => x.pos()));
+        const seen = await globals.native.batch(at.flatMap(q => [q, [q[0], q[1], q[2] + 0.75]]).map(q => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [q, { buf: 8 }, { buf: 8 }] })));
+        const on = r => { const x = r?.bufs?.[0]?.floats?.[0], y = r?.bufs?.[1]?.floats?.[0]; return r?.value !== false && x >= 0 && x <= 1 && y >= 0 && y <= 1; };
+        return { clip: [r2(now), r2(await phase())], handsM: u && v ? r2(Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2])) : null, ...(im?.warning && { warning: im.warning }), subjects: heads.map((x, i) => ({ handle: x.handle, inFrame: on(seen[2 * i]) && on(seen[2 * i + 1]) })) };
+      } catch (e) { return { error: String(e.message || e).slice(0, 160) }; }
+    };
+    const attempt = async (c, sp, forPicture = null) => {
+      const row = { dict: c.dict, clips: c.clips, spacingM: sp, pair: c };
+      if (!forPicture) tried.push(row);
+      await standStill();
       if (place) {
         const [x, y, z] = await anchor.pos(), h = (await anchor.heading()) * Math.PI / 180;
         await mover.move([x - Math.sin(h) * sp, y + Math.cos(h) * sp, z]);
       } else row.spacingM = r2(await between());
-      await a.face(b); await b.face(a);
-      // A person who was walking, sitting or just moved here takes a moment to stand: the clips start from standing.
-      let was = null, settledMs = 0;
-      for (const t0 = Date.now(); Date.now() - t0 < 3500;) {
-        const now = [await a.pos(), await b.pos()];
-        if (was && now.every((q, i) => Math.hypot(q[0] - was[i][0], q[1] - was[i][1], q[2] - was[i][2]) < 0.02)) { settledMs = Date.now() - t0; break; }
-        was = now; await sleep(250);
-      }
-      row.settledMs = settledMs || null;
-      if (place) { await a.face(b); await b.face(a); await sleep(150); }
+      const stood = await faceEachOther(place);
+      row.settledMs = stood.settledMs;
+      if (stood.offDeg) row.offDeg = stood.offDeg;
       const load = await globals.anim.dictionary(c.dict, 'load');
       if (!load.value?.loaded) { row.state = load.state || 'failed'; row.reason = load.reason || 'the dictionary did not load'; return row; }
+      let held = false;
       try {
         const ms = durationMs ?? Math.round((c.duration || 4.5) * 1000);
+        if (forPicture && c.duration) held = await cameraFor(forPicture).then(() => true);
+        const trace = await handsEveryFrame(a, b, bone, ms, c);
         const [ra, rb] = await Promise.all([action('play', a, c.dict, c.clips[0], { durationMs: ms }), action('play', b, c.dict, c.clips[1], { durationMs: ms })]);
-        if (ra.value?.playing !== true || rb.value?.playing !== true) { row.state = 'failed'; row.reason = ra.reason || rb.reason || 'the clips did not start'; return row; }
+        if (ra.value?.playing !== true || rb.value?.playing !== true) { await trace?.stop(); row.state = 'failed'; row.reason = ra.reason || rb.reason || 'the clips did not start'; return row; }
         const t0 = Date.now(), samples = [];
-        let pictured = null;
-        while (Date.now() - t0 < ms) {
+        const pictured = forPicture && c.duration ? picturedAt(c, forPicture.fraction) : null;
+        let shown = !pictured; pictured?.then(() => { shown = true; });
+        while (Date.now() - t0 < ms || !shown) {
           const [pa, pb] = await Promise.all([a.bones([bone]), b.bones([bone])]);
           const qa = pa.bones?.[0]?.pos, qb = pb.bones?.[0]?.pos;
           if (!qa || !qb) { row.reason = `no ${bone} bone on ${qa ? 'b' : 'a'}`; break; }
           const d = Math.hypot(qa[0] - qb[0], qa[1] - qb[1], qa[2] - qb[2]);
           samples.push({ t: Date.now() - t0, d });
-          if (picture && !pictured && d <= withinM) { try { const im = await globals.shot({ focus: [a, b] }); pictured = { atMs: Date.now() - t0, ...(im?.warning && { warning: im.warning }), ...(im?.subjects && { subjects: im.subjects }) }; } catch (e) { pictured = { error: String(e.message || e).slice(0, 160) }; } }
+          // Where the length of the clip is not known the picture is of the first moment the hands are together.
+          if (forPicture && !pictured && !row.picture && d <= withinM) row.picture = globals.shot({ focus: [a, b] }).then(im => ({ ...(im?.warning && { warning: im.warning }), ...(im?.subjects && { subjects: im.subjects }) }), e => ({ error: String(e.message || e).slice(0, 160) }));
           await sleep(50);
         }
-        // The longest stretch of samples in a row within withinM.
-        let held = 0, run = null, min = Infinity, at = null;
-        for (const q of samples) {
-          if (q.d < min) { min = q.d; at = q.t; }
-          if (q.d <= withinM) { run ??= { from: q.t, n: 0 }; run.n++; if (run.n >= 2) held = Math.max(held, q.t - run.from); } else run = null;
+        // What the game itself did, frame by frame, when the addon could watch it; else what was seen from outside.
+        const seen = await trace?.stop();
+        if (seen?.samples.length >= 3) samples.splice(0, samples.length, ...seen.samples);
+        const { held: heldMs, min, at, gapMs } = longestHold(samples, withinM);
+        row.contact = { minM: samples.length ? r2(min) : null, atMs: at, heldMs, samples: samples.length, longestGapMs: gapMs, everyFrame: seen?.samples.length >= 3,
+          ...(seen?.apartMs != null && { clipsApartMs: seen.apartMs }), ...(samples[0]?.body != null && { bodiesM: [samples[0].body, samples.reduce((m, q) => q.d < m.d ? q : m).body].map(r2) }) };
+        // While the hands were together: how far the palms were apart, and in which direction.
+        const near = samples.filter(q => q.d <= withinM), palms = near.filter(q => q.palms).map(q => q.palms);
+        if (palms.length) {
+          const lengths = palms.map(v => Math.hypot(...v)).sort((x, y) => x - y);
+          Object.assign(row.contact, { palmsM: r2(lengths[lengths.length >> 1]), palmsOffM: [0, 1, 2].map(k => r2(mean(palms.map(v => v[k])))) });
         }
-        row.contact = { minM: samples.length ? r2(min) : null, atMs: at, heldMs: held, samples: samples.length };
+        if (near.length) row.clasp = { fraction: near[near.length >> 1].phase ?? 0, side: near[0].side === undefined ? 1 : mean(near.map(q => q.side ?? 0)), shift: near[0].mid && samples[0].mid ? (near[near.length >> 1].mid[0] - samples[0].mid[0]) * samples[0].line[0] + (near[near.length >> 1].mid[1] - samples[0].mid[1]) * samples[0].line[1] : 0 };
         row.bodyM = r2(await between());
-        if (pictured) row.picture = pictured;
+        if (pictured || row.picture) row.picture = await (pictured || row.picture);
         // A clasp lasts: half a second within reach. Hands that pass each other for a moment are a near miss.
-        row.state = held >= 500 ? 'verified' : 'partial';
-        if (row.state !== 'verified') row.reason ??= !samples.length ? 'no bone positions were read' : min <= withinM ? `the hands were within ${withinM} m for ${held} ms only (a clasp holds 500 ms or more)` : `the hands came no closer than ${r2(min)} m (within ${withinM} m is contact)`;
-        if (row.state === 'verified') done = row;
+        const verdict = claspVerdict(row.contact, { withinM, grips, everyFrame: row.contact.everyFrame });
+        row.together = verdict.together; row.state = verdict.state;
+        if (verdict.reason) row.reason ??= verdict.reason;
+        if (forPicture) return row;
+        if (row.together) done = !done || (row.contact.palmsM ?? 9) < (done.contact.palmsM ?? 9) ? row : done;
         else await Promise.all([action('stop', a, c.dict, c.clips[0]), action('stop', b, c.dict, c.clips[1])]).catch(() => {});
-      } finally { if (load.value?.waitedMs != null) await globals.anim.dictionary(c.dict, 'remove').catch(() => {}); }
+      } finally { if (held) await globals.cam.release().catch(() => {}); if (load.value?.waitedMs != null) await globals.anim.dictionary(c.dict, 'remove').catch(() => {}); }
       return row;
     };
     for (let i = 0; i < order.length && !done && tried.length < tries; i++) {
-      const row = await attempt(order[i], first);
-      const miss = row.contact?.minM;
-      if (!done && place && spacingM === undefined && miss != null && miss <= 0.6 && tried.length < tries)
-        await attempt(order[i], Math.min(2.5, Math.max(0.5, r2(row.spacingM - miss + 0.1))));
+      let row = await attempt(order[i], first), miss = row.contact?.minM;
+      while (!done && place && spacingM === undefined && miss != null && miss <= 0.6 && tried.length < tries) {
+        // Within reach but not for long enough: a hand's breadth closer.
+        row = await attempt(order[i], Math.min(2.5, Math.max(0.5, r2(row.spacingM - Math.max(0.08, miss - 0.1)))));
+        if (!(row.contact?.minM < miss)) break;
+        miss = row.contact.minM;
+      }
     }
+    // Two of different height: the two halves of a clip hold their hands at different heights, so the other way round the palms
+    // can meet where they missed each other (a man and a shorter woman, December 24: 0.17 m apart, and 0.12 with the halves changed, which is still a gap one can see).
+    const swapped = c => ({ ...c, clips: [c.clips[1], c.clips[0]] });
+    if (done && done.state !== 'verified' && typeof what === 'string' && tried.length < tries && Math.abs(done.contact.palmsOffM?.[2]) > 0.08) await attempt(swapped(done.pair), first);
+    // The hands were together: now the palms. How far they passed or missed each other along the line between the two is how
+    // much the spacing is off; the same clips are played once more with that put right, and the better of the two counts.
+    const along = done?.contact.palmsOffM?.[0];
+    if (done && place && spacingM === undefined && Math.abs(along) > 0.03 && tried.length < tries) await attempt(done.pair, Math.min(2.5, Math.max(0.5, r2(done.spacingM - along))));
+    if (done && picture) {
+      const again = await attempt(done.pair, done.spacingM, done.clasp);
+      done.picture = again.picture ?? { error: again.reason || 'the clasp was not seen when it was played again for the picture' };
+    }
+    for (const t of tried) { delete t.clasp; delete t.together; delete t.pair; }
+    const good = done?.state === 'verified';
     const best = done || [...tried].filter(t => t.contact).sort((x, y) => (x.contact.minM ?? 9) - (y.contact.minM ?? 9))[0] || tried.at(-1);
-    return { ok: !!done, state: done ? 'verified' : tried.some(t => t.contact) ? 'partial' : 'failed',
-      ...(!done && { reason: (best?.reason || 'no attempt played') + (tried.length > 1 ? ` (best of ${tried.length} attempts)` : '') }),
+    return { ok: good, state: good ? 'verified' : tried.some(t => t.contact) ? 'partial' : 'failed',
+      ...(!good && { reason: (best?.reason || 'no attempt played') + (tried.length > 1 ? ` (best of ${tried.length} attempts)` : '') }),
       value: { dict: best?.dict, clips: best?.clips, spacingM: best?.spacingM, contact: best?.contact ?? null, bodyM: best?.bodyM ?? null, ...(best?.picture && { picture: best.picture }), actors: [ha, hb], tried } };
   }
   return { into: { anim: { play, playing, stop, perform, rehearse, sequence, pair } } };
+}
+
+// The longest stretch of samples in a row within withinM. Nobody looked between two samples, so time counts only where
+// they lie close together: after a gap (a game that stood still, a busy computer) the hold starts again from nothing.
+export const HOLD_GAP_MS = 300;
+export function longestHold(samples, withinM, maxGapMs = HOLD_GAP_MS) {
+  let held = 0, from = null, min = Infinity, at = null, gapMs = 0, last = null;
+  for (const q of samples) {
+    const gap = last === null ? 0 : q.t - last;
+    gapMs = Math.max(gapMs, gap); last = q.t;
+    if (q.d < min) { min = q.d; at = q.t; }
+    if (q.d > withinM) from = null;
+    else if (from === null || gap > maxGapMs) from = q.t;
+    else held = Math.max(held, q.t - from);
+  }
+  return { held, min, at, gapMs };
+}
+
+// What a measured contact is worth. A clasp lasts half a second within reach; in a grip the palms have to be together too, and
+// palms nobody measured (the frames could not be watched, or a ped has no palm bone) are never taken for granted.
+export const PALMS_M = 0.1;
+export function claspVerdict(contact, { withinM = 0.3, grips = false, everyFrame = true } = {}) {
+  const { minM, heldMs, samples, palmsM, palmsOffM } = contact, together = heldMs >= 500, measured = Number.isFinite(palmsM);
+  if (together && (!grips || (measured && palmsM <= PALMS_M))) return { together, state: 'verified' };
+  const up = Math.abs(palmsOffM?.[2]);
+  const reason = !samples ? 'no bone positions were read'
+    : together && !measured ? `the hands were within ${withinM} m for ${heldMs} ms, but the palms were not measured (${everyFrame ? 'no palm bone was read on one of the two' : 'the hands could not be watched frame by frame'}), and a grip needs them ${PALMS_M} m apart or less`
+    : together ? `the hands were within ${withinM} m, but the palms stayed ${palmsM} m apart${Number.isFinite(up) ? ` (${up} m of it in height${up > 0.08 ? ': the two are not of one height, and the clips are made for people who are' : ''})` : ''}, and a grip needs ${PALMS_M} m or less`
+    : minM <= withinM ? `the hands were within ${withinM} m for ${heldMs} ms only (a clasp holds 500 ms or more)` : `the hands came no closer than ${minM} m (within ${withinM} m is contact)`;
+  return { together, state: 'partial', reason };
 }
 
 export const checks = [
@@ -420,12 +566,12 @@ export const checks = [
       const startA = await a.pos();
       const r = await anim.pair(a, b, "handshake", { picture: true });
       const v = r.value, pa = await a.pos(), pb = await b.pos(), apart = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
-      log({ state: r.state, dict: v.dict, spacingM: v.spacingM, contact: v.contact, bodyM: v.bodyM, picture: v.picture, tried: v.tried.map(t => [t.dict.split("@")[3], t.spacingM, t.state, t.contact && t.contact.minM]) });
+      log({ state: r.state, dict: v.dict, spacingM: v.spacingM, contact: v.contact, bodyM: v.bodyM, picture: v.picture, tried: v.tried.map(t => [t.dict.split("@")[3], t.spacingM, t.state, t.contact && t.contact.minM, t.offDeg, t.contact && t.contact.bodiesM, t.contact && t.contact.clipsApartMs, t.settledMs]) });
       // Independent of the call's own samples: the two stand within arm's reach of each other now, and a did not leave its place.
       const stayed = Math.hypot(pa[0] - startA[0], pa[1] - startA[1]);
-      const good = r.ok === true && r.state === "verified" && v.contact.minM <= 0.3 && v.contact.heldMs >= 500 && v.contact.samples >= 10 && v.clips.length === 2 && /ped_00/.test(v.clips[0]) && /ped_01/.test(v.clips[1])
+      const good = r.ok === true && r.state === "verified" && v.contact.minM <= 0.3 && v.contact.heldMs >= 500 && v.contact.everyFrame === true && v.contact.samples >= 40 && v.contact.longestGapMs < 300 && v.contact.palmsM <= 0.1 && v.clips.length === 2 && /ped_00/.test(v.clips[0]) && /ped_01/.test(v.clips[1])
         && v.actors[0] === a.handle && v.actors[1] === b.handle && apart > 0.3 && apart < 1.6 && stayed < 1.2
-        && v.picture && Array.isArray(v.picture.subjects) && v.picture.subjects.length === 2 && v.picture.subjects.every(q => q.inFrame);
+        && v.picture && v.picture.handsM <= 0.3 && Array.isArray(v.picture.subjects) && v.picture.subjects.length === 2 && v.picture.subjects.every(q => q.inFrame);
       // The same clips with the two 2.6 m apart cannot touch: the call must say so, with the distance it measured.
       const far = await anim.pair(a, b, { dict: v.dict, clips: v.clips }, { spacingM: 2.6, tries: 1 });
       log({ far: far.state, reason: far.reason, contact: far.value.contact });
@@ -508,7 +654,7 @@ export const checks = [
     try { started = await anim.play(...a); await sleep(700); later = await anim.playing(...a); }
     finally { await anim.stop(...a); }
     log(started.state, later.value.playing);
-    return started.state === "verified" && later.state === "verified" && typeof later.value.playing === "boolean";` },
+    return started.state === "verified" && later.state === "verified" && later.value.playing === false;` },
   { name: 'two actors still playing at checkpoints then stopped with camera', in: ['game'], changes: true, code: `
     const partner = await spawn.ped("cs_mandy"), dict = "0xF72F8FF5", clip = "var04";
     try {

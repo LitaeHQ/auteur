@@ -1,4 +1,4 @@
-; ViceHook's exports, as declared in upstream/vicehook/sdk/inc/main.h (ViceHook 0.3.4, MIT).
+; ViceHook's exports, as declared in upstream/vicehook/sdk/inc/main.h (MIT).
 ; build.bat turns this into the import library the addon links against, so no ViceHook build is needed.
 LIBRARY ViceHook.dll
 EXPORTS

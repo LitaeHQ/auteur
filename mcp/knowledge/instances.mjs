@@ -115,13 +115,14 @@ export function applyInstances(records, problems) {
   const interiorRecs = new Map(records.filter(r => r.kind === 'interior').map(r => [h32(r.id), r]));
   let insideN = 0, roomsNamed = 0, roomsAll = 0;
   for (const [ih, ent] of Object.entries(inner)) {
-    const inst = (placed[ih] || [])[0];
+    const own = interiorRecs.get(ih)?.pos, away = i => own ? Math.hypot(i.pos[0] - own[0], i.pos[1] - own[1]) : 0;
+    const inst = (placed[ih] || []).reduce((m, i) => !m || away(i) < away(m) ? i : m, null);  // the one at its own map label (assets.mjs)
     const mlo = types.interiors[ih];
     if (!inst || !mlo) continue;
     const ii = interiors.length;
     const rooms = mlo.rooms.map((rm, k) => {
       const nm = /^0x/.test(rm.name) ? roomNames[rm.name]?.[0] : rm.name;
-      const b = rm.box;
+      const b = rm.box && rm.box.flat().every(v => Math.abs(v) < 1e5) ? rm.box : null;  // an empty box is written as the largest numbers there are
       const centre = b ? rotate(inst.rot, [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2, b[0][2]]).map((v, j) => r1(v + inst.pos[j])) : null;
       return { name: nm || null, hash: rm.name, centre, sizeM: b ? [r1(b[1][0] - b[0][0]), r1(b[1][1] - b[0][1]), r1(b[1][2] - b[0][2])] : null, limbo: k === 0 };
     });

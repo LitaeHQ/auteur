@@ -1,0 +1,75 @@
+// Names of ped models that no list had. The game keeps two hashes of a model's name and not the name: the 64-bit key
+// of its kit file (the low half of MurmurHash3 x64 128) and the 32-bit joaat of its ped record. These names were built
+// from the patterns of the known ones (district codes, trades, the shops' and story characters' names) and tried by the
+// billion; a name counts only when BOTH hashes match. A chance match is out of the question: some 5e12 names were tried
+// against 218 pairs, and one of them fits a pair by accident with a chance of about 218 x 5e12 / 2^96, or 1 in 10^14.
+// The build checks both hashes again (facts.mjs), so a wrong line here is dropped and reported, never believed.
+//
+// Rebuild: data/peds-catalogue-<build>.tsv (tools/ped-kits.mjs) and raw/game/catalogue.json hold the keys; ped_traits.mjs pairs them.
+export const RECOVERED = `
+a_f_m_aa_agingraver_nightlife_mixed_mid_00
+a_f_o_aa_wealthyplasticbillionaire_mixed_mixed_high_00
+a_f_x_aa_corporatecasual_formal_mixed_mid_00
+a_f_x_aa_genpopbluecollarrural_casual_mixed_mid_00
+a_f_x_aa_genpopfashionista_mixed_mixed_high_00
+a_f_y_aa_kookyraver_nightlife_mixed_mid_00
+a_f_y_ob_springbreaker_swim_mixed_mid_00
+a_f_y_ob_touristspringbreaker_mixed_mixed_mid_00
+a_f_y_ob_touristspringbreakertwerk_mixed_mixed_mid_00
+a_m_m_aa_agingraver_nightlife_mixed_mid_00
+a_m_o_aa_wealthyplasticbillionaire_mixed_mixed_high_00
+a_m_x_aa_bigspender_beachpop_mixed_high_00
+a_m_x_aa_bigspender_beachpop_mixed_high_01
+a_m_x_aa_bigspender_nightlife_mixed_mid_00
+a_m_x_aa_bigspender_nightlife_mixed_mid_01
+a_m_x_aa_bigspender_swim_mixed_high_00
+a_m_x_aa_bigspender_swim_mixed_high_01
+a_m_x_aa_corporatecasual_formal_mixed_mid_00
+a_m_x_aa_genpopbluecollarrural_casual_mixed_mid_00
+a_m_x_ob_touristgay_mixed_mixed_mid_00
+a_m_y_aa_kookyraver_nightlife_mixed_mid_00
+a_m_y_ob_springbreaker_swim_mixed_mid_00
+a_m_y_ob_touristspringbreaker_mixed_mixed_mid_00
+cs_alejandro_modero
+cs_luis_monterossa
+s_f_o_aa_shopkeepergeneralrural_00
+s_f_x_aa_seaquariumstaffgeneral_00
+s_f_x_aa_seaquariumstaffwetsuit_00
+s_f_x_aa_shopkeepergasstationsketchy_00
+s_f_x_ap_airportstaffjanitor_00
+s_f_x_ap_airportstaffoperations_00
+s_f_x_ap_airportstaffprivateaviation_00
+s_f_x_ap_airportstafftsaofficer_00
+s_f_x_ap_airportstafftssofficer_00
+s_f_x_nm_bartenderjackofhearts_00
+s_f_x_nm_bottleservicejackofhearts_00
+s_f_x_nm_dancerjackofhearts_00
+s_f_x_nm_dancerjackofheartscurvy_00
+s_f_x_nm_decordistrictsecurity_00
+s_f_x_nm_onyxsalon_00
+s_f_x_nm_shopkeeperclothinglittlecuba_00
+s_f_x_ns_restaurantstafflaperle_00
+s_f_x_pg_dancerstripclubmature_00
+s_f_y_ob_gogodancer_00
+s_m_o_aa_shopkeepergeneralrural_00
+s_m_x_aa_cartelbankguards_00
+s_m_x_aa_customsofficeruniformed_00
+s_m_x_aa_fishingcommercialgeneral_00
+s_m_x_aa_nightclubviphost_00
+s_m_x_aa_seaquariumstaffgeneral_00
+s_m_x_aa_seaquariumstaffwetsuit_00
+s_m_x_aa_shopkeepergasstationsketchy_00
+s_m_x_ap_airportstaffjanitor_00
+s_m_x_ap_airportstaffmechanic_00
+s_m_x_ap_airportstafftsaofficer_00
+s_m_x_ap_airportstafftssofficer_00
+s_m_x_di_daltonislandlandscapers_00
+s_m_x_nm_decordistrictsanitation_00
+s_m_x_nm_decordistrictsecurity_00
+s_m_x_nm_decordistrictshopkeeperassistant_00
+s_m_x_nm_jackofheartsbouncer_00
+s_m_x_nm_jackofheartsdj_00
+s_m_x_nm_onyxsalon_00
+s_m_x_nm_shopkeeperclothinglittlecuba_00
+s_m_x_ns_restaurantstafflaperle_00
+`.trim().split(/\s+/);

@@ -43,7 +43,8 @@ return {state:r.state, marks:r.marks, conflicts:r.conflicts};
   AABBs. The pivot need not be centred. Use unscaled local min/max from a
   `spatial.box(obj)` snapshot (no scale option), or supply the numbers yourself.
   A box already scaled by `spatial.box(obj,{scale})` is refused; each prop's
-  explicit uniform `scale` is applied once, about the pivot, from 0.01 to 1.99.
+  explicit uniform `scale` is applied once, about the pivot, from 0.01 to 20
+  (2 to 5 are proven in the game, 10 and 20 were tried once).
   Source `model` means the caller supplied model dimensions; it is **not**
   a verification that a model exists. Source `estimate` flags a modeled
   prop with guessed bounds. A `placeholder` is a shape with no model.

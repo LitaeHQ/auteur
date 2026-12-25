@@ -25,7 +25,10 @@ struct RayHit {
     const char* via = "";   // which result native answered
 };
 // One synchronous line probe from `from` to `to`. false: no probe native on this build or it did not answer (why).
-bool raycast(Vec3 from, Vec3 to, int flags, Ent ignore, RayHit& out, std::string* why = nullptr);
+// options: what the line passes through whatever the flags say. 1: glass, 2: what one can see through, 4: what has no
+// collision. The game's own probes mostly pass all three (7); kProbeSolid stops at everything a body would.
+constexpr int kProbeSeeing = 7, kProbeSolid = 4;
+bool raycast(Vec3 from, Vec3 to, int flags, Ent ignore, RayHit& out, std::string* why = nullptr, int options = kProbeSeeing);
 
 struct InteriorInfo {
     int64_t id = 0;      // 0: no interior there
@@ -37,7 +40,8 @@ struct InteriorInfo {
 };
 InteriorInfo interiorAt(Vec3 p);
 InteriorInfo interiorById(int64_t id);
-void interiorPin(int64_t id);
+void interiorPin(int64_t id);  // keeps the last few pinned, unpins the ones before
+void interiorUnpinAll();       // when the addon unloads: a pin nobody remembers stays until the game ends
 
 void requestCollisionAt(Vec3 p);
 // HAS_COLLISION_LOADED_AROUND_POSITION; *known false when this build has no such native.

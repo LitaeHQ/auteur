@@ -33,7 +33,6 @@ const modes=['straight-srgb','linear-associated-srgb','code-associated-srgb'];
 const limits='Authored same-pixel aligned supplied RGBA8 and opaque sRGB8 plates, uniform storage convention hypothesis, actual linear-light alpha-over references. No alpha extraction, RGB under zero recovery, camera registration, generalized compositing/LUT, actual NLE import, HDR, in-game state or visual approval.';
 const meta=()=>({source:'supplied-rgba-and-independent-srgb-composite-plates',alphaInferred:false,
   mediaVerified:null,liveConfirmed:null,realEditorChecked:null,humanReview:null,promoted:false,executed:false});
-const num=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
 const int=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
 const own=(o,k)=>Object.hasOwn(o,k);
 const sha=b=>createHash('sha256').update(b).digest('hex');

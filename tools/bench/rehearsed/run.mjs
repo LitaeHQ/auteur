@@ -5,13 +5,11 @@
 // mode:"rehearsed" to .local/bench/trials.jsonl in blind.mjs's schema.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { conduct, controlsFile, latestControls, loadTasks, resultsFile, runAsClient, stamp as stampNow, taskRev, trialOutcome } from '../blind.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const git = c => { try { return execSync(c, { cwd: root, encoding: 'utf8' }).trim(); } catch { return null; } };
 
 const id = process.argv[2];
 const { tasks } = loadTasks(arg('--tasks'));

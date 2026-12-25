@@ -84,7 +84,7 @@ async function fixture(t, fault = '') {
       const changed = tinted && p.entity === target;
       return ok({ entity: p.entity, modelKey: '0xA', drawable: '0xA', sharedShaderGroup: '0xA',
         shaderGroup: changed ? '0xB' : '0xA', clonedInstance: changed, perInstance: { canCloneShaderGroup: true },
-        shaderCount: 1, shaders: [{ index: 0, hash: '0x60', role: 'glass', params: [],
+        shaderCount: 1, shaders: [{ index: 0, hash: '0x60', name: 'standard_glass_breakable', role: 'glass', params: [],
           textures: [{ bound: true, paramHash: '0xC8E8C282', texObj: changed ? '0xFF' : '0xD0' }] }] });
     }
     if (name === 'materials.set') {

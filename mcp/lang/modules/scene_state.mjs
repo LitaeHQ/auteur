@@ -6,6 +6,7 @@
 // false, true) (28 calls with (hash, true, true, false, 0.0f, false, true) for an instant change; a transition passes
 // true and its seconds); GET_PREV_WEATHER_TYPE_HASH_NAME is the weather shown, GET_NEXT_... the one it is moving to;
 // CLEAR_OVERRIDE_WEATHER and CLEAR_WEATHER_TYPE_PERSIST undo a mission's hold on the weather.
+import { onOff } from '../onoff.mjs';
 import { joaat } from '../../natives.mjs';
 
 // The base weathers, for when the knowledge base is not there; the full list (168, with the game's "am_*" variants)
@@ -28,13 +29,13 @@ export function sameWeather(asked, shown) {
 export const api = [
   {
     name: 'game.weather',
-    sig: 'await game.weather() | await game.weather(name, { transitionS = 0, freeze = false })',
-    returns: '{ name, hash, next, nextHash, transitioning, state } (reading) | { name, hash, asked, transitionS, shown, next, state: "verified" | "partial", note? } (setting)',
+    sig: 'await game.weather() | await game.weather(name, { transitionS = 0, freeze? })',
+    returns: '{ name, hash, next, nextHash, transitioning, state } (reading) | { name, hash, asked, transitionS, shown, next, state: "verified" | "dispatched" | "partial", note? } (setting)',
     tags: ['weather', 'set weather', 'storm', 'thunder', 'rain', 'fog', 'sunny', 'clear sky', 'hurricane', 'sandstorm', 'change the weather', 'what weather'],
     summary:
       'Reads the weather the game shows (GET_PREV_WEATHER_TYPE_HASH_NAME) and the one it is moving to (GET_NEXT_...), by name; or sets it by name: one of the 168 weather types in facts ("weather" kind; base ones: ' + BASE.join(', ') + ', and "am_*" variants), case-insensitive. ' +
       'The game shows its own seasonal variant of a base weather (THUNDER shows as AM_THUNDER_STORM, SUNNY as AM_SUNNY or AM_SUNNY_W): the answer names what is shown and counts the variant as done; reading gives the variant\'s name, which can be set back exactly. ' +
-      'transitionS: 0 changes it at once, more blends over that many seconds (the answer then checks the next weather). The change is read back a few frames later: "verified" when the game shows it (or moves to it), "partial" with a note when not. ' +
+      'transitionS: 0 changes it at once, more blends over that many seconds ("dispatched": the game names the new weather only when the blend is over; ask game.weather() then). The change is read back a few frames later: "verified" when the game shows it (or moves to it), "partial" with a note when not. ' +
       'The game\'s own weather cycle and missions may change it again later; freeze: true also calls _SET_WEATHER_TYPE_FROZEN(true) (unproven on this build: its name is a third-party guide name). game.snapshot() / game.restore() put the weather back.',
     example: 'const was = await game.weather(); const now = await game.weather("THUNDER"); await sleep(3000); await game.weather(was.name); return { was: was.name, set: now.state, shown: now.shown };',
   },
@@ -92,21 +93,27 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
     ]);
   };
 
-  const weather = async (name, { transitionS = 0, freeze = false } = {}) => {
+  const weather = async (name, { transitionS = 0, freeze } = {}) => {
     if (name === undefined) return { ...(await readWeather()), state: 'verified' };
     if (typeof transitionS !== 'number' || !(transitionS >= 0 && transitionS <= 600)) throw new GtaError('transitionS: seconds from 0 to 600.');
-    const w = await resolveWeather(name);
+    const w = await resolveWeather(name), was = transitionS > 0 ? (await readWeather()).hash : null;
     await setWeather(w.hash, transitionS);
-    if (freeze) await call1('_SET_WEATHER_TYPE_FROZEN', true);
+    // Left out, it stays as it is; true and false are both set and read from the game's weather state.
+    const hold = freeze === undefined ? undefined : onOff(freeze, 'game.weather: freeze', GtaError);
+    if (hold !== undefined) await call1('_SET_WEATHER_TYPE_FROZEN', hold);
     await sleep(150);
     const now = await readWeather();
+    const frozen = !globals.world?.field ? undefined : await globals.world.field('weather.frozen').then(r => !!r.value, () => undefined), kept = hold === undefined || frozen === undefined || frozen === hold;
     const shownName = transitionS > 0 ? now.next : now.name;
     const ok = sameWeather(w.name, shownName) || (transitionS > 0 && sameWeather(w.name, now.name));
+    // A blend cannot be seen under way: the game goes on naming the old weather, and names the new one when it is over
+    // (measured with 4 and 5 seconds). Until then nothing can be verified, and nothing is wrong either.
+    const blending = !ok && transitionS > 0 && now.hash === was;
     return {
-      name: w.name, hash: w.hash, asked: name, transitionS, shown: now.name, shownHash: now.hash, next: now.next, frozen: !!freeze,
-      state: ok ? 'verified' : 'partial',
+      name: w.name, hash: w.hash, asked: name, transitionS, shown: now.name, shownHash: now.hash, next: now.next, frozen: frozen ?? !!hold,
+      state: ok && kept ? 'verified' : blending && kept ? 'dispatched' : 'partial', ...(kept ? {} : { reason: `the weather reads ${frozen ? 'still held' : 'not held'}` }),
       ...(ok && shownName !== w.name ? { note: `the game shows its own variant ${shownName} of ${w.name} (game.weather() reads that name back)` } : {}),
-      ...(ok ? {} : { note: `the game shows ${now.name}${now.transitioning ? ' moving to ' + now.next : ''}, not ${w.name}: a mission or the weather cycle may hold it` }),
+      ...(ok ? {} : blending ? { note: `blending over ${transitionS} s: the game names the new weather when that is over, so ask game.weather() then` } : { note: `the game shows ${now.name}${now.transitioning ? ' moving to ' + now.next : ''}, not ${w.name}: a mission or the weather cycle may hold it` }),
     };
   };
 
@@ -142,6 +149,9 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
 
   const restore = async (snap, { only } = {}) => {
     if (!snap || !snap.clock || !snap.player) throw new GtaError('game.restore(snapshot): pass what game.snapshot() returned (state.get(...) keeps it between scripts).');
+    const kinds = ['clock', 'weather', 'player', 'health', 'wanted'];
+    if (only !== undefined && !(Array.isArray(only) && only.length && only.every(k => kinds.includes(k))))
+      throw new GtaError(`game.restore: only is a list of ${kinds.join(', ')}, not ${JSON.stringify(only)}. Leave it out to put everything back.`);
     const want = k => !only || only.includes(k);
     const restored = [], failed = [], cannot = [], checks = {};
     const step = async (what, fn) => {

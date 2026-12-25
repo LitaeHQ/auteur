@@ -13,7 +13,10 @@ constexpr int kRate = 48000, kChannels = 2;
 class AudioCap {
 public:
     using Sink = std::function<void(const int16_t* data, uint32_t frames, int64_t qpc, bool silent)>;
-    bool start(DWORD pid, Sink sink, std::string& why);
+    bool start(DWORD pid, Sink sink, std::string& why);     // what Windows plays for it, after the volume mixer
+    bool startTap(DWORD pid, Sink sink, std::string& why);  // what it hands to Windows, before it (soundtap.cpp)
+    bool tapped = false;
+    std::string lost;  // after stop(): what the game played and the tap could not keep, in words; empty when nothing
     void stop();
     ~AudioCap() { stop(); }
     uint64_t packets = 0;
@@ -41,7 +44,7 @@ struct AudioTimeline {
     void packet(const int16_t* d, uint32_t n, int64_t qpc, bool silent);
     void padTo(int64_t qpc);
     void pad(uint64_t frames);
-    std::string json() const;  // { present, peakDb, rmsDb, paddedMs, trimmedMs, ms }
+    std::string json() const;  // { present, silent, peakDb, rmsDb, writtenMs, fromProcessMs, silenceFilledMs, lateTrimmedMs }
 };
 
 bool mfInit(std::string& why);
@@ -79,3 +82,15 @@ Probe probeFile(const std::wstring& path);
 bool decodeFrames(const std::wstring& path, int n, int maxW, std::vector<Image>& out, std::vector<double>& atMs, std::string& why);
 
 bool writeWav(const std::wstring& path, const std::vector<int16_t>& pcm, std::string& why);
+// The sound track of a media file, decoded to 16-bit stereo at 48 kHz: what a player would play, so a claim about a
+// clip's sound is checked on the file and not on what was handed to the encoder.
+bool decodeSound(const std::wstring& path, std::vector<int16_t>& pcm, std::string& why);
+
+// Where a process' sound goes: its sessions on the active outputs, as Windows' volume mixer lists them. Only reads.
+struct SoundOutputs {
+    int endpoints = 0;     // active outputs of this PC
+    int sessions = 0;      // of the process, on any of them
+    bool active = false;   // one of them is playing now
+    std::string json() const;
+};
+SoundOutputs soundOutputs(DWORD pid);
