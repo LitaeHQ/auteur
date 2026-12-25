@@ -33,18 +33,9 @@
 namespace ks {
 namespace {
 
-constexpr uint64_t kPinRva = 0x0381A110ull;
-constexpr uint64_t kUnpinRva = 0x0205D410ull;
+constexpr AdrOf kPinRva = adr::gc_pin;
+constexpr AdrOf kUnpinRva = adr::gc_unpin;
 constexpr uint64_t kTaskTypeHash = 0xB160382E3F59FF92ull;  // the vehicle create-task type; the give reports through it
-
-constexpr uint8_t kSigPin[16] = {
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57,
-    0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD7
-};
-constexpr uint8_t kSigUnpin[16] = {
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57,
-    0x53, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x39, 0x00
-};
 
 constexpr uint64_t kNatGiveItemAsync     = 0xF6B90B9A3B4F8493ull;  // VI_GIVE_ITEM_TO_PED_ASYNC
 constexpr uint64_t kNatIsCarryingWeapon  = 0x2BD74AAD0D65E791ull;  // IS_PED_CARRYING_WEAPON
@@ -1075,13 +1066,9 @@ static const OpModule kInventory{"engine.inventory", inventoryAvailable, {
 
 bool weaponsAvailable(std::string* why) {
     if (simAdapter()) return true;
-    if (!checkBuild1794606036(why)) return false;
+    if (!buildHas(GamePart::script_objects, why)) return false;
     if (!hasNative(kNatGiveItemAsync)) {
         if (why) *why = "VI_GIVE_ITEM_TO_PED_ASYNC native absent";
-        return false;
-    }
-    if (!checkSig(kPinRva, kSigPin, sizeof(kSigPin)) || !checkSig(kUnpinRva, kSigUnpin, sizeof(kSigUnpin))) {
-        if (why) *why = "GC pin/unpin signature mismatch";
         return false;
     }
     return true;

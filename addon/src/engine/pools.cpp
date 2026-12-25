@@ -24,20 +24,19 @@ namespace ks {
 namespace {
 
 namespace nat = b1794606036::nat;
-using b1794606036::Sig;
 
 // ---- Addresses (RVAs) -----------------------------------------------------------------------
-constexpr uint64_t kPedPoolRva = 0x0ABB6918ull;      // Pool* "Peds"
-constexpr uint64_t kVehiclePoolRva = 0x0ABBE8C8ull;  // Pool* "Vehicles"
-constexpr uint64_t kObjectPoolRva = 0x0ABBE2E8ull;   // Pool* "Object"
-constexpr uint64_t kRefPoolRva = 0x098F84A0ull;      // Pool* of script entity references (fixed size)
-constexpr uint64_t kEntityToRefRva = 0x002A6520ull;  // void(void* ent, uint32_t out[4], int mode)
-constexpr uint64_t kLocalPlayerRva = 0x0AB56E38ull;  // CPed* of the local player, null until there is one
-constexpr uint64_t kLockAcquireRva = 0x00004B40ull;  // void(Lock*), recursive
-constexpr uint64_t kLockReleaseRva = 0x04D9DAB0ull;  // void(Lock*)
-constexpr uint64_t kResolvePedRva = 0x0526E340ull;   // CPed*(const Ref16*)
-constexpr uint64_t kPlayerComponentRva = 0x04DA6540ull;  // component*(uint32_t entityId)
-constexpr uint64_t kStealthByteRva = 0x09E24BC0ull;  // the byte _SET_FLOW_STEALTH_LEVEL writes
+constexpr AdrOf kPedPoolRva = adr::ped_pool;      // Pool* "Peds"
+constexpr AdrOf kVehiclePoolRva = adr::vehicle_pool;  // Pool* "Vehicles"
+constexpr AdrOf kObjectPoolRva = adr::object_pool;   // Pool* "Object"
+constexpr AdrOf kRefPoolRva = adr::reference_pool;      // Pool* of script entity references (fixed size)
+constexpr AdrOf kEntityToRefRva = adr::entity_to_ref;  // void(void* ent, uint32_t out[4], int mode)
+constexpr AdrOf kLocalPlayerRva = adr::local_player;  // CPed* of the local player, null until there is one
+constexpr AdrOf kLockAcquireRva = adr::lock_acquire;  // void(Lock*), recursive
+constexpr AdrOf kLockReleaseRva = adr::lock_release;  // void(Lock*)
+constexpr AdrOf kResolvePedRva = adr::ped_resolve;   // CPed*(const Ref16*)
+constexpr AdrOf kPlayerComponentRva = adr::player_component;  // component*(uint32_t entityId)
+constexpr AdrOf kStealthByteRva = adr::stealth_level;  // the byte _SET_FLOW_STEALTH_LEVEL writes
 
 // Pool header (0x38 bytes; the global holds a pointer to it).
 constexpr uint32_t kPoolItemsOff = 0x00, kPoolStrideOff = 0x08, kPoolCapacityOff = 0x0C, kPoolLiveOff = 0x10,
@@ -47,12 +46,18 @@ constexpr uint32_t kHandleGenMask = 0xFFFE0000u;  // pool handle = slot | (info 
 constexpr uint32_t kInfoGenMask = 0x07FE0000u;    // valid iff (info & this) == (handle & kHandleGenMask)
 
 // Entity header.
-constexpr uint32_t kEntModelInfoOff = 0x20, kEntTypeOff = 0x30, kEntPosOff = 0x70, kEntIdOff = 0x9C;
+constexpr uint32_t kEntTypeOff = 0x30;
+constexpr FldOf kEntIdOff = fld::entity_number;
+constexpr FldOf kEntPosOff = fld::entity_position;
+constexpr FldOf kEntModelInfoOff = fld::entity_model_info;
 constexpr uint32_t kEntHeadBytes = 0xA0;
 constexpr uint32_t kModelKeyOff = 0x60, kModelJoaatOff = 0x68;
 
 // Suspicion tracker: player component +0x10E0 -> tracker; entries +0x20 (Entry**), count +0x28 (u16), lock +0x80.
-constexpr uint32_t kCompTrackerOff = 0x10E0, kTrackerEntriesOff = 0x20, kTrackerCountOff = 0x28, kTrackerLockOff = 0x80;
+constexpr uint32_t kTrackerEntriesOff = 0x20;
+constexpr FldOf kTrackerLockOff = fld::tracker_lock;
+constexpr FldOf kTrackerCountOff = fld::tracker_count;
+constexpr FldOf kCompTrackerOff = fld::tracker;
 constexpr uint32_t kMaxSuspicionEntries = 256;
 
 // Natives (ids and cell counts checked against the 1.0.2.1 NativeDB).
@@ -70,63 +75,21 @@ constexpr uint32_t kMaxRefCreatesPerCall = 512;
 constexpr uint32_t kMaxObjectRefCreatesPerCall = 128;
 
 // ---- Signatures -----------------------------------------------------------------------------
-struct NamedSig {
-    const char* name;
-    Sig sig;
-};
-
-constexpr NamedSig kPoolSigs[] = {
-    {"pool_init", {0x016CBE00ull, 16, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xA8, 0x00, 0x00, 0x00, 0xC5}}},
-    {"peds_pool_create", {0x01D811A0ull, 16, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x05, 0x42, 0xDD, 0xE3, 0x08, 0x41, 0xB8}}},
-    {"vehicles_pool_create", {0x024DE2E0ull, 16, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x03, 0x0C, 0x6E, 0x08, 0x41, 0xB8, 0xE3}}},
-    {"object_pool_create", {0x05AD8EC0ull, 16, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x23, 0x60, 0x0E, 0x05, 0x41, 0xB8, 0x61}}},
-    {"entity_to_ref", {kEntityToRefRva, 16, {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x57, 0xC0, 0x48, 0x89, 0xD6}}},
-};
-
-constexpr NamedSig kSuspicionSigs[] = {
-    {"lock_acquire", {kLockAcquireRva, 16, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C, 0x48}}},
-    {"lock_release", {kLockReleaseRva, 16, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF}}},
-    {"resolve_ped", {kResolvePedRva, 16, {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x86, 0x8F, 0x1C, 0xFB, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48}}},
-    {"player_component", {kPlayerComponentRva, 16, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A, 0x81, 0xE1}}},
-    {"suspicion_of_ped", {0x040F85F0ull, 16, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x80, 0x79, 0x30, 0x03, 0x75, 0x5E, 0x48, 0x8B, 0x05}}},
-    {"suspicion_find", {0x040F8670ull, 16, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74}}},
-    {"suspicion_tracker_update", {0x001A8010ull, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x38}}},
-    {"suspicion_entry_update", {0x007DC580ull, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xC8}}},
-};
-
-// The native handler whose one store the stealth readback trusts.
-constexpr NamedSig kStealthSig = {"H_SET_FLOW_STEALTH",
-                                  {0x044C3120ull, 15, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE, 0x78, 0x27}}};
-
 struct SigGroup {
     int state = 0;  // 0 unchecked, 1 ok, -1 refused
     std::string why;
 };
 SigGroup g_poolGroup, g_suspicionGroup, g_stealthGroup;
 
-bool checkGroup(SigGroup& g, const NamedSig* sigs, size_t count, std::string* why) {
-    if (g.state == 0) {
-        g.state = -1;
-        std::string buildWhy;
-        if (!checkBuild1794606036(&buildWhy)) {
-            g.why = buildWhy;
-        } else {
-            g.state = 1;
-            for (size_t i = 0; i < count; ++i) {
-                if (checkSig(sigs[i].sig.rva, sigs[i].sig.bytes, sigs[i].sig.len)) continue;
-                g.state = -1;
-                g.why = std::string(sigs[i].name) + " signature mismatch at RVA " + hex(sigs[i].sig.rva);
-                break;
-            }
-        }
-    }
+bool checkGroup(SigGroup& g, GamePart part, std::string* why) {
+    if (g.state == 0) g.state = buildHas(part, &g.why) ? 1 : -1;
     if (g.state < 0 && why) *why = g.why;
     return g.state > 0;
 }
 
-bool realPoolsReady(std::string* why) { return checkGroup(g_poolGroup, kPoolSigs, std::size(kPoolSigs), why); }
+bool realPoolsReady(std::string* why) { return checkGroup(g_poolGroup, GamePart::pools, why); }
 bool realSuspicionReady(std::string* why) {
-    return checkGroup(g_suspicionGroup, kSuspicionSigs, std::size(kSuspicionSigs), why);
+    return checkGroup(g_suspicionGroup, GamePart::suspicion, why);
 }
 
 // ---- Guarded reads --------------------------------------------------------------------------
@@ -138,26 +101,6 @@ bool sehCopy(uint64_t p, void* out, size_t n) {
         return false;
     }
 }
-
-// One VirtualQuery per memory region instead of one per element: a pool's items are one allocation.
-struct Region {
-    uint64_t lo = 0, hi = 0;
-    bool covers(uint64_t p, size_t n) {
-        if (p >= lo && p + n <= hi) return true;
-        if (p < 0x10000ull || p > 0x7FFFFFFEFFFFull) return false;
-        MEMORY_BASIC_INFORMATION mi{};
-        if (!VirtualQuery(reinterpret_cast<const void*>(p), &mi, sizeof mi)) return false;
-        if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(mi.Protect & 0xEE)) return false;
-        const uint64_t regionLo = reinterpret_cast<uint64_t>(mi.BaseAddress);
-        const uint64_t regionHi = regionLo + mi.RegionSize;
-        if (p + n <= regionHi) {
-            lo = regionLo;
-            hi = regionHi;
-            return true;
-        }
-        return readable(p, n);  // spans two regions: check it whole, cache nothing
-    }
-};
 
 struct PoolHdr {
     uint64_t self = 0, items = 0, info = 0;
@@ -221,7 +164,7 @@ struct PoolKind {
     const char* listKey;  // "peds"
     const char* kind;     // "ped"
     const char* statKey;  // "pedPool"
-    uint64_t rva;
+    AdrOf rva;
     uint32_t stride;
     uint8_t type;  // entity +0x30
     bool object;
@@ -300,13 +243,12 @@ void walkKind(const PoolKind& k, const WalkOptions& o, KindResult& r) {
         r.hdr.bad = "the pool's slot table is not readable";
         return;
     }
-    Region region;
     uint8_t head[kEntHeadBytes];
     for (uint32_t i = 0; i < h.capacity; ++i) {
         if ((h.liveMask & ~info[i]) != 0) continue;  // a free slot: its low bits are the next free index
         ++r.walkedLive;
         const uint64_t ent = h.items + uint64_t(i) * h.stride;
-        if (!region.covers(ent, sizeof head) || !sehCopy(ent, head, sizeof head)) {
+        if (!readable(ent, sizeof head) || !sehCopy(ent, head, sizeof head)) {
             ++r.rejected;
             continue;
         }
@@ -1025,8 +967,52 @@ Json opPoolsWalk(const Json& req, std::string& err) {
     warnings.push_back("isPlayer marks only the local player: remote players of a multiplayer mod are not in the engine's player slots and look like any other ped");
     if (!anyWalked) return envelope("unavailable", "engine.pools", "pools", std::move(value), {}, std::move(warnings), "no entity pool could be walked");
     return envelope(anyBad ? "partial" : "verified", "engine.pools", "pools", std::move(value),
-                    Json::object().set("method", "pool-walk").set("build", double(b1794606036::kBuild)).set("refs", "lookup-then-create-under-reserve"),
+                    Json::object().set("method", "pool-walk").set("build", double(gameBuild())).set("refs", "lookup-then-create-under-reserve"),
                     std::move(warnings));
+}
+
+bool poolElements(uint64_t globalRva, uint32_t stride, std::vector<uint64_t>& out, uint32_t* capacity, const char** why) {
+    out.clear();
+    const PoolHdr h = readPoolHdr(globalRva, stride, true);
+    std::vector<uint32_t> info(h.ok ? h.capacity : 0);
+    const bool read = h.ok && readMem(h.info, info.data(), size_t(h.capacity) * 4);
+    if (why) *why = !h.ok ? h.bad : read ? "" : "the pool's slot table is not readable";
+    if (capacity) *capacity = h.capacity;
+    if (!read) return false;
+    for (uint32_t i = 0; i < h.capacity; ++i)
+        if ((h.liveMask & ~info[i]) == 0) out.push_back(h.items + uint64_t(i) * h.stride);
+    return true;
+}
+
+bool objectOfPoolHandle(uint32_t handle, bool createRef, PoolObject& out) {
+    out = PoolObject{};
+    const uint32_t slot = handle & kSlotMask;
+    if (slot == kSlotMask || g_refFaulted || !realPoolsReady(nullptr)) return false;
+    const PoolHdr h = readPoolHdr(kObjects.rva, kObjects.stride, true);
+    uint32_t info = 0;
+    if (!h.ok || slot >= h.capacity || !readMem(h.info + uint64_t(slot) * 4, &info, 4)) return false;
+    if ((h.liveMask & ~info) != 0 || (info & kInfoGenMask) != (handle & kInfoGenMask)) return false;
+    const uint64_t ent = h.items + uint64_t(slot) * h.stride;
+    uint8_t head[kEntHeadBytes];
+    if (!readable(ent, sizeof head) || !sehCopy(ent, head, sizeof head) || head[kEntTypeOff] != kObjects.type || !decodePos(head, out.pos)) return false;
+    uint64_t modelInfo = 0;
+    std::memcpy(&modelInfo, head + kEntModelInfoOff, 8);
+    if (modelInfo) readMem(modelInfo + kModelKeyOff, &out.model, 8);
+    uint64_t ref[2] = {0, 0};
+    unsigned fault = sehEntityToRef(gameBaseAddr(), ent, 0, ref);
+    bool known = false;
+    if (!fault && !ref[0] && !ref[1] && createRef && refReserveHolds(true, known)) {
+        fault = sehEntityToRef(gameBaseAddr(), ent, 2, ref);
+        if (!fault && (ref[0] || ref[1])) ++g_refsCreatedTotal;
+    }
+    if (fault) {
+        g_refFaulted = true;
+        g_refFaultCode = fault;
+        return false;
+    }
+    const Ent e{ref[0], ref[1]};
+    if (e.valid() && entityExists(e)) out.ref = e;
+    return true;
 }
 
 bool collectPoolEntities(bool wantPeds, bool wantVehs, bool wantObjs, Vec3 origin, float radius, size_t maxPerKind,
@@ -1233,7 +1219,7 @@ Json opStealthSet(const Json& req, std::string& err) {
 
     std::string why;
     if (!checkBuild1794606036(&why)) return envelope("unsupported", "engine.stealth", "stealth", {}, {}, {}, why);
-    const bool handlerOk = checkGroup(g_stealthGroup, &kStealthSig, 1, &why);
+    const bool handlerOk = checkGroup(g_stealthGroup, GamePart::stealth, &why);
     const uint64_t byteAt = gameBaseAddr() + kStealthByteRva;
 
     uint8_t before = 0;

@@ -110,18 +110,29 @@ Json opTraceStart(const Json& req, int connId, uint64_t connGen, std::string& /*
                     Json::object().set("method", "trace-session"), std::move(warnings));
 }
 
-Json opTraceStatus(const Json& /*req*/) {
+bool traceIsOf(int connId, uint64_t connGen) { return g_trace.connId == connId && g_trace.connGen == connGen; }
+
+Json opTraceStatus(const Json& /*req*/, int connId, uint64_t connGen) {
     return envelope("verified", "engine.discovery", "trace",
                     Json::object()
                         .set("active", g_trace.active)
+                        .set("mine", g_trace.active && traceIsOf(connId, connGen))
+                        .set("owner", g_trace.active ? Json(runtimeWho(g_trace.connId, g_trace.connGen)) : Json())
                         .set("recordedOps", double(g_trace.ops.size()))
                         .set("elapsedMs", g_trace.active ? std::floor(nowMs() - g_trace.startedMs) : 0.0)
                         .set("vicehookTraceArmed", g_trace.vicehookTraceArmed));
 }
 
-Json opTraceStop(const Json& /*req*/, int connId, uint64_t /*connGen*/, std::string& /*err*/) {
+// There is one trace at a time. It ends for the client that began it, or for anybody who says force: true.
+Json opTraceStop(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    if (const Json* f = req.get("force"); f && f->t != Json::Bool) { err = "trace.stop: force is true or false"; return {}; }
     if (!g_trace.active) {
         return envelope("verified", "engine.discovery", "trace", Json::object().set("active", false).set("events", Json::array()));
+    }
+    if (!traceIsOf(connId, connGen) && !req.boolean("force", false)) {
+        const std::string who = runtimeWho(g_trace.connId, g_trace.connGen);
+        return envelope("refused", "engine.discovery", "trace", Json::object().set("active", true).set("owner", who), {}, {},
+                        "this trace is of " + who + ", and what it recorded would be lost to it; force: true ends it all the same");
     }
     if (g_trace.vicehookTraceArmed) sendViceConsoleCommand("untrace");
     Json events = Json::array();
@@ -133,9 +144,10 @@ Json opTraceStop(const Json& /*req*/, int connId, uint64_t /*connGen*/, std::str
                         .set("ok", ev.ok)
                         .set("req", ev.req));
     }
+    const int count = int(events.a.size());  // before the list is moved into the answer
     const bool vhArmed = g_trace.vicehookTraceArmed;
     const double elapsed = std::floor(nowMs() - g_trace.startedMs);
-    leaseRelease("trace:active", connId);
+    leaseRelease("trace:active", g_trace.connId);
     g_trace = TraceSession{};
     return envelope("verified", "engine.discovery", "trace",
                     Json::object()
@@ -143,7 +155,7 @@ Json opTraceStop(const Json& /*req*/, int connId, uint64_t /*connGen*/, std::str
                         .set("elapsedMs", elapsed)
                         .set("vicehookTraceArmed", vhArmed)
                         .set("events", std::move(events))
-                        .set("count", int(events.a.size())),
+                        .set("count", count),
                     Json::object().set("method", "trace-capture"));
 }
 

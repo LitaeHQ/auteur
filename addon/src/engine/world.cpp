@@ -4,6 +4,7 @@
 // engine operation with surface verification, fall-through detection, rollback, and ground-Z caching.
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
+#include "engine/drawn.h"
 #include "engine/perception.h"
 #include "engine/pools.h"
 
@@ -110,10 +111,44 @@ bool sampleGroundZ(float x, float y, float* zOut, bool* waterOut) {
     return true;
 }
 
+// The standable layer nearest to a spot's height, from 2 m over it to 8 m under it. Where nothing can be probed that
+// way, the ground itself.
+bool floorNear(Vec3 at, float& z) {
+    SurfaceStack st;
+    bool have = false;
+    if (surfaceProbesAvailable()) {
+        surfaceStack(at.x, at.y, at.z + 2.0f, at.z - 8.0f, at.z, st);
+        for (const SurfaceLayer& l : st.layers)
+            if (l.standable && (!have || std::fabs(l.z - at.z) < std::fabs(z - at.z))) { z = l.z; have = true; }
+    }
+    return have || (!st.probed && sampleGroundZ(at.x, at.y, &z, nullptr));
+}
+
+// The game makes a ped with its feet at the height it is given and adds the rest itself (1 m for a person, 0.42 m for
+// a dog). People hand over me.pos(), the middle of a body, so a height that is the floor or a standing body's middle
+// means the floor under it. false: the spot is in the air, or the floor can't be read.
+bool feetOnFloor(Vec3& at, float* aboveOut) {
+    float z = 0;
+    if (!floorNear(at, z)) return false;
+    const float above = at.z - z;
+    if (aboveOut) *aboveOut = above;
+    if (above < -0.7f || above > 1.4f) return false;
+    at.z = z;
+    return true;
+}
+
 float groundLift(const std::string& kind) {
     if (kind == "ped") return 1.0f;
     if (kind == "vehicle") return 0.8f;  // dropped onto its wheels
     return 0.05f;
+}
+float standHeight(Ent e) {
+    const std::string kind = entityKind(e);
+    float h = 0;
+    const uint64_t a[3] = {e.a, e.b, 0};
+    // Read while it stands: anything outside a body's range means it is in the air, lying down or in a seat.
+    if (kind == "ped" && !simAdapter() && callFloat(b1794606036::nat::kGetEntityHeightAboveGround, a, 3, &h) && h > 0.03f && h < 1.1f) return h;
+    return groundLift(kind);
 }
 
 // Layered world discovery: merges Session Ledger + multi-hop Nearby AI lists + Player vehicle/seats/attachments.
@@ -389,6 +424,8 @@ struct TpState {
     std::string chosenBy;
     Vec3 landing{};
     double holdStartMs = 0, probeSinceMs = -1;
+    int streetAsk = 0;
+    double streetWaitMs = -1, streetMs = 0;  // since when, and how long, the world around was waited for to find the street
     bool collisionSaid = false, probeSaid = false, collisionKnown = false;
     // Watch
     double releasedMs = 0, settledSinceMs = -1;
@@ -400,6 +437,10 @@ struct TpState {
     double findMs = 0, interiorMs = 0, holdMs = 0;
     // Rollback
     double rollbackStartMs = 0;
+    // The store for what the game draws (drawn.h), and how few free places are too few.
+    DrawnWatch room;
+    int roomUnder = kDrawnRoomLow;
+    bool roomGuards = false;  // only once there was enough: leaving a place that fills it must stay possible
     std::string finalState, finalReason;
     Json finalValue, finalVerification;
     std::vector<std::string> warnings;
@@ -484,6 +525,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
     st->holdMaxMs = std::max(200.0, std::min(8000.0, req.num("holdMs", 3000.0)));
     st->watchMs = std::max(500.0, std::min(5000.0, req.num("watchMs", 2000.0)));
     st->rollback = req.boolean("rollback", true);
+    st->roomUnder = int(std::max(0.0, std::min(25000.0, req.num("minRoom", double(kDrawnRoomLow)))));
     if (st->peek) {
         st->rollback = true;  // a visit always comes back
         st->holdMaxMs = std::max(200.0, std::min(10000.0, req.num("holdMs", 6000.0)));
@@ -578,6 +620,23 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
             return true;
         }
 
+        // Every frame until the landing is over: is the store for what the game draws running full here? Then away at once.
+        if (s.player && s.phase != TpState::Rollback) {
+            s.room.add(drawnRoom());
+            if (s.room.now >= 0) {
+                s.roomGuards = s.roomGuards || s.room.now >= s.roomUnder;
+                if (s.roomGuards && s.room.now < s.roomUnder) {
+                    interiorUnpinAll();
+                    s.rollback = true;  // to stay is no choice here
+                    Json v = Json::object().set("rolledBack", true).set("pos", v3(s.origin)).set("outcome", "no-room")
+                                 .set("drawnRoom", Json::object().set("start", s.room.start).set("left", s.room.now).set("lowest", s.room.low));
+                    return conclude(s, self, "failed", std::move(v), Json::object().set("method", "store read every frame"),
+                                    "arriving there fills the game's store for what it draws (" + std::to_string(s.room.now) + " of 25000 places left, " + std::to_string(s.room.start) +
+                                        " at the start), and the game ends itself when that is full: taken back to where it started", true);
+                }
+            }
+        }
+
         if (s.phase == TpState::Find) {
             const float holdZ = s.haveHint && now - s.startMs < 1500.0 ? s.hint + 1.5f : kHoldHeights[s.stepIdx % 7];
             tpPlace(s.mover, Vec3{s.target.x, s.target.y, holdZ});
@@ -662,8 +721,44 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
         if (s.phase == TpState::Hold) {
             if (s.holdStartMs < 0) {  // layered: pick the layer now
                 std::string why;
+                const bool wantStreet = s.layer == "street" || s.layer == "ground" || (s.layer == "auto" && !s.haveHint);
+                if (s.streetWaitMs >= 0) {
+                    // Held low, at the lowest floor: 40 m up the world around stayed away for 7.7 s (seen). The points round it that
+                    // tell the height of the street are asked for by turns, one a frame.
+                    const float low = s.stack.layers.empty() ? 0.0f : s.stack.layers.back().z;
+                    tpPlace(s.mover, Vec3{s.target.x, s.target.y, low + s.lift});
+                    static const float kAround[] = {15.0f, 35.0f, 70.0f, 120.0f};
+                    const float a = float(s.streetAsk % 8) * 0.785398f, r = kAround[(s.streetAsk / 8) % 4];
+                    ++s.streetAsk;
+                    requestCollisionAt(Vec3{s.target.x + std::cos(a) * r, s.target.y + std::sin(a) * r, low});
+                    if (now - s.lastStackMs < 250.0) return false;
+                    s.lastStackMs = now;
+                    SurfaceStack fresh;
+                    surfaceStack(s.target.x, s.target.y, 800.0f, -200.0f, NAN, fresh);
+                    if (fresh.probed && !fresh.layers.empty()) s.stack = std::move(fresh);
+                }
                 standBeside(s.target.x, s.target.y, s.stack);
-                if (s.layer == "street" || s.layer == "ground" || (s.layer == "auto" && !s.haveHint)) estimateStreet(s.target.x, s.target.y, s.stack);
+                if (wantStreet) {
+                    estimateStreet(s.target.x, s.target.y, s.stack);
+                    // Covered here, and the world around has not loaded: the street's height is unknown and lower floors may
+                    // still be missing, so "the lowest layer" can be a floor 27 m above the street (seen in the terminal).
+                    bool open = false;
+                    for (const SurfaceLayer& l : s.stack.layers) open = open || (l.kind == "ground" && l.standable);
+                    // A height read from the few points that had loaded can be wrong too (17 m for a street at 4: seen), and so can
+                    // floors be missing: the street counts as known when most points round it are in and a floor lies near it.
+                    bool level = false;
+                    for (const SurfaceLayer& l : s.stack.layers) level = level || (l.standable && s.stack.haveStreet && std::fabs(l.z - s.stack.streetZ) <= 3.5f);
+                    const bool some = s.stack.streetUnloaded > 8, unknown = !open && (some || !level) && (s.stack.streetUnloaded > 0 || s.stack.haveStreet);
+                    // All loaded and still no floor at that height: there may be none, so not longer than 3 s for that.
+                    const bool wait = unknown && now - s.startMs < s.timeoutMs && !(s.stack.streetUnloaded == 0 && s.streetWaitMs >= 0 && now - s.streetWaitMs >= 3000.0);
+                    if (wait) {
+                        if (s.streetWaitMs < 0) { s.streetWaitMs = now; s.lastStackMs = now; }
+                        requestCollisionAt(Vec3{s.target.x, s.target.y, s.stack.layers.empty() ? 0.0f : s.stack.layers.back().z});
+                        return false;
+                    }
+                    if (s.streetWaitMs >= 0) s.streetMs = now - s.streetWaitMs;
+                    if (unknown) s.warnings.push_back(some || !s.stack.haveStreet ? "the world around had not loaded, so the height of the street is not sure: this layer may not be the street" : "no floor here lies at the height of the street around it: this layer is not the street");
+                }
                 s.chosen = pickLayer(s.stack, s.layer, s.haveHint, s.hint, s.chosenBy, why);
                 if (s.chosen < 0) {
                     Json v = Json::object().set("outcome", "no-layer").set("layer", s.layer).set("surfaces", layersSummary(s.stack)).set("rolledBack", true).set("pos", v3(s.origin));
@@ -849,6 +944,10 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                         standing = false;
                         snprintf(sb, sizeof sb, "it sank %.1f m into the surface at %.1f (its feet at %.1f): it is inside the floor, not on it", expect - (p.z - s.lift), expect, p.z - s.lift);
                         standWhy = sb;
+                    } else if (!s.exact && fz2 - expect > 0.35f && fz2 - expect <= 1.0f) {
+                        // A step, a kerb or a low plinth on the surface chosen: it stands where it was asked.
+                        snprintf(sb, sizeof sb, "it stands %.1f m above the surface chosen, on something low there", fz2 - expect);
+                        s.warnings.push_back(sb);
                     } else if (!s.exact && std::fabs(fz2 - expect) > 0.35f) {
                         standing = false;
                         snprintf(sb, sizeof sb, "it stands on something at %.1f, not on the surface chosen at %.1f", fz2, expect);
@@ -883,6 +982,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                                  .set("tookMs", std::floor(now - s.startMs))
                                  .set("findMs", std::floor(s.findMs))
                                  .set("interiorMs", std::floor(s.interiorMs))
+                                 .set("streetMs", std::floor(s.streetMs))
                                  .set("holdMs", std::floor(s.holdMs))
                                  .set("watchMs", std::floor(now - s.releasedMs)));
             if (s.stack.haveStreet) v.set("streetZ", std::round(double(s.stack.streetZ) * 100.0) / 100.0);
@@ -909,6 +1009,11 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                                 true);
             }
             v.set("outcome", "landed");
+            if (s.room.now >= 0) {
+                v.set("drawnRoom", Json::object().set("start", s.room.start).set("left", s.room.now).set("lowest", s.room.low));
+                if (s.room.now < 2 * kDrawnRoomLow)
+                    s.warnings.push_back("only " + std::to_string(s.room.now) + " of 25000 places are left in the game's store for what it draws, and the game ends itself when that is full: do not stay here, and make nothing new");
+            }
             const bool confirmed = s.collisionSaid || s.probeSaid;
             return conclude(s, self, confirmed ? "verified" : "partial", std::move(v), std::move(ver),
                             confirmed ? "" : "it stood for the whole watch, but the collision there was never confirmed", false);

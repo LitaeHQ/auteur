@@ -19,6 +19,7 @@ namespace {
 namespace tn = b1794606036::nat;
 constexpr uint64_t kNatGetEntityRotation = 0x3CD34B701F635079ull;  // GET_ENTITY_ROTATION
 constexpr uint64_t kNatSetEntityRotation = 0x0121BBE16337CEB2ull;  // SET_ENTITY_ROTATION
+constexpr uint64_t kNatGetFrameCount = 0x030EFF3E882056A7ull;       // GET_FRAME_COUNT
 constexpr char kProvider[] = "runtime.timeline";
 constexpr double kCamFallbackWaitMs = 450.0;
 constexpr double kCamMaxStartWaitMs = 1000.0;
@@ -59,6 +60,12 @@ const char* trackKindStr(TrackKind k) {
     case TK_Value: return "value";
     }
     return "value";
+}
+
+// The game's own number of this frame (-1: this build cannot say).
+int64_t gameFrame() {
+    int64_t f = -1;
+    return callInt(kNatGetFrameCount, nullptr, 0, &f) ? f : -1;
 }
 
 inline Vec3 vectorAt(const double* v, int i) { return {float(v[i]), float(v[i + 1]), float(v[i + 2])}; }
@@ -140,6 +147,17 @@ struct Effect {
     }
 };
 
+// A cut the playhead passed: the rendered camera read in the frame that sent the new pose (it still shows the last
+// picture before the cut) and in the next one (the first picture after it), with the game's numbers of both frames.
+struct CutSeen {
+    double at = 0, sentAt = 0, afterMs = 0;  // afterMs: how long after `at` the pose was sent
+    double stepMs = 0;                       // how long the frame was that passed `at`
+    Vec3 before{}, after{};
+    int64_t frameBefore = -1, frameAfter = -1;
+    double off = 0;                          // from where the new pose was asked for to where the camera then was
+    bool closed = false;
+};
+
 // watchView: the camera's line to its aim point, probed every kViewEvery frames.
 struct ViewWatch {
     bool on = false, blockedNow = false;
@@ -178,6 +196,8 @@ struct Track {
     ViewWatch view;
     Vec3 lastAim{};
     bool haveAim = false;
+    std::vector<double> cutTimes;
+    std::vector<CutSeen> cuts;  // the last 16
 
     inline bool has(int i) const { return (channelMask & (1u << i)) != 0; }
 };
@@ -188,22 +208,27 @@ struct Cue {
     std::string op, pending, error;
     int count = 0;
     bool fired = false, failed = false;
-    double firedAt = 0;
+    double firedAt = 0, firedClockMs = -1;
+    int64_t firedFrame = -1;
 };
 
 struct Sequence {
     int conn = -1;
     uint64_t gen = 0;
+    std::string script;  // the mark of the script that started it ("": the client gave none)
     std::string id, error;
     PlayState state = PS_Playing;
     bool loop = false, camera = false, dirty = true, triedCamFallback = false;
     bool hold = false, holding = false;  // hold: keep the camera on the last pose after completing, until stop
     double duration = 0, origin = 0, time = 0, last = 0, totalUs = 0, peakUs = 0;
-    // QueryPerformanceCounter milliseconds (the clock of process.hrtime and of capture frames' clockMs).
+    // QueryPerformanceCounter milliseconds (the clock of process.hrtime and of capture frames' clockMs): realMs(), while
+    // origin and time count nowMs(), which stands still in a pause of the game.
     double requestedClockMs = 0, playingClockMs = -1, endedClockMs = -1, releasedClockMs = -1;
     std::string endedBy;
     int cycles = 0, ticks = 0, skips = 0, samples = 0, playSamples = 0;
     size_t cursor = 0;
+    int64_t sentFrame = -1;  // the camera pose last sent, and the game frame it was sent in
+    Vec3 sentPos{};
     std::vector<Track> tracks;
     std::vector<Cue> cues;
     expr::CompileEnv env;
@@ -216,6 +241,7 @@ struct Sequence {
 };
 
 std::unique_ptr<Sequence> g_current;
+EndedScripts g_dead;  // scripts that died: a timeline of theirs is ended, and none is started any more
 int g_serial = 0;
 
 // Per-frame entity existence cache (stack-allocated, zero heap overhead) to avoid redundant DOES_ENTITY_EXIST calls.
@@ -341,14 +367,14 @@ void failTrack(Sequence& s, Track& tr, const std::string& reason) {
     tr.error = reason;
     if (tr.kind == TK_Camera) {
         camDirectorReleaseIfOwner(s.id);
-        if (s.releasedClockMs < 0) s.releasedClockMs = nowMs();
+        if (s.releasedClockMs < 0) s.releasedClockMs = realMs();
     }
 }
 
 void releaseCamera(Sequence& s) {
     if (s.camera) {
         camDirectorReleaseIfOwner(s.id);
-        if (s.releasedClockMs < 0) s.releasedClockMs = nowMs();
+        if (s.releasedClockMs < 0) s.releasedClockMs = realMs();
     }
     s.holding = false;
 }
@@ -356,7 +382,7 @@ void releaseCamera(Sequence& s) {
 void finish(Sequence& s, PlayState state) {
     if (!s.active()) return;
     s.state = state;
-    s.endedClockMs = nowMs();
+    s.endedClockMs = realMs();
     if (s.endedBy.empty()) s.endedBy = playStateStr(state);
     for (auto& tr : s.tracks) {
         if (tr.view.blockedNow && !tr.view.spans.empty()) tr.view.spans.back().to = s.time;
@@ -453,6 +479,7 @@ bool parseTrack(Sequence& s, const Json& j, Track& tr, std::string& err) {
     if (tr.kind == TK_Camera) {
         if (s.camera || !tr.has(X)) return fail("use one camera track with pos");
         s.camera = true;
+        for (const Key& k : tr.curves[X].keys) if (k.cut && k.at > 0) tr.cutTimes.push_back(k.at);
         tr.initial[Fov] = 50.0;
         if (j.has("follow") && !parseReqEnt(j, "follow", tr.follow, err)) return false;
         if (j.has("aim") && !parseReqEnt(j, "aim", tr.aim, err)) return false;
@@ -585,6 +612,8 @@ bool fire(Sequence& s, Cue& c) {
         if (!truth) return true;
         c.fired = true;
         c.firedAt = s.time;
+        c.firedClockMs = realMs();
+        c.firedFrame = gameFrame();
         ++c.count;
         if (c.op.empty()) {
             if (!ksTimelineCalls(c.steps, c.result, cueErr)) {
@@ -612,7 +641,7 @@ bool fire(Sequence& s, Cue& c) {
 
 // Reads back where the track's previous write left the thing it moves (the game applies a camera pose or a position
 // on the frame it was asked for, so one frame later the rendered camera / the entity shows whether it held).
-void measure(Sequence& s, Track& tr, FrameAliveCache& cache) {
+void measure(Sequence& s, Track& tr, FrameAliveCache& cache, int64_t frame) {
     Effect& e = tr.effect;
     if (!e.measurable || !e.havePrev) return;
     Vec3 got{};
@@ -626,6 +655,25 @@ void measure(Sequence& s, Track& tr, FrameAliveCache& cache) {
         if (!callVec3(tn::kGetEntityCoords, a, 3, &got)) return;
     }
     const double err = dist3(got, e.prev);
+    if (!tr.cuts.empty() && !tr.cuts.back().closed) {
+        CutSeen& c = tr.cuts.back();
+        c.after = got;
+        c.frameAfter = frame;
+        c.off = err;
+        c.closed = true;
+    }
+    for (const double at : tr.cutTimes) {
+        if (!(s.last < at && s.time >= at) || s.state != PS_Playing) continue;
+        if (tr.cuts.size() >= 16) tr.cuts.erase(tr.cuts.begin());
+        CutSeen c;
+        c.at = at;
+        c.sentAt = s.time;
+        c.afterMs = (s.time - at) * 1000.0;
+        c.stepMs = (s.time - s.last) * 1000.0;
+        c.before = got;
+        c.frameBefore = frame;
+        tr.cuts.push_back(c);
+    }
     e.record(err, !rendering || err > kEffectTolM, rendering, s.time);
 }
 
@@ -733,6 +781,7 @@ bool sample(Sequence& s, double deadline) {
         }
     }
 
+    const int64_t frame = s.camera ? gameFrame() : -1;
     const size_t work = s.tracks.size() + s.cues.size();
     for (size_t n = 0; n < work; ++n) {
         if (n > 0 && nowMs() >= deadline) { ++s.skips; return true; }
@@ -746,13 +795,14 @@ bool sample(Sequence& s, double deadline) {
         if (tr.ended) continue;
         const double* regBase = s.regs.data() + i * Count;
         const bool live = s.state == PS_Playing || s.state == PS_Paused;
-        if (live) measure(s, tr, aliveCache);
+        if (live) measure(s, tr, aliveCache, frame);
         std::string trackErr;
         Vec3 sent{NAN, NAN, NAN};
         if (!send(s, tr, regBase, trackErr, &aliveCache, &sent)) {
             failTrack(s, tr, trackErr.empty() ? "entity or camera unavailable" : trackErr);
             continue;
         }
+        if (tr.kind == TK_Camera) { s.sentFrame = frame; s.sentPos = sent; }
         if (tr.effect.measurable) {
             tr.effect.havePrev = live && std::isfinite(sent.x);
             tr.effect.prev = sent;
@@ -808,7 +858,7 @@ void advance(Sequence& s, double now, double deadline) {
         }
         s.state = PS_Playing;
         s.origin = now;
-        s.playingClockMs = now;
+        s.playingClockMs = realMs();
     }
     if (s.state == PS_Playing) s.time = std::min(s.duration, (now - s.origin) / 1000.0);
     if (!sample(s, deadline)) {
@@ -840,6 +890,7 @@ void tick(double deadline) {
     s.peakUs = std::max(s.peakUs, us);
     ++s.ticks;
 }
+
 
 double r3(double v) { return std::round(v * 1000.0) / 1000.0; }
 Json vec3j(Vec3 p) { return Json::array().push(r3(p.x)).push(r3(p.y)).push(r3(p.z)); }
@@ -921,6 +972,15 @@ Json status(const Sequence& s, const char* outcome) {
                       .set("fovClamped", t.clamped)
                       .set("effect", effectJson(s, t, problems));
         if (t.view.on) tj.set("view", viewJson(t, problems));
+        if (!t.cutTimes.empty()) {
+            Json cuts = Json::array();
+            for (const CutSeen& c : t.cuts) {
+                Json cj = Json::object().set("at", c.at).set("sentAtS", r3(c.sentAt)).set("afterMs", r3(c.afterMs)).set("stepMs", r3(c.stepMs)).set("before", vec3j(c.before));
+                if (c.closed) cj.set("after", vec3j(c.after)).set("jumpM", r3(dist3(c.before, c.after))).set("offM", r3(c.off)).set("frames", double(c.frameAfter - c.frameBefore));
+                cuts.push(std::move(cj));
+            }
+            tj.set("cuts", std::move(cuts));
+        }
         if (!t.error.empty()) tj.set("error", t.error);
         if (t.failed) {
             tj.set("endedAtS", r3(t.endedAt));
@@ -943,6 +1003,8 @@ Json status(const Sequence& s, const char* outcome) {
         Json cj = Json::object()
                       .set("count", c.count)
                       .set("at", c.firedAt)
+                      .set("clockMs", c.firedClockMs >= 0 ? Json(r3(c.firedClockMs)) : Json())
+                      .set("frame", c.firedFrame >= 0 ? Json(double(c.firedFrame)) : Json())
                       .set("pending", !c.pending.empty())
                       .set("failed", c.failed)
                       .set("result", c.result);
@@ -950,7 +1012,7 @@ Json status(const Sequence& s, const char* outcome) {
         cues.push(std::move(cj));
     }
     Json clock = Json::object()
-                     .set("nowMs", r3(nowMs()))
+                     .set("nowMs", r3(realMs()))
                      .set("requestedMs", r3(s.requestedClockMs))
                      .set("playingMs", s.playingClockMs >= 0 ? Json(r3(s.playingClockMs)) : Json())
                      .set("endedMs", s.endedClockMs >= 0 ? Json(r3(s.endedClockMs)) : Json())
@@ -1057,7 +1119,17 @@ bool clearHeld(int conn, uint64_t gen) {
     return true;
 }
 
+void endWith(const std::string& id, const char* why) {
+    if (!g_current || g_current->id != id) return;
+    if (g_current->active()) g_current->endedBy = why;
+    finish(*g_current, PS_Stopped);
+    releaseCamera(*g_current);
+}
+
 Json start(const Json& req, int conn, uint64_t gen, std::string& err) {
+    const std::string script = req.str("script");
+    if (g_dead.has(script))
+        return envelope("refused", kProvider, "timeline", {}, {}, {}, "the script that asked for this timeline has ended");
     if (g_current && g_current->active())
         return envelope("refused", kProvider, "timeline", {}, {}, {}, "stop the active timeline first");
     if (!clearHeld(conn, gen))
@@ -1066,6 +1138,7 @@ Json start(const Json& req, int conn, uint64_t gen, std::string& err) {
     auto& s = *next;
     s.conn = conn;
     s.gen = gen;
+    s.script = script;
     s.id = "timeline-" + std::to_string(++g_serial);
     if (!parseSequence(req, s, err)) return {};
     if (s.camera) {
@@ -1073,8 +1146,8 @@ Json start(const Json& req, int conn, uint64_t gen, std::string& err) {
         s.state = PS_Starting;
     }
     s.origin = nowMs();
-    s.requestedClockMs = s.origin;
-    if (!s.camera) s.playingClockMs = s.origin;
+    s.requestedClockMs = realMs();
+    if (!s.camera) s.playingClockMs = s.requestedClockMs;
     g_current = std::move(next);
     if (s.camera && !sample(s, s.origin + 0.75)) finish(s, PS_Failed);
     if (req.boolean("async", false)) return status(s, "dispatched");
@@ -1102,7 +1175,20 @@ Json start(const Json& req, int conn, uint64_t gen, std::string& err) {
         Json env = status(q, ready ? "verified" : "partial");
         return finishOperation(self, std::move(env));
     };
+    // Given up before it was answered: nobody knows its id, so nobody could ever stop it.
+    aop.cleanup = [id = s.id](AsyncOp&) { endWith(id, "the start was cancelled"); };
     return Json::object().set("_asyncOpId", operationStart(std::move(aop)));
+}
+
+// The script with this mark died: its timeline ends, also one that only holds its last pose, and also one still to come.
+Json over(const Json& req, int, uint64_t, std::string& err) {
+    const std::string script = req.str("script");
+    if (script.empty()) { err = "timeline.over: give the script's mark"; return {}; }
+    g_dead.add(script);
+    const bool its = g_current && g_current->script == script && (g_current->active() || g_current->holding);
+    const std::string id = its ? g_current->id : "";
+    if (its) endWith(id, "its script ended");
+    return envelope("verified", kProvider, id.empty() ? "timeline" : id, Json::object().set("ended", its).set("timeline", id));
 }
 
 Json settledStatus(const std::string& op, const std::string& id, int conn, uint64_t gen, int frames) {
@@ -1184,6 +1270,7 @@ struct ProbeRun {
     int rays = 0, segments = 0, views = 0, frames = 0;
     Ent ignorePath{}, ignoreView{};
     bool follows = false, truncated = false;
+    float margin = 0;  // metres of room asked for beside, above and below the path
     std::string unsupported;
 };
 
@@ -1283,6 +1370,9 @@ Json probe(const Json& req, int conn, uint64_t gen, std::string& err) {
     run->ignorePath = cam.follow.valid() ? cam.follow : cam.aim;
     run->ignoreView = cam.aim;
     run->follows = cam.follow.valid();
+    const double margin = req.num("margin", 0);
+    if (!(margin >= 0 && margin <= 5)) { err = "margin must be 0 to 5 m"; return {}; }
+    run->margin = float(margin);
     const bool wantPath = req.boolean("path", false);
     AsyncOp aop;
     aop.op = "timeline.probe";
@@ -1308,6 +1398,23 @@ Json probe(const Json& req, int conn, uint64_t gen, std::string& err) {
                     break;
                 }
                 if (h.hit) probeNote(r, "path", r.pts[k - 1].t, p.t, h);
+                else if (r.margin > 0) {
+                    // The same step again to the left, right, above and below by the margin, and out to each of those
+                    // points: a path that only just misses a thing shows it filling the picture. Level ground under a
+                    // low camera is not something it could run into.
+                    const Vec3 a = r.pts[k - 1].pos, d{p.pos.x - a.x, p.pos.y - a.y, p.pos.z - a.z};
+                    const float flat = std::hypot(d.x, d.y);
+                    const Vec3 side = flat > 1e-4f ? Vec3{-d.y / flat * r.margin, d.x / flat * r.margin, 0} : Vec3{r.margin, 0, 0};
+                    for (const Vec3 o : {side, Vec3{-side.x, -side.y, 0}, Vec3{0, 0, r.margin}, Vec3{0, 0, -r.margin}}) {
+                        const Vec3 b0{a.x + o.x, a.y + o.y, a.z + o.z}, b1{p.pos.x + o.x, p.pos.y + o.y, p.pos.z + o.z};
+                        r.rays += 2;
+                        RayHit n;
+                        if (!(raycast(p.pos, b1, kProbeAll, r.ignorePath, n, nullptr) && n.hit)) raycast(b0, b1, kProbeAll, r.ignorePath, n, nullptr);
+                        if (!n.hit || (o.z < 0 && n.normal.z > 0.7f && !(n.entity.valid() && entityExists(n.entity)))) continue;
+                        probeNote(r, "near", r.pts[k - 1].t, p.t, n);
+                        break;
+                    }
+                }
             }
             if (p.haveAim) {
                 const float d = dist3(p.pos, p.aim);
@@ -1333,7 +1440,7 @@ Json probe(const Json& req, int conn, uint64_t gen, std::string& err) {
             Json o = Json::object().set("kind", h.kind).set("fromS", r3(h.from)).set("toS", r3(h.to)).set("what", h.what).set("pos", vec3j(h.pos));
             if (!h.by.empty()) o.set("by", h.by);
             hits.push(std::move(o));
-            warnings.push_back(std::string(h.kind == "path" ? "the camera passes through " : "the view to the target is blocked by ") +
+            warnings.push_back(std::string(h.kind == "path" ? "the camera passes through " : h.kind == "near" ? "the camera comes nearer than the margin to " : "the view to the target is blocked by ") +
                                (h.by.empty() ? h.what : h.what + " " + h.by) + " between " + secs(h.from) + " and " + secs(h.to));
         }
         if (r.truncated) warnings.push_back("more than 24 hits: the rest are not listed");
@@ -1344,6 +1451,7 @@ Json probe(const Json& req, int conn, uint64_t gen, std::string& err) {
                      .set("stepS", r3(r.pts.size() > 1 ? r.pts[1].t : 0))
                      .set("segments", r.segments)
                      .set("views", r.views)
+                     .set("marginM", r3(r.margin))
                      .set("rays", r.rays)
                      .set("frames", r.frames)
                      .set("relativeTo", r.follows ? "the follow entity where it stands now (if it moves, the path moves with it)" : "the world");
@@ -1374,10 +1482,23 @@ void disconnect(int conn, uint64_t gen) {
     }
 }
 
+}  // namespace
+
+bool timelineMoment(TimelineMoment& out) {
+    if (!g_current || !(g_current->active() || g_current->holding)) return false;
+    out.id = g_current->id;
+    out.playhead = g_current->time;
+    out.sentFrame = g_current->sentFrame;
+    out.sent = g_current->sentPos;
+    return true;
+}
+
+namespace {
 const OpModule kTimelineModule{kProvider, nullptr, {
     {"timeline.start", start, "duration (seconds), tracks, inputs?, params?, cues?, loop?, hold?, async?", "answers once playing and the first writes were read back a frame later; status reads every measurable track back each frame", true},
     {"timeline.control", control, "timelineId, action: pause|resume|seek|loop|params|stop|status, seconds?, enabled?, params?", "playhead, sampled channels, per-track effect readback, frame cost; stop and seek answer after the next frames", true},
-    {"timeline.probe", probe, "same body as timeline.start (one camera track); perSecond?: 4; path?: bool", "line probes along the sampled camera path and from it to the aim point, spread over frames", true}
+    {"timeline.over", over, "script: the mark timeline.start was given", "ends the timeline of a script that died and refuses one it still asks for"},
+    {"timeline.probe", probe, "same body as timeline.start (one camera track); perSecond?: 4; margin?: 0 (metres of room asked for around the path); path?: bool", "line probes along the sampled camera path and from it to the aim point, spread over frames", true}
 }, {tick, disconnect, shutdown}};
 
 }  // namespace

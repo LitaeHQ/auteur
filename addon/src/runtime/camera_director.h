@@ -37,6 +37,37 @@ void camDirectorReleaseIfOwner(const std::string& owner);
 // Reads fresh camera state directly from game natives (never cached from an earlier frame).
 Json camDirectorReadFresh();
 
+// The timeline that plays or holds a camera now (timeline.cpp), for the trace that reads the camera in every frame
+// (camera_trace.cpp): its playhead, and the camera position it last sent with the game frame it sent it in.
+struct TimelineMoment {
+    std::string id;
+    double playhead = 0;
+    int64_t sentFrame = -1;  // -1: it has sent no camera yet
+    Vec3 sent{};
+};
+bool timelineMoment(TimelineMoment& out);
+// Scripts that are over, by the mark the language gives each. What a script started carries its mark, and what arrives
+// with the mark of one that is over is not started: so nothing is left between "start" and the word that it is over,
+// whichever comes first. The newest 64 are kept: a request is never that far behind.
+class EndedScripts {
+  public:
+    void add(const std::string& mark) {
+        if (mark.empty() || has(mark)) return;
+        if (marks_.size() >= 64) marks_.erase(marks_.begin());
+        marks_.push_back(mark);
+    }
+    bool has(const std::string& mark) const {
+        for (const auto& m : marks_) if (!mark.empty() && m == mark) return true;
+        return false;
+    }
+  private:
+    std::vector<std::string> marks_;
+};
+
+// How long a trace asks every frame to take at least (0: nothing asked). The frame loop waits it out at the very end
+// (auteur.cpp): a wait inside the frame's work would use up the time the rest of it has.
+double cameraTraceSlowMs();
+
 // Returns current camera handle (-1 if none) and fresh IS_CAM_RENDERING check.
 int camDirectorHandle();
 bool camDirectorIsRendering();

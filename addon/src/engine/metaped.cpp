@@ -108,6 +108,8 @@ struct Component {
 // Saved outfits per ped for metaped.restore
 std::map<Ent, std::vector<Component>> g_savedMeta;
 std::set<Ent> g_stayUndressedPeds;
+std::map<Ent, uint32_t> g_savedOutfit;  // the same clothes as the game itself keeps them, for what does not go on piece by piece
+std::set<Ent> g_restoredMeta;  // dressed again since: the next strip remembers what they wear then, not the first outfit
 double g_lastPolicyTickMs = 0;
 
 // ---- Build-1794606036 direct SEH calls ------------------------------------------------------
@@ -119,7 +121,6 @@ using RemoveFn = void(__fastcall*)(uint64_t, const Slice*, void*, uint8_t);
 using KeyFn = uint8_t*(__fastcall*)(uint8_t*, uint32_t, uint32_t, uint32_t);
 using ResidentFn = uint8_t(__fastcall*)(const uint8_t*);
 using RequestFn = void*(__fastcall*)(uint8_t*, const uint8_t*, uint32_t, const float*, const Delegate*, const Delegate*);
-using RemoveItemFn = void(__fastcall*)(uint32_t, uint32_t, uint32_t);
 
 int g_mpState = 0;  // 0 unchecked, 1 ok, -1 bad
 bool g_mpFaulted = false;
@@ -135,17 +136,7 @@ bool checkRealMetaPed(std::string* why) {
         return g_mpState > 0;
     }
     g_mpState = -1;
-    std::string bw;
-    if (!checkBuild1794606036(&bw)) { g_mpWhy = bw; if (why) *why = g_mpWhy; return false; }
-    using namespace b1794606036::metaped;
-    const b1794606036::Sig* sigs[] = {&kResolveSig, &kMetaSig, &kRemoveSig, &kKeySig, &kResidentSig, &kRequestSig, &kRemoveItemSig};
-    for (const auto* s : sigs) {
-        if (!checkSig(s->rva, s->bytes, s->len)) {
-            g_mpWhy = "metaped signature mismatch at RVA " + hex(s->rva);
-            if (why) *why = g_mpWhy;
-            return false;
-        }
-    }
+    if (!buildHas(GamePart::clothes, &g_mpWhy)) { if (why) *why = g_mpWhy; return false; }
     g_mpState = 1;
     return true;
 }
@@ -183,7 +174,9 @@ bool sehRemoveCats(uint64_t base, uint64_t pedPtr, const uint32_t* cats, uint32_
 bool sehBuildKey(uint64_t base, uint8_t keyOut[16], uint32_t item, uint32_t gender, uint32_t pack) {
     __try {
         std::memset(keyOut, 0, 16);
-        reinterpret_cast<KeyFn>(base + b1794606036::metaped::kKeyRva)(keyOut, item, gender, pack);
+        // The key builder counts the other way round than readComponents does (0 is a man's body there, 1 a woman's): with
+        // the number passed straight through it finds no version of any catalogue item, and every piece was refused.
+        reinterpret_cast<KeyFn>(base + b1794606036::metaped::kKeyRva)(keyOut, item, gender ? 0u : 1u, pack);
         keyOut[10] = 0x0F;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -206,16 +199,6 @@ bool sehRequestAsset(uint64_t base, uint8_t outKey[16], const uint8_t key[16], c
     __try {
         std::memset(outKey, 0, 16);
         reinterpret_cast<RequestFn>(base + b1794606036::metaped::kRequestRva)(outKey, key, 0, pos4, &empty[0], &empty[1]);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_mpFaulted = true;
-        return false;
-    }
-}
-
-bool sehRemoveItem(uint64_t base, uint32_t ecs, uint32_t item) {
-    __try {
-        reinterpret_cast<RemoveItemFn>(base + b1794606036::metaped::kRemoveItemRva)(ecs, item, 0);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_mpFaulted = true;
@@ -304,8 +287,11 @@ bool readComponents(Ent ped, std::vector<Component>& out, int& genderOut, bool& 
 }
 
 std::vector<uint32_t> planStripCategories(const std::vector<Component>& comps, bool hasBase, const std::vector<uint32_t>& explicitCats) {
-    if (!explicitCats.empty()) return explicitCats;
     std::set<uint32_t> toStrip;
+    if (!explicitCats.empty()) {  // of those asked for, the ones that are worn: the check afterwards asks here what is left
+        for (const auto& c : comps) if (std::find(explicitCats.begin(), explicitCats.end(), c.category) != explicitCats.end()) toStrip.insert(c.category);
+        return std::vector<uint32_t>(toStrip.begin(), toStrip.end());
+    }
     for (const auto& c : comps) {
         if (isBodyCat(c.category) || isHairCat(c.category)) continue;
         if (isAccessoryCat(c.category)) toStrip.insert(c.category);
@@ -457,6 +443,26 @@ Json opMetaPedProbe(const Json& req, std::string& err) {
                     Json::object().set("method", "BuildItemKey+IsMetaPedAssetResident"));
 }
 
+// Puts a piece on by its asset key; one whose files are not in memory is only asked for.
+bool wearByKey(Ent ped, const uint8_t key[16]) {
+    const uint64_t base = gameBaseAddr();
+    if (sehIsResident(base, key) == 0) {
+        Vec3 pos{};
+        uint64_t a3[3] = {ped.a, ped.b, 0};
+        callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &pos);
+        alignas(16) float p4[4] = {pos.x, pos.y, pos.z, 0.0f};
+        alignas(16) uint8_t reqOut[16] = {};
+        sehRequestAsset(base, reqOut, key, p4);
+    }
+    uint64_t klo = 0, khi = 0;
+    std::memcpy(&klo, key, 8);
+    std::memcpy(&khi, key + 8, 4);
+    uint64_t wearArgs[5] = {ped.a, ped.b, klo, khi, 1};
+    bool wore = false;
+    callBool(b1794606036::nat::kMetaPedWearPiece, wearArgs, 5, &wore);
+    return wore;
+}
+
 Json opMetaPedEquip(const Json& req, std::string& err) {
     Ent ped{};
     if (!parseReqEnt(req, "ped", ped, err)) return {};
@@ -484,6 +490,14 @@ Json opMetaPedEquip(const Json& req, std::string& err) {
     if (!readComponents(ped, before, gender, hasBase, why)) {
         return envelope("unsupported", "engine.metaped", ledgerIdOf(ped), {}, {}, {}, why);
     }
+    // What the ped has on already, parts of the body among it, is left alone: put on again and again while clothes come off,
+    // it left three of five men with a body on which nothing went on any more.
+    if (!pack)
+        for (const auto& c : before)
+            if (c.item == item)
+                return envelope("verified", "engine.metaped", ledgerIdOf(ped),
+                                Json::object().set("item", hex32(item)).set("equipped", true).set("already", true).set("policyPreserved", true),
+                                Json::object().set("method", "component-readback"));
     const uint64_t base = gameBaseAddr();
     alignas(16) uint8_t key[16] = {};
     if (!sehBuildKey(base, key, item, uint32_t(gender), pack)) {
@@ -496,20 +510,7 @@ Json opMetaPedEquip(const Json& req, std::string& err) {
                         Json::object().set("item", hex32(item)).set("equipped", false).set("status", "no_key"),
                         Json::object().set("method", "BuildItemKey"), {}, "no asset key for this body/gender");
     }
-    if (sehIsResident(base, key) == 0) {
-        Vec3 pos{};
-        uint64_t a3[3] = {ped.a, ped.b, 0};
-        callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &pos);
-        alignas(16) float p4[4] = {pos.x, pos.y, pos.z, 0.0f};
-        alignas(16) uint8_t reqOut[16] = {};
-        sehRequestAsset(base, reqOut, key, p4);
-    }
-    uint64_t klo = 0, khi = 0;
-    std::memcpy(&klo, key, 8);
-    std::memcpy(&khi, key + 8, 4);
-    uint64_t wearArgs[5] = {ped.a, ped.b, klo, khi, 1};
-    bool wore = false;
-    callBool(b1794606036::nat::kMetaPedWearPiece, wearArgs, 5, &wore);
+    const bool wore = wearByKey(ped, key);
 
     std::vector<Component> after;
     readComponents(ped, after, gender, hasBase, why);
@@ -552,6 +553,63 @@ Json opMetaPedRemove(const Json& req, std::string& err) {
                     Json::object().set("method", "component-readback"));
 }
 
+// The names a category can be asked for by. Most have an "alt" and a "proxy" twin; those are not listed again.
+std::string categoryNames() {
+    std::string out;
+    auto add = [&](const auto& cats) {
+        for (const auto& c : cats) {
+            const std::string n = c.name;
+            if (n.rfind("alt", 0) == 0 || n.rfind("proxy", 0) == 0) continue;
+            out += (out.empty() ? "" : ", ") + n;
+        }
+    };
+    add(kCoveringCats);
+    add(kAccessoryCats);
+    add(kHairCats);
+    return out;
+}
+
+// "categories" says which pieces go. Left out, everything goes. Given, it has to name something: an empty list or a
+// name nobody knows used to fall through to "everything" and undressed the whole person.
+bool readStripCategories(const Json& given, const std::vector<Ent>& targets, std::vector<uint32_t>& out, std::string& err) {
+    const std::string names = "Names: " + categoryNames() + " (with alt or proxy before most), or a category's hash. Leave categories out to take everything off";
+    std::vector<const Json*> asked;
+    if (given.isArr()) for (const Json& c : given.a) asked.push_back(&c);
+    else if (given.isStr()) asked.push_back(&given);
+    if (asked.empty()) { err = "metaped.strip: categories is a name or a list of names, not " + given.dump().substr(0, 80) + ". " + names; return false; }
+    std::set<uint32_t> worn;
+    bool looked = false;
+    for (const Json* c : asked) {
+        const bool blank = c->isStr() && c->s.empty();
+        const uint32_t h = blank ? 0 : parseHashArg(*c);
+        bool known = h && catName(h);
+        if (h && !known) {  // a category without a name here is good when somebody wears it
+            if (!looked) {
+                looked = true;
+                for (Ent e : targets) {
+                    std::vector<Component> comps;
+                    int g = 0; bool base = false; std::string ignore;
+                    if (entityExists(e) && readComponents(e, comps, g, base, ignore)) for (const auto& k : comps) worn.insert(k.category);
+                }
+            }
+            known = worn.count(h) != 0;
+        }
+        if (!known) { err = "metaped.strip: there is no category " + c->dump().substr(0, 80) + ". " + names; return false; }
+        out.push_back(h);
+    }
+    return true;
+}
+
+void rememberClothes(Ent ped, const std::vector<Component>& comps) {
+    if (g_savedMeta.find(ped) != g_savedMeta.end() && !g_restoredMeta.erase(ped)) return;
+    g_savedMeta[ped] = comps;
+    // The game keeps a copy until it is told to drop it: those of people who are gone go now.
+    for (auto it = g_savedOutfit.begin(); it != g_savedOutfit.end();) {
+        if (it->first == ped || !entityExists(it->first)) { outfitDrop(it->second); it = g_savedOutfit.erase(it); } else ++it;
+    }
+    if (const uint32_t id = outfitKeep(ped)) g_savedOutfit[ped] = id;
+}
+
 // Batched shared-settling strip: handles 1 or 20+ peds in ONE non-blocking multi-frame operation (<6s for 20!).
 Json opMetaPedStrip(const Json& req, std::string& err) {
     std::string why;
@@ -574,9 +632,10 @@ Json opMetaPedStrip(const Json& req, std::string& err) {
     if (targets.empty()) { err = "metaped.strip: at least one ped required"; return {}; }
 
     std::vector<uint32_t> explicitCats;
-    if (const Json* cats = req.get("categories"); cats && cats->isArr())
-        for (const auto& c : cats->a) if (uint32_t h = parseHashArg(c)) explicitCats.push_back(h);
+    if (const Json* cats = req.get("categories"); cats && !readStripCategories(*cats, targets, explicitCats, err)) return {};
     const bool stay = req.boolean("stayUndressed", false);
+    // What keeps a ped undressed takes everything off each time, so beside named pieces it would undress the whole person.
+    if (stay && !explicitCats.empty()) { err = "metaped.strip: stayUndressed is for everything; give it without categories"; return {}; }
 
     struct TargetState {
         Ent ped;
@@ -626,12 +685,12 @@ Json opMetaPedStrip(const Json& req, std::string& err) {
                     t.note = why;
                     continue;
                 }
-                if (g_savedMeta.find(t.ped) == g_savedMeta.end()) g_savedMeta[t.ped] = comps;
+                rememberClothes(t.ped, comps);
                 t.plannedCats = planStripCategories(comps, t.hasBase, st->explicitCats);
                 t.beforeRemovable = int(t.plannedCats.size());
                 if (t.plannedCats.empty()) {
                     t.ok = true;
-                    t.note = t.hasBase ? "nothing removable worn" : "no base body layers (only accessories removable)";
+                    t.note = !st->explicitCats.empty() ? "wears none of these" : t.hasBase ? "nothing removable worn" : "no base body layers (only accessories removable)";
                     continue;
                 }
                 int rem = 0;
@@ -734,17 +793,51 @@ Json opMetaPedRestore(const Json& req, std::string& err) {
     if (it == g_savedMeta.end() || it->second.empty()) {
         return envelope("failed", "engine.metaped", ledgerIdOf(ped), {}, {}, {}, "no saved MetaPed snapshot for this ped");
     }
-    int restored = 0;
-    for (const auto& c : it->second) {
-        if (isBodyCat(c.category)) continue;
-        Json eq = Json::object().set("ped", entStr(ped)).set("item", double(c.item));
-        std::string eErr;
-        Json r = opMetaPedEquip(eq, eErr);
-        if (r.boolean("ok", false)) ++restored;
-    }
-    return envelope(restored > 0 ? "verified" : "partial", "engine.metaped", ledgerIdOf(ped),
-                    Json::object().set("restoredItems", restored).set("snapshotItems", int(it->second.size())),
-                    Json::object().set("method", "snapshot-restore"));
+    // A piece whose files are not in memory is only asked for by the first call and goes on some frames later. So they
+    // are asked for again until the person holds all of them; what does not come is named.
+    struct Back { std::vector<Component> want; double start = 0, next = 0; };
+    auto st = std::make_shared<Back>();
+    for (const auto& c : it->second) if (!isBodyCat(c.category)) st->want.push_back(c);
+    st->start = nowMs();
+    AsyncOp aop;
+    aop.op = "metaped.restore";
+    aop.provider = "engine.metaped";
+    aop.target = ledgerIdOf(ped);
+    aop.step = [st, ped](AsyncOp& self, double) -> bool {
+        const double now = nowMs();
+        if (now < st->next) return false;
+        auto done = [&](const char* state, Json value, const std::string& reason) {
+            self.state = state;
+            self.result = envelope(state, "engine.metaped", self.target, std::move(value), Json::object().set("method", "component-readback"), {}, reason);
+            return true;
+        };
+        std::vector<Component> comps;
+        int g = 0; bool hb = false; std::string why;
+        if (!entityExists(ped)) return done("failed", {}, "the ped was gone before its clothes were back on");
+        if (!readComponents(ped, comps, g, hb, why)) return done("failed", {}, why);
+        std::vector<Component> missing;
+        for (const Component& w : st->want) if (std::none_of(comps.begin(), comps.end(), [&w](const Component& c) { return c.item == w.item; })) missing.push_back(w);
+        const int back = int(st->want.size() - missing.size());
+        Json value = Json::object().set("restoredItems", back).set("snapshotItems", int(st->want.size()));
+        if (missing.empty()) { g_restoredMeta.insert(ped); return done("verified", std::move(value), ""); }
+        const auto kept = g_savedOutfit.find(ped);
+        if (now - st->start > (kept == g_savedOutfit.end() ? 6000 : 2500)) {
+            Json left = Json::array();
+            for (const Component& m : missing) left.push(hex32(m.item));
+            value.set("missing", std::move(left));
+            if (kept != g_savedOutfit.end()) value.set("outfit", hex32(kept->second));
+            return done(back ? "partial" : "failed", std::move(value), std::to_string(missing.size()) + " piece(s) did not go back on");
+        }
+        // By the key it was worn with: one built anew from the item alone can lack what a look put into it.
+        for (const Component& m : missing) {
+            if (m.hasKey && !simAdapter()) { alignas(16) uint8_t key[16] = {}; std::memcpy(key, m.key, sizeof m.key); if (wearByKey(ped, key)) continue; }
+            std::string ignore;
+            opMetaPedEquip(Json::object().set("ped", entStr(ped)).set("item", double(m.item)), ignore);
+        }
+        st->next = now + (simAdapter() ? 40.0 : 350.0);
+        return false;
+    };
+    return Json::object().set("_asyncOpId", operationStart(std::move(aop)));
 }
 
 Json opMetaPedBatch(const Json& req, std::string& err) {
@@ -816,6 +909,7 @@ void tickAppearancePolicies() {
         if (readComponents(*it, comps, g, hb, why)) {
             auto cats = planStripCategories(comps, hb, {});
             if (!cats.empty()) {
+                rememberClothes(*it, comps);  // or restore has nothing to put back on
                 int rem = 0;
                 applyStripToPed(*it, cats, rem, why);
             }

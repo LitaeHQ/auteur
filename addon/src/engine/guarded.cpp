@@ -3,8 +3,11 @@
 #include "engine/builds/b1794606036.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 // Provided by auteur.cpp so existing marker & journal stay unified across all translation units.
 extern unsigned ksRawCallNative(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe);
@@ -15,7 +18,7 @@ extern void ksSetMarkerFlight(const char* text);
 
 namespace ks {
 
-double nowMs() {
+double realMs() {
     static LARGE_INTEGER freq = [] {
         LARGE_INTEGER f{};
         QueryPerformanceFrequency(&f);
@@ -25,6 +28,9 @@ double nowMs() {
     QueryPerformanceCounter(&c);
     return double(c.QuadPart) * 1000.0 / double(freq.QuadPart);
 }
+namespace { std::atomic<double> g_stoodStillMs{0}; }
+double nowMs() { return realMs() - g_stoodStillMs.load(std::memory_order_relaxed); }
+void clockSkip(double ms) { if (ms > 0) g_stoodStillMs = g_stoodStillMs + ms; }
 
 std::string hex(uint64_t v) {
     char b[24];
@@ -158,14 +164,71 @@ uint32_t gameBuild() { return getGameVersion(); }
 
 uint64_t gameBaseAddr() { return reinterpret_cast<uint64_t>(getGameBase()); }
 
+// The regions of memory found readable, kept from one read to the next. Asking Windows about one address takes 1 to 3 ms
+// inside the game, and it used to be asked before every read: a look at the hundred people around the player held the game
+// for 0.2 s. One answer covers every address of its region. A large region is asked about again after a minute (the game
+// does not give its heaps back), a small one after a few seconds. What changes in between is still safe: every read is
+// guarded, and one that faults forgets all regions, so the next asks again. Kerosene's metaped.cpp came to the same
+// answer (MIT). One set per thread, so no lock.
+struct KnownRegions {
+    struct { uint64_t lo, hi, until; } r[128];
+    int n, last;
+};
+thread_local KnownRegions t_known;
+std::atomic<uint32_t> g_regionQueries{0};
+std::atomic<uint64_t> g_regionNs{0};
+
+bool queryRegion(uint64_t at, uint64_t& lo, uint64_t& hi, uint64_t* allocation) {
+    LARGE_INTEGER a{}, b{}, f{};
+    QueryPerformanceCounter(&a);
+    MEMORY_BASIC_INFORMATION mi{};
+    const bool answered = VirtualQuery(reinterpret_cast<const void*>(at), &mi, sizeof(mi)) != 0;
+    QueryPerformanceCounter(&b);
+    QueryPerformanceFrequency(&f);
+    g_regionQueries.fetch_add(1, std::memory_order_relaxed);
+    g_regionNs.fetch_add(uint64_t(double(b.QuadPart - a.QuadPart) * 1e9 / double(f.QuadPart)), std::memory_order_relaxed);
+    if (!answered || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(mi.Protect & 0xEE)) return false;
+    lo = reinterpret_cast<uint64_t>(mi.BaseAddress);
+    hi = lo + mi.RegionSize;
+    if (allocation) *allocation = reinterpret_cast<uint64_t>(mi.AllocationBase);
+    return true;
+}
+
+// The end of the readable region that holds the address, or 0.
+uint64_t readableEnd(uint64_t at) {
+    KnownRegions& k = t_known;
+    const uint64_t now = GetTickCount64();
+    if (k.last < k.n && at >= k.r[k.last].lo && at < k.r[k.last].hi && now < k.r[k.last].until) return k.r[k.last].hi;
+    for (int i = 0; i < k.n; ++i) {
+        if (at < k.r[i].lo || at >= k.r[i].hi) continue;
+        if (now < k.r[i].until) { k.last = i; return k.r[i].hi; }
+        k.r[i] = k.r[--k.n];
+        --i;
+    }
+    uint64_t lo = 0, hi = 0, allocation = 0;
+    if (!queryRegion(at, lo, hi, &allocation)) return 0;
+    const bool large = hi - lo >= (1ull << 20);
+    // An answer starts at the page asked about. For a large region its beginning is asked too: the next address is as
+    // likely to lie before this one.
+    if (uint64_t first = 0, end = 0; large && allocation && allocation < lo && queryRegion(allocation, first, end, nullptr) && end >= hi) lo = first;
+    for (int i = 0; i < k.n; ++i)
+        if (k.r[i].lo >= lo && k.r[i].hi <= hi) { k.r[i] = k.r[--k.n]; --i; }
+    int slot = k.n;
+    if (k.n < int(std::size(k.r))) ++k.n;
+    else for (int i = slot = 0; i < k.n; ++i) if (k.r[i].until < k.r[slot].until) slot = i;
+    k.r[slot].lo = lo;
+    k.r[slot].hi = hi;
+    k.r[slot].until = now + (large ? 60000 : 5000);
+    k.last = slot;
+    return hi;
+}
+
 bool readable(uint64_t p, size_t n) {
     if (!n || p < 0x10000ull || p > 0x7FFFFFFEFFFFull || p + n < p) return false;
-    MEMORY_BASIC_INFORMATION mi{};
-    for (uint64_t q = p & ~0xFFFull; q < p + n; q += 0x1000) {
-        if (!VirtualQuery(reinterpret_cast<const void*>(q), &mi, sizeof(mi))) return false;
-        if (mi.State != MEM_COMMIT) return false;
-        if (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) return false;
-        if (!(mi.Protect & 0xEE)) return false;
+    for (uint64_t at = p; at < p + n;) {
+        const uint64_t end = readableEnd(at);
+        if (!end) return false;
+        at = end;
     }
     return true;
 }
@@ -176,8 +239,14 @@ bool readMem(uint64_t p, void* out, size_t n) {
         std::memcpy(out, reinterpret_cast<const void*>(p), n);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        t_known.n = 0;
         return false;
     }
+}
+
+Json regionStats() {
+    return Json::object().set("queries", double(g_regionQueries.load(std::memory_order_relaxed)))
+        .set("ms", std::round(double(g_regionNs.load(std::memory_order_relaxed)) / 1e4) / 100);
 }
 
 bool checkSig(uint64_t rva, const uint8_t* sig, size_t len) {
@@ -187,33 +256,7 @@ bool checkSig(uint64_t rva, const uint8_t* sig, size_t len) {
     return readMem(base + rva, buf, len) && std::memcmp(buf, sig, len) == 0;
 }
 
-bool checkBuild1794606036(std::string* why) {
-    static int cached = 0;  // 0 unchecked, 1 ok, -1 bad
-    static std::string cachedWhy;
-    if (cached != 0) {
-        if (cached < 0 && why) *why = cachedWhy;
-        return cached > 0;
-    }
-    const uint64_t base = gameBaseAddr();
-    uint32_t pe = 0, stamp = 0, imgSize = 0;
-    if (!base || !readMem(base + 0x3C, &pe, 4) || pe < 0x40 || pe > 0x1000 ||
-        !readMem(base + pe + 8, &stamp, 4) || !readMem(base + pe + 0x18 + 0x38, &imgSize, 4)) {
-        cached = -1;
-        cachedWhy = "game PE image not readable (build " + std::to_string(gameBuild()) + ")";
-        if (why) *why = cachedWhy;
-        return false;
-    }
-    if (stamp != b1794606036::kBuild || imgSize != b1794606036::kImageSize) {
-        cached = -1;
-        cachedWhy = "requires GTA VI build 1794606036 (image 0x0B06D000), found build " + std::to_string(stamp);
-        if (why) *why = cachedWhy;
-        return false;
-    }
-    cached = 1;
-    return true;
-}
-
-unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe) {
+unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t (&out16)[16], bool unsafe) {
     return ksRawCallNative(id, cells, n, out16, unsafe);
 }
 bool isNativeRefused(uint64_t id) { return ksIsNativeRefused(id); }

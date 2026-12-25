@@ -12,11 +12,12 @@ void hooksMemShutdown();
 // Native VM Wiretap & Override Hooks
 Json opHookStatus(const Json& req, std::string& err);
 Json opHookWatch(const Json& req, int connId, uint64_t connGen, std::string& err);
-Json opHookUnwatch(const Json& req, std::string& err);
+Json opHookUnwatch(const Json& req, int connId, uint64_t connGen, std::string& err);
 Json opHookOverride(const Json& req, int connId, uint64_t connGen, std::string& err);
-Json opHookEvents(const Json& req, std::string& err);
-Json opHookList(const Json& req, std::string& err);
-Json opHookClear(const Json& req, std::string& err);
+Json opHookEvents(const Json& req, int connId, uint64_t connGen, std::string& err);
+Json opHookList(const Json& req, int connId, uint64_t connGen, std::string& err);
+Json opHookClear(const Json& req, int connId, uint64_t connGen, std::string& err);
+void hooksReleaseForConn(int connId, uint64_t connGen);  // a client went away: its watches end
 
 // Direct Native Call (bypasses ViceHook fault-swallowing & repairs native lock leaks)
 Json opNativeCallDirect(const Json& req, std::string& err);

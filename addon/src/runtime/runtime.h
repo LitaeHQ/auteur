@@ -27,6 +27,7 @@ void runtimeInit();
 void runtimeShutdown();
 void runtimeOnClientDisconnect(int connId, uint64_t connGen);
 void runtimeTick(double deadlineMs);
+void runtimeTickPaused(double deadlineMs);  // while the game is paused: only what ends or watches the pause goes on
 std::string runtimeInstanceId();
 void runtimeRecordStats(double frameMs, size_t activeRuns, size_t runningJobs);
 
@@ -35,6 +36,8 @@ void runtimeRecordStats(double frameMs, size_t activeRuns, size_t runningJobs);
 // The label belongs to the connection, not to a request: a script cannot give itself another one.
 bool runtimeNameConn(int connId, uint64_t connGen, const std::string& label);  // false: this connection said hello before
 std::string runtimeConnClient(int connId, uint64_t connGen);
+// Who a connection is, for the answer to somebody who wants to end its work: client "name", or the number of one without.
+std::string runtimeWho(int connId, uint64_t connGen);
 const std::string& runtimeRequestClient();  // the label of the client whose request is being answered now ("" for none)
 // The entities a named client's requests addressed by handle. What a client created is in the ledger; this is what
 // it acted on that it did not create (a passer-by it moved and animated). A handle counts when a request that
@@ -151,6 +154,9 @@ struct OpInfo {
     const char* params = "";        // one line for `describe`: "field: what; field: what"
     const char* verification = "";  // how the answer is confirmed, or "none: dispatch only"
     bool mayPark = false;           // can answer with an async operation
+    // Looks at the request before anything else, also where the operation cannot run here: a request that is wrong is
+    // refused the same in the simulator, in another game build and in the game. false with err set refuses it.
+    bool (*judge)(const Json& req, std::string& err) = nullptr;
 };
 struct OpHooks {
     void (*tick)(double deadlineMs) = nullptr;                    // every game frame, inside the frame budget
@@ -213,6 +219,9 @@ Json opWorldDiscover(const Json& req, std::string& err);
 bool sampleGroundZ(float x, float y, float* zOut, bool* waterOut);
 // How far above the ground an entity of this kind is put so that it stands on it: a ped's position is its middle.
 float groundLift(const std::string& kind);
+float standHeight(Ent e);  // the same for one entity: a dog stands lower than a person
+bool floorNear(Vec3 at, float& z);
+bool feetOnFloor(Vec3& at, float* aboveOut = nullptr);
 
 // Where the player is and which way the view points, for placing and turning things "in front of me".
 struct ViewFrame {
@@ -281,8 +290,6 @@ bool blipsAvailable(std::string* why = nullptr);
 void cameraForceReleaseAll();
 void cameraReleaseForConn(int connId, uint64_t connGen);
 void groupsClearAll();
-void rulesStopAll();
-void tickRules(double deadlineMs);
 Json opPedHold(const Json& req, std::string& err);
 Json opPedRelease(const Json& req, std::string& err);
 Json opPedFace(const Json& req, std::string& err);
@@ -299,9 +306,9 @@ Json opPedCalm(const Json& req, std::string& err);
 Json opEntityAttach(const Json& req, std::string& err);
 Json opEntityDetach(const Json& req, std::string& err);
 Json opEntityAttachments(const Json& req, std::string& err);
-Json opBlipAdd(const Json& req, std::string& err);
-Json opBlipUpdate(const Json& req, std::string& err);
-Json opBlipRemove(const Json& req, std::string& err);
+Json opBlipAdd(const Json& req, int connId, uint64_t connGen, std::string& err);
+Json opBlipUpdate(const Json& req, int connId, uint64_t connGen, std::string& err);
+Json opBlipRemove(const Json& req, int connId, uint64_t connGen, std::string& err);
 Json opGroupCreate(const Json& req, std::string& err);
 Json opGroupApply(const Json& req, std::string& err);
 Json opGroupLayout(const Json& req, std::string& err);
@@ -314,9 +321,6 @@ Json opCameraAcquire(const Json& req, int connId, uint64_t connGen, std::string&
 Json opCameraLookAt(const Json& req, int connId, uint64_t connGen, std::string& err);
 Json opCameraStatus(const Json& req, std::string& err);
 Json opCameraRelease(const Json& req, int connId, uint64_t connGen, std::string& err);
-Json opRuleStart(const Json& req, int connId, uint64_t connGen, std::string& err);
-Json opRuleList(const Json& req);
-Json opRuleStop(const Json& req, std::string& err);
 
 // Script VM, Script Objects, Anim/AnimScene, Scenario Points, Probes, Tracing
 bool scriptVmAvailable(std::string* why = nullptr);
@@ -350,7 +354,7 @@ Json opScenarioUse(const Json& req, std::string& err);
 Json opProbePlan(const Json& req, std::string& err);
 Json opProbeRun(const Json& req, std::string& err);
 Json opTraceStart(const Json& req, int connId, uint64_t connGen, std::string& err);
-Json opTraceStatus(const Json& req);
+Json opTraceStatus(const Json& req, int connId, uint64_t connGen);
 Json opTraceStop(const Json& req, int connId, uint64_t connGen, std::string& err);
 void traceRecordOp(const std::string& op, const Json& req, const Json& res, bool ok);
 void traceReleaseForConn(int connId, uint64_t connGen);

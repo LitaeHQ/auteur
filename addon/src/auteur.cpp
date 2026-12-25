@@ -37,8 +37,12 @@
 #include "main.h"  // ViceHook SDK
 
 #include "json.h"
+#include "ownoutput.h"
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
+#include "engine/hudframe.h"
+#include "engine/pause.h"
+#include "runtime/camera_director.h"
 
 namespace {
 constexpr const char* kVersion = "1.0.0";
@@ -48,6 +52,11 @@ constexpr const char* kVersion = "1.0.0";
 #define AUTEUR_BUILT __DATE__ " " __TIME__
 #endif
 constexpr const char* kBuiltStamp = AUTEUR_BUILT;
+// The sources of the sound part, as a hash (build.bat): that part stays in the game over a reload (ownoutput.h). Here because
+// this file is compiled in every build. Without the hash every build counts as another one.
+#ifndef AUTEUR_SOUND_SOURCES
+#define AUTEUR_SOUND_SOURCES "build " AUTEUR_BUILT
+#endif
 constexpr int kProtocol = 4;
 constexpr const wchar_t* kPipeName = L"\\\\.\\pipe\\auteur";
 constexpr int kConns = 12;                // clients at once (an agent's MCP server each)
@@ -79,12 +88,7 @@ HANDLE g_journal = INVALID_HANDLE_VALUE;
 // ---------------------------------------------------------------------------------------------
 //  Small helpers
 // ---------------------------------------------------------------------------------------------
-double nowMs() {
-    static LARGE_INTEGER freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f; }();
-    LARGE_INTEGER c;
-    QueryPerformanceCounter(&c);
-    return double(c.QuadPart) * 1000.0 / double(freq.QuadPart);
-}
+double nowMs() { return ks::nowMs(); }  // stands still while the game is paused: see scriptMain
 
 std::string hex(uint64_t v) {
     static const char kHex[] = "0123456789ABCDEF";
@@ -267,22 +271,9 @@ std::string faultText(uint64_t id, unsigned code) {
     return b;
 }
 
-// Committed, readable and not a guard page.
-bool readable(uint64_t p) {
-    if (p < 0x10000 || p > 0x7FFFFFFEFFFFull) return false;
-    MEMORY_BASIC_INFORMATION mi;
-    return VirtualQuery(reinterpret_cast<void*>(p), &mi, sizeof(mi)) && mi.State == MEM_COMMIT &&
-           !(mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && (mi.Protect & 0xEE);
-}
-bool readMem(uint64_t p, void* out, size_t n) {
-    if (!n || !readable(p) || !readable(p + n - 1)) return false;
-    __try {
-        memcpy(out, reinterpret_cast<const void*>(p), n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
+// Committed, readable and not a guard page (engine/guarded.cpp: one set of known regions for everything that reads).
+bool readable(uint64_t p) { return ks::readable(p, 1); }
+bool readMem(uint64_t p, void* out, size_t n) { return ks::readMem(p, out, n); }
 // A NUL-terminated string at p, up to max - 1 bytes. -1: not readable.
 int readString(uint64_t p, char* out, int max) {
     if (!readable(p)) return -1;
@@ -361,7 +352,7 @@ void watchGame(double gapMs) {
     static bool dead = false;
     static int64_t wanted = 0;
     static uint64_t n = 0;
-    if (gapMs > 2500) {
+    if (gapMs > 2500 && !ks::pausedNow()) {
         char b[160];
         snprintf(b, sizeof b, "the game ran no scripts for %.0f s (a pause menu, a loading screen, or a dialog that waited for a key): what was read before that may no longer hold", gapMs / 1000.0);
         notice("stall", b);
@@ -388,6 +379,7 @@ void watchGame(double gapMs) {
 }
 Conn g_conns[kConns];
 char g_readBuf[65536];
+bool g_pipesClosed = false;  // this addon is being unloaded: no pipe is opened any more
 
 void dropConn(Conn& c) {
     const int idx = int(&c - g_conns);
@@ -402,6 +394,7 @@ void dropConn(Conn& c) {
 }
 
 void pollConn(Conn& c) {
+    if (g_pipesClosed) return;
     if (c.h == INVALID_HANDLE_VALUE) {
         // AUTEUR_PIPE names another pipe (the simulator uses one, so it can run beside the game).
         static wchar_t named[256];
@@ -463,12 +456,12 @@ int clients() {
     return n;
 }
 
+// For good, and any number of times. Closed without DisconnectNamedPipe, which throws away what a client has not read yet
+// (the answer to `reload`): so it reads that, and then hears that the pipe is gone.
 void closePipes() {
+    g_pipesClosed = true;
     for (Conn& c : g_conns) {
-        if (c.h != INVALID_HANDLE_VALUE) {
-            DisconnectNamedPipe(c.h);
-            CloseHandle(c.h);
-        }
+        if (c.h != INVALID_HANDLE_VALUE) CloseHandle(c.h);
         c = Conn{};
     }
 }
@@ -642,6 +635,88 @@ Json readNamed(const Json& layouts, const Scratch* sc, std::string& err) {
     return result;
 }
 
+// Where an entity is now, for a point worked out when the call is made. what: "circle" or "route", for the reason.
+bool entityPoint(const Json& spec, const char* what, const char* key, ScratchRef& sc, const Batch* batch, float p[3], std::string& err, unsigned depth) {
+    const Json* e = spec.get(key);
+    uint64_t cells[3] = {}, r[16] = {};
+    const std::string who = std::string(what) + ": ";
+    if (!e || !e->isArr() || e->a.size() != 2) { err = who + "\"" + key + "\" is an entity's two cells"; return false; }
+    for (int i = 0; i < 2; ++i)
+        if (!toCell(e->a[i], sc, batch, cells[i], err, depth + 1)) return false;
+    if (rawCall(ks::b1794606036::nat::kDoesEntityExist, cells, 2, r, true) || !(r[0] & 0xFF)) { err = who + "what is given as \"" + key + "\" is gone"; return false; }
+    if (rawCall(ks::b1794606036::nat::kGetEntityCoords, cells, 3, r, true)) { err = who + "GET_ENTITY_COORDS faulted"; return false; }
+    memcpy(p, &r[0], 8);
+    memcpy(p + 2, &r[1], 4);
+    return true;
+}
+
+bool threeNumbers(const Json& v, float p[3]) {
+    if (!v.isArr() || v.a.size() != 3) return false;
+    for (size_t i = 0; i < 3; ++i) {
+        if (!v.a[i].isNum() || !std::isfinite(v.a[i].n)) return false;
+        p[i] = float(v.a[i].n);
+    }
+    return true;
+}
+
+// A point on a circle round a place or a thing, some degrees ahead of where another thing is on it now, worked out when
+// the call is made: where a pilot who circles is sent next. {"at": [x,y,z] | "round": [cell,cell], "of": [cell,cell],
+// "r": metres, "ahead": degrees (counter-clockwise; negative the other way), "up": metres above the middle}
+bool circlePoint(const Json& c, ScratchRef& sc, const Batch* batch, float out[3], std::string& err, unsigned depth) {
+    float mid[3], now[3];
+    if (const Json* at = c.get("at")) {
+        if (!threeNumbers(*at, mid)) { err = "circle: \"at\" needs three numbers"; return false; }
+    } else if (!entityPoint(c, "circle", "round", sc, batch, mid, err, depth)) return false;
+    if (!entityPoint(c, "circle", "of", sc, batch, now, err, depth)) return false;
+    const double r = c.num("r", 0), angle = std::atan2(double(now[1]) - mid[1], double(now[0]) - mid[0]) + c.num("ahead", 40) * 3.14159265358979 / 180.0;
+    if (!(r > 0) || !std::isfinite(r) || !std::isfinite(angle)) { err = "circle needs \"r\" above 0"; return false; }
+    out[0] = float(mid[0] + r * std::cos(angle));
+    out[1] = float(mid[1] + r * std::sin(angle));
+    out[2] = float(mid[2] + c.num("up", 0));
+    return true;
+}
+
+// A point that runs ahead of a thing along a line through points, as a pilot on an approach is led in:
+// {"points": [[x,y,z],...], "of": [cell,cell], "ahead": metres}. Which leg it is on is kept in the request itself, so in
+// a job it only goes on, also where the line turns back beside itself. Past the last point the last leg is drawn on.
+bool routePoint(Json& c, ScratchRef& sc, const Batch* batch, float out[3], std::string& err, unsigned depth) {
+    const Json* points = c.get("points");
+    const size_t n = points && points->isArr() ? points->a.size() : 0;
+    if (n < 2 || n > 64) { err = "route needs \"points\": 2 to 64 of them"; return false; }
+    float now[3];
+    if (!entityPoint(c, "route", "of", sc, batch, now, err, depth)) return false;
+    struct Leg { float a[3], b[3]; double len, along, aside; };
+    auto legOf = [&](size_t k, Leg& g) {
+        if (!threeNumbers(points->a[k], g.a) || !threeNumbers(points->a[k + 1], g.b)) { err = "route: each point needs three numbers"; return false; }
+        const double dx = double(g.b[0]) - g.a[0], dy = double(g.b[1]) - g.a[1], px = double(now[0]) - g.a[0], py = double(now[1]) - g.a[1];
+        g.len = std::sqrt(dx * dx + dy * dy);
+        if (g.len < 0.5) { err = "route: two points in a row are the same place"; return false; }
+        g.along = (px * dx + py * dy) / g.len;
+        const double t = std::max(0.0, std::min(g.len, g.along)), ex = px - dx / g.len * t, ey = py - dy / g.len * t;
+        g.aside = std::sqrt(ex * ex + ey * ey);
+        return true;
+    };
+    size_t k = size_t(std::max(0.0, std::min(double(n - 2), c.num("leg", 0))));
+    Leg g{}, next{};
+    if (!legOf(k, g)) return false;
+    while (k + 2 < n) {
+        if (!legOf(k + 1, next)) return false;
+        if (g.along < g.len && next.aside >= g.aside) break;
+        g = next;
+        ++k;
+    }
+    const size_t on = k;
+    double left = std::max(0.0, g.along) + c.num("ahead", 100);
+    while (left > g.len && k + 2 < n) {
+        left -= g.len;
+        if (!legOf(++k, g)) return false;
+    }
+    const double f = left / g.len;
+    for (int i = 0; i < 3; ++i) out[i] = float(g.a[i] + (double(g.b[i]) - g.a[i]) * f);
+    c.set("leg", double(on));  // last: a new key moves the list the points are read from
+    return true;
+}
+
 bool toCell(const Json& v, ScratchRef& sc, const Batch* batch, uint64_t& out, std::string& err, unsigned depth) {
     if (depth > 16) { err = "pointer nesting exceeds 16"; return false; }
     switch (v.t) {
@@ -690,6 +765,22 @@ bool toCell(const Json& v, ScratchRef& sc, const Batch* batch, uint64_t& out, st
             out = reinterpret_cast<uint64_t>(st.strings.back().c_str());
             return true;
         }
+        if (const Json* c = v.get("circle")) {
+            float p[3];
+            if (!circlePoint(*c, sc, batch, p, err, depth)) return false;
+            out = 0;
+            if (v.num("part", 0) == 1) memcpy(&out, p + 2, 4);
+            else memcpy(&out, p, 8);
+            return true;
+        }
+        if (const Json* c = v.get("route")) {
+            float p[3];
+            if (!routePoint(const_cast<Json&>(*c), sc, batch, p, err, depth)) return false;
+            out = 0;
+            if (v.num("part", 0) == 1) memcpy(&out, p + 2, 4);
+            else memcpy(&out, p, 8);
+            return true;
+        }
         if (const Json* key = v.get("ledger")) {
             ks::Ent e{};
             if (!key->isStr() || !ks::ledgerLookup(key->s, e)) { err = "unknown ledger entity: " + (key->isStr() ? key->s : std::string()); return false; }
@@ -714,6 +805,15 @@ bool toCell(const Json& v, ScratchRef& sc, const Batch* batch, uint64_t& out, st
             size_t offset = 0;
             if (!bp || (v.has("offset") && !offsetOf(*v.get("offset"), offset)) || offset >= bp->size()) {
                 err = "unknown buffer or offset out of range: " + (u->isStr() ? u->s : std::string()); return false;
+            }
+            // "as": the value a native wrote there, read when this call is made, instead of the place it stands.
+            if (const Json* as = v.get("as")) {
+                const size_t width = as->isStr() ? fieldSize(as->s) : 0;
+                if (!width || width > 8 || offset + width > bp->size()) { err = "\"as\" needs a type of one cell inside the buffer (i32, u32, hash, float, i64, u64)"; return false; }
+                uint64_t x = 0;
+                memcpy(&x, bp->data() + offset, width);
+                out = as->s == "i32" ? uint64_t(int64_t(int32_t(uint32_t(x)))) : x;
+                return true;
             }
             out = reinterpret_cast<uint64_t>(bp->data() + offset);
             return true;
@@ -744,10 +844,14 @@ bool toCell(const Json& v, ScratchRef& sc, const Batch* batch, uint64_t& out, st
                     err = "duplicate or empty buffer name: " + (nv->isStr() ? nv->s : std::string()); return false;
                 }
             }
-            out = reinterpret_cast<uint64_t>(st.bufs.back().data());
+            // "offset": where in the block the address points. A list of the game's own scripts starts 8 past a multiple
+            // of 16, and its entries are read as aligned vectors.
+            size_t offset = 0;
+            if (v.has("offset") && (!offsetOf(*v.get("offset"), offset) || offset >= st.bufs.back().size())) { err = "offset outside the block"; return false; }
+            out = reinterpret_cast<uint64_t>(st.bufs.back().data() + offset);
             return true;
         }
-        err = "expected f, s, ledger, objectId, buf, cells, struct or use";
+        err = "expected f, s, ledger, circle, objectId, buf, cells, struct or use";
         return false;
     default:
         err = "bad argument";
@@ -1177,8 +1281,42 @@ bool compare(double have, const std::string& cmp, double want) {
     return have != want;  // "!="
 }
 
-// One condition: {"id", "args", "as", "cell", "cmp", "value"}: call the native, read a number, compare.
+// Keys and pad buttons, by virtual-key code (VK_GAMEPAD_A... for a pad). ViceHook hands each one over on this thread
+// while the game is in front. Nothing is registered until a condition asks for a key.
+double g_keyDownAt[256] = {};  // nowMs() of the last press, 0: none seen
+bool g_keyHeld[256] = {};
+bool g_keysWatched = false;
+double g_condSince = 0;        // a press counts for a condition when it came after this: the wait's start, the job's last firing
+void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+    if (key > 255) return;
+    // A press in the pause menu is meant for the menu: no rule fires for it, then or afterwards.
+    if (!isUp && !wasDown && !g_keyHeld[key] && !ks::pausedNow()) g_keyDownAt[key] = nowMs();
+    g_keyHeld[key] = !isUp;
+}
+bool keyOfCond(const Json& c, int& vk, std::string& err) {
+    vk = int(c.num("key", 0));
+    if (vk < 1 || vk > 255) { err = "a key condition needs \"key\": a virtual-key code from 1 to 255"; return false; }
+    if (!g_keysWatched) { keyboardHandlerRegister(onKey); g_keysWatched = true; }
+    return true;
+}
+
+// One condition: {"id", "args", "as", "cell", "cmp", "value"}: call the native, read a number, compare. With "toEntity":
+// ["0x..", "0x.."] the number is the metres between the position the native gives and that entity's, both where they are now.
+// Or {"key": virtual-key code}: pressed since the wait began (since the job last fired); "held": down now;
+// "block": the game doesn't get that key while the condition is watched.
 bool evalCondRaw(const Json& c, const Batch* batch, bool& truth, double& measured, uint64_t rawOut[4], std::string& err) {
+    if (c.has("key")) {
+        int vk = 0;
+        if (!keyOfCond(c, vk, err)) return false;
+        if (c.boolean("block", false)) {
+            static const auto block = reinterpret_cast<void (*)(int)>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "blockGameKey")));
+            if (block) block(vk);
+        }
+        truth = c.boolean("held", false) ? g_keyHeld[vk] : g_keyDownAt[vk] > g_condSince;
+        measured = truth ? 1 : 0;
+        if (rawOut) { memset(rawOut, 0, 4 * sizeof(uint64_t)); rawOut[0] = truth ? 1 : 0; }
+        return true;
+    }
     uint64_t id = 0;
     const Json* idv = c.get("id");
     if (!idv || !idv->isStr() || !parseCell(idv->s, id) || !nativeExists(id)) { err = "a condition needs \"id\": a native of this game build"; return false; }
@@ -1195,7 +1333,15 @@ bool evalCondRaw(const Json& c, const Batch* batch, bool& truth, double& measure
     }
     uint64_t r[16] = {};
     if (const unsigned code = rawCall(id, cells, n, r, true)) { err = faultText(id, code); return false; }
-    measured = readNumber(c, r);
+    if (const Json* te = c.get("toEntity")) {
+        uint64_t other[3] = {}, p[16] = {};
+        if (!te->isArr() || te->a.size() != 2 || !parseCell(te->a[0].s, other[0]) || !parseCell(te->a[1].s, other[1])) { err = "a condition's \"toEntity\" must be the entity's two cells"; return false; }
+        if (const unsigned code = rawCall(ks::b1794606036::nat::kGetEntityCoords, other, 3, p, true)) { err = faultText(ks::b1794606036::nat::kGetEntityCoords, code); return false; }
+        float a[3], b[3];
+        for (const auto& [from, to] : {std::pair<const uint64_t*, float*>{r, a}, {p, b}}) { memcpy(to, &from[0], 8); memcpy(to + 2, &from[1], 4); }
+        const double dx = a[0] - b[0], dy = a[1] - b[1], dz = c.str("as") == "dist2d" ? 0 : a[2] - b[2];
+        measured = std::sqrt(dx * dx + dy * dy + dz * dz);
+    } else measured = readNumber(c, r);
     truth = compare(measured, c.str("cmp", "!="), c.num("value", 0));
     if (rawOut) memcpy(rawOut, r, 4 * sizeof(uint64_t));
     return true;
@@ -1248,7 +1394,9 @@ uint32_t colour(const Json& req, uint32_t def) {
 Json opDraw(const Json& req, const Batch* batch, bool isText, std::string& err) {
     const float x = float(req.num("x", 0.5)), y = float(req.num("y", 0.9));
     if (!isText) {
-        drawRect(x, y, float(req.num("w", 0.1)), float(req.num("h", 0.02)), colour(req, 0x000000A0));
+        const float w = float(req.num("w", 0.1)), h = float(req.num("h", 0.02));
+        drawRect(x, y, w, h, colour(req, 0x000000A0));
+        ks::hudDrawn(false, nullptr, x, y, w, h, colour(req, 0x000000A0), 0);
         return Json::object();
     }
     std::string text = req.str("text");
@@ -1266,6 +1414,7 @@ Json opDraw(const Json& req, const Batch* batch, bool isText, std::string& err) 
     }
     if (text.empty()) { err = "text: \"text\" is missing"; return {}; }
     drawText(text.substr(0, 300).c_str(), x, y, float(req.num("size", 0.02)), colour(req, 0xFFFFFFFF), int(req.num("align", 1)));
+    ks::hudDrawn(true, text.substr(0, 300).c_str(), x, y, 0, float(req.num("size", 0.02)), colour(req, 0xFFFFFFFF), int(req.num("align", 1)));
     return Json::object();
 }
 
@@ -1278,6 +1427,13 @@ size_t runningJobs();
 
 Json opHello(const Json& req, int conn, uint64_t connGen) {
     static const std::string kModsDir = folderOfModule(L"ViceHook.dll");
+    // When this game process began, in Unix milliseconds (0: Windows does not say). With the pid it names one run of the game:
+    // Windows gives a pid out again, and `instance` is a new one after every reload of the addon.
+    static const double kStarted = [] {
+        FILETIME began{}, ended{}, kernel{}, user{};
+        if (!GetProcessTimes(GetCurrentProcess(), &began, &ended, &kernel, &user)) return 0.0;
+        return double((uint64_t(began.dwHighDateTime) << 32 | began.dwLowDateTime) / 10000) - 11644473600000.0;
+    }();
     Json out = Json::object();
     // A connection names itself in its first hello and keeps that name: what it creates is recorded under it.
     if (conn >= 0) {
@@ -1288,7 +1444,7 @@ Json opHello(const Json& req, int conn, uint64_t connGen) {
     out.set("instance", ks::runtimeInstanceId()).set("capability_rev", ks::kCapabilityRevision);
     out.set("scheduler", Json::object().set("frame_budget_ms", kFrameBudgetMs).set("max_conns", kConns));
     out.set("game_build", getGameVersion()).set("vicehook", hex(getHookVersion()));
-    out.set("mods_dir", kModsDir).set("pid", double(GetCurrentProcessId())).set("built", kBuiltStamp);
+    out.set("mods_dir", kModsDir).set("pid", double(GetCurrentProcessId())).set("started", kStarted).set("built", kBuiltStamp);
     out.set("base", hex(reinterpret_cast<uint64_t>(getGameBase())));
     out.set("ticks", double(g_ticks)).set("requests", double(g_requests)).set("clients", clients());
     out.set("frame_ms", std::floor(g_frameMs * 10) / 10).set("waiting", double(parkedCount())).set("jobs", double(runningJobs()));
@@ -1296,6 +1452,8 @@ Json opHello(const Json& req, int conn, uint64_t connGen) {
     out.set("events_seq", double(g_seq)).set("simulator", ks::simAdapter() != nullptr);
     Ent player{};
     if (playerPed(player)) out.set("player", hex(player.a) + ":" + hex(player.b));
+    if (ks::pausedNow()) out.set("paused", ks::pauseJson());
+    if (const std::string older = ks::soundCopyOlder(); !older.empty()) out.set("sound_older", older);
     return out;
 }
 
@@ -1313,7 +1471,21 @@ Json dispatch(const Json& req, Batch* batch, StepCells* cellsOut, std::string& e
     if (op == "hello") return opHello(req, conn, connGen);
     if (op == "ping") return Json::object().set("ticks", double(g_ticks)).set("frame_ms", std::floor(g_frameMs * 10) / 10);
     if (op == "native.refusals") return nativeRefusals(req, err);
-    if (ks::isRuntimeOp(op)) return ks::dispatchRuntimeOp(op, req, conn, connGen, err);
+    if (ks::isRuntimeOp(op)) {
+        Json out = ks::dispatchRuntimeOp(op, req, conn, connGen, err);
+        // An option nobody read did nothing: said, so that a misspelt one is not taken for done. Only for an answer that is
+        // complete: an operation that goes on over the next frames reads the rest later, a refused one stopped early.
+        const Json* state = out.isObj() ? out.get("state") : nullptr;
+        const Json* value = out.isObj() ? out.get("value") : nullptr;  // the simulator answers some operations without looking
+        const bool simulated = value && value->isObj() && value->boolean("simulated", false);
+        if (err.empty() && !simulated && state && state->isStr() && (state->s == "verified" || state->s == "dispatched" || state->s == "partial") && !out.has("operationId")) {
+            Json unread = Json::array();
+            for (const auto& kv : req.o)
+                if (!kv.second.read && kv.first != "op" && kv.first != "id" && !kv.second.isNull()) unread.push(kv.first);
+            if (!unread.a.empty()) out.set("unread", std::move(unread));
+        }
+        return out;
+    }
     if (op == "each") return opEach(req, batch, err);
     if (op == "read") return opRead(req, err);
     if (op == "nearby") return opNearby(req, batch, err);
@@ -1334,6 +1506,13 @@ Json dispatch(const Json& req, Batch* batch, StepCells* cellsOut, std::string& e
     if (op == "job.start") return opJobStart(req, err);
     if (op == "job.list") return opJobList(req);
     if (op == "job.stop") return opJobStop(req, err);
+    if (op == "key") {  // a press for the conditions here only: tries out what waits for a key; the game doesn't see it
+        int vk = 0;
+        if (!keyOfCond(req, vk, err)) return {};
+        onKey(DWORD(vk), 1, 0, FALSE, FALSE, FALSE, FALSE);
+        onKey(DWORD(vk), 1, 0, FALSE, FALSE, TRUE, TRUE);
+        return Json::object().set("key", vk);
+    }
     err = "unknown op \"" + op + "\"";
     return {};
 }
@@ -1408,6 +1587,7 @@ bool pollWait(Run& r, const Json& step, Json& out, std::string& err) {
     int fired = -1;
     double value = 0;
     uint64_t raw[4] = {};
+    g_condSince = r.t0;
     if (!evalCondsRaw(step, &r.batch, fired, value, raw, err)) return true;
     if (fired < 0 && now < r.deadline) return false;
     Json cells = Json::array();
@@ -1626,6 +1806,12 @@ struct Job {
     std::string name, state = "running", lastError;
     Json steps, conds, onStop;
     bool hasConds = false;
+    // A trigger ("when"): the steps run only in the frame one of its conditions starts to hold, or holds at the start.
+    Json when;
+    std::vector<Json> whiles;              // the steps run only in the frames in which every one of these holds
+    bool hasWhen = false, armed = true;    // armed: it has not fired since the condition last began to hold
+    double cooldown = 0, heldFor = 0, holdsSince = 0, firedAt = 0, whenValue = 0;
+    int times = 1, fires = 0, whenFired = -1;
     double every = 0, nextAt = 0, started = 0, endAt = 0, ended = 0;
     uint64_t ticks = 0;
     int badTicks = 0, fired = -1;
@@ -1663,6 +1849,15 @@ bool runSteps(const Json& steps, Batch& batch, Json& results, std::string& err) 
     return true;
 }
 
+void happened(const std::string& text) {
+    Happening h{};
+    h.seq = ++g_seq;
+    h.at = nowMs();
+    h.text = text;
+    g_happenings.push_back(h);
+    if (g_happenings.size() > kMaxHappenings) g_happenings.pop_front();
+}
+
 void endJob(Job& j, const char* state) {
     if (j.state != "running") return;
     j.state = state;
@@ -1674,45 +1869,85 @@ void endJob(Job& j, const char* state) {
         std::string e;
         if (!runSteps(j.onStop, batch, results, e) && j.lastError.empty()) j.lastError = "on_stop " + e;
     }
-    Happening h{};
-    h.seq = ++g_seq;
-    h.at = nowMs();
-    h.text = j.name + " " + j.state;
-    g_happenings.push_back(h);
-    if (g_happenings.size() > kMaxHappenings) g_happenings.pop_front();
+    happened(j.name + " " + j.state);
     journal("#", 0, "job " + j.name + " " + j.state + (j.lastError.empty() ? "" : ": " + j.lastError));
+}
+
+// Does the job's trigger go off in this frame? False with a reason in err when its condition can't be read.
+bool triggered(Job& j, double now, bool& due, std::string& err) {
+    due = false;
+    int hit = -1;
+    double value = 0;
+    g_condSince = std::max(j.started, j.firedAt);
+    if (!evalCondsRaw(j.when, nullptr, hit, value, nullptr, err)) return false;
+    if (hit < 0) { j.holdsSince = 0; j.armed = true; return true; }
+    if (j.holdsSince == 0) j.holdsSince = now;
+    if (!j.armed || now - j.holdsSince < j.heldFor || (j.fires && now - j.firedAt < j.cooldown)) return true;
+    j.armed = false;
+    j.firedAt = now;
+    j.whenFired = hit;
+    j.whenValue = value;
+    ++j.fires;
+    due = true;
+    happened(j.name + " triggered");
+    return true;
 }
 
 void tickJob(Job& j) {
     const double now = nowMs();
-    if (now >= j.endAt) return endJob(j, j.hasConds ? "timed_out" : "done");
+    if (now >= j.endAt) return endJob(j, j.hasConds || (j.hasWhen && !j.fires) ? "timed_out" : "done");
     if (now < j.nextAt) return;
     j.nextAt = now + j.every;
     ++j.ticks;
     ks::RequestClientScope client(j.client);
     Batch batch;
-    Json results;
     std::string e;
-    if (!runSteps(j.steps, batch, results, e)) {
+    bool due = true;
+    for (const Json& w : j.whiles) {
+        int hit = -1;
+        double value = 0;
+        g_condSince = j.started;
+        if (!evalCondsRaw(w, nullptr, hit, value, nullptr, e)) {
+            j.lastError = "while: " + e;
+            return endJob(j, "failed");
+        }
+        if (hit < 0) { due = false; break; }
+    }
+    if (due && j.hasWhen && !triggered(j, now, due, e)) {
         j.lastError = e;
-        if (++j.badTicks >= 3) return endJob(j, "failed");  // three ticks in a row: it won't get better
-        return;
+        return endJob(j, "failed");
     }
-    j.badTicks = 0;
-    if (j.keep) {
-        j.history.push_back(results);
-        if (j.history.size() > j.keep) j.history.pop_front();
+    if (due) {
+        Json results;
+        if (!runSteps(j.steps, batch, results, e)) {
+            j.lastError = e;
+            if (j.hasWhen || ++j.badTicks >= 3) return endJob(j, "failed");  // three ticks in a row: it won't get better
+            return;
+        }
+        j.badTicks = 0;
+        if (j.keep) {
+            j.history.push_back(results);
+            if (j.history.size() > j.keep) j.history.pop_front();
+        }
+        j.last = std::move(results);
     }
-    j.last = std::move(results);
     if (j.hasConds) {
+        g_condSince = j.started;
         if (!evalCondsRaw(j.conds, &batch, j.fired, j.value, nullptr, e)) {
             j.lastError = e;
             return endJob(j, "failed");
         }
         if (j.fired >= 0) return endJob(j, "fired");
     }
+    if (due && j.hasWhen && j.times > 0 && j.fires >= j.times) endJob(j, "fired");
 }
 void jobThunk(void* p) { tickJob(*static_cast<Job*>(p)); }
+void endJobThunk(void* p) { endJob(*static_cast<Job*>(p), "stopped"); }
+// Before the addon goes: a job's on_stop puts back what the job held, and nobody else will.
+void endAllJobs() {
+    for (Job& j : g_jobs)
+        if (j.state == "running") sehCall(endJobThunk, &j);
+}
 
 void tickJobs(double deadline) {
     if (g_jobs.empty()) return;
@@ -1741,6 +1976,10 @@ Json jobJson(const Job& j, bool full) {
     o.set("age_ms", std::floor((j.state == "running" ? now : j.ended) - j.started));
     if (j.state == "running") o.set("left_ms", std::floor(std::max(0.0, j.endAt - now)));
     if (j.fired >= 0) o.set("fired", j.fired).set("value", j.value);
+    if (j.hasWhen) {
+        o.set("fires", j.fires).set("times", j.times);
+        if (j.fires) o.set("when_fired", j.whenFired).set("when_value", j.whenValue).set("fired_ago_ms", std::floor(now - j.firedAt));
+    }
     if (!j.lastError.empty()) o.set("error", j.lastError);
     if (!j.client.empty()) o.set("client", j.client);
     if (full) {
@@ -1756,6 +1995,9 @@ Json jobJson(const Job& j, bool full) {
 
 // {"name", "steps": [...], "every": ms (0: every frame), "for_ms", "conds": [...] (ends it when one holds),
 //  "on_stop": [...] (run once when it ends, however it ends), "keep": how many ticks of results to keep}
+// With "when": {"conds": [...], "times": 1 (0: every time), "cooldown_ms", "held_ms"} the steps wait for a condition: they
+// run in the frame it starts to hold (has held for held_ms), and again when it holds anew.
+// With "while": [conditions] the steps run only in the frames in which all of them hold.
 Json opJobStart(const Json& req, std::string& err) {
     const std::string name = req.str("name");
     const Json* steps = req.get("steps");
@@ -1784,6 +2026,19 @@ Json opJobStart(const Json& req, std::string& err) {
     j.steps = *steps;
     if (const Json* s = req.get("on_stop")) j.onStop = *s;
     if (req.get("conds")) { j.conds = Json::object().set("conds", *req.get("conds")); j.hasConds = true; }
+    if (const Json* w = req.get("when")) {
+        const Json* list = w->isObj() ? w->get("conds") : nullptr;
+        if (!list || !list->isArr() || list->a.empty() || list->a.size() > 16) { err = "job.start: \"when\" needs \"conds\", an array of 1 to 16 conditions"; return {}; }
+        j.when = Json::object().set("conds", *list);
+        j.hasWhen = true;
+        j.times = int(std::max(0.0, std::min(1e6, w->num("times", 1))));
+        j.cooldown = std::max(0.0, w->num("cooldown_ms", 0));
+        j.heldFor = std::max(0.0, w->num("held_ms", 0));
+    }
+    if (const Json* w = req.get("while")) {
+        if (!w->isArr() || w->a.empty() || w->a.size() > 8) { err = "job.start: \"while\" is an array of 1 to 8 conditions"; return {}; }
+        for (const Json& c : w->a) j.whiles.push_back(Json::object().set("conds", Json::array().push(c)));
+    }
     j.every = std::max(0.0, std::min(600000.0, req.num("every", 0)));
     j.started = nowMs();
     j.endAt = j.started + std::max(1.0, std::min(7200000.0, req.num("for_ms", 60000)));
@@ -1838,19 +2093,67 @@ void drainIntake(int& nextConn, double deadline) {
     }
 }
 
+// The game paused or went on: every client hears it at once, on a line of its own that answers no request, so its waits
+// can stop their clocks (mcp/bridge.mjs) instead of giving up. A notice, which a script gets to read, is only worth it
+// for a pause that lasts: the game makes many of its own for a few frames.
+bool g_pauseNoticed = false;
+void noticePause() {
+    if (g_pauseNoticed) return;
+    g_pauseNoticed = true;
+    notice("paused", "the game is paused by " + ks::pauseWhy() + ": the world stands still, and what waits for it goes on afterwards");
+}
+void tellPause(bool paused, double lastedMs) {
+    // For whoever reads the journal after a crash: whether the game stood in a pause then.
+    journal("#", 0, paused ? "paused by " + ks::pauseWhy() : "goes on after " + std::to_string(int(lastedMs)) + " ms");
+    if (!paused && std::exchange(g_pauseNoticed, false)) {
+        char b[64];
+        snprintf(b, sizeof b, "the game goes on after a pause of %.1f s", lastedMs / 1000.0);
+        notice("resumed", b);
+    }
+    for (Conn& c : g_conns) {
+        if (!c.connected) continue;
+        Json line = Json::object().set("event", "pause").set("pause", ks::pauseJson().set("lastedMs", std::floor(lastedMs)));
+        attachNotices(c, line);
+        line.write(c.out);
+        c.out += '\n';
+    }
+}
+
+// What parked requests may do in a pause: a client that left is let go, and an operation about the pause is answered.
+void runsInPause() {
+    for (auto it = g_runs.begin(); it != g_runs.end();) {
+        const bool gone = !g_conns[it->conn].connected || g_conns[it->conn].gen != it->connGen;
+        if (gone && it->waiting == W_ASYNC_OP && !it->asyncOpId.empty()) ks::cancelRuntimeOp(it->asyncOpId);
+        if (gone && it->journaled) journal("x", it->seq, "the client left");
+        if (gone || (it->waiting == W_ASYNC_OP && step(*it))) it = g_runs.erase(it);
+        else ++it;
+    }
+}
+
 void scriptMain() {
     markerOpen();
     ks::runtimeInit();
     g_runtimeStarted = true;
     logLine((std::string("[Auteur] ") + kVersion + ": serving agents on \\\\.\\pipe\\auteur").c_str());
-    double last = nowMs();
+    double last = ks::realMs(), lastEnd = last, pausedAt = 0;
     for (;;) {
         ++g_ticks;
+        const double real = ks::realMs(), gap = real - last;
+        const bool wasPaused = ks::pausedNow(), paused = ks::pauseFrame(clients());
+        // Time in which the world stood still counts for nothing here: not for a wait, a job, an operation's deadline or a
+        // timeline's playhead. In a pause that is the whole frame; when no script ran (a loading screen, a hitch) it is
+        // what passed since our last frame ended.
+        if (wasPaused) ks::clockSkip(gap);
+        else if (g_ticks > 1 && real - lastEnd > 1000) ks::clockSkip(real - lastEnd);
         const double t0 = nowMs();
-        if (t0 - last < 1000) g_frameMs += ((t0 - last) - g_frameMs) * 0.05;
-        if (g_ticks > 1) watchGame(t0 - last);
-        last = t0;
+        if (gap < 1000) g_frameMs += (gap - g_frameMs) * 0.05;
+        if (g_ticks > 1 && !paused) watchGame(wasPaused ? 0 : gap);
+        last = real;
+        if (paused && !wasPaused) { pausedAt = real; tellPause(true, 0); }
+        else if (wasPaused && !paused) tellPause(false, real - pausedAt);
+        else if (paused && real - pausedAt > 1500) noticePause();
         ks::runtimeRecordStats(g_frameMs, g_runs.size(), runningJobs());
+        ks::hudFrameBegins();
         // Always poll connected clients; keep at most two listening slots active so idle frames cost only two syscalls.
         int listening = 0;
         for (Conn& c : g_conns) {
@@ -1865,7 +2168,9 @@ void scriptMain() {
         for (int turn = 0; turn < 3; ++turn) {
             const double deadline = t0 + kFrameBudgetMs * (turn + 1) / 3;
             const int work = (g_ticks + turn) % 3;
-            if (work == 0) {
+            if (paused && work != 2) {
+                if (work == 0) { ks::runtimeTickPaused(deadline); runsInPause(); }
+            } else if (work == 0) {
                 ks::runtimeTick(deadline);
                 if (!g_runs.empty()) {
                     double now = nowMs();
@@ -1910,6 +2215,8 @@ void scriptMain() {
                 if (auto reload = reinterpret_cast<void (*)()>(reinterpret_cast<void*>(GetProcAddress(vh, "requestPluginReload")))) {
                     // ViceHook purges the script fiber before FreeLibrary. Release resources
                     // here while camera, timeline and material cleanup can still call natives.
+                    endAllJobs();
+                    closePipes();  // first: a module may have to wait for the game before it can go (hdrframes.cpp)
                     ks::runtimeShutdown();
                     g_runtimeStarted = false;
                     reload();
@@ -1917,12 +2224,15 @@ void scriptMain() {
                 }
             }
         }
+        if (const double slow = ks::cameraTraceSlowMs(); slow > 0 && !paused) Sleep(DWORD(slow));  // asked for by a camera trace
+        lastEnd = ks::realMs();
         WAIT(0);
     }
 }
 
 }  // namespace
 
+HMODULE ksModule() { return g_module; }
 unsigned ksRawCallNative(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe) {
     return rawCall(id, cells, n, out16, unsafe);
 }
@@ -1943,7 +2253,14 @@ bool ksTimelineCondition(const Json& condition, bool& truth, std::string& err) {
     double measured = 0;
     Json cells;
     if (condition.boolean("unsafe", false)) { err = "unsafe timeline condition"; return false; }
+    g_condSince = nowMs() - 250;  // a key counts when it was pressed just now
     return evalCond(condition, nullptr, truth, measured, cells, err);
+}
+int ksStopJob(const std::string& name) {
+    int n = 0;
+    for (Job& j : g_jobs)
+        if (j.state == "running" && j.name == name) { endJob(j, "stopped"); ++n; }
+    return n;
 }
 void ksSetMarkerMeta(const char* op, const char* phase, const char* target) {
     snprintf(g_marker->op, sizeof g_marker->op, "%s", op ? op : "");
@@ -1957,14 +2274,21 @@ void ksSetMarkerFlight(const char* text) {
     snprintf(g_marker->flight, sizeof g_marker->flight, "%s", text ? text : "");
 }
 
+extern "C" __declspec(dllexport) const char* auteurSoundSources() { return AUTEUR_SOUND_SOURCES; }
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
+    if (ks::soundCopy(module)) return TRUE;  // the copy of this file that only hears the game's sound (ownoutput.h)
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         // The static CRT (/MT) and thread-local state need thread notifications.
         scriptRegister(module, scriptMain);
+        // The clients are let go before anything else of ours is, and also when this DLL has to stay in the process
+        // (hdrframes.cpp) and never gets its DLL_PROCESS_DETACH. ViceHook 0.10.0 and newer.
+        if (HMODULE vh = GetModuleHandleW(L"ViceHook.dll"))
+            if (auto before = reinterpret_cast<void (*)(HMODULE, void (*)())>(reinterpret_cast<void*>(GetProcAddress(vh, "unloadHandlerRegister")))) before(module, closePipes);
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
         // External reload (Insert), or a plugin unloaded before its first tick.
-        if (g_runtimeStarted) ks::runtimeShutdown();
+        if (g_runtimeStarted) { endAllJobs(); ks::runtimeShutdown(); }
+        if (g_keysWatched) keyboardHandlerUnregister(onKey);
         scriptUnregister(module);
         closePipes();
         markerClose();

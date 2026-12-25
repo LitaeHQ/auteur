@@ -10,6 +10,7 @@
 // as an operation over frames: one create per step, then the settle readback, then the looks.
 #include "runtime/runtime.h"
 #include "engine/perception.h"
+#include "engine/pools.h"
 #include "engine/builds/b1794606036.h"
 
 #include <algorithm>
@@ -33,6 +34,15 @@ constexpr float kUnderGroundM = 1.0f;      // lower than this under the ground: 
 
 // Last direct-spawned owned entity per kind, for keepPrevious:false replacement (deleted only AFTER new succeeds).
 std::map<std::string, Ent> g_lastOwned;
+// The last vehicle made for the player to sit in: the only one a "replace" of the next such vehicle may take away.
+Ent g_lastSeated{};
+
+// Given a name or a tag: someone means to come back to it.
+bool isKept(Ent e) {
+    bool kept = false;
+    ledgerForEach([&](const LedgerView& v) { if (v.ent == e && v.alive && (!v.name.empty() || !v.tags.empty())) kept = true; });
+    return kept;
+}
 
 float normDeg(float deg) {
     deg = std::fmod(deg, 360.0f);
@@ -45,6 +55,14 @@ bool readCoords(Ent e, Vec3& out) {
     return callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &out);
 }
 
+// How far below its middle a model reaches (the game writes the two corners as aligned vectors).
+bool lowestOf(uint64_t model, float& z) {
+    alignas(16) float lo[8] = {}, hi[8] = {};
+    const uint64_t a[3] = {model, reinterpret_cast<uint64_t>(lo), reinterpret_cast<uint64_t>(hi)};
+    if (!model || !callVoid(b1794606036::nat::kGetModelDimensions, a, 3)) return false;
+    z = lo[2];
+    return hi[2] > lo[2];
+}
 void placeEntity(Ent e, Vec3 p) {
     uint64_t c0 = 0, c1 = 0;
     packVec3(p, c0, c1);
@@ -119,6 +137,9 @@ bool createOne(const std::string& kind, uint64_t key, Vec3 pos, float headingDeg
         if (callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me) && me.valid()) {
             uint64_t seatArgs[5] = {me.a, me.b, outEnt.a, outEnt.b, uint64_t(int64_t(-1))};
             callVoid(b1794606036::nat::kSetPedIntoVehicle, seatArgs, 5);
+            // Put in a seat, nobody turns the key: the engine would stay off until the player presses the throttle.
+            uint64_t engineArgs[5] = {outEnt.a, outEnt.b, 1, 1, 0};
+            callVoid(b1794606036::nat::kSetVehicleEngineOn, engineArgs, 5);
         }
     }
 
@@ -128,11 +149,8 @@ bool createOne(const std::string& kind, uint64_t key, Vec3 pos, float headingDeg
         err = "spawned " + kind + " did not survive post-creation check";
         return false;
     }
-    // (IS_ENTITY_VISIBLE on the frame an entity is made answers false while its model is still being drawn in: that
-    // is not a finding about the entity, so it is not a warning. The value read is in the answer as it was.)
-    if (false) {
-        warnings.push_back("");
-    }
+    // IS_ENTITY_VISIBLE on the frame an entity is made answers false while its model is still being drawn in: that is not a
+    // finding about the entity, so there is no warning. The value read is in the answer as it was.
     return true;
 }
 
@@ -152,6 +170,7 @@ struct Slot {
     bool snapped = false;   // stands on ground that was probed
     bool adjusted = false;  // put back after the settle readback found it floating or under the ground
     float groundZ = 0;
+    float lift = 0;         // how high its position is above what it stands on
     int calmApplied = -1;
     enum LookPhase { NoLook, Waiting, Running, Finished } lookPhase = NoLook;
     int lookTries = 0;
@@ -189,7 +208,7 @@ bool snapSlot(const SpawnJob& j, Slot& s) {
     float gz = 0;
     if (!sampleGroundZ(s.pos.x, s.pos.y, &gz, nullptr)) return false;
     s.groundZ = gz;
-    s.pos.z = gz + groundLift(j.kind);
+    s.pos.z = gz + (j.kind == "ped" && !s.made ? 0.0f : s.lift);
     s.snapped = true;
     if (s.made) placeEntity(s.ent, s.pos);
     return true;
@@ -198,7 +217,8 @@ bool snapSlot(const SpawnJob& j, Slot& s) {
 void createSlot(SpawnJob& j, size_t i) {
     Slot& s = j.slots[i];
     // The ground is probed before the create, so the entity is made where it will stand.
-    if (j.groundSnap) snapSlot(j, s);
+    s.lift = groundLift(j.kind);
+    if (!(j.groundSnap && snapSlot(j, s)) && j.kind == "ped") feetOnFloor(s.pos);
     Json info;
     std::string oneErr;
     if (!createOne(j.kind, s.key, s.pos, s.headingDeg, false, j.persistent, s.tags, s.ent, info, j.warnings, oneErr)) {
@@ -207,9 +227,13 @@ void createSlot(SpawnJob& j, size_t i) {
         return;
     }
     s.made = true;
-    // The create natives may add an offset of their own to a ped's position: put it exactly where it stands.
-    if (s.snapped) placeEntity(s.ent, s.pos);
-    if (j.kind != "ped") return;
+    if (j.kind != "ped") {
+        if (s.snapped) placeEntity(s.ent, s.pos);
+        return;
+    }
+    Vec3 stands{};
+    if (readCoords(s.ent, stands) && stands.z - s.pos.z > 0.02f && stands.z - s.pos.z < 1.5f) s.lift = stands.z - s.pos.z;
+    s.pos.z += s.lift;
     if (j.calm) s.calmApplied = applyPedCalm(s.ent, false);
     if (j.hold) {
         uint64_t b1[3] = {s.ent.a, s.ent.b, 1};
@@ -409,7 +433,6 @@ bool stepSpawnJob(SpawnJob& j, double frameDeadlineMs) {
 Json finishSpawnJob(SpawnJob& j) {
     Json results = Json::array();
     const size_t n = j.slots.size();
-    const float lift = groundLift(j.kind);
     int spawned = 0, verifiedSlots = 0, groundSnapped = 0, groundMissed = 0, adjusted = 0, calmed = 0;
     int looksWanted = 0, looksVerified = 0, looksDispatched = 0, looksFailed = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -443,7 +466,7 @@ Json finishSpawnJob(SpawnJob& j) {
                 bool inAir = false;
                 uint64_t a2[2] = {s.ent.a, s.ent.b};
                 callBool(b1794606036::nat::kIsEntityInAir, a2, 2, &inAir);
-                const bool floating = above - lift > kFloatingM && ((j.hold && j.kind == "ped") || inAir);
+                const bool floating = above - s.lift > kFloatingM && ((j.hold && j.kind == "ped") || inAir);
                 const bool under = above < -kUnderGroundM;
                 info.set("groundZ", s.groundZ).set("aboveGroundM", std::round(double(above) * 100.0) / 100.0).set("floating", floating);
                 if (s.adjusted) { info.set("adjusted", true); ++adjusted; }
@@ -616,38 +639,95 @@ SpotView judgeSpot(Vec3 from, Vec3 at) {
     if (raycast(eye, there, kProbeMap | kProbeObjects, Ent{}, hit) && hit.answered && hit.hit) v.blocked = true;
     return v;
 }
+// How far from its middle a model reaches over the ground (half the diagonal of its box). 0: not known.
+float reachOf(uint64_t model) {
+    alignas(16) float lo[8] = {}, hi[8] = {};
+    const uint64_t a[3] = {model, reinterpret_cast<uint64_t>(lo), reinterpret_cast<uint64_t>(hi)};
+    if (!model || !callVoid(b1794606036::nat::kGetModelDimensions, a, 3)) return 0;
+    const float x = hi[0] - lo[0], y = hi[1] - lo[1];
+    return std::isfinite(x) && std::isfinite(y) && x > 0 && y > 0 ? std::min(20.0f, 0.5f * std::sqrt(x * x + y * y)) : 0;
+}
+// The vehicles and people around the player and the room each takes: two things made one after the other with no spot
+// given must not end up in each other.
+struct Standing { Vec3 at; float reach; bool ped; };
+std::vector<Standing> standingAround(Vec3 from) {
+    std::vector<Standing> out;
+    std::vector<Ent> refs;
+    Json stats = Json::object();
+    if (simAdapter() || !collectPoolEntities(true, true, false, from, 30.0f, 48, refs, stats)) return out;
+    Ent me{};
+    callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me);
+    for (const Ent& e : refs) {
+        Vec3 at{};
+        if (e == me || !entityExists(e) || !readCoords(e, at)) continue;
+        uint64_t got[16] = {};
+        const uint64_t id[2] = {e.a, e.b};
+        const bool ped = entityKind(e) == "ped";
+        const float r = ped ? 0.4f : rawCall(b1794606036::nat::kGetEntityModel, id, 2, got) == 0 ? reachOf(got[0]) : 0.0f;
+        out.push_back({at, r > 0 ? r : 2.6f, ped});
+    }
+    return out;
+}
 // The first spot around the player with dry open floor and nothing in the way: ahead, then to the sides, then
-// behind, then the same a little farther out. false: none found (the caller keeps the spot ahead and says why).
-bool findClearSpot(const ViewFrame& view, float ahead, bool wantOutdoors, Vec3& posOut, std::string& noteOut, std::vector<std::string>& warnings) {
+// behind, then the same farther out. false: none found (the caller keeps the spot ahead and says why).
+bool findClearSpot(const ViewFrame& view, float ahead, bool vehicle, uint64_t model, Vec3& posOut, std::string& noteOut, std::vector<std::string>& warnings) {
     if (!view.ok || !surfaceProbesAvailable()) return false;
     static const float kAngles[] = {0, -45, 45, -90, 90, 180, -135, 135};
+    // Long vehicles beside one another need more than the nearest two rings.
+    static const float kRings[] = {1.0f, 1.8f, 2.8f, 4.0f};
+    const int rings = vehicle ? 4 : 2;
+    const bool wantOutdoors = vehicle;
+    const float own = vehicle ? std::max(2.6f, reachOf(model)) : 0.4f;
+    const std::vector<Standing> others = standingAround(view.playerPos);
+    // Someone on foot fits close beside a car; two cars need the room of both.
+    const auto taken = [&](Vec3 at) {
+        for (const Standing& o : others) {
+            const float dx = at.x - o.at.x, dy = at.y - o.at.y, room = vehicle || o.ped ? own + o.reach : std::min(1.6f, o.reach);
+            if (std::fabs(at.z - o.at.z) < 4.0f && dx * dx + dy * dy < room * room) return true;
+        }
+        return false;
+    };
     SpotView first;
-    for (int ring = 0; ring < 2; ++ring) {
-        const float d = ahead * (ring ? 1.8f : 1.0f);
+    bool someoneAhead = false;
+    // Where everything is taken, the first spot that would do otherwise.
+    Vec3 crowded{};
+    bool haveCrowded = false;
+    for (int ring = 0; ring < rings; ++ring) {
+        const float d = ahead * kRings[ring];
         for (size_t i = 0; i < sizeof kAngles / sizeof kAngles[0]; ++i) {
             const float rad = (view.playerHeadingDeg + kAngles[i]) * kDegToRad;
             const Vec3 at{view.playerPos.x - std::sin(rad) * d, view.playerPos.y + std::cos(rad) * d, view.playerPos.z};
             const SpotView v = judgeSpot(view.playerPos, at);
-            if (!ring && !i) first = v;
+            const bool full = v.floor && taken(Vec3{at.x, at.y, v.z});
+            if (!ring && !i) first = v, someoneAhead = full;
             if (!v.probed) return false;
             if (v.floor && !v.water && !v.blocked && !(wantOutdoors && v.interior)) {
+                if (full) {
+                    if (!haveCrowded) crowded = Vec3{at.x, at.y, v.z}, haveCrowded = true;
+                    continue;
+                }
                 posOut = Vec3{at.x, at.y, v.z};
                 if (ring || i) {
-                    static const char* kWhere[] = {"ahead", "ahead to the right", "ahead to the left", "to the right", "to the left", "behind", "behind to the right", "behind to the left"};
-                    noteOut = std::string("placed ") + kWhere[i] + " of the player, " + std::to_string(int(std::round(d))) + " m away: straight ahead there is " +
-                              (first.water ? "water" : first.blocked ? "something in the way" : first.interior ? "the inside of a building" : "no floor");
+                    static const char* kWhere[] = {"ahead of the player", "ahead to the right of the player", "ahead to the left of the player", "to the right of the player", "to the left of the player", "behind the player", "behind the player to the right", "behind the player to the left"};
+                    noteOut = std::string("placed ") + kWhere[i] + ", " + std::to_string(int(std::round(d))) + " m away: straight ahead there is " +
+                              (first.water ? "water" : first.blocked || someoneAhead ? "something in the way" : first.interior ? "the inside of a building" : "no floor");
                 }
                 return true;
             }
         }
     }
-    warnings.push_back(std::string("no clear dry spot was found within ") + std::to_string(int(std::round(ahead * 1.8f))) + " m of the player; placed straight ahead, where there is " +
+    if (haveCrowded) {
+        posOut = crowded;
+        warnings.push_back("every spot within " + std::to_string(int(std::round(ahead * kRings[rings - 1]))) + " m of the player has a vehicle or a person on it: it was put where one stands already; pass at: [x, y, z]");
+        return true;
+    }
+    warnings.push_back(std::string("no clear dry spot was found within ") + std::to_string(int(std::round(ahead * kRings[rings - 1]))) + " m of the player; placed straight ahead, where there is " +
                        (first.water ? "water" : first.blocked ? "something in the way" : first.interior ? "the inside of a building" : "no floor") +
                        ": pass at: [x, y, z] for a spot of your choosing (world.surfaces(pos) shows what is there)");
     return false;
 }
 
-Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::string& err) {
+Json opSpawnCreate(const Json& req, int connId, uint64_t connGen, std::string& err) {
     const std::string kind = req.str("kind", "ped");
     if (kind != "ped" && kind != "vehicle" && kind != "object") {
         err = "spawn.create: \"kind\" must be ped, vehicle, or object";
@@ -664,11 +744,12 @@ Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::s
     defaultPlacement(view, false, ahead, pos, headingDeg);
     std::vector<std::string> placeWarnings;
     std::string placeNote;
+    SpotView v;  // the floor under a spot the caller chose, when it could be read
     if (req.has("at")) {
         if (!parseReqVec3(req, "at", pos, err)) return {};
         // A spot the caller chose is taken as given, and what is wrong with it is said.
         if (kind != "object" && view.ok) {
-            const SpotView v = judgeSpot(Vec3{pos.x, pos.y, pos.z}, pos);
+            v = judgeSpot(Vec3{pos.x, pos.y, pos.z}, pos);
             if (v.probed && v.water) placeWarnings.push_back("that spot is in water");
             else if (v.probed && v.interior && kind == "vehicle") placeWarnings.push_back("that spot is inside a building");
             else if (v.probed && !v.floor) placeWarnings.push_back("no floor was found at that spot (its collision may not be loaded, or it is in the air)");
@@ -676,8 +757,10 @@ Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::s
     } else if (kind != "object" && req.boolean("clearSpot", true)) {
         // With no spot given: somewhere near the player that has room. A vehicle wants to be outdoors.
         Vec3 clear{};
-        if (findClearSpot(view, ahead, kind == "vehicle", clear, placeNote, placeWarnings)) pos = Vec3{clear.x, clear.y, clear.z + groundLift(kind)};
+        if (findClearSpot(view, ahead, kind == "vehicle", key, clear, placeNote, placeWarnings)) pos = Vec3{clear.x, clear.y, clear.z + (kind == "ped" ? 0.0f : groundLift(kind))};
     }
+    float aboveFloor = 0;
+    if (kind == "ped" && !simAdapter()) feetOnFloor(pos, &aboveFloor);
     if (req.has("heading")) headingDeg = float(req.num("heading", headingDeg));
     const bool inside = req.boolean("inside", false);
     const bool keepPrevious = req.boolean("keepPrevious", true);
@@ -696,6 +779,33 @@ Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::s
                         {}, std::move(warnings), why);
     }
 
+    // The game leaves a new vehicle hanging where it was made, asleep, until something touches it. Near the ground it is
+    // put on its wheels; higher up it is woken, so it falls as a car does (freeze() holds one in the air).
+    bool down = false, wake = false;
+    if (kind == "vehicle" && !simAdapter()) {
+        float floorZ = v.z;
+        // Nothing to stand on for eight metres below a spot that could be read: it is in the air (from up there the game
+        // answers yes to putting a car on the ground, and does nothing).
+        const bool floor = v.floor || (!v.probed && sampleGroundZ(pos.x, pos.y, &floorZ, nullptr)), high = (v.probed && !v.floor) || (floor && pos.z - floorZ > 2.5f);
+        if (!high) {
+            const uint64_t a[5] = {made.a, made.b, 1, 0, 0};
+            callBool(b1794606036::nat::kSetVehicleOnGroundProperly, a, 5, &down);
+            // An airliner's middle is 9 m above its wheels: made at the height of the ground it is in it up to the windows,
+            // and the game finds no ground under its wheels. Then it is lifted out and put down once more.
+            Vec3 stands{};
+            float low = 0;
+            if (floor && lowestOf(key, low) && low < -2.0f && low > -40.0f && readCoords(made, stands) && stands.z - floorZ < -low - 1.2f) {
+                placeEntity(made, Vec3{pos.x, pos.y, floorZ - low + 0.1f});
+                callBool(b1794606036::nat::kSetVehicleOnGroundProperly, a, 5, &down);
+            }
+        }
+        wake = !down && (floor || high);
+        if (!down && !wake) warnings.push_back("the ground under it is not loaded, so it hangs where it was put");
+        if (info.isObj()) info.set("onGround", down);
+    }
+
+    if (aboveFloor > 1.4f && info.isObj()) info.set("aboveFloorM", std::round(double(aboveFloor) * 10.0) / 10.0);  // in the air on purpose, or by mistake
+
     // Remove previous owned entity ONLY AFTER the new one succeeded.
     if (!keepPrevious) {
         auto it = g_lastOwned.find(kind);
@@ -706,12 +816,40 @@ Json opSpawnCreate(const Json& req, int /*connId*/, uint64_t /*connGen*/, std::s
             if (!deleteEntitySafe(it->second, delWhy) && delWhy.find("retained") == std::string::npos) warnings.push_back("previous " + kind + " not deleted: " + delWhy);
         }
     }
+    // replaceSeated: a new car for the player takes the place of the one made for them before, unless it was named or
+    // tagged. Cars made for anything else are never touched.
+    std::string replaced;
+    if (kind == "vehicle" && inside) {
+        if (req.boolean("replaceSeated", false) && g_lastSeated != Ent{} && g_lastSeated != made && entityExists(g_lastSeated) && !isKept(g_lastSeated)) {
+            std::string delWhy;
+            replaced = ledgerIdOf(g_lastSeated);
+            if (!deleteEntitySafe(g_lastSeated, delWhy) && delWhy.find("retained") == std::string::npos) { warnings.push_back("previous vehicle not deleted: " + delWhy); replaced.clear(); }
+        }
+        g_lastSeated = made;
+    }
+    if (!replaced.empty() && info.isObj()) info.set("replaced", replaced);
     g_lastOwned[kind] = made;
     if (!placeNote.empty() && info.isObj()) info.set("placed", placeNote);
 
-    return envelope("verified", "engine.spawn", ledgerIdOf(made), std::move(info),
-                    Json::object().set("method", "spawn-and-readback: exists, position and heading read on the frame it was made").set("keepPrevious", keepPrevious),
-                    std::move(warnings));
+    Json answer = envelope("verified", "engine.spawn", ledgerIdOf(made), std::move(info),
+                           Json::object().set("method", "spawn-and-readback: exists, position and heading read on the frame it was made").set("keepPrevious", keepPrevious),
+                           std::move(warnings));
+    if (!wake) return answer;
+    // Not on the frame it was made: its body is not in the world yet. Its collision off and on again puts it there (far
+    // above the ground waking it is not enough). The answer waits for it, so nothing a script does next is undone.
+    AsyncOp a;
+    a.op = "spawn.create"; a.provider = "engine.spawn"; a.target = ledgerIdOf(made); a.connId = connId; a.connGen = connGen;
+    a.step = [made, answer = std::move(answer), frames = 0](AsyncOp& self, double) mutable -> bool {
+        ++frames;
+        if (entityExists(made) && (frames == 5 || frames == 8)) {
+            const bool on = frames == 8;
+            const uint64_t c[4] = {made.a, made.b, on, on}, id[2] = {made.a, made.b};
+            callVoid(b1794606036::nat::kSetEntityCollision, c, 4);
+            if (on) callVoid(b1794606036::nat::kActivatePhysics, id, 2);
+        }
+        return frames >= 8 && finishOperation(self, std::move(answer));
+    };
+    return Json::object().set("_asyncOpId", operationStart(std::move(a)));
 }
 
 // spawn.many { kind, slots | models | model + count, look | looks, anchor, at, heading, distance, formation, spacing,

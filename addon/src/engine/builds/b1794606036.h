@@ -1,4 +1,6 @@
-// Auteur - Build-specific definitions for GTA VI Xbox Series 1.0.2.1 (PE timestamp 1794606036, image 0x0B06D000).
+// Auteur - the natives, addresses and fields of the game that several files use, under the names they use. The namespace is
+// called after the first build, GTA VI Xbox Series 1.0.2.1 (PE timestamp 1794606036); the numbers of a build are not here but
+// in where_<timestamp>.h, chosen by the timestamp of the game that runs (build.h). Natives go by their id on every build.
 //
 // Attribution: RVAs and first-byte signatures for MetaPed, Looks, Body Controls and Vehicle Mods are adapted from
 // the MIT source listed in THIRD_PARTY_NOTICES.md, which credits arcalone, nvianin, dschmidt10, Protagonist Swap Mod
@@ -9,10 +11,11 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "engine/builds/build.h"
+
 namespace ks::b1794606036 {
 
-constexpr uint32_t kBuild = 1794606036u;
-constexpr uint32_t kImageSize = 0x0B06D000u;
+constexpr ImageSize kImageSize{};  // of the game that runs
 
 struct Sig {
     uint64_t rva;
@@ -38,7 +41,6 @@ constexpr uint64_t kDeletePed = 0x066C9A3A33F10EBFull;
 constexpr uint64_t kDeleteVehicle = 0x73B58F071DF56F62ull;
 constexpr uint64_t kDeleteObject = 0x78DD3D9C6CE6EBD9ull;
 constexpr uint64_t kGetEntityCoords = 0x6C660BB25792A0F9ull;
-constexpr uint64_t kSetEntityCoords = 0xF9F5FD94F97BC258ull;
 constexpr uint64_t kSetEntityCoordsNoOffset = 0x53E25C7ADC65CCAEull;
 constexpr uint64_t kGetEntityHeading = 0x91D0AAF83DCF226Aull;
 constexpr uint64_t kSetEntityHeading = 0xBA3B9AE430D463F9ull;
@@ -46,11 +48,9 @@ constexpr uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 constexpr uint64_t kGetEntityHealth = 0x158C3F087DC97878ull;
 constexpr uint64_t kGetEntityMaxHealth = 0x92E8F3C3EA28A89Full;
 constexpr uint64_t kSetEntityHealth = 0x742054EA53D89812ull;
-constexpr uint64_t kSetEntityMaxHealth = 0x7A68274AE9918309ull;
 constexpr uint64_t kGetEntityModel = 0x6DEF2C9A2589560Cull;
 constexpr uint64_t kFreezeEntityPosition = 0x294E68AB82610485ull;
 constexpr uint64_t kSetEntityInvincible = 0x3BD903475A3C78C9ull;
-constexpr uint64_t kSetEntityCanBeDamaged = 0x46F179E0F2F92ADDull;
 constexpr uint64_t kSetEntityVelocity = 0x91692E90E3664484ull;
 constexpr uint64_t kGetEntityHeightAboveGround = 0x5F709C16F2C4A451ull;
 constexpr uint64_t kIsEntityInAir = 0xB68DFF497791C813ull;
@@ -74,7 +74,6 @@ constexpr uint64_t kGetModelDimensions = 0x2FAB58182347222Aull;
 constexpr uint64_t kGetVehiclePedIsUsing = 0xE5D157829F6B52FEull;
 constexpr uint64_t kSetPedIntoVehicle = 0x61E3F9C208A4F29Dull;
 constexpr uint64_t kGetPedInVehicleSeat = 0x8F49AC9944BF22DDull;
-constexpr uint64_t kIsVehicleSeatFree = 0x355B131B1FAD3E4Eull;
 constexpr uint64_t kIsPedAPlayer = 0x73934974EDACB3CBull;
 constexpr uint64_t kIsPedHuman = 0x566D8862467FF9E2ull;
 constexpr uint64_t kIsPedInAnyVehicle = 0xE2DA35F466854298ull;
@@ -83,6 +82,7 @@ constexpr uint64_t kSetPedKeepTask = 0xF043FD1068E2C789ull;
 constexpr uint64_t kSetPedCanRagdoll = 0xA95AB1D54ED7C88Full;
 constexpr uint64_t kSetPedCanRagdollFromPlayerImpact = 0x16F545DA2066C11Aull;
 constexpr uint64_t kSetRagdollBlockingFlags = 0x988D727BD996A138ull;
+constexpr uint64_t kClearRagdollBlockingFlags = 0x302FF5B42792EFE0ull;
 constexpr uint64_t kClearPedBloodDamage = 0x5A5BA7E8701DD98Aull;
 constexpr uint64_t kClearPedWetness = 0x255BC181638DF889ull;
 constexpr uint64_t kClearPedTasks = 0xE9500D321E10C3EDull;
@@ -96,13 +96,12 @@ constexpr uint64_t kPedHasUseScenarioTask = 0x37863328D6A1C331ull;
 constexpr uint64_t kGetScenarioPointTypePedIsUsing = 0xAA78625DD2FA8E44ull;
 constexpr uint64_t kGetScenarioPointsInArea = 0x1421E34ACBA13C48ull;
 constexpr uint64_t kFindScenarioOfTypeHash = 0x068F2E6F0ACC2970ull;
-constexpr uint64_t kCreateScenarioPointHash = 0xBE24A75E6B48BA31ull;
-constexpr uint64_t kCreateScenarioPointHashAttached = 0x658BF9B286B54EC8ull;
 constexpr uint64_t kTaskUseScenarioPoint = 0xB4957DE3332519CDull;
-constexpr uint64_t kDeleteScenarioPoint = 0xB0A5FD7C7E6B7201ull;
 constexpr uint64_t kGetScenarioPointCoords = 0xDE9F8FD657BAD22Cull;
 constexpr uint64_t kGetScenarioPointHeading = 0xB4557A3C46C158E7ull;
 constexpr uint64_t kGetScenarioPointType = 0x5197855056DBAF4Aull;
+constexpr uint64_t kGetPedUsingScenarioPoint = 0xAC964F1DA459A66Aull;
+constexpr uint64_t kIsScenarioPointActive = 0xA9FF9AF6F33C92BEull;
 
 constexpr uint64_t kTaskPlaneMission = 0xAB17C477DC8FC32Eull;
 constexpr uint64_t kTaskVehicleDriveToCoord = 0x9A6288581D5D55D0ull;
@@ -113,15 +112,12 @@ constexpr uint64_t kSetPedCombatMovement = 0x65042FA8B2635EFFull;
 constexpr uint64_t kSetPedCombatRange = 0x4DC1B684C39F98B8ull;
 constexpr uint64_t kSetPedCombatAttributes = 0xF86A1FE660886B8Cull;
 constexpr uint64_t kSetPedTargetLossResponse = 0x67DC25B5F8FC46F8ull;
-constexpr uint64_t kSetCombatFloat = 0xBE1267E300BE4B4Eull;
 constexpr uint64_t kIsPedFleeing = 0xC7E07B7D44331FF4ull;                   // IS_PED_FLEEING(ped) -> BOOL, 2 cells
 
 constexpr uint64_t kBlipAddForCoords = 0x09692FFDAAB262ACull;
 constexpr uint64_t kBlipSetAttachedEntity = 0x62918CED7CBC0752ull;
 constexpr uint64_t kSetBlipSprite = 0xF812ADA38B08B2CDull;
 constexpr uint64_t kSetBlipScale = 0x84D05DA82C78BBE9ull;
-constexpr uint64_t kBlipAddModifier = 0x40E921D099D2C9B5ull;
-constexpr uint64_t kSetBlipPriority = 0x028F05B3DB4CB0FAull;
 constexpr uint64_t kSetBlipCoords = 0x1DC2B631B0098B0Aull;
 constexpr uint64_t kDoesBlipExist = 0xBF7F4C4E327D05E8ull;
 constexpr uint64_t kGetBlipCoords = 0x684259FCDFE3CE68ull;
@@ -156,26 +152,21 @@ constexpr uint64_t kRequestAnimDict = 0xCDE06B4B579D5D52ull;
 constexpr uint64_t kHasAnimDictLoaded = 0xFF64BF35D8009017ull;
 constexpr uint64_t kRemoveAnimDict = 0xAC5CC2B9B89CEBAFull;
 constexpr uint64_t kDoesAnimDictExist = 0xF280EAF2AC80BB34ull;
-constexpr uint64_t kPlayEntityScriptedAnim = 0xB818030E885E113Aull;
 constexpr uint64_t kIsEntityPlayingAnimScene = 0x44F20B4EC549384Full;
 constexpr uint64_t kTaskEnterAnimScene = 0xF9BD99BB3DCD64FDull;
 
 constexpr uint64_t kGetPedNearbyPeds = 0x8173B594DC070A03ull;
 constexpr uint64_t kGetPedNearbyVehicles = 0x05DEF27D30079634ull;
 constexpr uint64_t kSetVehicleDoorsLocked = 0xF8A2AA2669087595ull;
-constexpr uint64_t kSetVehicleFixed = 0x562E51A9867EED7Dull;
 constexpr uint64_t kSetVehicleEngineOn = 0x3465D18749B305EBull;
+    inline constexpr uint64_t kSetVehicleOnGroundProperly = 0xFE1F80AD8D9CCCDAull;  // SET_VEHICLE_ON_GROUND_PROPERLY(vehicle, 1, 0, 0), as the scripts call it
+    inline constexpr uint64_t kActivatePhysics = 0x0F1DF8CF8EFCEE52ull;             // ACTIVATE_PHYSICS(entity)
 
 // MetaPed natives
 constexpr uint64_t kMetaPedWearPiece = 0x33E80177B03DA5B6ull;
 constexpr uint64_t kMetaPedTakeOff = 0xD91AA37E72B91618ull;
 
 // Vehicle preset & mod natives
-constexpr uint64_t kVehPossiblePresets = 0xC16C62D9131B10A7ull;
-constexpr uint64_t kVehApplyPreset = 0x6641A3E95C5A9BCFull;
-constexpr uint64_t kVehModItemsOn = 0xA94B764BC661FD57ull;
-constexpr uint64_t kVehModItemSlot = 0xAC7E989CA0303B7Aull;
-constexpr uint64_t kVehPaintRgb = 0xCC9674C536710C5Cull;
 
 // Player control & persistent story characters (protagonist.switch)
 constexpr uint64_t kGetPlayerIndex = 0x26A8372BB81C7A4Full;
@@ -196,79 +187,107 @@ constexpr uint64_t kIsScreenFadedOut = 0x20D007B80AB8D37Full;
 namespace protagonist {
 constexpr uint32_t kJason = 0x072B3FF4u;  // joaat("player_jason")
 constexpr uint32_t kLucia = 0xD058819Fu;  // joaat("player_lucia")
-// Where the two natives' handlers sit in the image (vi-natives research). For reference only: both are reached by id
-// through ViceHook's native gateway, never called at these addresses.
-constexpr uint64_t kGetPlayerIndexHandlerRva = 0x04501320ull;
-constexpr uint64_t kChangePlayerToPedHandlerRva = 0x044FCEA0ull;
 }  // namespace protagonist
 
 // ---- MetaPed engine routines & signatures ---------------------------------------------------
 namespace metaped {
-constexpr uint64_t kResolveRva = 0x0526E340ull;
-constexpr uint64_t kMetaRva = 0x00FE83B0ull;
-constexpr uint64_t kRemoveRva = 0x027AB720ull;
-constexpr uint64_t kKeyRva = 0x01A67930ull;
-constexpr uint64_t kResidentRva = 0x019E4DD0ull;
-constexpr uint64_t kRequestRva = 0x007A0E80ull;
-constexpr uint64_t kRemoveItemRva = 0x019E50C0ull;
+constexpr AdrOf kResolveRva = adr::ped_resolve;
+constexpr AdrOf kMetaRva = adr::clothes;
+constexpr AdrOf kRemoveRva = adr::clothes_remove;
+constexpr AdrOf kKeyRva = adr::clothes_key;
+constexpr AdrOf kResidentRva = adr::clothes_resident;
+constexpr AdrOf kRequestRva = adr::clothes_request;
 
-constexpr uint32_t kEcsOff = 0x9Cu;
-constexpr uint32_t kModelInfoOff = 0x20u;
-constexpr uint32_t kGenderOff = 0x264u;
+constexpr FldOf kEcsOff = fld::entity_number;
+constexpr FldOf kModelInfoOff = fld::entity_model_info;
+constexpr FldOf kGenderOff = fld::model_gender;
 constexpr uint32_t kGenderOther = 0xF6A70676u;
-constexpr uint32_t kCountOff = 0x160u;
-constexpr uint32_t kBlocksOff = 0x168u;
+constexpr FldOf kCountOff = fld::clothes_count;
+constexpr FldOf kBlocksOff = fld::clothes_blocks;
 constexpr uint32_t kEntrySize = 0x28u;
 constexpr uint32_t kItemOff = 0x50u;
 constexpr uint32_t kCatOff = 0x54u;
 constexpr uint32_t kRecordOff = 0x08u;
-constexpr uint32_t kRecordScan = 0x20u;
 constexpr uint32_t kMaxComponents = 512u;
 constexpr uint8_t kStripFlags = 0x1Du;
 
-constexpr Sig kResolveSig = {kResolveRva, 6, {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8}};
-constexpr Sig kMetaSig = {kMetaRva, 12, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00}};
-constexpr Sig kRemoveSig = {kRemoveRva, 30, {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x85, 0xC9,
-                                             0x74, 0x48, 0x83, 0x7A, 0x08, 0x00, 0x48, 0x89, 0xD7, 0x74, 0x3F, 0x8B, 0xA9, 0x9C, 0x00, 0x00, 0x00}};
-constexpr Sig kKeySig = {kKeyRva, 24, {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x44, 0x89, 0xC0, 0x44, 0x89, 0xC5,
-                                       0x89, 0x11, 0x44, 0x89, 0x49, 0x04, 0x66, 0xC7, 0x41, 0x09}};
-constexpr Sig kResidentSig = {kResidentRva, 21, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x48, 0x8D, 0x7C, 0x24, 0x20,
-                                                 0x48, 0x89, 0xF9, 0x48, 0x89, 0xF2, 0xE8}};
-constexpr Sig kRequestSig = {kRequestRva, 28, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x78, 0x4C, 0x89, 0xC8, 0x4C, 0x8B, 0x8C, 0x24, 0xB8, 0x00,
-                                               0x00, 0x00, 0x48, 0x89, 0xCF, 0x48, 0x8B, 0x8C, 0x24, 0xB0, 0x00, 0x00, 0x00}};
-constexpr Sig kRemoveItemSig = {kRemoveItemRva, 16, {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x44, 0x89, 0xC3, 0x89, 0xD6, 0x89, 0xCD, 0xE8}};
 }  // namespace metaped
+
+// ---- Weapon objects: the pool a ped's guns come from, and the two classes in it. Offsets are from the class pointer. ----
+// Pool, slot size and offsets as ViceHook 0.29.2 found them (src/ammo.cpp); the second class was read here on 2026-12-23.
+namespace weapon_objects {
+constexpr AdrOf kPoolRva = adr::weapon_pool;
+constexpr AdrOf kClassA = adr::weapon_class_a, kClassB = adr::weapon_class_b;
+constexpr uint32_t kSlotSize = 0x11D0u;
+constexpr uint64_t kClassOff = 0x350u, kEntityBack = 0x70u;
+constexpr FldOf kOwnerOff = fld::weapon_owner;
+constexpr FldOf kRecordOff = fld::weapon_record;
+constexpr FldOf kCountOff = fld::weapon_ammo;
+constexpr FldOf kHashOff = fld::weapon_hash;
+}  // namespace weapon_objects
+
+// ---- A ped's face: the component its mood and its short face clips stand in. Read in the natives' own code on 2026-12-23. ----
+namespace face {
+constexpr AdrOf kComponentRva = adr::face_component;                                   // void*(uint32_t entity number)
+constexpr FldOf kFlagsOff = fld::face_flags;
+constexpr FldOf kShutOff = fld::face_shut;
+constexpr FldOf kGroupOff = fld::face_clip_group;
+constexpr FldOf kClipMarkOff = fld::face_clip_mark;
+constexpr FldOf kRankOff = fld::face_mood_rank;
+constexpr FldOf kMoodOff = fld::face_mood;
+constexpr uint32_t kClipMark = 0xD775D10Bu;
+constexpr uint8_t kAwake = 4;                                                       // in the flags: the face takes moods and clips
+constexpr int kRanks[7] = {2, 6, 10, 15, 33, 47, 50};                               // what the mood native makes of its rank 0..6
+constexpr AdrOf kClipRva = adr::face_clip;                                        // void*(uint32_t dictionary, uint32_t clip): null unless loaded
+}  // namespace face
+
+// ---- A person's variables and the marks on them (blood, bruises, mud) ------------------------
+namespace person {
+constexpr AdrOf kStoreRva = adr::ped_variables;                                       // void*(uint32_t entity number): the component with the variables
+constexpr uint64_t kBoardOff = 0x40u;
+constexpr FldOf kGroupCountOff = fld::variable_group_count;
+constexpr FldOf kGroupsOff = fld::variable_groups;  // in it: a hash table of groups of 16
+constexpr uint64_t kWalkVar = 0xD06FDE5Eull;                                        // what _SET_PED_DESIRED_LOCO_MOTION_TYPE writes
+constexpr uint64_t kLimpVar = 0x21EEB4836ull;                                       // what _FAKE_SET_PED_LOCO_INJURED writes, a float
+constexpr AdrOf kMindRva = adr::ped_mind;                                        // void*(uint32_t entity number): the component with, among more, the feelings
+constexpr FldOf kFeelingNowOff = fld::feeling_now;
+constexpr FldOf kFeelingsOff = fld::feelings;                // a pointer; in what it points to: the number of the one in force
+constexpr uint64_t kFeelingSize = 0x90u, kFeelingNameOff = 0x40u, kFeelingIdOff = 0x60u;
+constexpr int kFeelings = 32;
+constexpr AdrOf kDamageRva = adr::ped_damage;                                      // void*(ped*): what is drawn on this ped
+constexpr FldOf kMarkListOff = fld::mark_list;
+constexpr FldOf kMarkCountOff = fld::mark_count;                 // int32 and uint16[]
+constexpr AdrOf kMarkRva = adr::damage_mark;                                        // void*(uint16_t mark number)
+constexpr AdrOf kPackRva = adr::damage_pack;                                        // void*(uint32_t damage pack): null when there is none by that name
+constexpr AdrOf kPackHasRva = adr::damage_pack_has;                                     // bool(pack*, mark*): the mark is one of this pack's
+}  // namespace person
 
 // ---- Character Looks engine routines & signatures -------------------------------------------
 namespace looks {
-constexpr uint64_t kResolveRva = 0x0526E340ull;
-constexpr uint64_t kModelRva = 0x000BF810ull;
-constexpr uint64_t kLookRva = 0x05B56080ull;
-constexpr uint64_t kRecordRva = 0x02778940ull;
-constexpr uint64_t kDressRva = 0x019E4E60ull;
-constexpr uint64_t kResidentRva = 0x019E4DD0ull;
+constexpr AdrOf kResolveRva = adr::ped_resolve;
+constexpr AdrOf kModelRva = adr::look_model;
+constexpr AdrOf kLookRva = adr::look_copy;
+constexpr AdrOf kRecordRva = adr::look_record;
+constexpr AdrOf kDressRva = adr::look_dress;
+constexpr AdrOf kResidentRva = adr::clothes_resident;
 
-constexpr uint32_t kModelInfoOff = 0x20u;
-constexpr uint32_t kFiledOff = 0x21Cu;
-constexpr uint32_t kStampOff = 0x3D8u;
+constexpr FldOf kModelInfoOff = fld::entity_model_info;
+constexpr FldOf kFiledOff = fld::look_filed;
+constexpr FldOf kStampOff = fld::look_stamp;
 constexpr uint32_t kNoModel = 0x3FFFFFu;
 constexpr uint8_t kWholeLookMode = 2u;
 
-constexpr Sig kModelSig = {kModelRva, 12, {0x56, 0x57, 0x55, 0x53, 0x48, 0x85, 0xC9, 0x74, 0x4B, 0x44, 0x8B, 0x15}};
-constexpr Sig kLookSig = {kLookRva, 18, {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0xC7, 0x41, 0x08, 0x00, 0x00, 0x03, 0xFF}};
-constexpr Sig kRecordSig = {kRecordRva, 15, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x74, 0x24, 0x28, 0x48, 0x89, 0xCA}};
-constexpr Sig kDressSig = {kDressRva, 18, {0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xB4, 0x24, 0xD8, 0x00, 0x00, 0x00}};
 }  // namespace looks
 
 // ---- Body ECS parameter store routines & signatures -----------------------------------------
 namespace body {
-constexpr uint64_t kEntityFromIdRva = 0x04D9FA40ull;
-constexpr uint64_t kSetParamRva = 0x04F95310ull;
-constexpr uint64_t kType3Rva = 0x0ABC3B18ull;
-constexpr uint64_t kType1Rva = 0x099A9FE8ull;
-constexpr uint64_t kType2Rva = 0x0A95DF30ull;
+constexpr AdrOf kEntityFromIdRva = adr::ecs_entity;
+constexpr AdrOf kSetParamRva = adr::body_set;
+constexpr AdrOf kType3Rva = adr::body_type_ped;
+constexpr AdrOf kType1Rva = adr::body_type_table;
+constexpr AdrOf kType2Rva = adr::body_type_store;
 constexpr uint32_t kBodyDofType = 0x2DEEFADDu;
-constexpr uint32_t kEcsOff = 0x9Cu;
+constexpr FldOf kEcsOff = fld::entity_number;
 
 // The store chain (bodyshape.cpp storeOf, from KLVS and Z-ROX's research). The three globals above are
 // one-byte type indices. A component of an object by type: six candidate slot bytes at +0x18 + type * 6 (0x1E: none),
@@ -294,32 +313,10 @@ constexpr uint32_t kStoreEntryTypeOff = 0x04u;
 constexpr uint32_t kStoreEntrySlotOff = 0x0Au;
 constexpr uint32_t kStoreMaxEntries = 50000u;
 
-constexpr Sig kEntityFromIdSig = {kEntityFromIdRva, 16, {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x48, 0x8B}};
-constexpr Sig kSetParamSig = {kSetParamRva, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58}};
 }  // namespace body
-
-// ---- Vehicle Mod Component & Paint Catalog routines & signatures ----------------------------
-namespace vmods {
-constexpr uint64_t kEntityResolveRva = 0x007BA630ull;
-constexpr uint64_t kVehicleResolveRva = 0x00D35050ull;
-constexpr uint64_t kModCompRva = 0x04E681D0ull;
-constexpr uint64_t kModCompC1ERva = 0x04E68150ull;
-constexpr uint64_t kPartGetRva = 0x01244DC0ull;
-constexpr uint64_t kAddPartRva = 0x03D1E560ull;
-constexpr uint64_t kItemDatabaseBaseRva = 0x0AB83EC0ull;
-constexpr uint64_t kModItemCatalogRva = 0x0AB83EB8ull;
-constexpr uint32_t kTraitPaint = 0x03u;
-
-constexpr Sig kAddPartSig = {kAddPartRva, 22, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
-                                               0x48, 0x81, 0xEC, 0x58, 0x04, 0x00, 0x00, 0x48, 0x89, 0xCE}};
-}  // namespace vmods
 
 // ---- Combat tables (build 1.0.2.1) ----------------------------------------------------------
 namespace combat {
-constexpr int kAbility[] = {0, 1, 2};       // Poor, Average, Professional
-constexpr int kMovement[] = {0, 1, 2, 3};   // Stationary, Defensive, WillAdvance, WillRetreat
-constexpr int kRange[] = {0, 1, 2, 3};      // Near, Medium, Far, VeryFar
-constexpr int kTargetLoss[] = {0, 1, 2};    // ExitTask, NeverLoseTarget, SearchForTarget
 // BehaviourFlags ids SET_PED_COMBAT_ATTRIBUTES takes, read from this build's own enum (see upstream
 // tools/re/combat/behaviour_flags_1794606036.txt). The GTA V ids point at unrelated flags here.
 constexpr int kFlagAlwaysFlee = 8;

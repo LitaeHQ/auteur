@@ -6,33 +6,33 @@
 //   _SET_OBJECT_SCALE (0xCC3E4B57B7CE42AB, unnamed in ViceHook's database): (object, float). The executable stores the
 //     float in the object component and rebuilds the physics bound. Live: the drawing AND the collision scale together
 //     (a probe from above meets a 0.9 m crate's top at 0.45 m after 0.5, at 1.71 m after 1.9), and the scale survives
-//     an attachment. From 2.0 up the prop vanished (no drawing, no collision, still "existing") in every try but one,
-//     on four models, frozen or not, in the air or in water; 1.99 works. So a scale of 2 or more is refused here. No
-//     getter: the readback is that probe from above, compared with the model's height times the scale.
+//     an attachment. Neither has an upper limit near 2 (drawn and hit by rays at 2, 3 and 5, a crate and a chair at 10 and 20); what stays the unscaled model's
+//     is the box the game leaves a prop out of the picture by, and how far off it is drawn: see scale.cpp, which makes
+//     both follow. No getter: the readback is that probe from above, compared with the model's height times the scale.
 //   SET_ENTITY_ALPHA (entity, 0..255, bool): the scripts pass false as the last argument. GET_ENTITY_ALPHA reads it.
 //   SET_ENTITY_COLLISION (entity, on, keepPhysics, bool): the scripts pass (on, 0, 0). GET_ENTITY_COLLISION_DISABLED.
 //   SET_OBJECT_TINT_INDEX / GET_OBJECT_TINT_INDEX: the getter echoes any index 0..7 on every prop tried, so it confirms
 //     only that the index was stored. Live: a palette is the model's own. td_resi_wall_windows_* walls change colour
 //     (0-1 cream, 2-3 and 6-7 greens, 4-5 brick red); the glass panes am_ext_glass_bk_04_e and ds_13_bglass02, a neon
 //     sign and a flag cone looked the same at every index. No pink in any palette seen.
-//   _SET_LIGHTS_COLOR_FOR_ENTITY (entity, r, g, b): the database types the three as int, but the game reads FLOATS. In
-//     the live game (build 1794606036, Dec 2026) integers 255, 0, 200 turned a lamp's light off (their bits are a float
-//     near 0: black), while the floats 1.0, 0.0, 0.8 (and 255.0, 0.0, 200.0) turned it magenta. Only the model's light
-//     emitters change (a lamp, a warning light; facts' lightSources), not its surfaces, and it shows at night. A colour
-//     shows only when one channel is 0 (red, green, magenta, purple); any with all three above 0 came out white. No
-//     getter. See lightCells and sendLights.
+//   _SET_LIGHTS_COLOR_FOR_ENTITY (entity, r, g, b): whole numbers 0..255, clamped by the native. Only the model's light
+//     emitters change (a lamp, a warning light; facts' lightSources), not its surfaces, and it shows at night. Read back
+//     from the record of each light. See sendLights.
 //   _SET_MATERIAL_VECTOR_FOR_ENTITY (entity, slot, variable, vector3): sets a shader variable of a drawable's shader
 //     group. Its only caller (clublaunchparty) passes slot 0 and a variable it derives from a hash through a script
 //     helper that only stores the hash, so a variable is a plain hash; the values it sets are angles, not colours.
 //     Live: matDiffuseColor, dirtColor and emissiveMultiplier on slots 0..5 changed nothing visible on a neon sign, a
-//     lamp, a cone or a wall, by day or night. Kept for experiments; reported as sent. No getter.
+//     lamp, a cone or a wall, by day or night. Kept for experiments; read back from the entity's
+//     list of shader variables, which most things a script makes do not have (engine/settings.cpp).
 //   GET_ENTITY_BONE_INDEX_BY_NAME (entity, joaat(name)) and GET_WORLD_POSITION_OF_ENTITY_BONE (entity, index): the
 //     scripts pass Hash("chassis") and similar. No native lists an entity's bones, so entity.bones probes names.
 //   GET_MODEL_DIMENSIONS (model, out min, out max): the model's box relative to its origin, metres.
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
+#include "engine/settings.h"
 #include "engine/attach.h"
 #include "engine/perception.h"
+#include "engine/scale.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +53,7 @@ constexpr uint64_t kGetEntityCollisionDisabled = 0xF0BA562555D0522Cull; // GET_E
 constexpr uint64_t kSetObjectTintIndex = 0xACDB2FCC68E25FFAull;         // SET_OBJECT_TINT_INDEX
 constexpr uint64_t kGetObjectTintIndex = 0x04745BDC452B1AF1ull;         // GET_OBJECT_TINT_INDEX
 constexpr uint64_t kSetLightsColorForEntity = 0x9DD690B6913D5986ull;    // _SET_LIGHTS_COLOR_FOR_ENTITY
+constexpr uint64_t kIsEntityFrozen = 0xA848BFF0F7C2B682ull;             // _IS_ENTITY_FROZEN
 constexpr uint64_t kSetMaterialVectorForEntity = 0x81DAE8386FD92B07ull; // _0x81DAE8386FD92B07
 constexpr uint64_t kGetWorldPositionOfEntityBone = 0xCB97E35A7D305AF1ull;  // GET_WORLD_POSITION_OF_ENTITY_BONE
 constexpr uint64_t kGetEntityRotation = 0x3CD34B701F635079ull;          // GET_ENTITY_ROTATION
@@ -64,7 +65,7 @@ constexpr float kDegToRad = 0.017453292519943295f;
 constexpr size_t kMostParts = 64;
 constexpr int kDeepest = 8;
 constexpr int kReadFrames = 8;  // frames a readback may wait for the game to show a change
-constexpr const char* kAnchorModel = "mint_am_junction_box";  // a 13 cm prop, hidden: the root of a free assembly
+constexpr const char* kAnchorModel = "prop_am_beer_barracho_cap_01a";  // a bottle cap, hidden: the root of a free assembly. A prop without physics (a wall box, a poster) takes no children
 
 Json v3(Vec3 v) {
     auto rd = [](float f) { return std::round(double(f) * 1000.0) / 1000.0; };
@@ -98,7 +99,7 @@ bool parseSettings(const Json& j, const std::string& where, Settings& s, std::st
     auto bad = [&](const std::string& m) { err = where + ": " + m; return false; };
     if (const Json* v = j.get("scale")) {
         if (!v->isNum() || !(v->n > 0)) return bad("scale is a number above 0 (1 = the model's own size)");
-        if (v->n >= 2.0) return bad("scale " + std::to_string(v->n) + " is refused: from 2.0 up a prop vanishes in this game build (no drawing, no collision). Use up to 1.99, or a larger model");
+        if (v->n > 20.0) return bad("scale " + std::to_string(v->n) + " is refused: tried up to 20 (1 = the model's own size). Take a larger model");
         s.hasScale = true; s.scale = float(v->n);
     }
     if (const Json* v = j.get("alpha")) {
@@ -151,23 +152,14 @@ bool parseSettings(const Json& j, const std::string& where, Settings& s, std::st
     return true;
 }
 
-// Floats, though the database says int (see the top of this file); 0..1 per channel. Live: a colour sent on the frame
-// a lamp is created, or before its light switched on at dusk, did not show (white); sent while the light was on it
-// did. So a build sends it again two frames in, and the tick sends every assembly lamp's colour again (prefabTick).
-// What the game shows (live, at night, on mint_light_hangingbulb_01b): (1,0,0) red, (0,1,0) green, (1,0,0.5) and
-// (0.5,0,0.5) purple-magenta, (0,0,0) the light off; but ANY colour with all three channels above 0 - (1,0.41,0.71) pink,
-// (1,0.3,1), (255,105,180) - came out plain white. So a colour is sent at full saturation: its smallest channel taken
-// away and the rest scaled to 1 (pink [255,105,180] -> (1, 0, 0.5), a hot pink). A grey or white is sent as (1,1,1),
-// the lamp's own white; black as (0,0,0), off.
-void lightCells(const int rgb[3], float out[3]) {
-    const int lo = std::min({rgb[0], rgb[1], rgb[2]}), hi = std::max({rgb[0], rgb[1], rgb[2]});
-    for (int i = 0; i < 3; ++i) out[i] = hi == 0 ? 0.0f : hi == lo ? 1.0f : float(rgb[i] - lo) / float(hi - lo);
-}
+// Whole numbers 0..255, as the database says: the native clamps them to that and packs them into the record of each of
+// the entity's lights (engine/settings.cpp reads them there). Until December 24 floats were sent, whose bits are huge
+// whole numbers: every channel above 0 became 255, so pink came out white and only pure colours looked right.
+// A colour sent on the frame a lamp is created, or before its light switched on at dusk, did not show; so a build sends it
+// again two frames in, and the tick sends every assembly lamp's colour again (prefabTick).
 void sendLights(Ent e, const Settings& s) {
     if (!s.hasLights || !hasNative(pn::kSetLightsColorForEntity)) return;
-    float c[3];
-    lightCells(s.lights, c);
-    uint64_t a[5] = {e.a, e.b, fCell(c[0]), fCell(c[1]), fCell(c[2])};
+    uint64_t a[5] = {e.a, e.b, uint64_t(uint32_t(s.lights[0])), uint64_t(uint32_t(s.lights[1])), uint64_t(uint32_t(s.lights[2]))};
     callVoid(pn::kSetLightsColorForEntity, a, 5);
 }
 
@@ -175,6 +167,7 @@ void applySettings(Ent e, const Settings& s) {
     if (s.hasScale && hasNative(pn::kSetObjectScale)) {
         uint64_t a[3] = {e.a, e.b, fCell(s.scale)};
         callVoid(pn::kSetObjectScale, a, 3);
+        scaleFollowed(e, s.scale);  // its box and draw distance stay the unscaled model's otherwise
     }
     if (s.hasAlpha) {
         uint64_t a[4] = {e.a, e.b, uint64_t(s.alpha), 0};
@@ -294,9 +287,12 @@ Json readSettings(Ent e, const Settings& s, Tally& t, const std::string& who) {
         if (!hasNative(pn::kSetObjectScale)) {
             out.set("scale", Json::object().set("asked", double(s.scale)).set("confirmed", Json()).set("note", "not sent: _SET_OBJECT_SCALE is not in this build"));
             ++t.unconfirmable;
-        } else if (measureScale(e, s.scale, measured, why)) {
-            const bool ok = std::fabs(measured - s.scale) <= 0.05 * s.scale + 0.02;
-            result("scale", Json(double(s.scale)), Json(std::round(measured * 1000) / 1000), ok ? 1 : 0);
+        } else if (measureScale(e, s.scale, measured, why) && std::fabs(measured - s.scale) <= 0.05 * s.scale + 0.02) {
+            result("scale", Json(double(s.scale)), Json(std::round(measured * 1000) / 1000), 1);
+        } else if (float drawn = 0, solid = 0; scaleRead(e, drawn, solid)) {
+            // The middle of a chair or a bowl lies lower than its box: the probe says nothing there. The factors do.
+            const bool ok = std::fabs(drawn - s.scale) < 1e-3f * s.scale && (solid == 0 || std::fabs(solid - s.scale) < 1e-3f * s.scale);
+            result("scale", Json(double(s.scale)), Json(std::round(double(drawn) * 1000) / 1000), ok ? 1 : 0);
         } else {
             out.set("scale", Json::object().set("asked", double(s.scale)).set("confirmed", Json())
                                  .set("note", "sent with _SET_OBJECT_SCALE; no getter, and it could not be measured: " + why));
@@ -320,8 +316,9 @@ Json readSettings(Ent e, const Settings& s, Tally& t, const std::string& who) {
         result("collision", Json(s.collision), got ? Json(!disabled) : Json(), got ? ((!disabled) == s.collision ? 1 : 0) : -1);
     }
     if (s.hasFrozen) {
-        out.set("frozen", Json::object().set("asked", s.frozen).set("confirmed", Json()).set("note", "sent with FREEZE_ENTITY_POSITION; no getter"));
-        ++t.unconfirmable;
+        bool frozen = false;
+        const bool got = hasNative(pn::kIsEntityFrozen) && callBool(pn::kIsEntityFrozen, a2, 2, &frozen);
+        result("frozen", Json(s.frozen), got ? Json(frozen) : Json(), got ? (frozen == s.frozen ? 1 : 0) : -1);
     }
     if (s.hasTint) {
         int64_t tint = -1;
@@ -329,24 +326,41 @@ Json readSettings(Ent e, const Settings& s, Tally& t, const std::string& who) {
         result("tint", Json(s.tint), got ? Json(double(tint)) : Json(), got ? (tint == s.tint ? 1 : 0) : -1);
     }
     if (s.hasLights) {
-        float c[3];
-        lightCells(s.lights, c);
-        out.set("lights", Json::object().set("asked", Json::array().push(s.lights[0]).push(s.lights[1]).push(s.lights[2]))
-                              .set("sent", Json::array().push(std::round(c[0] * 1000) / 1000).push(std::round(c[1] * 1000) / 1000).push(std::round(c[2] * 1000) / 1000))
-                              .set("confirmed", Json())
-                              .set("note", "sent with _SET_LIGHTS_COLOR_FOR_ENTITY at full saturation (the game shows a colour only when one channel is 0; any other comes out white); no getter. It colours a model's light emitters only (lamps: facts' lightSources), shows at night, and an assembly sends it again twice a second (a lamp switching on forgets it)"));
-        ++t.unconfirmable;
+        const Json asked = Json::array().push(s.lights[0]).push(s.lights[1]).push(s.lights[2]);
+        const uint32_t want = uint32_t(std::clamp(s.lights[0], 0, 255)) | uint32_t(std::clamp(s.lights[1], 0, 255)) << 8 | uint32_t(std::clamp(s.lights[2], 0, 255)) << 16;
+        std::vector<uint32_t> lamps;
+        if (readLightColours(e, lamps) && !lamps.empty()) {
+            Json seen = Json::array();
+            bool all = true;
+            for (uint32_t v : lamps) {
+                seen.push(Json::array().push(int(v & 0xFF)).push(int(v >> 8 & 0xFF)).push(int(v >> 16 & 0xFF)));
+                all = all && (v & 0xFFFFFF) == want;
+            }
+            result("lights", asked, std::move(seen), all ? 1 : 0);
+        } else {
+            out.set("lights", Json::object().set("asked", asked).set("confirmed", Json()).set("note", "no light of this entity could be read: its model may have no lamp (facts' lightSources), or it is not lit yet"));
+            ++t.unconfirmable;
+        }
     }
     if (!s.materials.empty()) {
         Json list = Json::array();
+        std::vector<uint32_t> none;
+        const bool live = readLightColours(e, none);  // whether this build's records can be read at all
+        bool all = true;
         for (const Material& m : s.materials) {
             Json one = Json::object().set("slot", m.slot).set("variable", hex32(m.variable)).set("value", v3(m.value));
             if (!m.variableName.empty()) one.set("variableName", m.variableName);
+            Vec3 now{};
+            const bool found = readShaderVector(e, m.slot, m.variable, now);
+            if (found) one.set("read", v3(now));
+            all = all && found && std::fabs(now.x - m.value.x) < 1e-4f && std::fabs(now.y - m.value.y) < 1e-4f && std::fabs(now.z - m.value.z) < 1e-4f;
             list.push(std::move(one));
         }
-        out.set("material", Json::object().set("asked", std::move(list)).set("confirmed", Json())
-                                .set("note", "sent with _SET_MATERIAL_VECTOR_FOR_ENTITY; no getter, and which variables a model's shader has is not known here"));
-        ++t.unconfirmable;
+        out.set("material", Json::object().set("asked", std::move(list)).set("confirmed", live ? Json(all) : Json())
+                                .set("note", !live ? "sent with _SET_MATERIAL_VECTOR_FOR_ENTITY; it cannot be read back here" :
+                                             all ? "it stands in the entity's list of shader variables; whether its shader uses it is only to be seen" :
+                                                   "it is not in the entity's list of shader variables: most things a script makes have no such list, and then the game drops it"));
+        if (!live) ++t.unconfirmable; else if (all) ++t.confirmed; else { ++t.mismatched; t.notes.push_back(who + ": material did not take"); }
     }
     return out;
 }
@@ -396,6 +410,7 @@ Json opEntityAppearance(const Json& req, int connId, uint64_t connGen, std::stri
     if (!parseSettings(req, "entity.appearance", *s, err)) return {};
     if (!s->any()) { err = "entity.appearance: nothing to change. Fields: scale, alpha, resetAlpha, visible, collision, frozen, tint, lights, material"; return {}; }
     if (!entityExists(e)) return envelope("failed", kProv, ledgerIdOf(e), {}, {}, {}, "the entity does not exist");
+    if (s->hasScale && s->scale != 1.0f && entityKind(e) != "object") { err = "entity.appearance: scale works on objects only, and this is a " + entityKind(e) + ": the game keeps its size"; return {}; }
     applySettings(e, *s);
     const std::string target = ledgerIdOf(e);
     return answerLater("entity.appearance", target, req, connId, connGen, [e, s, target](bool last) -> Json {

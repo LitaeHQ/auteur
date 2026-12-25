@@ -160,21 +160,37 @@ Engine functions (all verified in live `vodka.exe` memory on build `1794606036`)
    - Otherwise clears `dh+0x127 &= ~0x10`, erases `dh` from `0x0876FE38` under mutex `0x0876FE40`, and calls
      `clonedSg->~grmShaderGroup(1)` (`0x04FAF8D0 -> 0x04FAFF30 -> 0x04FB0030`), which DecRefs external textures
      (`0x00108700`) and deferred-retires fenced GPU buffers (`0x04FB0200`).
-4. **Per-frame GC & Race-Free Pinning (`fwDrawData::AddToDrawList` @ `0x0008EEE0`, specifically `0x0008F63A..0x0008F65F`)**:
-   - On every frame for non-vehicle entities without a model-info dynamic-texture extension (`dh+0x123 & 1 == 0`),
-     `0x0008F647` calls `RemoveClonedSg(dh)`.
-   - However, `GetClonedSg(dh)` (`0x05094FA0`) looks up `(dh -> clonedSg)` in `0x0876FE38` whenever
-     `(dh+0x11C != 0xFFFF) || (dh+0x127 & 0x10 != 0)`, whereas `RemoveClonedSg(dh)` (`0x05238060`) returns
-     immediately whenever `(dh+0x127 & 0x10) == 0`.
-   - Therefore, after `CloneForDh(dh)` succeeds (and after confirming `(dh+0x129 & 0x04) == 0` so `0x0008F4D9`
-     will not write `dh+0x11C`), `materials.cpp` pins the clone with zero render-thread race window:
-     - Pin: write `*(u16*)(dh+0x11C) = 0xFFFE`, then clear `*(u8*)(dh+0x127) &= ~0x10`.
-     - Unpin before `RemoveClonedSg(dh)`: set `*(u8*)(dh+0x127) |= 0x10`, then restore `*(u16*)(dh+0x11C) = 0xFFFF`,
-       then call `RemoveClonedSg(dh)`.
-   - Lifetime safety: `restoreMaterials()`, disconnect (`restoreForConn`), and addon shutdown (`restoreAllShutdown`)
-     re-verify `entityExists(e) && currentDrawHandler(e) == rec.drawHandler` before unpinning and calling
-     `RemoveClonedSg(dh)`. `tickClones()` drops stale tracking records if an entity is deleted externally (note:
-     call `restoreMaterials()` before deleting a cloned entity to avoid leaving an orphaned map entry in `0x0876FE38`).
+4. **Why none of the three is called to make or remove a copy** (24 December, after a crash at `0x043C614B`):
+   - `fwDrawData::AddToDrawList` (`0x0008EEE0`, at `0x0008F647`) calls `RemoveClonedSg(dh)` every frame for most entities
+     (`dh+0x123 & 1 == 0`), so a copy that carries the bit is lost again. `GetClonedSg` also looks into the table when
+     `dh+0x11C != 0xFFFF`, so ours carry `0xFFFE` there and never the bit (`dh+0x129 & 0x04` must be 0, or `0x0008F4D9`
+     writes that number).
+   - Without the bit `~fwDrawData` removes nothing either: the entry of a deleted entity stayed behind. `CloneForDh` does not
+     overwrite an entry it finds (`0x00953C4B`), so the next thing made at that address and coloured was drawn with the
+     deleted one's list of shaders, and an index past its end ended the game.
+   - `RemoveClonedSg` destroys the group at once, while a picture under way may still use it. And between `CloneForDh` setting
+     the bit and our clearing it, a frame could remove the new copy.
+   - So `materials.cpp` does the steps itself. Make: allocate `0x38` bytes, the copy constructor `0x04F96310`, and under the
+     game's lock put the entry in, over an old one if there is one, then write `0xFFFE`. Take back: under the lock write
+     `0xFFFF`, take the entry out; the group is destroyed, and the model a texture came from let go, 30 frames and a second
+     later. The addresses are read from the code of `CloneForDh`.
+   - **A deleted entity is still drawn for a moment.** Taking its entry out then ends the game too (`0x0509510D`, the same day:
+     `GetClonedSg` finds the number `0xFFFE`, no entry, and takes the number for that of a variation). So for an entity that is
+     gone, or is drawn from other data since it streamed out, everything stays until its draw data is no longer what it was:
+     `~fwDrawData` first writes its base class (`0x0646D8B0`) at `+0`, and that is also when the game destroys copies of its
+     own. `takeOutLeft()` looks every frame, also in one whose time is used up; it does not matter who deleted the thing, and nothing is written to its memory.
+   - A coloured entity that streams out exists and has no draw data at all, so each record asks for the end of its own draw
+     data and not for the entity's. And an old entry harms also what was never coloured: a new thing at that address with a
+     variation of its own (`+0x11C` is a number) looks into the table. So the list of what is left outlasts a reload of the
+     addon, in a named piece of memory of the process. Not closed: draw data that ends, is made again at the same address with
+     a variation and is drawn, all between two of our ticks.
+   - The table (`clone_table.h`; `tools/tests/clone-table.cpp` tries it against a plain map): groups `+0x0876FE30`, entries
+     `+0x0876FE34`, list `+0x0876FE38`, lock `+0x0876FE40` (take `0x4B40`, give back `0x04D9DAB0`). A group is 16 tags and 16
+     pairs, `0x110` bytes; it grows (`0x056E0900`) at 13.92 entries a group.
+   - Ownership: every record carries the client that wrote it last. `restoreForConn` takes back only that client's records;
+     a clone with a record of somebody else is handed to them and stays. `materials.restore` matches one entity's own
+     records and shaders, and needs `all: true` for everything: an entity that is gone matches nothing
+     (`tools/acceptance/material-owners.mjs`).
 
 ### 5.2 GPU-Coherent Texture Slot Swapping (`grmShader::SetTexture`) & TXD Pinning
 - **`void __fastcall grmShader::SetTexture(grmShader* sh, uint16_t slot, uint8_t kind /*0*/, grcTexture* tex, void* extRef)` — `RVA 0x04F66840`**:
@@ -206,6 +222,39 @@ Engine functions (all verified in live `vodka.exe` memory on build `1794606036`)
   - `g2` right beside it remained `clonedInstance: false`, untouched transparent blue-green glass.
 - `await g1.restoreMaterials()` released the clone (`restored: 1`, `remaining: 0`, `g1Sg` back to `0x2546BD55A0`),
   visibly restored to original glass (`build/scratch/mat/daylight-restored.jpg`).
+
+### 5.4 Kinds whose colour no texture of their own holds (24 December, build 1794606036)
+Measured in pictures; `docs/material-palette.md` has the table, `colourPlan` in `mcp/lang/modules/materials.mjs` the rule.
+- **`standard_vehicle_2lyr*` on props.** Value `0x5F88DAE9` (float): 0 mixes the paint from the car paint's own lists, and no
+  texture shows; 1 takes the layer textures `0x346394EA` and `0x7D4F12E2`. Slot `0x2BB2EDE8` is a mask whose blue is the
+  lightness: a red bound there makes the paint black. None of the other 70 values changes the colour.
+- **Letters (`distance_map`).** Their colour is `TintPaletteTex` (`0x2C8D7182`), a `Texture1D`: a flat picture in it reads as
+  black. `fillColor` changes nothing. A palette of one colour is made with the game's own function `0x0034BEB0`, called as it
+  makes its white palette (`0x5BFF1C4`): `(name64, desc, 0, 2, {pixels, rowBytes}, 8, 0, float4 zero, 0, 0)`, desc (14 bytes)
+  `u16 width, height, depth; u8 shape (0: one-dimensional), format 29, 0xFF, 0, levels 1`. The texture a shader takes is at
+  `+0x28` of what it returns. Pixels written into a palette that exists are not seen: the layer keeps its own copy.
+  The white palette is one for the whole game (every prop without a palette has it).
+- **Distant stand-ins (`prop_batch_slod*`), `standard_uber_4lyr*`, woven cloth (`ped_standard*muv*`).** The shader pointer in
+  the entity's own copy of its group is replaced by a copy (`0x04F96570(from, to)`, `0x40` bytes from the game's allocator) of a plain
+  `standard` one, with the passes (`+0x3C`) of the one it replaces. The one that goes is ended (`0x04FB0030`, then
+  `0x04D9C130(ptr, 0x40)`) a second later; ours goes with the copy. A person's garment under a plain material loses its
+  shape, so people keep their refusal.
+- **Props drawn as clothing** (draw data class `0x0646E660`: bags, phone cases, flags). They do not look into the table of
+  copies. `0x00293AF0` fills in `dh+0x380` when the thing is first drawn (`dh+0x934` bit 0): a group that belongs to the MODEL, so a
+  change in it shows on every copy. `dh+0x388` = 1 says that the group is this thing's own, and `0x01AF17D0` then ends it with the draw
+  data. Our copy goes there, with that 1; a restore puts the old pointer and flag back.
+- **Liquid (`water_bucket`).** Drawn in a pass of its own (`+0x3C` = `7F40`) from the model's shared material: a value set on a
+  copy, or the copy's shader replaced, changes nothing; the same with `scope: "shared"` does. `0x2C64469D` is what it scatters and
+  `0x701C8911` what it swallows on a metre, both for red, green and blue.
+- **What tints a light** (seen Dec 24). The light is `0x7AB0FD74` times `DiffuseTex` times the moving pictures (`0xE5B043D3`, `0x5737DCCA`) times
+  the tint palette `0x2C8D7182` times `EmissiveTex` (`0x8E0D63EE`). A green screen stayed green under pink until its moving picture was white, a yellow
+  neon bottle turned red until its palette was white. White in `EmissiveTex` burns out to white; only `standard_emissive_animated_3lyr` (the UFO's
+  sun) has a coloured one, and takes grey. The flames of that sun (`standard_emissive_layer_alpha`) stayed blue with all of it white; the ghost ship, of the
+  same kind, did not.
+- **What the game blocks.** `signs`, `signs_emissive`, `signs_emissive_inst`: the numbers it prints. All 21 values and the one texture
+  tried on a crate: no change; under `signs_emissive` the same red comes out darker, whatever its values are, so the ink lies in the points of the model; a
+  plain material draws a block. `radar`: neither values nor textures; under ten other materials, in its own passes and in
+  theirs, nothing is drawn.
 
 ## 6. Performance Notes
 - Bulk-reading `ParamEntry` (`16 * N`), `VarMeta` (`(maxVarIdx + 1) * 24`), `fxTail` (`0x90`), and each `cbuf` once per shader reduces guarded `VirtualQuery` calls by ~15×: `materials.inspect({ textures: false })` runs in **15–45 ms** across 1–4 shaders on `vodka` (down from ~436 ms with per-parameter `VirtualQuery`), and **0 µs** when unused.

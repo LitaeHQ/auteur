@@ -12,44 +12,41 @@
 namespace ks::b1794606036::garage {
 
 struct Routine {
-    uint64_t rva;
-    uint8_t len;
-    uint8_t bytes[24];
+    AdrOf rva;  // where it is, and with fits() whether it is there
 };
 
 // CVehicle* / entity* from an entity reference (two cells, passed by pointer). vehmods.cpp inspect().
-constexpr Routine kVehicleResolve = {0x00D35050ull, 16, {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22, 0x70, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48}};
-constexpr Routine kEntityResolve = {0x007BA630ull, 16, {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x96, 0xCC, 0xC7, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48}};
-constexpr uint32_t kEcsHandleOff = 0x9C;  // u32 ECS handle in the CVehicle (VISE)
+constexpr Routine kVehicleResolve = {adr::vehicle_resolve};
+constexpr Routine kEntityResolve = {adr::entity_resolve_any};
+constexpr FldOf kEcsHandleOff = fld::entity_number;  // u32 ECS handle in the CVehicle (VISE)
 // CVehicleModComponent* from the ECS handle: the one VISE reads through, and the same component through the ECS
 // accessor (the one the fitted-parts list, the kit and the game's add are read through).
-constexpr Routine kModComp = {0x04E681D0ull, 16, {0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0xD4, 0x71, 0xD5, 0x05, 0xC4, 0xE2, 0x78, 0xF7}};
-constexpr Routine kModCompEcs = {0x04E68150ull, 16, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x3A, 0x81, 0xE1}};
+constexpr Routine kModComp = {adr::mod_component};
+constexpr Routine kModCompEcs = {adr::mod_component_ecs};
 // void (u32* out, u32 ecs, u32 slot hash): the item in a slot, read by the game's own code (vehmods.cpp slot()).
-constexpr Routine kPartGet = {0x01244DC0ull, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48}};
+constexpr Routine kPartGet = {adr::part_get};
 // void (CVehicleModComponent* via the ECS accessor, const item def*, u32 flag, bool): the game's own "add this part",
 // which the apply-preset routine calls per part; no kit check (vehmods.cpp addPart(), called with flag 0, bool 1).
-constexpr Routine kAddPart = {0x03D1E560ull, 22, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
-                                                  0x48, 0x81, 0xEC, 0x58, 0x04, 0x00, 0x00, 0x48, 0x89, 0xCE}};
+constexpr Routine kAddPart = {adr::part_add};
 // The car's slots (u32 ecs, List* out) and the parts the game lists for one slot (u32 ecs, u32 slot, List* out), the
 // list's data freed with the game's own free (void* data). vehmods.cpp readList(), from menyoo-dx12.
-constexpr Routine kSlotList = {0x03816DB0ull, 19, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD6}};
-constexpr Routine kSlotParts = {0x03817190ull, 20, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x48, 0x4C, 0x89, 0xC6, 0x89, 0xD7}};
-constexpr Routine kListFree = {0x04D9C130ull, 12, {0xE9, 0x1B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}};
+constexpr Routine kSlotList = {adr::slot_list};
+constexpr Routine kSlotParts = {adr::slot_parts};
+constexpr Routine kListFree = {adr::list_free};
 
 // CVehicleModComponent (through the ECS accessor): +0x2E0 the kit it was made with, +0x304 u32 count and +0x308 the
 // array of item definitions fitted now (every part: body, paint and livery included), each with its hash at +0x20.
-constexpr uint32_t kCompKitOff = 0x2E0;
-constexpr uint32_t kCompPartCountOff = 0x304;
-constexpr uint32_t kCompPartArrayOff = 0x308;
+constexpr FldOf kCompKitOff = fld::parts_kit;
+constexpr FldOf kCompPartCountOff = fld::parts_count;
+constexpr FldOf kCompPartArrayOff = fld::parts_list;
 constexpr uint32_t kDefHashOff = 0x20;
 
 // The mod item catalogue (Kerosene 0.10.2, PR #23; offsets from VISE): g_ModItemCatalog (+0x14 count, +0x18 u32
 // offsets into the item database) and g_ItemDatabaseBase. An entry is a mod item when its +0x19 byte is 1; +0x20 its
 // hash; +0x10 its meta, the slot hash at meta +0x0C; a paint when the meta names a paint slot or one of its traits
 // (+0x50 table, ids from +0x71 x4, +0x2C total, +0x70 first) is 0x03.
-constexpr uint64_t kModItemCatalogRva = 0x0AB83EB8ull;
-constexpr uint64_t kItemDatabaseBaseRva = 0x0AB83EC0ull;
+constexpr AdrOf kModItemCatalogRva = adr::item_catalog;
+constexpr AdrOf kItemDatabaseBaseRva = adr::item_database;
 constexpr uint32_t kTraitPaint = 0x03u;
 
 // Natives (VISE's reading of 1.0.2.1, each used in game by Kerosene).
@@ -61,7 +58,10 @@ constexpr uint64_t kNatPaintRgb = 0xCC9674C536710C5Cull;     // _GET_PURCHASABLE
 constexpr uint64_t kNatPossiblePresets = 0xC16C62D9131B10A7ull;  // (vehicle, out*) the presets of the car's kit
 constexpr uint64_t kNatApplyPreset = 0x6641A3E95C5A9BCFull;  // _APPLY_VEHICLE_PRESET_BY_HASH (vehicle, preset)
 constexpr uint64_t kNatItemsOn = 0xA94B764BC661FD57ull;      // _GET_MOD_ITEMS_ON_VEHICLE (vehicle, out*): not every part
-constexpr uint64_t kNatSetDirt = 0x116EA2F58A73CB9Full;      // SET_VEHICLE_DIRT_LEVEL (vehicle, float 0..15); no getter
+constexpr uint64_t kNatSetDirt = 0x116EA2F58A73CB9Full;      // SET_VEHICLE_DIRT_LEVEL (vehicle, float 0..1): any other level is ignored
+constexpr uint64_t kNatGetDirt = 0x08DEC77710F86AAAull;      // GET_VEHICLE_DIRT_LEVEL (vehicle) -> float
+constexpr uint64_t kNatPreloadItem = 0x813BB26FB97959B2ull;  // _PRELOAD_MOD_ITEM_ASSET (item): brings in the models the part needs, those of its linked items too
+constexpr uint64_t kNatLinkedItems = 0x59D18972BBE09530ull;  // _GET_MOD_ITEM_LINKED_ITEMS (item, out*) -> bool: the items that come along with it
 
 // Slots (joaat of the names in _common/modtypes; Kerosene data/vehicle_parts.txt).
 constexpr uint32_t kSlotPaint1 = 0xFDB508CBu;
@@ -72,6 +72,11 @@ constexpr uint32_t kSlotPaint2Alt = 0x32A87BF6u;
 }  // namespace ks::b1794606036::garage
 
 namespace ks {
+// The colour of its own a vehicle has (paint.cpp, vehicle.paint with exact), sRGB 0..255; false when it has none.
+struct Ent;
+bool ownPaintOf(Ent v, int rgb[3]);
+int64_t paintItemOf(Ent v);  // the item in its primary paint slot, -1 when it cannot be read (vehiclemods.cpp)
+
 // The simulator's stand-in for the routines above (tools/sim/ext/w10.inc exports it as auteurSimGarage): the slot and
 // part lists, the fitted parts, the kit, the catalogue and the game's add, over the same simulated car the natives see.
 struct SimGarageV1 {

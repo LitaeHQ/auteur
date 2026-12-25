@@ -8,6 +8,7 @@
 #include "engine/builds/b1794606036.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace ks {
@@ -52,6 +53,9 @@ Json opWorldClear(const Json& req, int connId, uint64_t connGen, std::string& er
         callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &st->origin);
     }
     if (req.has("center") && !parseReqVec3(req, "center", st->origin, err)) return {};
+    // An option that is given and cannot be read is refused: read as its default it would delete more than was asked.
+    if (const Json* r = req.get("radius"); r && !(r->isNum() && std::isfinite(r->n))) { err = "world.clear: radius is a number of metres, not " + r->dump().substr(0, 80); return {}; }
+    if (const Json* m = req.get("keepMine"); m && m->t != Json::Bool) { err = "world.clear: keepMine is true or false, not " + m->dump().substr(0, 80); return {}; }
     const double asked = req.num("radius", 100);
     st->radius = float(std::max(1.0, std::min(2000.0, asked)));
     std::vector<std::string> warnings;
@@ -67,17 +71,20 @@ Json opWorldClear(const Json& req, int connId, uint64_t connGen, std::string& er
     if (const Json* k = req.get("kinds")) {
         st->vehs = false;
         if (k->isStr()) { if (!kind(lowerStr(k->s))) return {}; }
-        else if (k->isArr()) { for (const Json& x : k->a) if (!x.isStr() || !kind(lowerStr(x.s))) { if (err.empty()) err = "world.clear: kinds holds names"; return {}; } }
-        else { err = "world.clear: kinds is a name or a list of names"; return {}; }
+        else if (k->isArr() && !k->a.empty()) { for (const Json& x : k->a) if (!x.isStr() || !kind(lowerStr(x.s))) { if (err.empty()) err = "world.clear: kinds holds \"vehicles\", \"peds\", \"objects\" or \"all\""; return {}; } }
+        else { err = "world.clear: kinds is \"vehicles\", \"peds\", \"objects\", \"all\" or a list of those"; return {}; }
     }
     st->keepMine = req.boolean("keepMine", false);
-    if (const Json* keep = req.get("keep"); keep && keep->isArr())
+    if (const Json* keep = req.get("keep")) {
+        if (!keep->isArr()) { err = "world.clear: keep is a list of entities, not " + keep->dump().substr(0, 80); return {}; }
         for (const Json& item : keep->a) {
             Ent e{};
-            std::string ignore;
+            std::string why;
             Json tmp = Json::object().set("entity", item);
-            if (parseReqEnt(tmp, "entity", e, ignore)) st->keep.push_back(e);
+            if (!parseReqEnt(tmp, "entity", e, why)) { err = "world.clear: keep holds " + item.dump().substr(0, 80) + ", which is no entity: nothing was deleted"; return {}; }
+            st->keep.push_back(e);
         }
+    }
 
     Json stats;
     std::vector<Ent> refs;

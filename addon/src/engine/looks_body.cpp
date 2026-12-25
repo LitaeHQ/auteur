@@ -29,7 +29,6 @@ namespace nat = b1794606036::nat;
 namespace mp = b1794606036::metaped;
 namespace lk = b1794606036::looks;
 namespace bd = b1794606036::body;
-using b1794606036::Sig;
 
 void note(const std::string& text) { logLine(("[Auteur] " + text).c_str()); }
 
@@ -86,17 +85,8 @@ bool checkRealLooks(std::string* why) {
     if (g_looksFaulted) { if (why) *why = "looks adapter disabled after fault"; return false; }
     if (g_looksState != 0) { if (g_looksState < 0 && why) *why = g_looksWhy; return g_looksState > 0; }
     g_looksState = -1;
-    std::string bw;
-    if (!checkBuild1794606036(&bw)) { g_looksWhy = bw; if (why) *why = g_looksWhy; return false; }
     // The look's files are asked for with MetaPed's asset request, and found with its resident check.
-    const Sig* sigs[] = {&mp::kResolveSig, &lk::kModelSig, &lk::kLookSig, &lk::kRecordSig, &lk::kDressSig, &mp::kResidentSig, &mp::kRequestSig};
-    for (const auto* s : sigs) {
-        if (!checkSig(s->rva, s->bytes, s->len)) {
-            g_looksWhy = "looks signature mismatch at RVA " + hex(s->rva);
-            if (why) *why = g_looksWhy;
-            return false;
-        }
-    }
+    if (!buildHas(GamePart::looks, &g_looksWhy)) { if (why) *why = g_looksWhy; return false; }
     g_looksState = 1;
     return true;
 }
@@ -506,16 +496,7 @@ bool checkRealBody(std::string* why) {
     if (g_bodyFaulted) { if (why) *why = "body adapter disabled after fault"; return false; }
     if (g_bodyState != 0) { if (g_bodyState < 0 && why) *why = g_bodyWhy; return g_bodyState > 0; }
     g_bodyState = -1;
-    std::string bw;
-    if (!checkBuild1794606036(&bw)) { g_bodyWhy = bw; if (why) *why = g_bodyWhy; return false; }
-    const Sig* sigs[] = {&mp::kResolveSig, &bd::kEntityFromIdSig, &bd::kSetParamSig};
-    for (const auto* s : sigs) {
-        if (!checkSig(s->rva, s->bytes, s->len)) {
-            g_bodyWhy = "body ECS signature mismatch at RVA " + hex(s->rva);
-            if (why) *why = g_bodyWhy;
-            return false;
-        }
-    }
+    if (!buildHas(GamePart::body, &g_bodyWhy)) { if (why) *why = g_bodyWhy; return false; }
     g_bodyState = 1;
     return true;
 }

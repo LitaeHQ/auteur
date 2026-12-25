@@ -7,8 +7,8 @@
 //         +0x10 -> shared grmShaderGroup* (verified against vtable RVA 0x065F6D88)
 //       +0x11C -> uint16_t cloneGate (0xFFFF allows per-instance shaderGroup cloning)
 //       +0x127 -> uint8_t  cloneFlags (bit 0x10 set when entity has a per-instance cloned grmShaderGroup,
-//                 looked up via GetClonedSg @ 0x05094FA0, created via CloneForDh @ 0x00953A00,
-//                 released via RemoveClonedSg @ 0x05238060 and automatically in ~fwDrawData @ 0x05237D80)
+//                 looked up via GetClonedSg @ 0x05094FA0). Our own copies carry the number 0xFFFE at +0x11C instead of the
+//                 bit, so the game never removes them: they are put in and taken out here (clone_table.h)
 //       grmShaderGroup:
 //         +0x10 -> grmShader** array, +0x18 -> uint16_t count
 //           grmShader (0x40 bytes):
@@ -22,7 +22,7 @@
 //   - Texture bindings:    grmShader::SetTexture (0x04F66840) AddRefs the new external ref, DecRefs the old one,
 //                          and tail-calls UpdateGpuTextureSlot (0x04F669B0) to update the GPU bindless table.
 //   - Scope:               "instance" (default in "auto" when cloneGate == 0xFFFF) clones the entity's own
-//                          grmShaderGroup via CloneForDh (0x00953A00) before editing, leaving every other
+//                          grmShaderGroup, as CloneForDh (0x00953A00) does, before editing, leaving every other
 //                          instance of the model untouched. "shared" edits the shared drawable's grmShaderGroup.
 //   - Cleanup:             Every cloned instance and every shared override is tracked and restored on request,
 //                          on client disconnect, and on addon shutdown (OpHooks), after verifying liveness.
@@ -31,6 +31,7 @@
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
 #include "engine/materials.h"
+#include "engine/clone_table.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,22 +48,17 @@ constexpr const char* kProv = "engine.materials";
 constexpr uint32_t kMaxShaders = 256u;
 constexpr uint32_t kMaxParams = 255u;
 
-// ---- Build 1794606036 RVAs, offsets and signatures ------------------------------------------
-constexpr uint64_t kEntityResolveRva     = 0x00350170ull;  // CEntity*(const Ref16*)
-constexpr uint64_t kDoesHaveDrawableRva  = 0x03C35010ull;  // bool(CEntity*)
-constexpr uint64_t kShaderPlaceRva       = 0x00325270ull;  // grmShader::Place
-constexpr uint64_t kShaderSetVarRva      = 0x04F96890ull;  // void(grmShader*, uint8_t handle1Based, const void* src, size_t bytes)
-constexpr uint64_t kGetTexRva            = 0x04EE12A0ull;  // grcTexture*(uint64_t* pTex, uint64_t slot)
-constexpr uint64_t kDrawableWalkRva      = 0x04F43650ull;  // drawable -> shaderGroup -> VarMeta walk
-constexpr uint64_t kCloneForDhRva        = 0x00953A00ull;  // grmShaderGroup*(fwDrawData*)
-constexpr uint64_t kGetClonedSgRva       = 0x05094FA0ull;  // grmShaderGroup*(fwDrawData*)
-constexpr uint64_t kRemoveClonedSgRva    = 0x05238060ull;  // void(fwDrawData*)
-constexpr uint64_t kSetTextureRva        = 0x04F66840ull;  // void(grmShader*, uint16_t slot, uint8_t kind, grcTexture*, void* extRef)
-constexpr uint64_t kUpdateGpuTexRva      = 0x04F669B0ull;  // void(grmShader*, uint64_t slot) [detoured by vodka at +0..+5]
-constexpr uint64_t kShaderGroupVtableRva = 0x065F6D88ull;  // grmShaderGroup vtable (verified on ped, prop, glass, vehicle)
-constexpr uint64_t kGlobalTexTableRva    = 0x09C3E108ull;  // global texture entry table (stride 16)
-constexpr uint64_t kMatCompTypeRva       = 0x0ABBE908ull;  // u8 ECS component type for _SET_MATERIAL_*_FOR_ENTITY
-constexpr uint64_t kEcsEntityFromIdRva   = b1794606036::body::kEntityFromIdRva;  // 0x04D9FA40
+// ---- Where things are (engine/builds) and offsets ------------------------------------------
+constexpr AdrOf kEntityResolveRva     = adr::entity_resolve;  // CEntity*(const Ref16*)
+constexpr AdrOf kShaderSetVarRva      = adr::shader_set_var;  // void(grmShader*, uint8_t handle1Based, const void* src, size_t bytes)
+constexpr AdrOf kCloneForDhRva        = adr::shader_group_clone;  // grmShaderGroup*(fwDrawData*)
+constexpr AdrOf kGetClonedSgRva       = adr::shader_group_cloned;  // grmShaderGroup*(fwDrawData*)
+constexpr AdrOf kSetTextureRva        = adr::shader_set_texture;  // void(grmShader*, uint16_t slot, uint8_t kind, grcTexture*, void* extRef)
+constexpr AdrOf kUpdateGpuTexRva      = adr::shader_update_texture;  // void(grmShader*, uint64_t slot) [detoured by vodka at +0..+5]
+constexpr AdrOf kShaderGroupVtableRva = adr::shader_group_class;  // grmShaderGroup vtable (verified on ped, prop, glass, vehicle)
+constexpr AdrOf kGlobalTexTableRva    = adr::texture_table;  // global texture entry table (stride 16)
+constexpr AdrOf kMatCompTypeRva       = adr::material_side;  // u8 ECS component type for _SET_MATERIAL_*_FOR_ENTITY
+constexpr AdrOf kEcsEntityFromIdRva      = adr::ecs_entity;
 
 // Script native IDs
 constexpr uint64_t kNatSetObjectTintIndex      = 0xACDB2FCC68E25FFAull;  // SET_OBJECT_TINT_INDEX(entity, int)
@@ -76,7 +72,6 @@ constexpr uint64_t kNatSetMaterialFillForEnt   = 0x4D610E569969AA00ull;  // _SET
 // by `node tools/extract-material-names.mjs` and applied by mcp/lang/modules/materials.mjs.
 constexpr uint32_t kHashDiffuseTex      = 0xC8E8C282u;  // joaat("DiffuseTex")
 constexpr uint32_t kHashEmissiveColor   = 0x7AB0FD74u;  // float3 RGB emissive colour on standard_emissive* (live visual proof)
-constexpr uint32_t kHashEmissiveMult    = 0x5EEBED48u;  // joaat("emissiveMultiplier")
 constexpr uint32_t kHashTintOverride    = 0xF08653A5u;  // joaat("tintOverride"), float4 [r, g, b, strength]
 constexpr uint32_t kHashAlbedoTint      = 0xB1B16AAFu;  // default [1,1,1] float3 colour tint on standard shaders
 constexpr uint32_t kHashMatDiffuseColor = 0x628A309Du;  // joaat("matDiffuseColor")
@@ -120,22 +115,33 @@ const char* coreParamName(uint32_t h) {
 }
 
 // Struct offsets
-constexpr uint32_t kEntModelInfoOff = 0x20u;
-constexpr uint32_t kEntDrawHdrOff   = 0x28u;
-constexpr uint32_t kEntEcsIdOff     = 0x9Cu;
+constexpr FldOf kEntModelInfoOff = fld::entity_model_info;
+constexpr FldOf kEntDrawHdrOff = fld::entity_draw_data;
+constexpr FldOf kEntEcsIdOff = fld::entity_number;
 constexpr uint32_t kModelKeyOff     = 0x60u;
 constexpr uint32_t kModelJoaatOff   = 0x68u;
 constexpr uint32_t kDhDrawableOff   = 0x08u;
 constexpr uint32_t kDhFxCountOff    = 0x1Cu;
 constexpr uint32_t kDhFxArrayOff    = 0x20u;
 constexpr uint32_t kDhFxMaskOff     = 0x28u;
-constexpr uint32_t kDhCloneGateOff  = 0x11Cu;
-constexpr uint32_t kDhCloneFlagOff  = 0x127u;
+constexpr FldOf kDhCloneGateOff = fld::shader_clone_index;
+constexpr FldOf kDhCloneFlagOff = fld::shader_clone_flags;
 constexpr uint8_t  kDhCloneFlagBit  = 0x10u;
 constexpr uint32_t kDhVarFlagOff    = 0x129u;
 constexpr uint8_t  kDhVarGateBit    = 0x04u;
 constexpr uint16_t kDhPinnedGate    = 0xFFFEu;
+// A ped is dressed in pieces (head, hands, each garment). Its draw data keeps them, each piece with up to three levels of
+// detail, and for each of those a shader group made for this one ped (read live on the player: 19 pieces, their groups
+// 0x80 apart and none of them the drawable's own). So a piece can be written without cloning anything.
+constexpr uint32_t kDhPedLookOff    = 0x150u;  // fwDrawData of a ped -> the look
+constexpr uint32_t kLookCountOff    = 0x28u;   // u32
+constexpr uint32_t kLookPiecesOff   = 0x30u;   // -> pieces, 0x50 bytes each: three of { drawable, shader group, u64 flags }
+constexpr uint32_t kPieceSize = 0x50u, kPieceLodSize = 0x18u, kPieceLods = 3u, kMaxPieces = 64u;
 constexpr uint32_t kDrShaderGrpOff  = 0x10u;
+constexpr uint32_t kDhClothGroupOff = 0x380u;  // draw data of a cloth prop -> the shader group it is drawn with: the model's
+constexpr uint32_t kDhClothMineOff  = 0x388u;  // 1: that group is this one thing's own, and the game ends it with the draw data
+constexpr uint32_t kDhClothReadyOff = 0x934u;  // bit 0: it has been made ready to be drawn, and only then is the group there
+constexpr uint32_t kShaderSize = 0x40u, kShPassesOff = 0x3Cu;  // passes: which parts of the picture the shader is drawn in
 constexpr uint32_t kSgShadersArrOff = 0x10u;
 constexpr uint32_t kSgShaderCntOff  = 0x18u;
 constexpr uint32_t kShEffectOff     = 0x00u;
@@ -148,39 +154,10 @@ constexpr uint32_t kFxNameHashOff   = 0xD10u;
 constexpr uint32_t kFxIndexOff      = 0xD14u;
 constexpr uint32_t kLayParamsArrOff = 0x50u;
 
-struct NamedSig { const char* name; uint64_t rva; uint8_t len; uint8_t bytes[24]; };
-
-constexpr NamedSig kReadSigs[] = {
-    {"entity_resolve", kEntityResolveRva, 16, {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x56, 0x71, 0x0E, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48}},
-    {"does_have_drawable", kDoesHaveDrawableRva, 16, {0x48, 0x85, 0xC9, 0x74, 0x12, 0x48, 0x8B, 0x41, 0x28, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x48, 0x83}},
-    {"grmShader_place", kShaderPlaceRva, 16, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x68}},
-    {"grmShader_getTex", kGetTexRva, 16, {0x48, 0x8B, 0x04, 0xD1, 0x48, 0x85, 0xC0, 0x79, 0x3C, 0x48, 0xB9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}},
-    {"drawable_walk", kDrawableWalkRva, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28}},
-};
-
-constexpr NamedSig kCloneSigs[] = {
-    {"clone_for_dh", kCloneForDhRva, 16, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF9, 0x7F, 0x74}},
-    {"get_cloned_sg", kGetClonedSgRva, 16, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x66, 0x83, 0xB9, 0x1C, 0x01, 0x00, 0x00, 0xFF, 0x0F, 0x94}},
-    {"remove_cloned_sg", kRemoveClonedSgRva, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x48}},
-};
-
-constexpr NamedSig kSetTexSig = {
-    "grmShader_setTexture", kSetTextureRva, 16,
-    {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x45, 0x84, 0xC0, 0x0F, 0x85, 0x86, 0x00}
-};
-
-// Note: vodka/larp places a 5-byte E9 detour at +0 of grmShader::SetVar (0x04F96890) and
-// UpdateGpuTextureSlot (0x04F669B0) to sync host D3D12 buffers/descriptors; bytes from +6 onward remain intact.
-constexpr NamedSig kSetVarTailSig = {
-    "grmShader_setVar_body", kShaderSetVarRva + 6, 22,
-    {0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x84, 0xD2, 0x0F, 0x84, 0x85, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x01, 0x48, 0x89}
-};
+// Note: vodka/larp places a 5-byte E9 detour at +0 of grmShader::SetVar and UpdateGpuTextureSlot to sync host D3D12
+// buffers/descriptors; bytes from +6 onward remain intact, and only those are compared (needs.h: skip 6).
 constexpr uint8_t kSetVarOrigHead[6] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55};
 
-constexpr NamedSig kUpdateGpuTexTailSig = {
-    "grmShader_updateGpuTex_body", kUpdateGpuTexRva + 6, 14,
-    {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x41, 0x30, 0x48, 0x85, 0xC0}
-};
 constexpr uint8_t kUpdateGpuTexOrigHead[6] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54};
 
 // varType byte size table (exact match to RVA 0x061EDA10 in build 1794606036)
@@ -270,19 +247,7 @@ bool materialsReadAvailable(std::string* why = nullptr) {
         return ok;
     }
     if (g_readState == 0) {
-        g_readState = -1;
-        if (!checkBuild1794606036(&g_readWhy)) {
-            // g_readWhy populated
-        } else {
-            g_readState = 1;
-            for (const auto& s : kReadSigs) {
-                if (!checkSig(s.rva, s.bytes, s.len)) {
-                    g_readState = -1;
-                    g_readWhy = std::string(s.name) + " signature mismatch at RVA " + hex(s.rva);
-                    break;
-                }
-            }
-        }
+        g_readState = buildHas(GamePart::materials, &g_readWhy) ? 1 : -1;
     }
     if (g_readState < 0 && why) *why = g_readWhy;
     return g_readState > 0;
@@ -293,7 +258,7 @@ bool materialsWriteAvailable(std::string* why = nullptr) {
     if (simMode()) return true;
     if (g_setVarState == 0) {
         uint8_t head[6] = {};
-        const bool tailOk = checkSig(kSetVarTailSig.rva, kSetVarTailSig.bytes, kSetVarTailSig.len);
+        const bool tailOk = buildHas(GamePart::materials_set, &g_setVarWhy);
         const bool headOk = readMem(gameBaseAddr() + kShaderSetVarRva, head, sizeof(head)) &&
                             (std::memcmp(head, kSetVarOrigHead, 6) == 0 || head[0] == 0xE9 ||
                              (head[0] == 0xFF && head[1] == 0x25));
@@ -301,12 +266,47 @@ bool materialsWriteAvailable(std::string* why = nullptr) {
             g_setVarState = 1;
         } else {
             g_setVarState = -1;
-            g_setVarWhy = "grmShader::SetVar signature mismatch at RVA " + hex(kShaderSetVarRva);
+            if (tailOk) g_setVarWhy = "grmShader::SetVar signature mismatch at RVA " + hex(kShaderSetVarRva);
         }
     }
     if (g_setVarState < 0 && why) *why = g_setVarWhy;
     return g_setVarState > 0;
 }
+
+struct CloneCalls {
+    uint64_t alloc = 0, copy = 0, lock = 0, unlock = 0, grow = 0, mutex = 0;
+    clonetable::Head* head = nullptr;
+};
+
+// Reads out of the code of CloneForDh which functions it calls and where its table lies. Every part has to fit the others:
+// a build where one is missing gets no colours for one entity, and says so.
+bool findCloneCalls(uint64_t base, uint64_t fn, CloneCalls& c, std::string& why) {
+    std::vector<uint8_t> b(0x2A0);
+    if (!readMem(fn, b.data(), b.size())) { why = "the code that copies a shader group cannot be read"; return false; }
+    auto rel = [&](size_t at) { int32_t d = 0; std::memcpy(&d, &b[at], 4); return fn + at + 4 + int64_t(d); };
+    auto is = [&](size_t at, std::initializer_list<uint8_t> x) { return at + x.size() <= b.size() && std::equal(x.begin(), x.end(), b.begin() + ptrdiff_t(at)); };
+    uint64_t groups = 0, count = 0, list = 0;
+    size_t made = 0;
+    for (size_t i = 0; i + 12 <= b.size(); ++i) {
+        if (is(i, {0x48, 0x8D, 0x0D}) && b[i + 7] == 0xE8) {  // lea rcx, [the lock]; call: the first takes it, the last gives it back
+            if (!c.mutex) { c.mutex = rel(i + 3); c.lock = rel(i + 8); }
+            else if (rel(i + 3) == c.mutex) c.unlock = rel(i + 8);
+        }
+        if (!c.alloc && is(i, {0xB9, 0x38, 0, 0, 0, 0xE8})) { c.alloc = rel(i + 6); made = i; }           // mov ecx, 0x38; call
+        if (c.alloc && !c.copy && i > made && is(i, {0x48, 0x89, 0xDA, 0xE8})) c.copy = rel(i + 4);       // mov rdx, rbx; call
+        if (!c.grow && is(i, {0x01, 0xC9, 0xE8})) c.grow = rel(i + 3);                                     // add ecx, ecx; call
+        if (!groups && is(i, {0x8B, 0x05})) groups = rel(i + 2);                                          // mov eax, [groups]
+        if (!list && is(i, {0x48, 0x8B, 0x15})) list = rel(i + 3);                                        // mov rdx, [list]
+        if (!count && is(i, {0x8B, 0x0D}) && (i == 0 || b[i - 1] != 0x48)) count = rel(i + 2);            // mov ecx, [count]
+    }
+    uint32_t pe = 0, image = 0;
+    if (!readMem(base + 0x3C, &pe, 4) || !readMem(base + pe + 0x18 + 0x38, &image, 4)) image = 0;
+    for (uint64_t at : {c.alloc, c.copy, c.lock, c.unlock, c.grow, c.mutex}) if (at < base || at >= base + image) { why = "a function the game copies a shader group with was not found on this build"; return false; }
+    if (c.lock == c.unlock || count != groups + 4 || list != groups + 8 || c.mutex != groups + 0x10) { why = "the table of copied shader groups is laid out in another way on this build"; return false; }
+    c.head = reinterpret_cast<clonetable::Head*>(groups);
+    return true;
+}
+CloneCalls g_cloneCalls;
 
 bool materialsCloneAvailable(std::string* why = nullptr) {
     if (!materialsReadAvailable(why)) return false;
@@ -317,14 +317,7 @@ bool materialsCloneAvailable(std::string* why = nullptr) {
         return ok;
     }
     if (g_cloneState == 0) {
-        g_cloneState = 1;
-        for (const auto& s : kCloneSigs) {
-            if (!checkSig(s.rva, s.bytes, s.len)) {
-                g_cloneState = -1;
-                g_cloneWhy = std::string(s.name) + " signature mismatch at RVA " + hex(s.rva);
-                break;
-            }
-        }
+        g_cloneState = buildHas(GamePart::materials_own, &g_cloneWhy) && findCloneCalls(gameBaseAddr(), gameBaseAddr() + kCloneForDhRva, g_cloneCalls, g_cloneWhy) ? 1 : -1;
     }
     if (g_cloneState < 0 && why) *why = g_cloneWhy;
     return g_cloneState > 0;
@@ -340,8 +333,8 @@ bool materialsTextureWriteAvailable(std::string* why = nullptr) {
     }
     if (g_setTexState == 0) {
         uint8_t head[6] = {};
-        const bool entryOk = checkSig(kSetTexSig.rva, kSetTexSig.bytes, kSetTexSig.len);
-        const bool tailOk = checkSig(kUpdateGpuTexTailSig.rva, kUpdateGpuTexTailSig.bytes, kUpdateGpuTexTailSig.len);
+        const bool entryOk = fits(kSetTextureRva);
+        const bool tailOk = buildHas(GamePart::materials_texture);
         const bool headOk = readMem(gameBaseAddr() + kUpdateGpuTexRva, head, sizeof(head)) &&
                             (std::memcmp(head, kUpdateGpuTexOrigHead, 6) == 0 || head[0] == 0xE9 ||
                              (head[0] == 0xFF && head[1] == 0x25));
@@ -361,9 +354,7 @@ bool materialsTextureWriteAvailable(std::string* why = nullptr) {
 bool ecsLookupAvailable() {
     if (simMode()) return false;
     if (g_ecsState == 0) {
-        g_ecsState = checkSig(b1794606036::body::kEntityFromIdSig.rva,
-                              b1794606036::body::kEntityFromIdSig.bytes,
-                              b1794606036::body::kEntityFromIdSig.len) ? 1 : -1;
+        g_ecsState = fits(kEcsEntityFromIdRva) ? 1 : -1;
     }
     return g_ecsState > 0;
 }
@@ -412,17 +403,6 @@ unsigned sehShaderSetTexture(uint64_t fnAddr, uint64_t shaderPtr, uint16_t slot,
     }
 }
 
-unsigned sehCloneForDh(uint64_t fnAddr, uint64_t dhPtr, uint64_t* sgOut) {
-    __try {
-        *sgOut = reinterpret_cast<uint64_t(__fastcall*)(void*)>(fnAddr)(reinterpret_cast<void*>(dhPtr));
-        return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *sgOut = 0;
-        const unsigned code = static_cast<unsigned>(GetExceptionCode());
-        return code ? code : 1u;
-    }
-}
-
 unsigned sehGetClonedSg(uint64_t fnAddr, uint64_t dhPtr, uint64_t* sgOut) {
     __try {
         *sgOut = reinterpret_cast<uint64_t(__fastcall*)(void*)>(fnAddr)(reinterpret_cast<void*>(dhPtr));
@@ -434,9 +414,58 @@ unsigned sehGetClonedSg(uint64_t fnAddr, uint64_t dhPtr, uint64_t* sgOut) {
     }
 }
 
-unsigned sehRemoveClonedSg(uint64_t fnAddr, uint64_t dhPtr) {
+// An entity's own copy of its shader group. The game's function for it (CloneForDh) is not called: it leaves an entry of
+// the same address as it is, and marks the copy so that the thread that draws may throw it away before it is held. What
+// that function does is done here step by step, with the functions it calls and under its own lock; where they are is read
+// from its code (cloneCalls). The drawing code (GetClonedSg) looks into the table when the number at +0x11C is not 0xFFFF;
+// 0xFFFE makes it look without the mark, by which the game would drop the copy at every frame.
+unsigned sehOwnCopy(const CloneCalls& c, uint64_t dhPtr, uint64_t sharedSg, uint64_t* sgOut, uint64_t* oldOut) {
+    *sgOut = *oldOut = 0;
+    volatile bool locked = false;
+    auto* const mutex = reinterpret_cast<void*>(c.mutex);
     __try {
-        reinterpret_cast<void(__fastcall*)(void*)>(fnAddr)(reinterpret_cast<void*>(dhPtr));
+        void* const mem = reinterpret_cast<void*(__fastcall*)(uint32_t)>(c.alloc)(0x38);
+        if (!mem) return 2u;
+        reinterpret_cast<void*(__fastcall*)(void*, void*)>(c.copy)(mem, reinterpret_cast<void*>(sharedSg));
+        reinterpret_cast<void(__fastcall*)(void*)>(c.lock)(mutex);
+        locked = true;
+        bool in = clonetable::put(*c.head, dhPtr, uint64_t(mem), oldOut);
+        if (!in) {
+            reinterpret_cast<void(__fastcall*)(uint32_t)>(c.grow)(c.head->count * 2);
+            in = clonetable::put(*c.head, dhPtr, uint64_t(mem), oldOut);
+        }
+        if (in) *reinterpret_cast<volatile uint16_t*>(dhPtr + kDhCloneGateOff) = kDhPinnedGate;  // only once it can be found
+        reinterpret_cast<void(__fastcall*)(void*)>(c.unlock)(mutex);
+        locked = false;
+        *sgOut = uint64_t(mem);
+        return in ? 0u : 3u;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        __try { if (locked) reinterpret_cast<void(__fastcall*)(void*)>(c.unlock)(mutex); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        return code ? code : 1u;
+    }
+}
+
+// The same for a cloth prop, in the place its draw data has for a group of its own: the game ends it with the draw data.
+unsigned sehOwnCloth(const CloneCalls& c, uint64_t dhPtr, uint64_t group, uint64_t* sgOut) {
+    *sgOut = 0;
+    __try {
+        void* const mem = reinterpret_cast<void*(__fastcall*)(uint32_t)>(c.alloc)(0x38);
+        if (!mem) return 2u;
+        reinterpret_cast<void*(__fastcall*)(void*, void*)>(c.copy)(mem, reinterpret_cast<void*>(group));
+        *sgOut = uint64_t(mem);
+        *reinterpret_cast<volatile uint64_t*>(dhPtr + kDhClothGroupOff) = uint64_t(mem);
+        *reinterpret_cast<volatile uint8_t*>(dhPtr + kDhClothMineOff) = 1;
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        return code ? code : 1u;
+    }
+}
+unsigned sehClothBack(uint64_t dhPtr, uint64_t group, uint8_t mine) {
+    __try {
+        *reinterpret_cast<volatile uint8_t*>(dhPtr + kDhClothMineOff) = mine;
+        *reinterpret_cast<volatile uint64_t*>(dhPtr + kDhClothGroupOff) = group;
         return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         const unsigned code = static_cast<unsigned>(GetExceptionCode());
@@ -444,21 +473,91 @@ unsigned sehRemoveClonedSg(uint64_t fnAddr, uint64_t dhPtr) {
     }
 }
 
-// Pin/unpin a CloneForDh entry against fwDrawData::AddToDrawList's per-frame RemoveClonedSg (0x0008F647):
-//   - GetClonedSg (0x05094FA0) looks up (dh -> clonedSg) in 0x0876FE38 whenever (dh+0x11C != 0xFFFF) || (dh+0x127 & 0x10).
-//   - RemoveClonedSg (0x05238060) returns immediately whenever (dh+0x127 & 0x10) == 0.
-// Write ordering guarantees zero race window with the render thread in both directions.
-unsigned sehPinClonedDh(uint64_t dhPtr, bool pin) {
+// Takes the copy out of the table; it is not destroyed here. live: the draw data still belongs to the entity and may be
+// written. First the number, then the entry: a thread that still looks waits for the lock, finds nothing, reads the number
+// again and draws with the model's own materials.
+unsigned sehLetGo(const CloneCalls& c, uint64_t dhPtr, uint64_t sg, bool live, bool* wasThere) {
+    *wasThere = false;
+    volatile bool locked = false;
+    auto* const mutex = reinterpret_cast<void*>(c.mutex);
     __try {
-        auto* gate = reinterpret_cast<volatile uint16_t*>(dhPtr + kDhCloneGateOff);
-        auto* flg  = reinterpret_cast<volatile uint8_t*>(dhPtr + kDhCloneFlagOff);
-        if (pin) {
-            *gate = kDhPinnedGate;
-            *flg = uint8_t(*flg & ~kDhCloneFlagBit);
-        } else {
-            *flg = uint8_t(*flg | kDhCloneFlagBit);
-            *gate = 0xFFFFu;
-        }
+        reinterpret_cast<void(__fastcall*)(void*)>(c.lock)(mutex);
+        locked = true;
+        auto* const number = reinterpret_cast<volatile uint16_t*>(dhPtr + kDhCloneGateOff);
+        if (live && *number == kDhPinnedGate) *number = 0xFFFFu;
+        *wasThere = clonetable::take(*c.head, dhPtr, sg) == sg;
+        reinterpret_cast<void(__fastcall*)(void*)>(c.unlock)(mutex);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        __try { if (locked) reinterpret_cast<void(__fastcall*)(void*)>(c.unlock)(mutex); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        return code ? code : 1u;
+    }
+}
+
+unsigned sehShaderCopy(uint64_t allocFn, uint64_t copyFn, uint64_t from, uint64_t* out) {
+    *out = 0;
+    __try {
+        void* const mem = reinterpret_cast<void*(__fastcall*)(uint32_t)>(allocFn)(kShaderSize);
+        if (!mem) return 2u;
+        std::memset(mem, 0, kShaderSize);
+        reinterpret_cast<void(__fastcall*)(const void*, void*)>(copyFn)(reinterpret_cast<const void*>(from), mem);
+        *out = uint64_t(mem);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        return code ? code : 1u;
+    }
+}
+
+unsigned sehShaderEnd(uint64_t endFn, uint64_t freeFn, uint64_t shader) {
+    __try {
+        reinterpret_cast<void(__fastcall*)(void*)>(endFn)(reinterpret_cast<void*>(shader));
+        reinterpret_cast<void(__fastcall*)(void*, uint32_t)>(freeFn)(reinterpret_cast<void*>(shader), kShaderSize);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        return code ? code : 1u;
+    }
+}
+
+// Puts a shader at one place of a group, if what is there is still what is expected.
+unsigned sehPutShader(uint64_t place, uint64_t expected, uint64_t shader, bool* put) {
+    *put = false;
+    __try {
+        auto* const at = reinterpret_cast<volatile LONG64*>(place);
+        *put = uint64_t(InterlockedCompareExchange64(at, LONG64(shader), LONG64(expected))) == expected;
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        return code ? code : 1u;
+    }
+}
+
+// The game's way to its own white palette (0x5BFF1C4): 256 points in a row, R8G8B8A8_UNORM_SRGB, one level.
+unsigned sehMakePalette(uint64_t fnAddr, uint64_t name, const uint32_t* pixels, uint64_t* texOut) {
+    *texOut = 0;
+#pragma pack(push, 1)
+    struct Desc { uint16_t width, height, depth; uint8_t shape, format, tiling, use, levels, a, b, c; } d{256, 1, 1, 0, 29, 0xFF, 0, 1, 0, 0, 0};
+#pragma pack(pop)
+    struct Pixels { const void* at; uint64_t rowBytes; uint64_t rest[6]; } data{pixels, 256 * 4, {}};
+    alignas(16) const float clear[4] = {};
+    __try {
+        const uint64_t made = reinterpret_cast<uint64_t(__fastcall*)(uint64_t, const void*, uint32_t, uint32_t, const void*, uint32_t, uint8_t, const void*, const void*, void*)>(fnAddr)(
+            name, &d, 0, 2, &data, 8, 0, clear, nullptr, nullptr);
+        if (!made) return 2u;
+        *texOut = *reinterpret_cast<const uint64_t*>(made + 0x28);  // the part of it that a shader takes
+        return *texOut ? 0u : 2u;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const unsigned code = static_cast<unsigned>(GetExceptionCode());
+        return code ? code : 1u;
+    }
+}
+
+unsigned sehDestroyGroup(uint64_t sg) {
+    __try {
+        const uint64_t first = **reinterpret_cast<uint64_t**>(sg);  // the first entry of its class: destroy, and free with 1
+        reinterpret_cast<void*(__fastcall*)(void*, int)>(first)(reinterpret_cast<void*>(sg), 1);
         return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         const unsigned code = static_cast<unsigned>(GetExceptionCode());
@@ -497,6 +596,8 @@ struct DecodedParam {
 
 struct DecodedShader {
     int index = 0;
+    int piece = -1;  // of a ped: the number of the body part or garment, -1 for the entity's own drawable
+    int lod = 0;     // of that piece: 0 the closest
     uint64_t shaderPtr = 0;
     uint64_t effectPtr = 0;
     uint32_t shaderHash = 0;
@@ -526,9 +627,12 @@ struct EntityMaterials {
     uint64_t shaderGroup = 0;
     bool clonedInstance = false;
     bool canCloneInstance = false;
+    std::string cloneNote;    // why not, when there is more to say than the number at +0x11C
+    uint64_t clothGroup = 0;  // of a prop that is drawn as clothing is: the group its draw data names
     bool hasTintEffect = false;
     int tintIndex = 0;
     bool hasEcsOverrideComp = false;
+    int pieces = 0;  // body parts and garments of a ped that have shaders of their own
     std::vector<DecodedShader> shaders;
     std::string error;
     double elapsedUs = 0;
@@ -549,6 +653,10 @@ struct ClonedRec {
     int connId = -1;
     uint64_t connGen = 0;
     bool simulated = false;
+    uint64_t drawKind = 0;  // the class of the draw data when it got the copy
+    bool cloth = false;     // the copy stands in the draw data itself (clothOf), where clothWas and clothMine were
+    uint64_t clothWas = 0;
+    uint8_t clothMine = 0;
 };
 
 struct OverrideKey {
@@ -574,6 +682,7 @@ struct OverrideRec {
     uint8_t origBytes[16] = {};
     uint8_t curBytes[16] = {};
     EntKey ownerEnt{};  // {0,0} for model_shared; non-zero for per_instance clone
+    EntKey pieceOf{};   // the ped, when the shader is one of its pieces' own
     int connId = -1;
     uint64_t connGen = 0;
     bool simulated = false;
@@ -602,8 +711,10 @@ struct TexOverrideRec {
     uint32_t origHeight = 0;
     uint8_t origEmbedded = 0;
     uint64_t curTexObj = 0;
+    uint64_t curExtRef = 0;
     uint64_t pinnedModelKey = 0;  // source model pinned via REQUEST_MODEL so borrowed TXD stays resident
     EntKey ownerEnt{};  // {0,0} for model_shared; non-zero for per_instance clone
+    EntKey pieceOf{};   // the ped, when the shader is one of its pieces' own
     int connId = -1;
     uint64_t connGen = 0;
     bool simulated = false;
@@ -613,6 +724,26 @@ std::map<EntKey, ClonedRec> g_clonedInstances;
 std::map<OverrideKey, OverrideRec> g_overrides;
 std::map<TexOverrideKey, TexOverrideRec> g_texOverrides;
 std::map<uint64_t, int> g_pinnedSourceModels;
+
+// A shader with another one in its place (materials.set with replace). In an entity's own copy the new one goes with the copy
+// (ownerEnt). A person's pieces have groups of their own that the game ends: there the original waits in
+// orig to be put back, and is ours to end when the group went without it (pieceOf).
+struct Replaced {
+    uint64_t group = 0, ours = 0, orig = 0;
+    int at = 0;
+    uint32_t wasHash = 0;
+    std::string wasName;
+    uint64_t drawHandler = 0, drawKind = 0;
+    uint64_t pinnedModelKey = 0;  // the model that the new shader came from
+    EntKey ownerEnt{}, pieceOf{};
+    int connId = -1;
+    uint64_t connGen = 0;
+};
+std::vector<Replaced> g_replaced;
+const Replaced* replacedBy(uint64_t shaderPtr) {
+    for (const Replaced& r : g_replaced) if (r.ours == shaderPtr) return &r;
+    return nullptr;
+}
 
 void pinSourceModel(uint64_t modelKey) {
     if (!modelKey || simMode()) return;
@@ -624,8 +755,15 @@ void pinSourceModel(uint64_t modelKey) {
     ++cnt;
 }
 
-void unpinSourceModel(uint64_t modelKey) {
-    if (!modelKey || simMode()) return;
+// The pictures under way may still be drawn with what was just taken off a thing: a copied shader group is destroyed, and
+// the model a texture came from let go, a while later (dropRetired).
+struct Retired { uint64_t group, model; double sinceMs; int frames; uint64_t shader = 0; };
+std::vector<Retired> g_retired;
+void retireGroup(uint64_t sg) { g_retired.push_back({sg, 0, nowMs(), 0}); }
+void retireShader(uint64_t shader) { if (shader) g_retired.push_back({0, 0, nowMs(), 0, shader}); }
+void unpinSourceModel(uint64_t modelKey) { if (modelKey && !simMode()) g_retired.push_back({0, modelKey, nowMs(), 0}); }
+
+void letGoOfModel(uint64_t modelKey) {
     auto it = g_pinnedSourceModels.find(modelKey);
     if (it == g_pinnedSourceModels.end()) return;
     if (--it->second <= 0) {
@@ -645,192 +783,45 @@ bool isTexOverridden(uint64_t shaderPtr, uint16_t slot) {
 }
 bool hasOwnerEnt(const EntKey& k) { return k.a != 0 || k.b != 0; }
 
-// ---- Reading an entity's materials (live or simulator) --------------------------------------
-bool readEntityMaterials(Ent e, EntityMaterials& out, bool readParams, bool readTextures, bool preferClone = true) {
-    const double t0 = nowMs();
-    out.ent = e;
-    out.kind = entityKind(e);
+// ---- Reading one shader group ----------------------------------------------------------------
+struct PedPiece { int piece = 0, lod = 0; uint64_t shaderGroup = 0; };
+std::vector<PedPiece> readPedPieces(uint64_t base, uint64_t drawHandler) {
+    std::vector<PedPiece> out;
+    uint64_t look = 0, list = 0, vt = 0;
+    uint32_t count = 0;
+    if (!pointerLike(drawHandler) || !readMem(drawHandler + kDhPedLookOff, &look, 8) || !pointerLike(look)) return out;
+    if (!readMem(look + kLookCountOff, &count, 4) || !count || count > kMaxPieces) return out;
+    if (!readMem(look + kLookPiecesOff, &list, 8) || !pointerLike(list)) return out;
+    std::vector<uint8_t> raw(size_t(count) * kPieceSize);
+    if (!readMem(list, raw.data(), raw.size())) return out;
+    for (uint32_t i = 0; i < count; ++i) for (uint32_t k = 0; k < kPieceLods; ++k) {
+        uint64_t sg = 0;
+        std::memcpy(&sg, raw.data() + size_t(i) * kPieceSize + size_t(k) * kPieceLodSize + 8, 8);
+        if (pointerLike(sg) && readMem(sg, &vt, 8) && vt == base + kShaderGroupVtableRva) out.push_back({int(i), int(k), sg});
+    }
+    return out;
+}
 
-    if (simMode()) {
-        const SimMaterialsV2* sm = simMaterials();
-        if (!sm) { out.error = "simulator materials bridge unavailable"; return false; }
-        SimMatShader shBuf[64] = {};
-        int cloned = 0, hasTint = 0, tintIdx = 0, hasEcs = 0;
-        const int nSh = sm->inspect_entity(e.a, e.b, &out.drawable, &out.shaderGroup,
-                                           &cloned, &hasTint, &tintIdx, &hasEcs, shBuf, 64);
-        if (nSh < 0) { out.error = "entity has no drawable in simulator"; return false; }
-        out.sharedShaderGroup = out.shaderGroup;
-        out.clonedInstance = cloned != 0;
-        out.canCloneInstance = sm->clone_entity != nullptr;
-        out.hasTintEffect = hasTint != 0;
-        out.tintIndex = tintIdx;
-        out.hasEcsOverrideComp = hasEcs != 0;
-        for (int i = 0; i < nSh; ++i) {
-            DecodedShader ds;
-            ds.index = i;
-            ds.shaderPtr = shBuf[i].shaderPtr;
-            ds.effectPtr = shBuf[i].effectPtr;
-            ds.shaderHash = shBuf[i].shaderHash;
-            ds.effectIndex = shBuf[i].effectIndex;
-            if (const char* nm = coreShaderName(ds.shaderHash)) ds.shaderName = nm;
-            ds.role = classifyShaderRole(ds.shaderName);
-            ds.cbufCount = shBuf[i].cbufCount;
-            ds.texCount = shBuf[i].texCount;
-            ds.paramCount = shBuf[i].paramCount;
-            ds.dataSize = shBuf[i].dataSize;
-            SimMatParam pBuf[128] = {};
-            const int nP = sm->inspect_shader(ds.shaderPtr, pBuf, 128);
-            for (int k = 0; k < nP; ++k) {
-                const SimMatParam& sp = pBuf[k];
-                if (sp.kind == 0) {
-                    if (!readTextures) continue;
-                    DecodedTex dt;
-                    dt.slot = int(sp.cbuf);
-                    dt.paramHash = sp.hash;
-                    if (const char* pn = coreParamName(sp.hash)) dt.paramName = pn;
-                    dt.embedded = sp.texEmbedded != 0;
-                    dt.width = sp.texWidth;
-                    dt.height = sp.texHeight;
-                    dt.texObj = sp.texObj;
-                    dt.rawPtr = sp.texObj;
-                    ds.textures.push_back(std::move(dt));
-                } else if (sp.kind == 3) {
-                    if (!readParams) continue;
-                    DecodedParam dp;
-                    dp.handle = sp.handle;
-                    dp.index = k;
-                    dp.hash = sp.hash;
-                    dp.semanticHash = sp.semanticHash;
-                    if (const char* pn = coreParamName(sp.hash)) dp.name = pn;
-                    else if (const char* pn2 = coreParamName(sp.semanticHash)) dp.name = pn2;
-                    dp.varType = sp.varType;
-                    dp.cbuf = sp.cbuf;
-                    dp.byteOff = sp.offset;
-                    dp.arrayCount = sp.arrayCount ? sp.arrayCount : 1;
-                    dp.byteSize = sp.varType < 15 ? kVarTypeBytes[sp.varType] : 0;
-                    if (dp.byteSize >= 4 && dp.byteSize <= 16) {
-                        std::memcpy(dp.raw, sp.vals, dp.byteSize);
-                        dp.decoded = true;
-                    }
-                    ds.params.push_back(std::move(dp));
-                }
-            }
-            out.shaders.push_back(std::move(ds));
-        }
-        out.elapsedUs = (nowMs() - t0) * 1000.0;
-        return true;
-    }
+// A prop that is drawn as clothing is (bags, phone cases, duvets) does not look into the table of copies: its draw data names
+// the group (0x293AF0 fills it in the first time it is drawn), with a flag for one that is this thing's own. ready is false
+// before that: a group put there now would be thrown away.
+struct Cloth { bool is = false, ready = false; uint64_t group = 0; uint8_t mine = 0; };
+Cloth clothOf(uint64_t base, uint64_t drawHandler) {
+    Cloth c;
+    uint64_t kind = 0, vt = 0;
+    uint8_t bits = 0;
+    if (!buildHas(GamePart::materials_replace) || !readMem(drawHandler, &kind, 8) || kind != base + adr::draw_data_cloth) return c;
+    if (!readMem(drawHandler + kDhClothReadyOff, &bits, 1) || !readMem(drawHandler + kDhClothGroupOff, &c.group, 8) || !readMem(drawHandler + kDhClothMineOff, &c.mine, 1)) return c;
+    c.is = true;
+    c.ready = (bits & 1) != 0;
+    if (!c.ready || !pointerLike(c.group) || !readMem(c.group, &vt, 8) || vt != base + kShaderGroupVtableRva) c.group = 0;
+    return c;
+}
 
-    const uint64_t base = gameBaseAddr();
-    out.entPtr = sehResolveEntity(base + kEntityResolveRva, e.a, e.b);
-    if (!pointerLike(out.entPtr)) {
-        out.error = "could not resolve entity pointer from handle";
-        return false;
-    }
-
-    uint8_t entHead[0xA0] = {};
-    if (!readMem(out.entPtr, entHead, sizeof entHead)) {
-        out.error = "entity memory is not readable";
-        return false;
-    }
-    std::memcpy(&out.modelInfoPtr, entHead + kEntModelInfoOff, 8);
-    std::memcpy(&out.drawHandler, entHead + kEntDrawHdrOff, 8);
-    uint32_t ecsId = 0;
-    std::memcpy(&ecsId, entHead + kEntEcsIdOff, 4);
-
-    if (pointerLike(out.modelInfoPtr)) {
-        uint8_t mi[12] = {};
-        if (readMem(out.modelInfoPtr + kModelKeyOff, mi, sizeof mi)) {
-            std::memcpy(&out.modelKey, mi, 8);
-            std::memcpy(&out.modelJoaat, mi + (kModelJoaatOff - kModelKeyOff), 4);
-        }
-    }
-
-    // Check per-instance ECS material override component (g_0ABBE908)
-    if (ecsId && ecsLookupAvailable()) {
-        uint8_t compType = 0;
-        if (readMem(base + kMatCompTypeRva, &compType, 1)) {
-            const uint64_t ecsObj = sehEcsFromId(base + kEcsEntityFromIdRva, ecsId);
-            if (pointerLike(ecsObj)) {
-                uint8_t slotByte = 0x1Eu;
-                if (readMem(ecsObj + uint64_t(compType) * 6 + 0x19, &slotByte, 1) && slotByte != 0x1Eu && slotByte < 30) {
-                    uint64_t compPtr = 0;
-                    if (readMem(ecsObj + uint64_t(slotByte) * 8 + 0xA0, &compPtr, 8) && pointerLike(compPtr)) {
-                        out.hasEcsOverrideComp = true;
-                    }
-                }
-            }
-        }
-    }
-
-    if (!pointerLike(out.drawHandler)) {
-        out.error = "entity has no drawHandler (+0x28 is null)";
-        return false;
-    }
-
-    uint8_t dhBuf[0x30] = {};
-    if (!readMem(out.drawHandler, dhBuf, sizeof dhBuf)) {
-        out.error = "entity drawHandler is not readable";
-        return false;
-    }
-    std::memcpy(&out.drawable, dhBuf + kDhDrawableOff, 8);
-
-    // Check per-instance clone gate (+0x11C == 0xFFFF), active clone flag (+0x127 & 0x10), and +0x129 bit 2 (variant gate writer)
-    uint16_t cloneGate = 0;
-    uint8_t cloneFlags = 0, varFlags = 0;
-    if (readMem(out.drawHandler + kDhCloneGateOff, &cloneGate, 2) &&
-        readMem(out.drawHandler + kDhCloneFlagOff, &cloneFlags, 1) &&
-        readMem(out.drawHandler + kDhVarFlagOff, &varFlags, 1)) {
-        out.canCloneInstance = (cloneGate == 0xFFFFu) && ((varFlags & kDhVarGateBit) == 0);
-    }
-
-    // Check CCustomShaderEffectTint (id == 0 in drawHandler + 0x18 extension list)
-    uint32_t fxCnt = 0;
-    uint64_t fxArr = 0, fxMask = 0;
-    std::memcpy(&fxCnt, dhBuf + kDhFxCountOff, 4);
-    std::memcpy(&fxArr, dhBuf + kDhFxArrayOff, 8);
-    std::memcpy(&fxMask, dhBuf + kDhFxMaskOff, 8);
-    if (((fxMask >> 31) & 1ull) && fxCnt > 0 && fxCnt <= 32 && pointerLike(fxArr)) {
-        uint64_t fxPtrs[32] = {};
-        if (readMem(fxArr, fxPtrs, size_t(fxCnt) * 8)) {
-            for (uint32_t i = 0; i < fxCnt; ++i) {
-                uint32_t id10 = 0xFFFFFFFFu;
-                if (pointerLike(fxPtrs[i]) && readMem(fxPtrs[i] + 0x10, &id10, 4) && id10 == 0) {
-                    out.hasTintEffect = true;
-                    break;
-                }
-            }
-        }
-    }
-    if (out.hasTintEffect && hasNative(kNatGetObjectTintIndex)) {
-        uint64_t a2[2] = {e.a, e.b};
-        int64_t ti = 0;
-        if (callInt(kNatGetObjectTintIndex, a2, 2, &ti)) out.tintIndex = int(ti);
-    }
-
-    if (!pointerLike(out.drawable)) {
-        out.error = "entity has no drawable (drawHandler+0x08 is null)";
-        return false;
-    }
-    if (!readMem(out.drawable + kDrShaderGrpOff, &out.sharedShaderGroup, 8) || !pointerLike(out.sharedShaderGroup)) {
-        out.error = "drawable has no shaderGroup (drawable+0x10 is null)";
-        return false;
-    }
-    out.shaderGroup = out.sharedShaderGroup;
-
-    // If this entity has a per-instance cloned grmShaderGroup (either engine-flagged or pinned by us), read it via GetClonedSg (0x05094FA0)
-    const bool hasActiveClone = ((cloneFlags & kDhCloneFlagBit) != 0) ||
-                                (cloneGate == kDhPinnedGate && g_clonedInstances.count(EntKey{e.a, e.b}) != 0);
-    if (preferClone && hasActiveClone && materialsCloneAvailable()) {
-        uint64_t clonedSg = 0;
-        if (sehGetClonedSg(base + kGetClonedSgRva, out.drawHandler, &clonedSg) == 0 && pointerLike(clonedSg)) {
-            out.shaderGroup = clonedSg;
-            out.clonedInstance = true;
-        }
-    }
-
+// Adds the shaders of one shader group to out.
+bool decodeShaderGroup(uint64_t base, uint64_t shaderGroup, int piece, int lod, EntityMaterials& out, bool readParams, bool readTextures) {
     uint8_t sgBuf[0x20] = {};
-    if (!readMem(out.shaderGroup, sgBuf, sizeof sgBuf)) {
+    if (!readMem(shaderGroup, sgBuf, sizeof sgBuf)) {
         out.error = "shaderGroup is not readable";
         return false;
     }
@@ -844,10 +835,7 @@ bool readEntityMaterials(Ent e, EntityMaterials& out, bool readParams, bool read
         out.error = "shaderGroup vtable mismatch (" + hex(sgVt) + ", expected " + hex(base + kShaderGroupVtableRva) + ")";
         return false;
     }
-    if (shCnt == 0) {
-        out.elapsedUs = (nowMs() - t0) * 1000.0;
-        return true;
-    }
+    if (shCnt == 0) return true;
     if (shCnt > kMaxShaders || !pointerLike(shArr)) {
         out.error = "implausible shader count or pointer (" + std::to_string(shCnt) + ")";
         return false;
@@ -862,7 +850,8 @@ bool readEntityMaterials(Ent e, EntityMaterials& out, bool readParams, bool read
     uint64_t globalTexTable = 0;
     if (readTextures) readMem(base + kGlobalTexTableRva, &globalTexTable, 8);
 
-    out.shaders.reserve(shCnt);
+    const int first = int(out.shaders.size());  // the numbers go on over a ped's pieces
+    out.shaders.reserve(out.shaders.size() + shCnt);
     for (uint16_t i = 0; i < shCnt; ++i) {
         const uint64_t shPtr = shPtrs[i];
         if (!pointerLike(shPtr)) continue;
@@ -870,7 +859,9 @@ bool readEntityMaterials(Ent e, EntityMaterials& out, bool readParams, bool read
         if (!readMem(shPtr, shBuf, sizeof shBuf)) continue;
 
         DecodedShader ds;
-        ds.index = int(i);
+        ds.index = first + int(i);
+        ds.piece = piece;
+        ds.lod = lod;
         ds.shaderPtr = shPtr;
         uint64_t fxPtr = 0, pCbufPtrs = 0, pTexPtrs = 0, pGpuCbufs = 0;
         std::memcpy(&fxPtr, shBuf + kShEffectOff, 8);
@@ -1104,6 +1095,217 @@ bool readEntityMaterials(Ent e, EntityMaterials& out, bool readParams, bool read
         out.shaders.push_back(std::move(ds));
     }
 
+    return true;
+}
+
+// ---- Reading an entity's materials (live or simulator) --------------------------------------
+bool readEntityMaterials(Ent e, EntityMaterials& out, bool readParams, bool readTextures, bool preferClone = true) {
+    const double t0 = nowMs();
+    out.ent = e;
+    out.kind = entityKind(e);
+
+    if (simMode()) {
+        const SimMaterialsV2* sm = simMaterials();
+        if (!sm) { out.error = "simulator materials bridge unavailable"; return false; }
+        SimMatShader shBuf[64] = {};
+        int cloned = 0, hasTint = 0, tintIdx = 0, hasEcs = 0;
+        const int nSh = sm->inspect_entity(e.a, e.b, &out.drawable, &out.shaderGroup,
+                                           &cloned, &hasTint, &tintIdx, &hasEcs, shBuf, 64);
+        if (nSh < 0) { out.error = "entity has no drawable in simulator"; return false; }
+        out.sharedShaderGroup = out.shaderGroup;
+        out.clonedInstance = cloned != 0;
+        out.canCloneInstance = sm->clone_entity != nullptr;
+        out.hasTintEffect = hasTint != 0;
+        out.tintIndex = tintIdx;
+        out.hasEcsOverrideComp = hasEcs != 0;
+        for (int i = 0; i < nSh; ++i) {
+            DecodedShader ds;
+            ds.index = i;
+            ds.shaderPtr = shBuf[i].shaderPtr;
+            ds.effectPtr = shBuf[i].effectPtr;
+            ds.shaderHash = shBuf[i].shaderHash;
+            ds.effectIndex = shBuf[i].effectIndex;
+            if (const char* nm = coreShaderName(ds.shaderHash)) ds.shaderName = nm;
+            ds.role = classifyShaderRole(ds.shaderName);
+            ds.cbufCount = shBuf[i].cbufCount;
+            ds.texCount = shBuf[i].texCount;
+            ds.paramCount = shBuf[i].paramCount;
+            ds.dataSize = shBuf[i].dataSize;
+            SimMatParam pBuf[128] = {};
+            const int nP = sm->inspect_shader(ds.shaderPtr, pBuf, 128);
+            for (int k = 0; k < nP; ++k) {
+                const SimMatParam& sp = pBuf[k];
+                if (sp.kind == 0) {
+                    if (!readTextures) continue;
+                    DecodedTex dt;
+                    dt.slot = int(sp.cbuf);
+                    dt.paramHash = sp.hash;
+                    if (const char* pn = coreParamName(sp.hash)) dt.paramName = pn;
+                    dt.embedded = sp.texEmbedded != 0;
+                    dt.width = sp.texWidth;
+                    dt.height = sp.texHeight;
+                    dt.texObj = sp.texObj;
+                    dt.rawPtr = sp.texObj;
+                    ds.textures.push_back(std::move(dt));
+                } else if (sp.kind == 3) {
+                    if (!readParams) continue;
+                    DecodedParam dp;
+                    dp.handle = sp.handle;
+                    dp.index = k;
+                    dp.hash = sp.hash;
+                    dp.semanticHash = sp.semanticHash;
+                    if (const char* pn = coreParamName(sp.hash)) dp.name = pn;
+                    else if (const char* pn2 = coreParamName(sp.semanticHash)) dp.name = pn2;
+                    dp.varType = sp.varType;
+                    dp.cbuf = sp.cbuf;
+                    dp.byteOff = sp.offset;
+                    dp.arrayCount = sp.arrayCount ? sp.arrayCount : 1;
+                    dp.byteSize = sp.varType < 15 ? kVarTypeBytes[sp.varType] : 0;
+                    if (dp.byteSize >= 4 && dp.byteSize <= 16) {
+                        std::memcpy(dp.raw, sp.vals, dp.byteSize);
+                        dp.decoded = true;
+                    }
+                    ds.params.push_back(std::move(dp));
+                }
+            }
+            out.shaders.push_back(std::move(ds));
+        }
+        out.elapsedUs = (nowMs() - t0) * 1000.0;
+        return true;
+    }
+
+    const uint64_t base = gameBaseAddr();
+    out.entPtr = sehResolveEntity(base + kEntityResolveRva, e.a, e.b);
+    if (!pointerLike(out.entPtr)) {
+        out.error = "could not resolve entity pointer from handle";
+        return false;
+    }
+
+    uint8_t entHead[0xA0] = {};
+    if (!readMem(out.entPtr, entHead, sizeof entHead)) {
+        out.error = "entity memory is not readable";
+        return false;
+    }
+    std::memcpy(&out.modelInfoPtr, entHead + kEntModelInfoOff, 8);
+    std::memcpy(&out.drawHandler, entHead + kEntDrawHdrOff, 8);
+    uint32_t ecsId = 0;
+    std::memcpy(&ecsId, entHead + kEntEcsIdOff, 4);
+
+    if (pointerLike(out.modelInfoPtr)) {
+        uint8_t mi[12] = {};
+        if (readMem(out.modelInfoPtr + kModelKeyOff, mi, sizeof mi)) {
+            std::memcpy(&out.modelKey, mi, 8);
+            std::memcpy(&out.modelJoaat, mi + (kModelJoaatOff - kModelKeyOff), 4);
+        }
+    }
+
+    // Check per-instance ECS material override component (g_0ABBE908)
+    if (ecsId && ecsLookupAvailable()) {
+        uint8_t compType = 0;
+        if (readMem(base + kMatCompTypeRva, &compType, 1)) {
+            const uint64_t ecsObj = sehEcsFromId(base + kEcsEntityFromIdRva, ecsId);
+            if (pointerLike(ecsObj)) {
+                uint8_t slotByte = 0x1Eu;
+                if (readMem(ecsObj + uint64_t(compType) * 6 + 0x19, &slotByte, 1) && slotByte != 0x1Eu && slotByte < 30) {
+                    uint64_t compPtr = 0;
+                    if (readMem(ecsObj + uint64_t(slotByte) * 8 + 0xA0, &compPtr, 8) && pointerLike(compPtr)) {
+                        out.hasEcsOverrideComp = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!pointerLike(out.drawHandler)) {
+        out.error = "entity has no drawHandler (+0x28 is null)";
+        return false;
+    }
+
+    uint8_t dhBuf[0x30] = {};
+    if (!readMem(out.drawHandler, dhBuf, sizeof dhBuf)) {
+        out.error = "entity drawHandler is not readable";
+        return false;
+    }
+    std::memcpy(&out.drawable, dhBuf + kDhDrawableOff, 8);
+
+    // Check per-instance clone gate (+0x11C == 0xFFFF), active clone flag (+0x127 & 0x10), and +0x129 bit 2 (variant gate writer)
+    uint16_t cloneGate = 0;
+    uint8_t cloneFlags = 0, varFlags = 0;
+    if (readMem(out.drawHandler + kDhCloneGateOff, &cloneGate, 2) &&
+        readMem(out.drawHandler + kDhCloneFlagOff, &cloneFlags, 1) &&
+        readMem(out.drawHandler + kDhVarFlagOff, &varFlags, 1)) {
+        out.canCloneInstance = (cloneGate == 0xFFFFu) && ((varFlags & kDhVarGateBit) == 0);
+    }
+
+    // Check CCustomShaderEffectTint (id == 0 in drawHandler + 0x18 extension list)
+    uint32_t fxCnt = 0;
+    uint64_t fxArr = 0, fxMask = 0;
+    std::memcpy(&fxCnt, dhBuf + kDhFxCountOff, 4);
+    std::memcpy(&fxArr, dhBuf + kDhFxArrayOff, 8);
+    std::memcpy(&fxMask, dhBuf + kDhFxMaskOff, 8);
+    if (((fxMask >> 31) & 1ull) && fxCnt > 0 && fxCnt <= 32 && pointerLike(fxArr)) {
+        uint64_t fxPtrs[32] = {};
+        if (readMem(fxArr, fxPtrs, size_t(fxCnt) * 8)) {
+            for (uint32_t i = 0; i < fxCnt; ++i) {
+                uint32_t id10 = 0xFFFFFFFFu;
+                if (pointerLike(fxPtrs[i]) && readMem(fxPtrs[i] + 0x10, &id10, 4) && id10 == 0) {
+                    out.hasTintEffect = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (out.hasTintEffect && hasNative(kNatGetObjectTintIndex)) {
+        uint64_t a2[2] = {e.a, e.b};
+        int64_t ti = 0;
+        if (callInt(kNatGetObjectTintIndex, a2, 2, &ti)) out.tintIndex = int(ti);
+    }
+
+    if (!pointerLike(out.drawable)) {
+        out.error = "entity has no drawable (drawHandler+0x08 is null)";
+        return false;
+    }
+    if (!readMem(out.drawable + kDrShaderGrpOff, &out.sharedShaderGroup, 8) || !pointerLike(out.sharedShaderGroup)) {
+        out.error = "drawable has no shaderGroup (drawable+0x10 is null)";
+        return false;
+    }
+    out.shaderGroup = out.sharedShaderGroup;
+
+    // If this entity has a per-instance cloned grmShaderGroup (either engine-flagged or pinned by us), read it via GetClonedSg (0x05094FA0)
+    const bool hasActiveClone = ((cloneFlags & kDhCloneFlagBit) != 0) ||
+                                (cloneGate == kDhPinnedGate && g_clonedInstances.count(EntKey{e.a, e.b}) != 0);
+    if (preferClone && hasActiveClone && materialsCloneAvailable()) {
+        uint64_t clonedSg = 0;
+        if (sehGetClonedSg(base + kGetClonedSgRva, out.drawHandler, &clonedSg) == 0 && pointerLike(clonedSg)) {
+            out.shaderGroup = clonedSg;
+            out.clonedInstance = true;
+        }
+    }
+
+    if (const Cloth cloth = clothOf(base, out.drawHandler); cloth.is) {
+        if (!cloth.ready) out.canCloneInstance = false;
+        else if (cloth.group) out.canCloneInstance = true;
+        if (!cloth.ready) out.cloneNote = "this prop is drawn as clothing is, and the game makes that ready when it is first in the picture: have the camera on it for a moment, then colour it";
+        if (cloth.group) {
+            const auto rec = g_clonedInstances.find(EntKey{e.a, e.b});
+            const bool ours = rec != g_clonedInstances.end() && rec->second.cloth && rec->second.clonedSg == cloth.group;
+            out.clothGroup = cloth.group;
+            out.sharedShaderGroup = ours ? rec->second.clothWas : cloth.group;
+            out.clonedInstance = ours;
+            out.shaderGroup = preferClone ? cloth.group : out.sharedShaderGroup;
+        }
+    }
+    if (!decodeShaderGroup(base, out.shaderGroup, -1, 0, out, readParams, readTextures)) return false;
+    if (out.kind == "ped") {
+        // A piece that cannot be read is left out: the others still count.
+        std::vector<PedPiece> pieces = readPedPieces(base, out.drawHandler);
+        int last = -1;
+        for (const PedPiece& p : pieces) {
+            const std::string was = out.error;
+            if (decodeShaderGroup(base, p.shaderGroup, p.piece, p.lod, out, readParams, readTextures)) { if (p.piece != last) { ++out.pieces; last = p.piece; } }
+            else out.error = was;
+        }
+    }
     out.elapsedUs = (nowMs() - t0) * 1000.0;
     return true;
 }
@@ -1155,6 +1357,30 @@ struct RestoreOneResult {
     std::string why;
 };
 
+void dropRetired() {
+    for (size_t i = 0; i < g_retired.size();) {
+        Retired& r = g_retired[i];
+        if (++r.frames < 30 || nowMs() - r.sinceMs < 1000) { ++i; continue; }
+        const Retired now = r;
+        g_retired.erase(g_retired.begin() + ptrdiff_t(i));
+        uint64_t vt = 0;
+        if (now.model) letGoOfModel(now.model);
+        else if (now.shader) {
+            if (const unsigned fault = sehShaderEnd(gameBaseAddr() + adr::shader_end, gameBaseAddr() + adr::block_free, now.shader)) evidenceRecord("materials:endShader", "faulted", hex32(fault));
+        }
+        else if (readMem(now.group, &vt, 8) && vt == gameBaseAddr() + kShaderGroupVtableRva) {
+            if (const unsigned fault = sehDestroyGroup(now.group)) evidenceRecord("materials:destroyGroup", "faulted", hex32(fault));
+        }
+    }
+}
+
+uint64_t drawDataOf(Ent e) {
+    const uint64_t at = sehResolveEntity(gameBaseAddr() + kEntityResolveRva, e.a, e.b);
+    uint64_t dh = 0;
+    return pointerLike(at) && readMem(at + kEntDrawHdrOff, &dh, 8) ? dh : 0;
+}
+
+RestoreOneResult releaseCloneRecord(const ClonedRec& rec);
 bool ensureInstanceClone(Ent e, const EntityMaterials& em, int connId, uint64_t connGen,
                          bool& ownedCloneOut, std::string& why) {
     const EntKey ek{e.a, e.b};
@@ -1164,7 +1390,7 @@ bool ensureInstanceClone(Ent e, const EntityMaterials& em, int connId, uint64_t 
     }
     if (!materialsCloneAvailable(&why)) return false;
     if (!em.canCloneInstance) {
-        why = "entity drawHandler+0x11C != 0xFFFF (engine disallows shaderGroup cloning on this entity)";
+        why = !em.cloneNote.empty() ? em.cloneNote : "entity drawHandler+0x11C != 0xFFFF (engine disallows shaderGroup cloning on this entity)";
         return false;
     }
     if (simMode()) {
@@ -1174,56 +1400,127 @@ bool ensureInstanceClone(Ent e, const EntityMaterials& em, int connId, uint64_t 
         ownedCloneOut = true;
         return true;
     }
-    const uint64_t base = gameBaseAddr();
-    uint64_t clonedSg = 0;
-    const unsigned fault = sehCloneForDh(base + kCloneForDhRva, em.drawHandler, &clonedSg);
+    // Its record from before it was drawn from other data, when no frame has passed since.
+    if (const auto it = g_clonedInstances.find(ek); it != g_clonedInstances.end()) {
+        const ClonedRec before = it->second;
+        g_clonedInstances.erase(it);
+        releaseCloneRecord(before);
+    }
+    uint64_t clonedSg = 0, old = 0, drawKind = 0;
+    if (!readMem(em.drawHandler, &drawKind, 8)) { why = "entity drawHandler is not readable"; return false; }
+    if (em.clothGroup) {
+        uint8_t mine = 0;
+        readMem(em.drawHandler + kDhClothMineOff, &mine, 1);
+        if (const unsigned fault = sehOwnCloth(g_cloneCalls, em.drawHandler, em.clothGroup, &clonedSg)) {
+            if (clonedSg) retireGroup(clonedSg);
+            why = "copying the shader group of a cloth prop failed (" + hex32(fault) + ")";
+            return false;
+        }
+        g_clonedInstances[ek] = ClonedRec{e, em.drawHandler, clonedSg, connId, connGen, false, drawKind, true, em.clothGroup, mine};
+        ownedCloneOut = true;
+        return true;
+    }
+    const unsigned fault = sehOwnCopy(g_cloneCalls, em.drawHandler, em.sharedShaderGroup, &clonedSg, &old);
+    if (old) retireGroup(old);  // of an entity that stood at this address before
     if (fault) {
+        if (fault == 3u && clonedSg) { retireGroup(clonedSg); why = "the game's table of copied shader groups takes no more"; return false; }
+        if (fault == 2u) { why = "the game gave no memory for a copy of the shader group"; return false; }
         g_cloneState = -1;
-        g_cloneWhy = "CloneForDh (0x00953A00) faulted (" + hex32(fault) + "); disabled for this session";
+        g_cloneWhy = "copying a shader group faulted (" + hex32(fault) + "); disabled for this session";
         evidenceRecord("materials:cloneForDh", "faulted", g_cloneWhy);
         why = g_cloneWhy;
         return false;
     }
-    if (!pointerLike(clonedSg)) {
-        why = "CloneForDh (0x00953A00) returned null for this entity";
-        return false;
-    }
-    uint64_t vt = 0;
-    if (!readMem(clonedSg, &vt, 8) || vt != base + kShaderGroupVtableRva) {
-        why = "cloned shaderGroup vtable mismatch (" + hex(vt) + ")";
-        return false;
-    }
-    // Pin against fwDrawData::AddToDrawList's per-frame RemoveClonedSg (0x0008F647)
-    const unsigned pinFault = sehPinClonedDh(em.drawHandler, true);
-    if (pinFault) {
-        sehRemoveClonedSg(base + kRemoveClonedSgRva, em.drawHandler);
-        why = "failed to pin cloned drawHandler (" + hex32(pinFault) + ")";
-        return false;
-    }
-    g_clonedInstances[ek] = ClonedRec{e, em.drawHandler, clonedSg, connId, connGen, false};
+    g_clonedInstances[ek] = ClonedRec{e, em.drawHandler, clonedSg, connId, connGen, false, drawKind};
     ownedCloneOut = true;
     return true;
 }
 
-void eraseChildOverridesForEnt(const EntKey& ek) {
+// A thing that was deleted or streamed out is still drawn for a moment, and its draw data is freed when the game is done
+// with it. Taking the entry out before that ends the game (24 December, +0x509510D: the number says there is a copy and the
+// table has none). So the entry, the copy and the models of its textures stay until the draw data is no longer what it was:
+// the first thing its destructor does is to write another class into it. The game itself destroys copies at that moment.
+struct Left { uint64_t drawHandler, kind, group; std::vector<uint64_t> models; };
+std::vector<Left> g_left;
+bool stillDrawData(uint64_t at, uint64_t kindThen) {
+    uint64_t kind = 0;
+    uint16_t number = 0;
+    return readMem(at, &kind, 8) && kind == kindThen && readMem(at + kDhCloneGateOff, &number, 2) && number == kDhPinnedGate;
+}
+// An entry that stays for good is not harmless: a new thing at that address with a variation of its own looks into the table
+// without ever having been coloured. So the list outlasts this module, in a named piece of memory of the game's process
+// whose handle stays open on purpose (as in scale.cpp): the next module goes on with it.
+struct KeptLeft {
+    static constexpr uint32_t kMost = 4096;
+    uint32_t count;
+    struct { uint64_t drawHandler, kind, group; } at[kMost];
+};
+KeptLeft* keptLeft() {
+    static KeptLeft* list = [] {
+        const std::wstring name = L"Local\\AuteurOwnMaterials-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(sizeof(KeptLeft));
+        const HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(KeptLeft), name.c_str());
+        return map ? static_cast<KeptLeft*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(KeptLeft))) : nullptr;
+    }();
+    return list;
+}
+void takeOverLeft() {
+    static bool done = false;
+    if (done || simMode()) return;
+    done = true;
+    KeptLeft* k = keptLeft();
+    for (uint32_t i = 0; k && i < k->count && i < KeptLeft::kMost; ++i) g_left.push_back({k->at[i].drawHandler, k->at[i].kind, k->at[i].group, {}});
+    if (k) k->count = 0;
+}
+void takeOutLeft() {
+    for (size_t i = 0; i < g_left.size() && materialsCloneAvailable();) {
+        if (stillDrawData(g_left[i].drawHandler, g_left[i].kind)) { ++i; continue; }
+        const Left l = g_left[i];
+        g_left.erase(g_left.begin() + ptrdiff_t(i));
+        bool had = false;  // not there: something new at that address was coloured, and its entry went over this one
+        if (const unsigned fault = sehLetGo(g_cloneCalls, l.drawHandler, l.group, false, &had)) {
+            g_cloneState = -1;
+            g_cloneWhy = "taking out the copied shader group of a deleted entity faulted (" + hex32(fault) + "); disabled for this session";
+            evidenceRecord("materials:takeOutLeft", "faulted", g_cloneWhy);
+        }
+        if (had) retireGroup(l.group);
+        for (uint64_t m : l.models) unpinSourceModel(m);
+    }
+}
+
+// Gives the models that its textures came from; whoever calls lets them go.
+std::vector<uint64_t> eraseChildOverridesForEnt(const EntKey& ek) {
+    std::vector<uint64_t> models;
     for (auto it = g_overrides.begin(); it != g_overrides.end();) {
         if (it->second.ownerEnt == ek) it = g_overrides.erase(it);
         else ++it;
     }
     for (auto it = g_texOverrides.begin(); it != g_texOverrides.end();) {
         if (it->second.ownerEnt == ek) {
-            unpinSourceModel(it->second.pinnedModelKey);
+            if (it->second.pinnedModelKey) models.push_back(it->second.pinnedModelKey);
             it = g_texOverrides.erase(it);
         } else {
             ++it;
         }
     }
+    for (size_t i = 0; i < g_replaced.size();) {
+        if (!(g_replaced[i].ownerEnt == ek)) { ++i; continue; }
+        if (g_replaced[i].pinnedModelKey) models.push_back(g_replaced[i].pinnedModelKey);
+        g_replaced.erase(g_replaced.begin() + ptrdiff_t(i));
+    }
+    return models;
+}
+
+struct LeftModel { uint64_t drawHandler, kind, model; };
+std::vector<LeftModel> g_leftModels;
+bool hasClothCopy(const ClonedRec& rec) {
+    uint64_t kind = 0, group = 0;
+    return readMem(rec.drawHandler, &kind, 8) && kind == rec.drawKind && readMem(rec.drawHandler + kDhClothGroupOff, &group, 8) && group == rec.clonedSg;
 }
 
 RestoreOneResult releaseCloneRecord(const ClonedRec& rec) {
     RestoreOneResult r;
     const EntKey ek{rec.ent.a, rec.ent.b};
-    eraseChildOverridesForEnt(ek);
+    std::vector<uint64_t> models = eraseChildOverridesForEnt(ek);
     if (rec.simulated) {
         const SimMaterialsV2* sm = simMaterials();
         if (!sm || !sm->remove_clone) { r.why = "simulator remove_clone unavailable"; return r; }
@@ -1232,37 +1529,73 @@ RestoreOneResult releaseCloneRecord(const ClonedRec& rec) {
         if (!r.ok) { r.stale = true; r.why = "clone already removed"; }
         return r;
     }
-    if (!materialsCloneAvailable(&r.why)) return r;
-    if (!entityExists(rec.ent)) {
-        // ~fwDrawData (0x05237D80) already called RemoveClonedSg(dh) when the entity was destroyed.
+    if (!materialsCloneAvailable(&r.why)) return r;  // the copy stays in use, and so do the models
+    const bool there = entityExists(rec.ent);
+    if (rec.cloth) {
+        if (there && drawDataOf(rec.ent) == rec.drawHandler && hasClothCopy(rec)) {
+            if (const unsigned fault = sehClothBack(rec.drawHandler, rec.clothWas, rec.clothMine)) { r.why = "the group of a cloth prop could not be put back (" + hex32(fault) + ")"; return r; }
+            retireGroup(rec.clonedSg);
+            for (uint64_t m : models) unpinSourceModel(m);
+            r.ok = true;
+            return r;
+        }
+        // The game ends the copy with the draw data; the models its textures came from stay until then.
+        for (uint64_t m : models) g_leftModels.push_back({rec.drawHandler, rec.drawKind, m});
+        if (rec.clothMine) retireGroup(rec.clothWas);
         r.stale = true;
-        r.why = "entity was already deleted (engine ~fwDrawData released the clone)";
+        r.why = there ? "the entity is drawn from other data now" : "entity was already deleted";
         return r;
     }
-    const uint64_t base = gameBaseAddr();
-    const uint64_t entPtr = sehResolveEntity(base + kEntityResolveRva, rec.ent.a, rec.ent.b);
-    uint64_t curDh = 0;
-    if (!pointerLike(entPtr) || !readMem(entPtr + kEntDrawHdrOff, &curDh, 8) || curDh != rec.drawHandler) {
+    if (!there || drawDataOf(rec.ent) != rec.drawHandler) {
+        g_left.push_back({rec.drawHandler, rec.drawKind, rec.clonedSg, std::move(models)});
         r.stale = true;
-        r.why = "entity drawHandler changed or was unloaded";
+        r.why = there ? "the entity is drawn from other data now" : "entity was already deleted";
         return r;
     }
-    // Unpin back to engine-native state (dh+0x127 |= 0x10, dh+0x11C = 0xFFFF) before RemoveClonedSg
-    sehPinClonedDh(rec.drawHandler, false);
-    const unsigned fault = sehRemoveClonedSg(base + kRemoveClonedSgRva, rec.drawHandler);
-    if (fault) {
+    bool had = false;
+    if (const unsigned fault = sehLetGo(g_cloneCalls, rec.drawHandler, rec.clonedSg, true, &had)) {
         g_cloneState = -1;
-        g_cloneWhy = "RemoveClonedSg (0x05238060) faulted (" + hex32(fault) + "); disabled for this session";
+        g_cloneWhy = "giving back a copied shader group faulted (" + hex32(fault) + "); disabled for this session";
         evidenceRecord("materials:removeClonedSg", "faulted", g_cloneWhy);
         r.why = g_cloneWhy;
         return r;
     }
+    if (had) retireGroup(rec.clonedSg);
+    for (uint64_t m : models) unpinSourceModel(m);
     r.ok = true;
     return r;
 }
 
+// A ped's pieces go when it changes clothes or is deleted, and their shaders with them. The next garment can get the same
+// address, so an address alone proves nothing: what stands there now has to be what was put there. If it is not, the piece
+// is another one, and the texture that the old one had is freed memory.
+bool sameTexture(const DecodedTex& now, const TexOverrideRec& rec) {
+    return now.texObj == rec.curTexObj || (rec.curExtRef != 0 && now.extRef == rec.curExtRef);
+}
+bool sameValue(const DecodedParam& now, const OverrideRec& rec) {
+    return now.byteSize == rec.byteSize && std::memcmp(now.raw, rec.curBytes, std::min<size_t>(rec.byteSize, sizeof rec.curBytes)) == 0;
+}
+bool standsThere(const EntityMaterials& em, const TexOverrideRec& rec) {
+    for (const auto& s : em.shaders) if (s.piece >= 0 && s.shaderPtr == rec.shaderPtr && s.effectPtr == rec.effectPtr)
+        for (const auto& x : s.textures) if (x.slot == int(rec.slot)) return sameTexture(x, rec);
+    return false;
+}
+bool standsThere(const EntityMaterials& em, const OverrideRec& rec) {
+    for (const auto& s : em.shaders) if (s.piece >= 0 && s.shaderPtr == rec.shaderPtr && s.effectPtr == rec.effectPtr)
+        for (const auto& x : s.params) if (x.handle == rec.handle) return sameValue(x, rec);
+    return false;
+}
+template <class Rec> bool pieceIsGone(const Rec& rec) {
+    if (hasOwnerEnt(rec.ownerEnt) && !entityExists(Ent{rec.ownerEnt.a, rec.ownerEnt.b})) return true;  // its copy went with it
+    if (!hasOwnerEnt(rec.pieceOf)) return false;
+    const Ent ped{rec.pieceOf.a, rec.pieceOf.b};
+    EntityMaterials em;
+    return !entityExists(ped) || !readEntityMaterials(ped, em, true, true, true) || !standsThere(em, rec);
+}
+
 RestoreOneResult restoreRecord(const OverrideRec& rec) {
     RestoreOneResult r;
+    if (pieceIsGone(rec)) { r.stale = true; r.why = "the entity is gone, or the ped no longer wears this piece"; return r; }
     if (rec.simulated) {
         const SimMaterialsV2* sm = simMaterials();
         if (!sm) { r.why = "simulator materials bridge unavailable"; return r; }
@@ -1294,6 +1627,7 @@ RestoreOneResult restoreRecord(const OverrideRec& rec) {
 
 RestoreOneResult restoreTexRecord(const TexOverrideRec& rec) {
     RestoreOneResult r;
+    if (pieceIsGone(rec)) { r.stale = true; r.why = "the entity is gone, or the ped no longer wears this piece"; return r; }
     if (rec.simulated) {
         const SimMaterialsV2* sm = simMaterials();
         if (!sm || !sm->set_texture) { r.why = "simulator set_texture unavailable"; return r; }
@@ -1328,17 +1662,109 @@ RestoreOneResult restoreTexRecord(const TexOverrideRec& rec) {
     return r;
 }
 
+// Where a shader stands: the group of the entity (or of one of its pieces) that lists it, and its number there.
+bool placeOf(uint64_t base, const EntityMaterials& em, uint64_t shaderPtr, uint64_t& group, int& at) {
+    std::vector<uint64_t> groups{em.shaderGroup};
+    if (em.kind == "ped") for (const PedPiece& p : readPedPieces(base, em.drawHandler)) groups.push_back(p.shaderGroup);
+    for (uint64_t sg : groups) {
+        uint64_t list = 0, one = 0;
+        uint16_t n = 0;
+        if (!readMem(sg + kSgShadersArrOff, &list, 8) || !readMem(sg + kSgShaderCntOff, &n, 2) || n > kMaxShaders) continue;
+        for (int i = 0; i < int(n); ++i) if (readMem(list + uint64_t(i) * 8, &one, 8) && one == shaderPtr) { group = sg; at = i; return true; }
+    }
+    return false;
+}
+
+// Gives a group that the game ends its own shader back. When the group went, ours went with it and the original is ended here.
+// The model ours came from stays until the draw data is another's, as with the copies in g_left.
+RestoreOneResult putShaderBack(const Replaced& rec) {
+    RestoreOneResult r;
+    const Ent e{rec.pieceOf.a, rec.pieceOf.b};
+    EntityMaterials em;
+    uint64_t group = 0, list = 0;
+    int at = 0;
+    const bool there = entityExists(e);
+    if (there && !readEntityMaterials(e, em, false, false, true)) { r.why = "the materials of the entity cannot be read just now: " + em.error; return r; }
+    if (there && placeOf(gameBaseAddr(), em, rec.ours, group, at) && readMem(group + kSgShadersArrOff, &list, 8)) {
+        bool put = false;
+        const unsigned fault = sehPutShader(list + uint64_t(at) * 8, rec.ours, rec.orig, &put);
+        if (fault || !put) { r.why = "the original material could not be put back" + (fault ? " (" + hex32(fault) + ")" : std::string()); return r; }
+        retireShader(rec.ours);
+        unpinSourceModel(rec.pinnedModelKey);
+        r.ok = true;
+        return r;
+    }
+    retireShader(rec.orig);
+    if (rec.pinnedModelKey) g_leftModels.push_back({rec.drawHandler, rec.drawKind, rec.pinnedModelKey});
+    r.stale = true;
+    r.why = there ? "the piece that had it is no longer worn" : "entity was already deleted";
+    return r;
+}
+void dropLeftModels() {
+    for (size_t i = 0; i < g_leftModels.size();) {
+        uint64_t kind = 0;
+        if (readMem(g_leftModels[i].drawHandler, &kind, 8) && kind == g_leftModels[i].kind) { ++i; continue; }
+        unpinSourceModel(g_leftModels[i].model);
+        g_leftModels.erase(g_leftModels.begin() + ptrdiff_t(i));
+    }
+}
+
+// What a script made stays in the world when its client goes, and so does its look: the windows of a car somebody asked
+// for must not turn plain when the session that made it ends. The entity's own copy of its materials goes when the entity
+// does (tickClones). Changes to a shared model, and to things the game itself placed, are still given back here.
+// A person keeps theirs only until the game builds the body anew: with another level of detail (the camera comes much
+// nearer or goes away) or other clothes every piece gets new materials, and the records of the old ones are dropped.
+bool keepsItsLook(Ent e) {
+    bool ours = false;
+    if (entityExists(e)) ledgerForEach([&](const LedgerView& v) { if (v.ent.a == e.a && v.ent.b == e.b && v.alive && v.owner == "auteur") ours = true; });
+    return ours;
+}
+
+// Every change belongs to the client that made it last, and only that client's leaving takes it back, to what the game had
+// there. One entity can carry changes of several clients, so its own copy of the materials stays until the last is gone.
 void restoreForConn(int connId, uint64_t connGen) {
-    for (auto it = g_clonedInstances.begin(); it != g_clonedInstances.end();) {
-        if (it->second.connId == connId && it->second.connGen == connGen) {
-            releaseCloneRecord(it->second);
-            it = g_clonedInstances.erase(it);
-        } else {
-            ++it;
-        }
+    auto leaving = [&](const auto& rec) { return rec.connId == connId && rec.connGen == connGen; };
+    // What keeps its look goes to nobody, record by record: those of a person's pieces have no copy to go with. They are
+    // dropped when the clothes change or the entity goes (tickClones).
+    std::map<EntKey, bool> keeps;
+    auto kept = [&](const EntKey& k) {
+        if (!hasOwnerEnt(k)) return false;
+        auto it = keeps.find(k);
+        if (it == keeps.end()) it = keeps.emplace(k, keepsItsLook(Ent{k.a, k.b})).first;
+        return it->second;
+    };
+    auto handOver = [&](auto& records) {
+        for (auto& kv : records)
+            if (leaving(kv.second) && (kept(kv.second.pieceOf) || kept(kv.second.ownerEnt))) kv.second.connId = -1;
+    };
+    handOver(g_texOverrides);
+    handOver(g_overrides);
+    for (auto& rec : g_replaced) if (leaving(rec) && (kept(rec.pieceOf) || kept(rec.ownerEnt))) rec.connId = -1;
+
+    std::set<EntKey> touched;  // entities with a copy of their own that lose something here
+    for (const auto& kv : g_clonedInstances) if (leaving(kv.second)) touched.insert(kv.first);
+    for (const auto& kv : g_texOverrides) if (leaving(kv.second) && hasOwnerEnt(kv.second.ownerEnt)) touched.insert(kv.second.ownerEnt);
+    for (const auto& kv : g_overrides) if (leaving(kv.second) && hasOwnerEnt(kv.second.ownerEnt)) touched.insert(kv.second.ownerEnt);
+    for (const EntKey& k : touched) {
+        const auto it = g_clonedInstances.find(k);
+        if (it == g_clonedInstances.end()) continue;
+        // A change of somebody who stays (or of nobody) holds the copy, and the copy is theirs from now on.
+        bool held = false;
+        auto look = [&](const auto& rec) {
+            if (held || !(rec.ownerEnt == k) || leaving(rec)) return;
+            held = true;
+            it->second.connId = rec.connId;
+            it->second.connGen = rec.connGen;
+        };
+        for (const auto& kv : g_texOverrides) look(kv.second);
+        for (const auto& kv : g_overrides) look(kv.second);
+        for (const auto& rec : g_replaced) look(rec);
+        if (held) continue;
+        releaseCloneRecord(it->second);  // the whole copy goes, and its records with it
+        g_clonedInstances.erase(it);
     }
     for (auto it = g_texOverrides.begin(); it != g_texOverrides.end();) {
-        if (it->second.connId == connId && it->second.connGen == connGen) {
+        if (leaving(it->second)) {
             restoreTexRecord(it->second);
             unpinSourceModel(it->second.pinnedModelKey);
             it = g_texOverrides.erase(it);
@@ -1347,26 +1773,92 @@ void restoreForConn(int connId, uint64_t connGen) {
         }
     }
     for (auto it = g_overrides.begin(); it != g_overrides.end();) {
-        if (it->second.connId == connId && it->second.connGen == connGen) {
+        if (leaving(it->second)) {
             restoreRecord(it->second);
             it = g_overrides.erase(it);
         } else {
             ++it;
         }
     }
+    for (size_t i = 0; i < g_replaced.size();) {
+        const Replaced rec = g_replaced[i];
+        if (!leaving(rec) || !hasOwnerEnt(rec.pieceOf)) { ++i; continue; }
+        const RestoreOneResult r = putShaderBack(rec);
+        if (r.ok || r.stale) { g_replaced.erase(g_replaced.begin() + ptrdiff_t(i)); continue; }
+        g_replaced[i++].connId = -1;  // nobody's now: it goes with the entity
+    }
+}
+
+// Forgets the changes to garments that people no longer wear, and lets go of the models their textures came from.
+void dropChangedPieces() {
+    std::map<EntKey, std::pair<bool, EntityMaterials>> seen;
+    auto gone = [&](const auto& rec) {
+        if (!hasOwnerEnt(rec.pieceOf)) return false;
+        auto it = seen.find(rec.pieceOf);
+        if (it == seen.end()) {
+            it = seen.emplace(rec.pieceOf, std::make_pair(false, EntityMaterials{})).first;
+            it->second.first = readEntityMaterials(Ent{rec.pieceOf.a, rec.pieceOf.b}, it->second.second, true, true, true);
+        }
+        // One that cannot be read just now is asked again; a restore does not write to it either way.
+        return it->second.first && !standsThere(it->second.second, rec);
+    };
+    for (auto it = g_texOverrides.begin(); it != g_texOverrides.end();)
+        if (gone(it->second)) { unpinSourceModel(it->second.pinnedModelKey); it = g_texOverrides.erase(it); } else ++it;
+    for (auto it = g_overrides.begin(); it != g_overrides.end();)
+        if (gone(it->second)) it = g_overrides.erase(it); else ++it;
+    for (size_t i = 0; i < g_replaced.size();) {
+        const Replaced rec = g_replaced[i];
+        bool lost = false;
+        if (hasOwnerEnt(rec.pieceOf)) {
+            const Ent e{rec.pieceOf.a, rec.pieceOf.b};
+            EntityMaterials em;
+            uint64_t group = 0;
+            int at = 0;
+            lost = !entityExists(e) || (readEntityMaterials(e, em, false, false, true) && !placeOf(gameBaseAddr(), em, rec.ours, group, at));
+        }
+        if (!lost) { ++i; continue; }
+        g_replaced.erase(g_replaced.begin() + ptrdiff_t(i));
+        putShaderBack(rec);
+    }
+    dropLeftModels();
 }
 
 void tickClones(double) {
-    if (g_clonedInstances.empty()) return;
+    for (auto it = g_texOverrides.begin(); it != g_texOverrides.end();) {
+        const EntKey& k = it->second.pieceOf;
+        if (hasOwnerEnt(k) && !entityExists(Ent{k.a, k.b})) { unpinSourceModel(it->second.pinnedModelKey); it = g_texOverrides.erase(it); } else ++it;
+    }
+    for (auto it = g_overrides.begin(); it != g_overrides.end();) {
+        const EntKey& k = it->second.pieceOf;
+        if (hasOwnerEnt(k) && !entityExists(Ent{k.a, k.b})) it = g_overrides.erase(it); else ++it;
+    }
+    static double nextLook = 0;
+    if (nowMs() >= nextLook) { nextLook = nowMs() + 1000; dropChangedPieces(); }
+    dropRetired();
+}
+
+}  // namespace
+
+// Every frame, also in one whose time is used up (runtime.cpp skips the ticks of modules then): an entry that waits for a
+// quieter frame is one that a new thing at the same address can be drawn with.
+void ownMaterialsTick() {
+    takeOverLeft();
     for (auto it = g_clonedInstances.begin(); it != g_clonedInstances.end();) {
-        if (!entityExists(it->second.ent)) {
-            eraseChildOverridesForEnt(it->first);
+        // Gone, drawn from other data, or its draw data has ended: a thing that streamed out exists and has none at all, and
+        // what it gets when it comes back can lie at the same address.
+        const ClonedRec& rec = it->second;
+        const uint64_t data = rec.simulated ? 0 : drawDataOf(rec.ent);
+        if (!entityExists(rec.ent) || (!rec.simulated && ((data && data != rec.drawHandler) || !(rec.cloth ? hasClothCopy(rec) : stillDrawData(rec.drawHandler, rec.drawKind))))) {
+            releaseCloneRecord(it->second);  // drops the records of its changes too
             it = g_clonedInstances.erase(it);
         } else {
             ++it;
         }
     }
+    takeOutLeft();  // last, so what was found just now goes in the same frame
 }
+
+namespace {
 
 void restoreAllShutdown() {
     for (const auto& kv : g_clonedInstances) releaseCloneRecord(kv.second);
@@ -1378,6 +1870,20 @@ void restoreAllShutdown() {
     g_texOverrides.clear();
     for (const auto& kv : g_overrides) restoreRecord(kv.second);
     g_overrides.clear();
+    for (const Replaced& rec : g_replaced) if (hasOwnerEnt(rec.pieceOf)) putShaderBack(rec);
+    g_replaced.clear();
+    for (const LeftModel& l : g_leftModels) letGoOfModel(l.model);
+    g_leftModels.clear();
+    // There is no later for this module. What deleted things left in the table may still be drawn, so the next module takes it
+    // out (keptLeft). The models are let go now, and a copy still in g_retired stays in the game's memory (a few kilobytes),
+    // since destroying it under a picture that is being drawn would end the game.
+    if (KeptLeft* k = g_left.empty() ? nullptr : keptLeft()) {
+        for (const Left& l : g_left) if (k->count < KeptLeft::kMost) k->at[k->count++] = {l.drawHandler, l.kind, l.group};
+    }
+    for (const Left& l : g_left) for (uint64_t m : l.models) letGoOfModel(m);
+    g_left.clear();
+    for (const Retired& r : g_retired) if (r.model) letGoOfModel(r.model);
+    g_retired.clear();
 }
 
 // ---- Request parsing & matching helpers -----------------------------------------------------
@@ -1425,6 +1931,13 @@ bool shaderMatches(const DecodedShader& s, const Json* sel) {
         return false;
     }
     return shaderMatchesOne(s, *sel);
+}
+
+// The selection takes nothing but a ped's own pieces.
+bool onlyPieceShaders(const EntityMaterials& em, const Json* sel) {
+    bool any = false;
+    for (const auto& s : em.shaders) if (shaderMatches(s, sel)) { if (s.piece < 0) return false; any = true; }
+    return any;
 }
 
 const DecodedParam* findParam(const DecodedShader& s, const Json* paramSpec, bool isColorIntent) {
@@ -1523,6 +2036,9 @@ Json opMaterialsInspect(const Json& req, int, uint64_t, std::string& err) {
                       .set("hash", hex32(s.shaderHash))
                       .set("name", s.shaderName.empty() ? Json() : Json(s.shaderName))
                       .set("role", s.role)
+                      .set("piece", s.piece < 0 ? Json() : Json(s.piece))
+                      .set("lod", s.lod)
+                      .set("replaces", replacedBy(s.shaderPtr) ? Json(hex32(replacedBy(s.shaderPtr)->wasHash)) : Json())
                       .set("effectIndex", int(s.effectIndex))
                       .set("cbufCount", int(s.cbufCount))
                       .set("textureCount", int(s.texCount))
@@ -1575,9 +2091,7 @@ Json opMaterialsInspect(const Json& req, int, uint64_t, std::string& err) {
     if (undecodedParams > 0) {
         warnings.push_back(std::to_string(undecodedParams) + " parameter(s) could not be decoded (e.g. matrices or unreadable cbufs); marked decoded: false");
     }
-    if (em.kind == "ped" && em.shaders.size() <= 1) {
-        warnings.push_back("peds use MetaPed composite drawables for clothing/head pieces; drawHandler+0x08 holds only the base drawable");
-    }
+    if (em.kind == "ped" && !em.pieces) warnings.push_back("this ped's body parts and garments could not be read: only its base drawable is listed");
 
     const bool canClone = em.canCloneInstance && materialsCloneAvailable(nullptr);
     Json perInst = Json::object()
@@ -1590,11 +2104,14 @@ Json opMaterialsInspect(const Json& req, int, uint64_t, std::string& err) {
     Json val = Json::object()
                    .set("entity", entStr(e))
                    .set("kind", em.kind)
+                   .set("entityPtr", hex(em.entPtr))
+                   .set("drawHandler", hex(em.drawHandler))
                    .set("drawable", hex(em.drawable))
                    .set("shaderGroup", hex(em.shaderGroup))
                    .set("sharedShaderGroup", hex(em.sharedShaderGroup))
                    .set("clonedInstance", em.clonedInstance)
                    .set("shaderCount", int(em.shaders.size()))
+                   .set("pieces", em.pieces)
                    .set("sharedModel", !em.clonedInstance)
                    .set("perInstance", std::move(perInst))
                    .set("shaders", std::move(shArr))
@@ -1607,6 +2124,143 @@ Json opMaterialsInspect(const Json& req, int, uint64_t, std::string& err) {
                    .set("cloneSupported", materialsCloneAvailable(nullptr))
                    .set("textureSwapSupported", materialsTextureWriteAvailable(nullptr));
     return envelope("verified", kProv, ledgerIdOf(e), std::move(val), std::move(ver), warnings);
+}
+
+// A palette of one colour, made as the game makes its own white one. Kept as long as the game runs: a shader may hold it.
+uint64_t paletteOf(const float c[4], std::string& why) {
+    static std::map<uint32_t, uint64_t> made;
+    static std::string broken;
+    constexpr size_t kMost = 512;
+    if (simMode()) { why = "the simulator has no textures to make"; return 0; }
+    if (!buildHas(GamePart::materials_palette, &why)) return 0;
+    if (!broken.empty()) { why = broken; return 0; }
+    uint32_t rgba = 0xFF000000u;
+    for (int i = 0; i < 3; ++i) rgba |= uint32_t(std::lround(std::clamp(c[i], 0.0f, 1.0f) * 255.0f)) << (8 * i);
+    if (const auto it = made.find(rgba); it != made.end()) return it->second;
+    if (made.size() >= kMost) { why = "512 palettes of one colour were made since the addon was loaded, and no more are made"; return 0; }
+    const std::vector<uint32_t> pixels(256, rgba);
+    uint64_t tex = 0;
+    if (const unsigned fault = sehMakePalette(gameBaseAddr() + adr::texture_make, 0xA07E000000000000ull | rgba, pixels.data(), &tex)) {
+        if (fault == 2u) { why = "the game made no texture"; return 0; }
+        why = broken = "making a palette faulted (" + hex32(fault) + "); disabled for this session";
+        evidenceRecord("materials:palette", "faulted", broken);
+        return 0;
+    }
+    return made[rgba] = tex;
+}
+
+bool materialsReplaceAvailable(std::string* why) {
+    if (simMode()) { if (why) *why = "the simulator does not put one material in the place of another"; return false; }
+    return buildHas(GamePart::materials_replace, why) && materialsCloneAvailable(why);
+}
+
+// Puts a copy of another thing's shader in the place of this entity's: for the kinds whose colour lies in the points of the
+// model or in a list of cloths, where no value and no texture reaches it. It keeps the passes it was drawn in, or a window
+// would be drawn with the walls.
+Json replaceShaders(Ent e, const std::string& target, const Json& spec, const Json* shaderSel, const std::string& scopeReq, int connId, uint64_t connGen, std::string& err) {
+    std::string why;
+    if (!materialsReplaceAvailable(&why)) return envelope("unsupported", kProv, target, {}, {}, {}, why);
+    if (scopeReq == "shared") { err = "materials.set: replace changes one entity: leave scope out"; return {}; }
+    Ent srcEnt{};
+    if (!parseReqEnt(spec, "from", srcEnt, err)) return {};
+    if (srcEnt.a == e.a && srcEnt.b == e.b) { err = "materials.set: replace.from is another entity"; return {}; }
+    EntityMaterials srcEm, em;
+    if (!entityExists(srcEnt) || !readEntityMaterials(srcEnt, srcEm, false, false, true)) return envelope("failed", kProv, target, {}, {}, {}, "replace.from cannot be read: " + srcEm.error);
+    const DecodedShader* src = nullptr;
+    for (const auto& s : srcEm.shaders) if (s.effectPtr && shaderMatches(s, spec.get("sourceShader"))) { src = &s; break; }
+    if (!src) return envelope("failed", kProv, target, {}, {}, {}, "replace.from has no such shader");
+    if (!readEntityMaterials(e, em, false, false, true)) return envelope("failed", kProv, target, {}, {}, {}, em.error);
+    if (std::none_of(em.shaders.begin(), em.shaders.end(), [&](const DecodedShader& s) { return shaderMatches(s, shaderSel); })) return envelope("failed", kProv, target, {}, {}, {}, "no shader of this entity matches");
+    if (!onlyPieceShaders(em, shaderSel)) {
+        bool owned = false;
+        if (!ensureInstanceClone(e, em, connId, connGen, owned, why)) return envelope("failed", kProv, target, {}, {}, {}, why);
+        if (!owned) return envelope("unsupported", kProv, target, {}, {}, {}, "the game made this entity's copy of its materials itself, and ends it when it likes");
+        em = {};
+        if (!readEntityMaterials(e, em, false, false, true)) return envelope("failed", kProv, target, {}, {}, {}, "the copied materials cannot be read: " + em.error);
+    }
+    const uint64_t base = gameBaseAddr();
+    uint64_t drawKind = 0;
+    readMem(em.drawHandler, &drawKind, 8);
+    struct Done { int index; uint64_t ours, from; uint32_t was; std::string wasName; };
+    auto done = std::make_shared<std::vector<Done>>();
+    for (const auto& s : em.shaders) {
+        if (!shaderMatches(s, shaderSel)) continue;
+        uint64_t group = 0, list = 0, ours = 0;
+        int at = 0;
+        // Two levels of detail of a garment can have one group between them: done with the first.
+        if (const auto it = std::find_if(done->begin(), done->end(), [&](const Done& d) { return d.from == s.shaderPtr; }); it != done->end()) {
+            done->push_back({s.index, it->ours, it->from, it->was, it->wasName});
+            continue;
+        }
+        if (!placeOf(base, em, s.shaderPtr, group, at) || !readMem(group + kSgShadersArrOff, &list, 8)) return envelope(done->empty() ? "failed" : "partial", kProv, target, {}, {}, {}, "shader " + std::to_string(s.index) + " was not found in its group");
+        if (const unsigned fault = sehShaderCopy(g_cloneCalls.alloc, base + adr::shader_copy, src->shaderPtr, &ours)) {
+            return envelope(done->empty() ? "failed" : "partial", kProv, target, {}, {}, {}, "copying a shader failed (" + hex32(fault) + ")");
+        }
+        uint32_t passes = 0;
+        if (!spec.boolean("sourcePasses", false) && readMem(s.shaderPtr + kShPassesOff, &passes, 4)) std::memcpy(reinterpret_cast<void*>(ours + kShPassesOff), &passes, 4);
+        const bool piece = s.piece >= 0;
+        // What was changed on the shader that goes: a piece gets it back as the game made it, so that is put right first.
+        for (auto it = g_texOverrides.begin(); it != g_texOverrides.end();) {
+            if (it->first.shaderPtr != s.shaderPtr) { ++it; continue; }
+            if (piece) restoreTexRecord(it->second);
+            unpinSourceModel(it->second.pinnedModelKey);
+            it = g_texOverrides.erase(it);
+        }
+        for (auto it = g_overrides.begin(); it != g_overrides.end();) {
+            if (it->first.shaderPtr != s.shaderPtr) { ++it; continue; }
+            if (piece) restoreRecord(it->second);
+            it = g_overrides.erase(it);
+        }
+        bool put = false;
+        const unsigned fault = sehPutShader(list + uint64_t(at) * 8, s.shaderPtr, ours, &put);
+        if (fault || !put) { retireShader(ours); return envelope(done->empty() ? "failed" : "partial", kProv, target, {}, {}, {}, "the shader could not be put in its place"); }
+        Replaced rec;
+        rec.wasHash = s.shaderHash;
+        rec.wasName = s.shaderName;
+        rec.orig = piece ? s.shaderPtr : 0;
+        // One that was replaced before: the original stays the original.
+        for (size_t i = 0; i < g_replaced.size(); ++i) if (g_replaced[i].ours == s.shaderPtr) {
+            rec.wasHash = g_replaced[i].wasHash;
+            rec.wasName = g_replaced[i].wasName;
+            rec.orig = g_replaced[i].orig;
+            unpinSourceModel(g_replaced[i].pinnedModelKey);
+            g_replaced.erase(g_replaced.begin() + ptrdiff_t(i));
+            break;
+        }
+        if (rec.orig != s.shaderPtr) retireShader(s.shaderPtr);
+        rec.group = group;
+        rec.at = at;
+        rec.ours = ours;
+        rec.drawHandler = em.drawHandler;
+        rec.drawKind = drawKind;
+        rec.pinnedModelKey = srcEm.modelKey;
+        pinSourceModel(srcEm.modelKey);
+        (piece ? rec.pieceOf : rec.ownerEnt) = EntKey{e.a, e.b};
+        rec.connId = connId;
+        rec.connGen = connGen;
+        done->push_back({s.index, ours, s.shaderPtr, rec.wasHash, rec.wasName});
+        g_replaced.push_back(std::move(rec));
+    }
+    const uint32_t wantHash = src->shaderHash;
+    const std::string wantName = src->shaderName;
+    return settleLater("materials.set", kProv, target, connId, connGen, 2, [e, target, done, wantHash, wantName]() -> Json {
+        EntityMaterials after;
+        if (!entityExists(e) || !readEntityMaterials(e, after, false, false, true)) return envelope("partial", kProv, target, {}, {}, {}, "replaced, but not read back: " + after.error);
+        Json changes = Json::array();
+        int confirmed = 0;
+        for (const Done& d : *done) {
+            bool ok = false;
+            for (const auto& s : after.shaders) if (s.index == d.index) ok = s.shaderPtr == d.ours && s.shaderHash == wantHash;
+            confirmed += ok;
+            changes.push(Json::object().set("shaderIndex", d.index).set("shader", wantName.empty() ? hex32(wantHash) : wantName).set("shaderHash", hex32(wantHash)).set("replaces", hex32(d.was)).set("shaderPtr", hex(d.ours)).set("confirmed", ok));
+        }
+        const bool all = confirmed == int(done->size());
+        return envelope(all ? "verified" : confirmed ? "partial" : "failed", kProv, target,
+                        Json::object().set("entity", entStr(e)).set("path", "instance_replace").set("scope", "per_instance").set("clonedInstance", true)
+                            .set("scopeNote", "This one entity is drawn with a copy of another material; entity.restoreMaterials() puts its own back.")
+                            .set("changedCount", int(done->size())).set("confirmed", confirmed).set("changes", std::move(changes)),
+                        Json::object().set("method", "the entity's own list of shaders read back 2 frames later"), {}, all ? "" : "a shader read back differently after 2 frames");
+    });
 }
 
 // ---- Operation: materials.set ---------------------------------------------------------------
@@ -1662,6 +2316,10 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
 
     const Json* texSpec = req.get("texture");
     const Json* shaderSel = req.get("shader");
+    if (const Json* other = req.get("replace")) {
+        if (!other->isObj()) { err = "materials.set: replace is { from: entity, sourceShader? }"; return {}; }
+        return replaceShaders(e, target, *other, shaderSel, scopeReq, connId, connGen, err);
+    }
 
     // Path 2: Texture swap (grmShader::SetTexture @ 0x04F66840 + UpdateGpuTextureSlot @ 0x04F669B0)
     if (texSpec && texSpec->isObj()) {
@@ -1669,20 +2327,31 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
         if (!materialsTextureWriteAvailable(&why)) return envelope("unsupported", kProv, target, {}, {}, {}, why);
 
         Ent srcEnt{};
-        if (!parseReqEnt(*texSpec, "from", srcEnt, err)) return {};
-        if (!entityExists(srcEnt)) return envelope("failed", kProv, target, {}, {}, {}, "texture.from entity does not exist");
+        const Json* flat = texSpec->get("palette");  // a palette of this one colour, made here, in place of another thing's texture
+        DecodedTex flatTex;
+        if (flat) {
+            float c[4] = {1, 1, 1, 1};
+            int n = 0;
+            if (!parseColorArray(*flat, c, n)) { err = "materials.set: texture.palette is one colour, [r, g, b] (0..1 or 0..255)"; return {}; }
+            flatTex.texObj = paletteOf(c, why);
+            if (!flatTex.texObj) return envelope("unsupported", kProv, target, {}, {}, {}, why);
+            flatTex.embedded = true;
+            flatTex.width = 256;
+            flatTex.height = 1;
+        } else if (!parseReqEnt(*texSpec, "from", srcEnt, err)) return {};
+        if (!flat && !entityExists(srcEnt)) return envelope("failed", kProv, target, {}, {}, {}, "texture.from entity does not exist");
 
         EntityMaterials srcEm;
-        if (!readEntityMaterials(srcEnt, srcEm, false, true, true)) {
+        if (!flat && !readEntityMaterials(srcEnt, srcEm, false, true, true)) {
             return envelope("failed", kProv, target, {}, {}, {}, "could not read source entity textures: " + srcEm.error);
         }
         const Json* srcShaderSel = texSpec->get("sourceShader");
         const Json* srcSlotSpec = texSpec->get("sourceSlot") ? texSpec->get("sourceSlot") : texSpec->get("slot");
-        const DecodedTex* chosenSrc = nullptr;
+        const DecodedTex* chosenSrc = flat ? &flatTex : nullptr;
         int chosenSrcShaderIdx = -1;
         uint32_t chosenSrcShaderHash = 0;
         for (const auto& s : srcEm.shaders) {
-            if (!shaderMatches(s, srcShaderSel)) continue;
+            if (flat || !shaderMatches(s, srcShaderSel)) continue;
             const DecodedTex* cand = findTexSlot(s, srcSlotSpec);
             if (cand && cand->texObj != 0) {
                 chosenSrc = cand;
@@ -1706,15 +2375,24 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
 
         bool useInstance = false;
         std::string cloneWhy;
-        if (scopeReq == "instance") {
+        if (scopeReq == "instance" && !onlyPieceShaders(preEm, shaderSel)) {
             if (!preEm.clonedInstance && (!materialsCloneAvailable(&cloneWhy) || !preEm.canCloneInstance)) {
                 return envelope("unsupported", kProv, target,
                                 Json::object().set("canCloneShaderGroup", preEm.canCloneInstance), {}, {},
-                                cloneWhy.empty() ? "entity drawHandler+0x11C != 0xFFFF (cannot clone shaderGroup on this entity)" : cloneWhy);
+                                !preEm.cloneNote.empty() ? preEm.cloneNote : cloneWhy.empty() ? "entity drawHandler+0x11C != 0xFFFF (cannot clone shaderGroup on this entity)" : cloneWhy);
             }
             useInstance = true;
         } else if (scopeReq == "auto") {
             useInstance = preEm.clonedInstance || (preEm.canCloneInstance && materialsCloneAvailable(&cloneWhy));
+        }
+        if (scopeReq == "auto" && !preEm.cloneNote.empty()) return envelope("failed", kProv, target, {}, {}, {}, preEm.cloneNote);
+        // Pieces of a ped are its own already; only its base drawable has to be cloned.
+        const bool onlyPieces = onlyPieceShaders(preEm, shaderSel);
+        if (onlyPieces) useInstance = true;
+
+        if (flat) for (const auto& s : preEm.shaders) {
+            const DecodedTex* t = shaderMatches(s, shaderSel) ? findTexSlot(s, texSpec->get("slot")) : nullptr;
+            if (t && t->height > 1) return envelope("failed", kProv, target, {}, {}, {}, "this slot of " + (s.shaderName.empty() ? hex32(s.shaderHash) : s.shaderName) + " holds a picture, not a palette: it would be drawn black");
         }
 
         // Verify at least one matching target shader/slot BEFORE creating a clone
@@ -1734,7 +2412,9 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
 
         bool ownedClone = false;
         EntityMaterials workEm;
-        if (useInstance) {
+        if (onlyPieces) {
+            workEm = std::move(preEm);
+        } else if (useInstance) {
             if (!ensureInstanceClone(e, preEm, connId, connGen, ownedClone, cloneWhy)) {
                 if (scopeReq == "instance") return envelope("failed", kProv, target, {}, {}, {}, cloneWhy);
                 useInstance = false;
@@ -1753,13 +2433,14 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
             uint32_t shaderHash = 0;
             std::string shaderName;
             DecodedTex beforeTex;
+            bool piece = false;
         };
         std::vector<PlannedTexWrite> writes;
         for (const auto& s : workEm.shaders) {
             if (!shaderMatches(s, shaderSel)) continue;
             const DecodedTex* dt = findTexSlot(s, dstSlotSpec);
             if (!dt) continue;
-            writes.push_back(PlannedTexWrite{s.index, s.shaderPtr, s.effectPtr, s.shaderHash, s.shaderName, *dt});
+            writes.push_back(PlannedTexWrite{s.index, s.shaderPtr, s.effectPtr, s.shaderHash, s.shaderName, *dt, s.piece >= 0});
         }
         if (writes.empty()) {
             return envelope("failed", kProv, target, {}, {}, {}, "no matching shader/texture slot after cloning");
@@ -1770,6 +2451,11 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
         auto applied = std::make_shared<std::vector<PlannedTexWrite>>();
         for (const auto& pw : writes) {
             const TexOverrideKey key{pw.shaderPtr, uint16_t(pw.beforeTex.slot)};
+            // Left by a garment that stood at this address before: what is there now is the original of this one.
+            if (auto old = g_texOverrides.find(key); pw.piece && old != g_texOverrides.end() && !sameTexture(pw.beforeTex, old->second)) {
+                unpinSourceModel(old->second.pinnedModelKey);
+                g_texOverrides.erase(old);
+            }
             if (g_texOverrides.find(key) == g_texOverrides.end()) {
                 TexOverrideRec rec;
                 rec.shaderPtr = pw.shaderPtr;
@@ -1786,9 +2472,11 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
                 rec.origHeight = pw.beforeTex.height;
                 rec.origEmbedded = pw.beforeTex.embedded ? 1 : 0;
                 rec.curTexObj = srcTex.texObj;
+                rec.curExtRef = srcTex.extRef;
                 rec.pinnedModelKey = srcPinModel;
                 pinSourceModel(srcPinModel);
-                rec.ownerEnt = ownerKey;
+                rec.ownerEnt = pw.piece ? EntKey{} : ownerKey;
+                if (pw.piece) rec.pieceOf = EntKey{e.a, e.b};
                 rec.connId = connId;
                 rec.connGen = connGen;
                 rec.simulated = simMode();
@@ -1801,6 +2489,9 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
                     ex.pinnedModelKey = srcPinModel;
                 }
                 ex.curTexObj = srcTex.texObj;
+                ex.curExtRef = srcTex.extRef;
+                ex.connId = connId;  // whoever set it last: only their leaving takes it back
+                ex.connGen = connGen;
             }
 
             if (simMode()) {
@@ -1866,10 +2557,10 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
                            .set("scope", finalInst ? "per_instance" : "model_shared")
                            .set("clonedInstance", finalInst)
                            .set("scopeNote", finalInst
-                                                 ? "Cloned this entity's grmShaderGroup via CloneForDh (0x00953A00) and swapped the texture via grmShader::SetTexture (0x04F66840); other instances of the same model stay untouched until restored, entity deletion, disconnect, or shutdown."
+                                                 ? "Gave this entity its own copy of its grmShaderGroup and swapped the texture via grmShader::SetTexture; other instances of the same model stay untouched until restored, entity deletion, disconnect, or shutdown."
                                                  : "Swapped texture on the model's shared grmShader (every instance of this model shows this texture until restored, client disconnect, addon shutdown, or model stream-out).")
                            .set("source", Json::object()
-                                              .set("entity", entStr(srcEnt))
+                                              .set("entity", hasOwnerEnt(EntKey{srcEnt.a, srcEnt.b}) ? Json(entStr(srcEnt)) : Json())
                                               .set("shaderIndex", chosenSrcShaderIdx)
                                               .set("shaderHash", hex32(chosenSrcShaderHash))
                                               .set("slot", srcTex.slot)
@@ -1887,8 +2578,8 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
             }
             return envelope(st, kProv, target, std::move(val),
                             Json::object().set("method", finalInst
-                                                             ? "CloneForDh (0x00953A00) + grmShader::SetTexture (0x04F66840) + readback 2 frames later"
-                                                             : "grmShader::SetTexture (0x04F66840) + readback 2 frames later"),
+                                                             ? "own copy of the shader group + grmShader::SetTexture + readback 2 frames later"
+                                                             : "grmShader::SetTexture + readback 2 frames later"),
                             warnings, mismatched ? "one or more texture slots read back differently after 2 frames" : "");
         });
     }
@@ -1976,7 +2667,7 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
 
     bool useInstance = false;
     std::string cloneWhy;
-    if (scopeReq == "instance") {
+    if (scopeReq == "instance" && !onlyPieceShaders(preEm, shaderSel)) {
         if (!preEm.clonedInstance && (!materialsCloneAvailable(&cloneWhy) || !preEm.canCloneInstance)) {
             return envelope("unsupported", kProv, target,
                             Json::object().set("canCloneShaderGroup", preEm.canCloneInstance), {}, {},
@@ -1986,10 +2677,15 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
     } else if (scopeReq == "auto") {
         useInstance = preEm.clonedInstance || (preEm.canCloneInstance && materialsCloneAvailable(&cloneWhy));
     }
+    if (scopeReq == "auto" && !preEm.cloneNote.empty()) return envelope("failed", kProv, target, {}, {}, {}, preEm.cloneNote);
+    const bool onlyPieces = onlyPieceShaders(preEm, shaderSel);
+    if (onlyPieces) useInstance = true;
 
     bool ownedClone = false;
     EntityMaterials em;
-    if (useInstance) {
+    if (onlyPieces) {
+        em = std::move(preEm);
+    } else if (useInstance) {
         if (!ensureInstanceClone(e, preEm, connId, connGen, ownedClone, cloneWhy)) {
             if (scopeReq == "instance") return envelope("failed", kProv, target, {}, {}, {}, cloneWhy);
             useInstance = false;
@@ -2009,6 +2705,7 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
         std::string shaderName;
         DecodedParam param;
         uint8_t newBytes[16] = {};
+        bool piece = false;
     };
     std::vector<PlannedWrite> writes;
 
@@ -2024,6 +2721,7 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
         pw.effectPtr = s.effectPtr;
         pw.shaderHash = s.shaderHash;
         pw.shaderName = s.shaderName;
+        pw.piece = s.piece >= 0;
         pw.param = *p;
         std::memcpy(pw.newBytes, p->raw, 16);
 
@@ -2076,6 +2774,7 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
     auto applied = std::make_shared<std::vector<PlannedWrite>>();
     for (const auto& pw : writes) {
         const OverrideKey key{pw.shaderPtr, pw.param.handle};
+        if (auto old = g_overrides.find(key); pw.piece && old != g_overrides.end() && !sameValue(pw.param, old->second)) g_overrides.erase(old);
         if (g_overrides.find(key) == g_overrides.end()) {
             OverrideRec rec;
             rec.shaderPtr = pw.shaderPtr;
@@ -2091,13 +2790,17 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
             rec.paramName = pw.param.name;
             std::memcpy(rec.origBytes, pw.param.raw, 16);
             std::memcpy(rec.curBytes, pw.newBytes, 16);
-            rec.ownerEnt = ownerKey;
+            rec.ownerEnt = pw.piece ? EntKey{} : ownerKey;
+            if (pw.piece) rec.pieceOf = EntKey{e.a, e.b};
             rec.connId = connId;
             rec.connGen = connGen;
             rec.simulated = simMode();
             g_overrides.emplace(key, std::move(rec));
         } else {
-            std::memcpy(g_overrides[key].curBytes, pw.newBytes, 16);
+            auto& ex = g_overrides[key];
+            std::memcpy(ex.curBytes, pw.newBytes, 16);
+            ex.connId = connId;  // whoever set it last: only their leaving takes it back
+            ex.connGen = connGen;
         }
 
         if (simMode()) {
@@ -2164,7 +2867,7 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
                        .set("scope", finalInst ? "per_instance" : "model_shared")
                        .set("clonedInstance", finalInst)
                        .set("scopeNote", finalInst
-                                             ? "Cloned this entity's grmShaderGroup via CloneForDh (0x00953A00) and updated the parameter via grmShader::SetVar (0x04F96890); other instances of the same model stay untouched until restored, entity deletion, disconnect, or shutdown."
+                                             ? "Gave this entity its own copy of its grmShaderGroup and updated the parameter via grmShader::SetVar; other instances of the same model stay untouched until restored, entity deletion, disconnect, or shutdown."
                                              : "Changed on the model's shared grmShader (every instance of this model shows this change until restored, client disconnect, addon shutdown, or model stream-out).")
                        .set("changedCount", int(applied->size()))
                        .set("confirmed", confirmed)
@@ -2186,41 +2889,54 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
         }
         return envelope(st, kProv, target, std::move(val),
                         Json::object().set("method", finalInst
-                                                         ? "CloneForDh (0x00953A00) + grmShader::SetVar (0x04F96890) + cbuf readback 2 frames later"
-                                                         : "grmShader::SetVar (0x04F96890) + cbuf readback 2 frames later"),
+                                                         ? "own copy of the shader group + grmShader::SetVar + cbuf readback 2 frames later"
+                                                         : "grmShader::SetVar + cbuf readback 2 frames later"),
                         warnings, mismatched ? "one or more parameters read back differently after 2 frames" : "");
     });
 }
 
 // ---- Operation: materials.restore -----------------------------------------------------------
 Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::string& err) {
-    const bool all = req.boolean("all", false);
+    // Everything goes back only when that is asked for by name. A thing that is gone, or whose materials cannot be read,
+    // matches nothing: its empty list of shaders must never read as "all", which would take every client's changes back.
+    const bool hasEnt = req.has("entity"), all = !hasEnt;
+    if (all && !req.boolean("all", false)) { err = "materials.restore: \"entity\", or \"all\": true"; return {}; }
     std::set<uint64_t> filterShaders;
-    std::string target = "all";
+    std::string target = "all", unread;
     Ent e{};
-    bool hasEnt = false;
-
-    if (!all && req.has("entity")) {
+    if (hasEnt) {
         if (!parseReqEnt(req, "entity", e, err)) return {};
-        hasEnt = true;
         target = ledgerIdOf(e);
-        if (entityExists(e)) {
-            EntityMaterials em;
-            if (readEntityMaterials(e, em, false, false, true)) {
-                for (const auto& s : em.shaders) filterShaders.insert(s.shaderPtr);
-            }
-            // Also include shared shader pointers in case the entity has shared overrides
-            EntityMaterials sem;
-            if (readEntityMaterials(e, sem, false, false, false)) {
-                for (const auto& s : sem.shaders) filterShaders.insert(s.shaderPtr);
-            }
+        if (!entityExists(e)) {
+            return envelope("failed", kProv, target, Json::object().set("restored", 0).set("stale", 0).set("failed", 0), {}, {},
+                            "the entity does not exist: its own changes went with it, and nothing else was touched");
+        }
+        EntityMaterials em;
+        if (readEntityMaterials(e, em, false, false, true)) {
+            for (const auto& s : em.shaders) filterShaders.insert(s.shaderPtr);
+        } else {
+            unread = em.error.empty() ? "no reason given" : em.error;
+        }
+        // Also include shared shader pointers in case the entity has shared overrides
+        EntityMaterials sem;
+        if (readEntityMaterials(e, sem, false, false, false)) {
+            for (const auto& s : sem.shaders) filterShaders.insert(s.shaderPtr);
         }
     }
+    const EntKey self{e.a, e.b};
+    auto asked = [&](const auto& rec) {
+        return all || rec.ownerEnt == self || rec.pieceOf == self || filterShaders.count(rec.shaderPtr) != 0;
+    };
 
     const Json* paramSpec = req.get("param");
     uint32_t wantParamHash = 0;
     std::string wantParamRaw;
-    const bool hasParamFilter = paramSpec && !paramSpec->isNull() && parseHashOrName(*paramSpec, wantParamHash, wantParamRaw);
+    // A param that is given and is none must not fall back to every change of the entity.
+    if (paramSpec && !(parseHashOrName(*paramSpec, wantParamHash, wantParamRaw) && wantParamHash)) {
+        err = "materials.restore: param is a shader parameter's name or hash, not " + paramSpec->dump().substr(0, 80) + "; leave it out for every change";
+        return {};
+    }
+    const bool hasParamFilter = paramSpec != nullptr;
 
     int restored = 0, stale = 0, failed = 0;
     Json details = Json::array();
@@ -2229,7 +2945,7 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
     if (!hasParamFilter) {
         std::vector<EntKey> cloneKeys;
         for (const auto& kv : g_clonedInstances) {
-            if (!all && hasEnt && !(kv.first == EntKey{e.a, e.b})) continue;
+            if (!all && !(kv.first == self)) continue;
             cloneKeys.push_back(kv.first);
         }
         for (const auto& ck : cloneKeys) {
@@ -2258,7 +2974,7 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
     // 2. Restore texture overrides (shared, or single-param on a clone)
     std::vector<TexOverrideKey> tKeys;
     for (const auto& kv : g_texOverrides) {
-        if (!all && hasEnt && !filterShaders.empty() && !filterShaders.count(kv.second.shaderPtr)) continue;
+        if (!asked(kv.second)) continue;
         if (hasParamFilter && kv.second.paramHash != wantParamHash && lowerStr(kv.second.paramName) != wantParamRaw) continue;
         tKeys.push_back(kv.first);
     }
@@ -2292,7 +3008,7 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
     // 3. Restore constant overrides (shared, or single-param on a clone)
     std::vector<OverrideKey> keys;
     for (const auto& kv : g_overrides) {
-        if (!all && hasEnt && !filterShaders.empty() && !filterShaders.count(kv.second.shaderPtr)) continue;
+        if (!asked(kv.second)) continue;
         if (hasParamFilter && kv.second.paramHash != wantParamHash && lowerStr(kv.second.paramName) != wantParamRaw) continue;
         keys.push_back(kv.first);
     }
@@ -2320,6 +3036,19 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
         details.push(std::move(dj));
     }
 
+    // 4. Shaders in a group that the game ends: the original goes back
+    for (size_t i = 0; !hasParamFilter && i < g_replaced.size();) {
+        const Replaced rec = g_replaced[i];
+        if (!hasOwnerEnt(rec.pieceOf) || !(all || rec.pieceOf == self)) { ++i; continue; }
+        const RestoreOneResult r = putShaderBack(rec);
+        Json dj = Json::object().set("kind", "shader").set("shader", rec.wasName.empty() ? hex32(rec.wasHash) : rec.wasName).set("shaderHash", hex32(rec.wasHash))
+                      .set("status", r.ok ? "restored" : r.stale ? "stale_unloaded" : "failed");
+        if (!r.why.empty()) dj.set("note", r.why);
+        details.push(std::move(dj));
+        ++(r.ok ? restored : r.stale ? stale : failed);
+        if (r.ok || r.stale) g_replaced.erase(g_replaced.begin() + ptrdiff_t(i)); else ++i;
+    }
+
     // If single-param restore cleared the last override on a cloned entity, release the clone too
     if (hasParamFilter && hasEnt) {
         const EntKey ek{e.a, e.b};
@@ -2327,6 +3056,7 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
             bool anyLeft = false;
             for (const auto& kv : g_overrides) if (kv.second.ownerEnt == ek) { anyLeft = true; break; }
             for (const auto& kv : g_texOverrides) if (kv.second.ownerEnt == ek) { anyLeft = true; break; }
+            for (const auto& rec : g_replaced) if (rec.ownerEnt == ek) { anyLeft = true; break; }
             if (!anyLeft) {
                 releaseCloneRecord(g_clonedInstances[ek]);
                 g_clonedInstances.erase(ek);
@@ -2338,9 +3068,14 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
         int sharedOv = 0;
         for (const auto& kv : g_overrides) if (!hasOwnerEnt(kv.second.ownerEnt)) ++sharedOv;
         for (const auto& kv : g_texOverrides) if (!hasOwnerEnt(kv.second.ownerEnt)) ++sharedOv;
+        for (const auto& rec : g_replaced) if (!hasOwnerEnt(rec.ownerEnt)) ++sharedOv;
         return int(g_clonedInstances.size()) + sharedOv;
     };
 
+    if (!unread.empty() && filterShaders.empty() && restored + stale + failed == 0) {
+        return envelope("failed", kProv, target, Json::object().set("restored", 0).set("remaining", remainingCount()), {}, {},
+                        "nothing was put back: the materials of this entity cannot be read just now (" + unread + ")");
+    }
     if (!hasEnt || !entityExists(e) || restored == 0) {
         Json val = Json::object()
                        .set("restored", restored)
@@ -2350,7 +3085,7 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
                        .set("items", std::move(details));
         const std::string st = failed ? (restored ? "partial" : "failed") : "verified";
         return envelope(st, kProv, target, std::move(val),
-                        Json::object().set("method", restored ? "materials restore (RemoveClonedSg / SetVar / SetTexture)" : "nothing to restore"));
+                        Json::object().set("method", restored ? "materials restore (own copy taken out / SetVar / SetTexture)" : "nothing to restore"));
     }
 
     auto detailsPtr = std::make_shared<Json>(std::move(details));
@@ -2358,6 +3093,7 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
         int sharedOv = 0;
         for (const auto& kv : g_overrides) if (!hasOwnerEnt(kv.second.ownerEnt)) ++sharedOv;
         for (const auto& kv : g_texOverrides) if (!hasOwnerEnt(kv.second.ownerEnt)) ++sharedOv;
+        for (const auto& rec : g_replaced) if (!hasOwnerEnt(rec.ownerEnt)) ++sharedOv;
         Json val = Json::object()
                        .set("entity", entStr(e))
                        .set("restored", restored)
@@ -2386,7 +3122,8 @@ Json opMaterialsOverrides(const Json&, int, uint64_t, std::string&) {
         if (hasOwnerEnt(r.ownerEnt)) continue;
         arr.push(Json::object()
                      .set("kind", "texture")
-                     .set("scope", "model_shared")
+                     .set("scope", hasOwnerEnt(r.pieceOf) ? "per_instance" : "model_shared")
+                     .set("entity", hasOwnerEnt(r.pieceOf) ? Json(entStr(Ent{r.pieceOf.a, r.pieceOf.b})) : Json())
                      .set("shaderPtr", hex(r.shaderPtr))
                      .set("shader", r.shaderName.empty() ? hex32(r.shaderHash) : r.shaderName)
                      .set("shaderHash", hex32(r.shaderHash))
@@ -2401,7 +3138,8 @@ Json opMaterialsOverrides(const Json&, int, uint64_t, std::string&) {
         if (hasOwnerEnt(r.ownerEnt)) continue;
         arr.push(Json::object()
                      .set("kind", "param")
-                     .set("scope", "model_shared")
+                     .set("scope", hasOwnerEnt(r.pieceOf) ? "per_instance" : "model_shared")
+                     .set("entity", hasOwnerEnt(r.pieceOf) ? Json(entStr(Ent{r.pieceOf.a, r.pieceOf.b})) : Json())
                      .set("shaderPtr", hex(r.shaderPtr))
                      .set("shader", r.shaderName.empty() ? hex32(r.shaderHash) : r.shaderName)
                      .set("shaderHash", hex32(r.shaderHash))
@@ -2411,6 +3149,11 @@ Json opMaterialsOverrides(const Json&, int, uint64_t, std::string&) {
                      .set("type", varTypeName(r.varType))
                      .set("original", decodeValueJson(r.varType, r.origBytes, r.byteSize))
                      .set("current", decodeValueJson(r.varType, r.curBytes, r.byteSize)));
+    }
+    for (const Replaced& r : g_replaced) {
+        if (hasOwnerEnt(r.ownerEnt)) continue;
+        arr.push(Json::object().set("kind", "shader").set("scope", "per_instance").set("entity", entStr(Ent{r.pieceOf.a, r.pieceOf.b})).set("shaderPtr", hex(r.ours))
+                     .set("shader", r.wasName.empty() ? hex32(r.wasHash) : r.wasName).set("shaderHash", hex32(r.wasHash)));
     }
     return envelope("verified", kProv, "overrides",
                     Json::object()
@@ -2651,12 +3394,12 @@ static const OpModule kMaterialsModule{
          "guarded walk of entity -> drawHandler -> cloned or shared grmShaderGroup (vtable verified) -> grmShader -> grcEffect/VarMeta/cbuf/textures",
          false},
         {"materials.set", opMaterialsSet,
-         "entity: handle; shader?: index|name|role|hash|array; scope?: auto|instance|shared; param?: name|hash; value?: number|array; color?: [r,g,b,a?]; texture?: { from, slot?, sourceShader?, sourceSlot? }; tint?: int; path?: auto|shared|native",
-         "clones grmShaderGroup per-instance via CloneForDh (0x00953A00) when scope is instance/auto, mutates via SetVar (0x04F96890) or SetTexture (0x04F66840), reads back 2 frames later",
+         "entity: handle; shader?: index|name|role|hash|array; scope?: auto|instance|shared; param?: name|hash; value?: number|array; color?: [r,g,b,a?]; texture?: { from, slot?, sourceShader?, sourceSlot? } or { palette: [r,g,b], slot }; replace?: { from: entity, sourceShader?, sourcePasses?: bool }; tint?: int; path?: auto|shared|native",
+         "copies the grmShaderGroup for the one entity when scope is instance/auto, mutates via SetVar or SetTexture, reads back 2 frames later",
          true},
         {"materials.restore", opMaterialsRestore,
          "entity?: handle; param?: name|hash; all?: bool",
-         "releases cloned grmShaderGroups (RemoveClonedSg 0x05238060) and restores shared overrides (SetVar / SetTexture), confirming 2 frames later",
+         "takes copied grmShaderGroups out of the game's table and restores shared overrides (SetVar / SetTexture), confirming 2 frames later",
          true},
         {"materials.regions", opMaterialsRegions,
          "entity: handle; lod?: 0..3 (0)",

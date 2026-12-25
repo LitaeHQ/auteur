@@ -40,10 +40,8 @@ constexpr uint64_t kNatIsAnimSceneRegistered = 0x900CAA52D9109732ull;  // (scene
 constexpr uint64_t kNatFindSceneForEntity = 0x9537FF710F2109A1ull;  // (entity) -> AnimScene* or 0
 
 // ---- Engine routines (RVAs, build 1794606036) -----------------------------------------------
-constexpr uint64_t kGcPinRva = 0x0381A110ull;    // void(uint64_t holder[4], void* obj); handle = (uint32_t)holder[0]
-constexpr uint64_t kGcUnpinRva = 0x0205D410ull;  // void(uint64_t holder[4])
-constexpr b1794606036::Sig kGcPinSig = {kGcPinRva, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD7}};
-constexpr b1794606036::Sig kGcUnpinSig = {kGcUnpinRva, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x39, 0x00}};
+constexpr AdrOf kGcPinRva = adr::gc_pin;    // void(uint64_t holder[4], void* obj); handle = (uint32_t)holder[0]
+constexpr AdrOf kGcUnpinRva = adr::gc_unpin;  // void(uint64_t holder[4])
 
 // Script program: +0x10 name hash, +0x2C own type count, +0x30 type records, +0x144 import count, +0x148 imports.
 constexpr uint32_t kProgNameHashOff = 0x10, kProgTypeCountOff = 0x2C, kProgTypeRecordsOff = 0x30,
@@ -54,7 +52,10 @@ constexpr uint32_t kTypeRecordSize = 136, kRecIdentityOff = 0x10, kRecNameJoaatO
 constexpr uint32_t kRecValueTypeMask = 0x1Cu;
 constexpr uint32_t kTaskOfTToken = 0x8000002Fu;  // generic base of a closed Task<T>
 // TLS block: +0x1470 script heap context (strong-handle table at +0x1610, slot size at +0x161C), +0x1478 VM thread.
-constexpr uint32_t kTlsHeapCtxOff = 0x1470, kTlsVmThreadOff = 0x1478, kHeapSlotsOff = 0x1610, kHeapSlotSizeOff = 0x161C;
+constexpr FldOf kHeapSlotSizeOff = fld::heap_slot_size;
+constexpr FldOf kHeapSlotsOff = fld::heap_slots;
+constexpr FldOf kTlsVmThreadOff = fld::vm_thread;
+constexpr FldOf kTlsHeapCtxOff = fld::heap_context;
 
 constexpr int kDefaultStackSize = 1424;
 constexpr size_t kMaxManagedRefs = 16;
@@ -212,9 +213,7 @@ bool gcPinAvailable(std::string* why) {
         g_gcState = -1;
         std::string buildWhy;
         if (simAdapter()) g_gcWhy = "the simulator has no managed script heap";
-        else if (!checkBuild1794606036(&buildWhy)) g_gcWhy = buildWhy;
-        else if (!checkSig(kGcPinSig.rva, kGcPinSig.bytes, kGcPinSig.len)) g_gcWhy = "gc_pin signature mismatch at RVA " + hex(kGcPinRva);
-        else if (!checkSig(kGcUnpinSig.rva, kGcUnpinSig.bytes, kGcUnpinSig.len)) g_gcWhy = "gc_unpin signature mismatch at RVA " + hex(kGcUnpinRva);
+        else if (!buildHas(GamePart::script_objects, &buildWhy)) g_gcWhy = buildWhy;
         else g_gcState = 1;
     }
     if (g_gcState < 0 && why) *why = g_gcWhy;
@@ -630,7 +629,7 @@ bool scriptVmAvailable(std::string* why) {
 
 bool scriptObjectsAvailable(std::string* why) {
     if (simAdapter()) {
-        if (why) *why = "script program reflection is only live on build 1794606036";
+        if (why) *why = "the simulator has no script programs to look into";
         return false;
     }
     if (!checkBuild1794606036(why)) return false;
@@ -965,10 +964,7 @@ Json opObjectRelease(const Json& req, std::string& err) {
 // +0x08 argument kinds, +0x14 result cells, +0x15 argument cells (this included), +0x1C the owning type's token,
 // +0x20 the handler, void(NativeContext*), which the VM calls exactly like a native (build 1794606036).
 namespace {
-constexpr uint64_t kMethodResolverRva = 0x055C6B00ull;
-constexpr uint8_t kMethodResolverSig[18] = {0x48, 0x8B, 0x05, 0x41, 0xDD, 0x2F, 0x04, 0x81, 0xE1,
-                                            0xFF, 0xFF, 0xFF, 0x3F, 0x48, 0x8B, 0x04, 0xC8, 0xC3};
-constexpr uint64_t kMethodTablePtrRva = 0x098C4848ull;
+constexpr AdrOf kMethodTablePtrRva = adr::method_table;
 constexpr uint32_t kRecSlotsOff = 0x58, kRecSlotCountOff = 0x7E, kRecTokenOff = 0x1C;
 constexpr uint32_t kMaxMethodSlots = 2048;
 
@@ -996,11 +992,7 @@ bool methodsLive(std::string* why) {
         if (why) *why = "the simulator has no engine method table";
         return false;
     }
-    if (!checkBuild1794606036(why)) return false;
-    if (!checkSig(kMethodResolverRva, kMethodResolverSig, sizeof kMethodResolverSig)) {
-        if (why) *why = "the engine method resolver at RVA 0x055C6B00 does not match build 1794606036";
-        return false;
-    }
+    if (!buildHas(GamePart::script_methods, why)) return false;
     return true;
 }
 
@@ -1956,6 +1948,36 @@ Json opScenarioFind(const Json& req, std::string& err) {
                         Json::object().set("method", "sim-scenario-points"));
     }
 
+    // types: the nearest spot of each of these kinds, those on furniture (bar stools, benches) included, which the search
+    // by area leaves out.
+    if (const Json* types = req.get("types"); types && types->isArr() && hasNative(b1794606036::nat::kFindScenarioOfTypeHash)) {
+        Json pts = Json::array();
+        uint64_t c0 = 0, c1 = 0;
+        packVec3(at, c0, c1);
+        size_t asked = 0;
+        for (const Json& t : types->a) {
+            if (++asked > 1024) break;
+            const uint32_t th = parseHash(t);
+            uint64_t fa[6] = {c0, c1, uint64_t(th), fCell(radius), 0, 0};
+            Ent pt{};
+            if (!th || !callEnt(b1794606036::nat::kFindScenarioOfTypeHash, fa, 6, &pt) || !pt.valid()) continue;
+            uint64_t p3[3] = {pt.a, pt.b, 1};
+            Vec3 pp{};
+            if (!callVec3(b1794606036::nat::kGetScenarioPointCoords, p3, 3, &pp)) continue;
+            float hd = 0;
+            callFloat(b1794606036::nat::kGetScenarioPointHeading, p3, 3, &hd);
+            Json one = Json::object().set("point", entStr(pt)).set("type", hex32(th))
+                           .set("pos", Json::array().push(pp.x).push(pp.y).push(pp.z)).set("headingDeg", hd * 57.2957795f);
+            Ent user{};
+            if (hasNative(b1794606036::nat::kGetPedUsingScenarioPoint) && callEnt(b1794606036::nat::kGetPedUsingScenarioPoint, p3, 3, &user) && user.valid() && entityExists(user))
+                one.set("user", entStr(user));
+            pts.push(std::move(one));
+        }
+        const int count = int(pts.a.size());
+        return envelope("verified", "engine.animation", "scenarios", Json::object().set("points", std::move(pts)).set("count", count),
+                        Json::object().set("method", "FIND_SCENARIO_OF_TYPE_HASH").set("types", int(std::min<size_t>(asked, 1024))));
+    }
+
     if (req.has("type") && hasNative(b1794606036::nat::kFindScenarioOfTypeHash)) {
         const uint32_t th = parseHash(*req.get("type"));
         uint64_t c0 = 0, c1 = 0; packVec3(at, c0, c1);
@@ -1965,7 +1987,7 @@ Json opScenarioFind(const Json& req, std::string& err) {
         Json pts = Json::array();
         if (pt.valid()) {
             Vec3 pPos{};
-            uint64_t p3[3] = {pt.a, pt.b, 0};
+            uint64_t p3[3] = {pt.a, pt.b, 1};  // 1: in the world; 0 is the place on the furniture it belongs to
             callVec3(b1794606036::nat::kGetScenarioPointCoords, p3, 3, &pPos);
             float pHead = 0;
             callFloat(b1794606036::nat::kGetScenarioPointHeading, p3, 3, &pHead);
@@ -1980,10 +2002,60 @@ Json opScenarioFind(const Json& req, std::string& err) {
                         Json::object().set("method", "FIND_SCENARIO_OF_TYPE_HASH"));
     }
 
-    return envelope("verified", "engine.animation", "scenarios",
-                    Json::object().set("points", Json::array()).set("count", 0),
-                    Json::object().set("method", "scenario-search"),
-                    {"pass \"type\" (scenario hash) to query FIND_SCENARIO_OF_TYPE_HASH near coordinates"});
+    if (!hasNative(b1794606036::nat::kGetScenarioPointsInArea))
+        return envelope("unsupported", "engine.animation", "scenarios", {}, {}, {}, "GET_SCENARIO_POINTS_IN_AREA absent");
+    // Every point around: the game answers how many and leaves a managed array of 16-byte handles (count at +0x10). Where
+    // its elements begin is told by the points themselves: a handle read at the wrong place has no position in the area.
+    uint64_t c0 = 0, c1 = 0;
+    packVec3(at, c0, c1);
+    alignas(16) uint64_t slot[8] = {};
+    uint64_t aa[4] = {c0, c1, fCell(radius), reinterpret_cast<uint64_t>(slot)}, r[16] = {};
+    if (rawCall(b1794606036::nat::kGetScenarioPointsInArea, aa, 4, r) != 0)
+        return envelope("failed", "engine.animation", "scenarios", {}, {}, {}, "GET_SCENARIO_POINTS_IN_AREA faulted");
+    const int said = int(int32_t(r[0]));
+    uint64_t head[3] = {};
+    Json pts = Json::array();
+    int found = 0;
+    const int limit = int(std::max(1.0, std::min(256.0, req.num("limit", 128.0))));
+    if (said > 0 && slot[0] && readMem(slot[0], head, sizeof head) && head[2] > 0 && head[2] <= 4096) {
+        std::vector<Ent> handles;
+        for (uint64_t off : {uint64_t(0x28), uint64_t(0x30), uint64_t(0x20)}) {
+            std::vector<uint64_t> raw(size_t(head[2]) * 2);
+            if (!readMem(slot[0] + off, raw.data(), raw.size() * 8)) continue;
+            Vec3 p{};
+            uint64_t p3[3] = {raw[0], raw[1], 1};
+            if (!raw[0] || !callVec3(b1794606036::nat::kGetScenarioPointCoords, p3, 3, &p)) continue;
+            const float d = std::sqrt((p.x - at.x) * (p.x - at.x) + (p.y - at.y) * (p.y - at.y) + (p.z - at.z) * (p.z - at.z));
+            if (!(d <= radius * 1.5f + 2.0f)) continue;
+            for (size_t i = 0; i + 1 < raw.size(); i += 2) handles.push_back(Ent{raw[i], raw[i + 1]});
+            break;
+        }
+        found = int(handles.size());
+        for (const Ent& pt : handles) {
+            if (int(pts.a.size()) >= limit) break;
+            uint64_t p3[3] = {pt.a, pt.b, 1}, t[16] = {};
+            Vec3 pp{};
+            if (!callVec3(b1794606036::nat::kGetScenarioPointCoords, p3, 3, &pp)) continue;
+            float hd = 0;
+            callFloat(b1794606036::nat::kGetScenarioPointHeading, p3, 3, &hd);
+            const uint32_t type = rawCall(b1794606036::nat::kGetScenarioPointType, p3, 3, t) == 0 ? uint32_t(t[0]) : 0;
+            Json one = Json::object().set("point", entStr(pt)).set("type", hex32(type))
+                           .set("pos", Json::array().push(pp.x).push(pp.y).push(pp.z)).set("headingDeg", hd * 57.2957795f);
+            Ent user{};
+            if (hasNative(b1794606036::nat::kGetPedUsingScenarioPoint) && callEnt(b1794606036::nat::kGetPedUsingScenarioPoint, p3, 3, &user) && user.valid() && entityExists(user))
+                one.set("user", entStr(user));
+            bool active = true;
+            if (hasNative(b1794606036::nat::kIsScenarioPointActive) && callBool(b1794606036::nat::kIsScenarioPointActive, p3, 2, &active)) one.set("active", active);
+            pts.push(std::move(one));
+        }
+    }
+    std::vector<std::string> warnings;
+    if (said > 0 && !found) warnings.push_back("the game counts " + std::to_string(said) + " points, their list could not be read");
+    if (found > int(pts.a.size())) warnings.push_back(std::to_string(found) + " points, the first " + std::to_string(pts.a.size()) + " are listed: a smaller radius or limit");
+    const int count = int(pts.a.size());
+    return envelope(said > 0 && !found ? "partial" : "verified", "engine.animation", "scenarios",
+                    Json::object().set("points", std::move(pts)).set("count", count).set("matched", std::max(said, found)),
+                    Json::object().set("method", "GET_SCENARIO_POINTS_IN_AREA"), std::move(warnings));
 }
 
 Json opScenarioInspect(const Json& req, std::string& err) {
@@ -1991,7 +2063,7 @@ Json opScenarioInspect(const Json& req, std::string& err) {
     if (!parseReqEnt(req, "point", pt, err)) return {};
     Vec3 pos{};
     float head = 0;
-    uint64_t a3[3] = {pt.a, pt.b, 0};
+    uint64_t a3[3] = {pt.a, pt.b, 1};
     callVec3(b1794606036::nat::kGetScenarioPointCoords, a3, 3, &pos);
     callFloat(b1794606036::nat::kGetScenarioPointHeading, a3, 3, &head);
     return envelope("verified", "engine.animation", entStr(pt),
