@@ -25,6 +25,7 @@ export class Bridge {
     this.pending = new Map();
     this.hello = null;
     this.last = null;   // the last game process that answered: { pid, instance, mods_dir, game_build, at }. Kept after it is gone.
+    this.absent = false;  // the last round of attempts found no pipe at all
     this.lost = null;   // the last time the pipe closed under us: { at, pid, inFlight: [op] }
     this.notices = [];  // what the game reported of its own doing: { seq, kind, text, at }, oldest first
     this.noticesTold = 0;  // how many of those a script has been shown
@@ -41,9 +42,13 @@ export class Bridge {
   }
 
   // A reload of the plugins (Insert, or a new build) closes the pipe for a few seconds: try for a moment before giving up.
+  // Where no game has answered yet and a full round found no pipe at all, there is no reload to wait out: from then on one
+  // look is enough, so a session without a game does not stand still for two seconds before each answer. AUTEUR_OFFLINE=1
+  // says so from the start (offline tests).
   async #open() {
-    let last, silent = 0;
-    for (let attempt = 0; attempt < 6 && silent < 2; attempt++) {
+    let last, silent = 0, missing = 0;
+    const tries = !this.last && (this.absent || process.env.AUTEUR_OFFLINE === '1') ? 1 : 6;
+    for (let attempt = 0; attempt < tries && silent < 2; attempt++) {
       try {
         const sock = await new Promise((resolve, reject) => {
           const s = net.connect(PIPE);
@@ -54,6 +59,7 @@ export class Bridge {
           s.once('error', e => { clearTimeout(timer); reject(e); });
         });
         this.#attach(sock);
+        this.absent = false;
         // AUTEUR_CLIENT names this process to the game: what it creates is recorded under that name (spawn.recent({ client })).
         this.hello = await this.request('hello', process.env.AUTEUR_CLIENT ? { client: String(process.env.AUTEUR_CLIENT) } : {}, { timeout: 5000, noConnect: true });
         const h = this.hello || {};
@@ -62,10 +68,12 @@ export class Bridge {
       } catch (e) {
         last = e;
         if (/didn't answer/.test(e.message || '')) silent++;
+        if (e.code === 'ENOENT') missing++;
         this.#drop();
-        await new Promise(r => setTimeout(r, 400));
+        if (attempt + 1 < tries) await new Promise(r => setTimeout(r, 400));
       }
     }
+    this.absent = missing === tries;
     // The pipe is there and nothing answers on it: the game runs, but not its scripts. That is a pause, a loading
     // screen, or a dialog waiting for a key (the game shows "Couldn't autosave" that way), not a game that is gone.
     if (last && last.code !== 'ENOENT' && /didn't answer/.test(last.message || '')) {
