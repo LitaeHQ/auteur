@@ -2,6 +2,7 @@
 
 #include <audioclient.h>
 #include <audioclientactivationparams.h>
+#include <audiopolicy.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -155,7 +156,8 @@ std::string AudioTimeline::json() const {
     const double rms = written ? std::sqrt(sumsq / (double(written) * kChannels)) : 0;
     JOut o;
     // "present" means the process made a sound louder than -50 dBFS at some point: a quiet scene is not an error.
-    o.add("present", peak > 0 && db(peak) > -50).add("peakDb", std::round(db(peak) * 10) / 10).add("rmsDb", std::round(db(rms) * 10) / 10)
+    const bool present = peak > 0 && db(peak) > -50;
+    o.add("present", present).add("silent", !present).add("peakDb", std::round(db(peak) * 10) / 10).add("rmsDb", std::round(db(rms) * 10) / 10)
         .add("writtenMs", written * 1000.0 / kRate).add("fromProcessMs", heard * 1000.0 / kRate).add("silenceFilledMs", padded * 1000.0 / kRate)
         .add("lateTrimmedMs", trimmed * 1000.0 / kRate);
     return o.done();
@@ -456,4 +458,81 @@ bool writeWav(const std::wstring& path, const std::vector<int16_t>& pcm, std::st
     u32(40, uint32_t(pcm.size() * 2));
     if (!pcm.empty()) memcpy(&b[44], pcm.data(), pcm.size() * 2);
     return writeFile(path, b, why);
+}
+
+bool decodeSound(const std::wstring& path, std::vector<int16_t>& pcm, std::string& why) {
+    if (!mfInit(why)) return false;
+    winrt::com_ptr<IMFSourceReader> r;
+    HRESULT hr = MFCreateSourceReaderFromURL(path.c_str(), nullptr, r.put());
+    if (FAILED(hr)) { why = "the file does not open as media: " + hresultText(hr); return false; }
+    const DWORD stream = DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+    r->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+    if (FAILED(r->SetStreamSelection(stream, TRUE))) { why = "the file has no sound track"; return false; }
+    winrt::com_ptr<IMFMediaType> t;
+    MFCreateMediaType(t.put());
+    t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    t->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+    t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    t->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate);
+    t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kChannels);
+    hr = r->SetCurrentMediaType(stream, nullptr, t.get());
+    if (FAILED(hr)) { why = "the sound track does not decode to 48 kHz stereo: " + hresultText(hr); return false; }
+    for (;;) {
+        DWORD flags = 0;
+        LONGLONG ts = 0;
+        winrt::com_ptr<IMFSample> s;
+        hr = r->ReadSample(stream, 0, nullptr, &flags, &ts, s.put());
+        if (FAILED(hr)) { why = "the sound track stops decoding: " + hresultText(hr); return false; }
+        if (s) {
+            // Each sample goes where its time says: a gap in the track stays a gap.
+            const size_t at = size_t(std::max<int64_t>(0, (ts * kRate + 5000000) / 10000000)) * kChannels;
+            if (at > pcm.size() + kRate / 100 * kChannels) pcm.resize(at, 0);
+            winrt::com_ptr<IMFMediaBuffer> b;
+            BYTE* p = nullptr;
+            DWORD n = 0;
+            if (SUCCEEDED(s->ConvertToContiguousBuffer(b.put())) && SUCCEEDED(b->Lock(&p, nullptr, &n))) {
+                pcm.insert(pcm.end(), reinterpret_cast<int16_t*>(p), reinterpret_cast<int16_t*>(p) + n / 2);
+                b->Unlock();
+            }
+        }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (pcm.size() > size_t(kRate) * kChannels * 1800) { why = "longer than half an hour"; return false; }
+    }
+    if (pcm.empty()) { why = "the sound track holds no samples"; return false; }
+    return true;
+}
+
+SoundOutputs soundOutputs(DWORD pid) {
+    SoundOutputs out;
+    winrt::com_ptr<IMMDeviceEnumerator> e;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(e.put())))) return out;
+    winrt::com_ptr<IMMDeviceCollection> list;
+    UINT n = 0;
+    if (FAILED(e->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, list.put())) || FAILED(list->GetCount(&n))) return out;
+    out.endpoints = int(n);
+    for (UINT i = 0; i < n; ++i) {
+        winrt::com_ptr<IMMDevice> d;
+        winrt::com_ptr<IAudioSessionManager2> m;
+        winrt::com_ptr<IAudioSessionEnumerator> se;
+        int k = 0;
+        if (FAILED(list->Item(i, d.put())) || FAILED(d->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, m.put_void())) ||
+            FAILED(m->GetSessionEnumerator(se.put())) || FAILED(se->GetCount(&k))) continue;
+        for (int j = 0; j < k; ++j) {
+            winrt::com_ptr<IAudioSessionControl> c;
+            if (FAILED(se->GetSession(j, c.put()))) continue;
+            auto c2 = c.try_as<IAudioSessionControl2>();
+            DWORD owner = 0;
+            if (!c2 || FAILED(c2->GetProcessId(&owner)) || owner != pid) continue;
+            ++out.sessions;
+            AudioSessionState st{};
+            if (SUCCEEDED(c->GetState(&st)) && st == AudioSessionStateActive) out.active = true;
+        }
+    }
+    return out;
+}
+
+std::string SoundOutputs::json() const {
+    JOut o;
+    o.add("endpoints", endpoints).add("sessions", sessions).add("active", active);
+    return o.done();
 }

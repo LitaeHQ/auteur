@@ -84,6 +84,13 @@ void scaleHalf(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, 
 // scRGB to SDR BGRA: exposure so that the display's SDR white is 1.0, extended Reinhard on luminance up to the
 // display's peak, then the sRGB curve.
 void toneMap(const ImageF& src, Image& dst, float sdrWhiteNits, float peakNits);
+// How bright an HDR frame is, measured before any scaling: a pixel counts by its brightest colour in BT.2020 light, as
+// MaxCLL does. No colour an SDR screen can show gets above SDR white that way.
+struct Nits { double peak = 0, above = 0; };  // the brightest pixel; the share of pixels above `white`
+// HDR10 frames (R10G10B10A2, PQ over BT.2020), averaged in linear light, into scRGB as scaleHalf gives.
+void scalePq10(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, ImageF& dst, int dw, int dh);
+Nits measurePq10(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, float white);
+Nits measureHalf(const uint8_t* src, int sstride, int sx, int sy, int sw, int sh, float white);
 // Premultiplied BGRA (a layered window) over an opaque picture, at (ox, oy) in the picture's pixels.
 void compositeOver(Image& dst, const uint8_t* src, int sstride, int sw, int sh, int ox, int oy);
 // Paste a picture into a bigger one.
@@ -93,6 +100,9 @@ void fitSize(int w, int h, int maxW, int maxH, int& ow, int& oh);
 
 // JPEG or PNG through WIC. quality 1..100 for JPEG.
 bool encodeImage(const Image& img, bool png, int quality, std::vector<uint8_t>& out, std::string& why);
+// A picture that keeps its HDR values: PNG, 16 bits a colour, PQ over BT.2020, and marked so (cICP). From scRGB.
+bool encodeHdrPng(const ImageF& img, std::vector<uint8_t>& out, std::string& why);
+bool decodeImage(const std::wstring& path, Image& out, std::string& why);
 bool writeFile(const std::wstring& path, const std::vector<uint8_t>& bytes, std::string& why);
 // Text drawn with GDI onto a picture (labels on contact sheets).
 void drawLabel(Image& img, int x, int y, int px, const std::wstring& text);

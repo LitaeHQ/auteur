@@ -182,10 +182,8 @@ POINT frameOrigin(HWND h, int fw, int fh, std::string* note) {
 // ---- the device -----------------------------------------------------------------------------------------------
 
 namespace {
-winrt::com_ptr<ID3D11Device> g_dev;
-winrt::com_ptr<ID3D11DeviceContext> g_ctx;
+std::shared_ptr<Gpu> g_gpu;  // the one Windows Graphics Capture hands its frames to
 wd3::IDirect3DDevice g_rtDev{nullptr};
-std::mutex g_ctxLock;  // the immediate context is used from the frame callbacks and the request threads
 }  // namespace
 
 std::string g_initTimes;  // how long each step of captureInit took (ping reports it)
@@ -193,7 +191,8 @@ std::string g_initTimes;  // how long each step of captureInit took (ping report
 bool captureInit(std::string& why) {
     static std::mutex once;
     std::lock_guard<std::mutex> l(once);
-    if (g_dev) return true;
+    if (g_gpu) return true;
+    auto gpu = std::make_shared<Gpu>();
     int64_t t = qpcNow100ns();
     auto lap = [&](const char* what) { const int64_t n = qpcNow100ns(); g_initTimes += std::string(what) + " " + std::to_string(int((n - t) / 10000)) + " ms; "; t = n; };
     const bool supported = wgc::GraphicsCaptureSession::IsSupported();
@@ -201,16 +200,17 @@ bool captureInit(std::string& why) {
     if (!supported) { why = "Windows Graphics Capture is not supported on this Windows"; return false; }
     D3D_FEATURE_LEVEL fl;
     HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                   D3D11_SDK_VERSION, g_dev.put(), &fl, g_ctx.put());
+                                   D3D11_SDK_VERSION, gpu->dev.put(), &fl, gpu->ctx.put());
     if (FAILED(hr)) hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                           D3D11_SDK_VERSION, g_dev.put(), &fl, g_ctx.put());
+                                           D3D11_SDK_VERSION, gpu->dev.put(), &fl, gpu->ctx.put());
     if (FAILED(hr)) { why = "no D3D11 device: " + hresultText(hr); return false; }
     lap("device");
-    if (auto mt = g_dev.try_as<ID3D10Multithread>()) mt->SetMultithreadProtected(TRUE);
+    if (auto mt = gpu->dev.try_as<ID3D10Multithread>()) mt->SetMultithreadProtected(TRUE);
     winrt::com_ptr<::IInspectable> insp;
-    hr = CreateDirect3D11DeviceFromDXGIDevice(g_dev.as<IDXGIDevice>().get(), insp.put());
+    hr = CreateDirect3D11DeviceFromDXGIDevice(gpu->dev.as<IDXGIDevice>().get(), insp.put());
     if (FAILED(hr)) { why = "no WinRT device: " + hresultText(hr); return false; }
     g_rtDev = insp.as<wd3::IDirect3DDevice>();
+    g_gpu = gpu;
     lap("winrt device");
     // Without this, Windows draws a yellow border round a captured window for as long as it is captured. Granted
     // without a prompt to a desktop program; refused on Windows versions before the API existed (the border stays).
@@ -236,6 +236,7 @@ std::shared_ptr<Cap> Cap::open(HWND h, bool hdr, std::string& why) {
     auto c = std::shared_ptr<Cap>(new Cap());
     c->hwnd_ = h;
     c->hdr_ = hdr;
+    c->gpu_ = g_gpu;
     c->impl_ = std::make_unique<Impl>();
     auto& I = *c->impl_;
     try {
@@ -266,6 +267,32 @@ std::shared_ptr<Cap> Cap::open(HWND h, bool hdr, std::string& why) {
     return c;
 }
 
+// Copies a frame that belongs to someone else into the texture of ours that read() reads.
+void Cap::keepLatest(ID3D11Texture2D* tex, const D3D11_TEXTURE2D_DESC& d, int w, int h, int64_t t) {
+    std::lock_guard<std::mutex> cl(gpu_->lock);
+    std::lock_guard<std::mutex> l(m_);
+    D3D11_TEXTURE2D_DESC have{};
+    if (latest_) latest_->GetDesc(&have);
+    if (!latest_ || lw_ != w || lh_ != h || have.Format != d.Format) {
+        D3D11_TEXTURE2D_DESC n = d;
+        n.Width = w;
+        n.Height = h;
+        n.MipLevels = 1;
+        n.ArraySize = 1;
+        n.Usage = D3D11_USAGE_DEFAULT;
+        n.BindFlags = 0;
+        n.CPUAccessFlags = 0;
+        n.MiscFlags = 0;
+        latest_ = nullptr;
+        if (SUCCEEDED(gpu_->dev->CreateTexture2D(&n, nullptr, latest_.put()))) lw_ = w, lh_ = h;
+    }
+    if (!latest_) return;
+    D3D11_BOX box{0, 0, 0, UINT(w), UINT(h), 1};
+    gpu_->ctx->CopySubresourceRegion(latest_.get(), 0, 0, 0, 0, tex, 0, &box);
+    ++frames_;
+    frameT_ = t;
+}
+
 void Cap::onFrame() {
     auto& I = *impl_;
     wgc::Direct3D11CaptureFrame frame{nullptr};
@@ -281,29 +308,7 @@ void Cap::onFrame() {
     D3D11_TEXTURE2D_DESC d{};
     tex->GetDesc(&d);
     const int w = std::min<int>(cs.Width, d.Width), h = std::min<int>(cs.Height, d.Height);
-    if (w > 0 && h > 0) {
-        std::lock_guard<std::mutex> cl(g_ctxLock);
-        std::lock_guard<std::mutex> l(m_);
-        if (!latest_ || lw_ != w || lh_ != h) {
-            D3D11_TEXTURE2D_DESC n = d;
-            n.Width = w;
-            n.Height = h;
-            n.MipLevels = 1;
-            n.ArraySize = 1;
-            n.Usage = D3D11_USAGE_DEFAULT;
-            n.BindFlags = 0;
-            n.CPUAccessFlags = 0;
-            n.MiscFlags = 0;
-            latest_ = nullptr;
-            if (SUCCEEDED(g_dev->CreateTexture2D(&n, nullptr, latest_.put()))) lw_ = w, lh_ = h;
-        }
-        if (latest_) {
-            D3D11_BOX box{0, 0, 0, UINT(w), UINT(h), 1};
-            g_ctx->CopySubresourceRegion(latest_.get(), 0, 0, 0, 0, tex.get(), 0, &box);
-            ++frames_;
-            frameT_ = t;
-        }
-    }
+    if (w > 0 && h > 0) keepLatest(tex.get(), d, w, h, t);
     frame.Close();
     cv_.notify_all();
     // A window that changed size: the pool is made again at the new size (the frame above was cut to its content).
@@ -325,19 +330,27 @@ bool Cap::waitFrameAfter(int64_t t, int timeoutMs) {
 
 bool Cap::read(Raw& out, std::string& why, int level) {
     lastUse = qpcNow100ns();
-    std::lock_guard<std::mutex> cl(g_ctxLock);
+    std::lock_guard<std::mutex> cl(gpu_->lock);
+    ID3D11Device* dev = gpu_->dev.get();
+    ID3D11DeviceContext* ctx = gpu_->ctx.get();
     winrt::com_ptr<ID3D11Texture2D> src;
+    uint32_t space = 0;
     {
         std::lock_guard<std::mutex> l(m_);
         if (!latest_) { why = gone_ ? "the window is gone" : "no frame has arrived from the window yet"; return false; }
         src = latest_;
         out.index = frames_;
         out.t = frameT_;
+        space = space_;
         out.fullW = out.w = lw_;
         out.fullH = out.h = lh_;
     }
     D3D11_TEXTURE2D_DESC d{};
     src->GetDesc(&d);
+    out.guessed = d.Format == DXGI_FORMAT_R10G10B10A2_UNORM && !space && tap_;
+    out.pq = d.Format == DXGI_FORMAT_R10G10B10A2_UNORM && (space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 + 1 || (out.guessed && hdrScreen));
+    // An HDR frame of the game's is read whole: its brightest pixels are measured, and halving PQ steps is not halving light.
+    if (out.pq || (tap_ && d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)) level = 0;
     while (level > 0 && ((int(d.Width) >> level) < 16 || (int(d.Height) >> level) < 16)) --level;
     ID3D11Texture2D* from = src.get();
     UINT sub = 0;
@@ -353,15 +366,15 @@ bool Cap::read(Raw& out, std::string& why, int level) {
             n.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
             mips_ = nullptr;
             mipsView_ = nullptr;
-            if (FAILED(g_dev->CreateTexture2D(&n, nullptr, mips_.put())) || FAILED(g_dev->CreateShaderResourceView(mips_.get(), nullptr, mipsView_.put()))) {
+            if (FAILED(dev->CreateTexture2D(&n, nullptr, mips_.put())) || FAILED(dev->CreateShaderResourceView(mips_.get(), nullptr, mipsView_.put()))) {
                 mips_ = nullptr;
                 mipsView_ = nullptr;
                 level = 0;  // this format cannot have mipmaps here: the frame is read whole
             }
         }
         if (level > 0) {
-            g_ctx->CopySubresourceRegion(mips_.get(), 0, 0, 0, 0, src.get(), 0, nullptr);
-            g_ctx->GenerateMips(mipsView_.get());
+            ctx->CopySubresourceRegion(mips_.get(), 0, 0, 0, 0, src.get(), 0, nullptr);
+            ctx->GenerateMips(mipsView_.get());
             from = mips_.get();
             sub = UINT(level);
             out.w = std::max(1, int(d.Width) >> level);
@@ -381,23 +394,35 @@ bool Cap::read(Raw& out, std::string& why, int level) {
         n.BindFlags = 0;
         n.MiscFlags = 0;
         staging_ = nullptr;
-        HRESULT hr = g_dev->CreateTexture2D(&n, nullptr, staging_.put());
+        HRESULT hr = dev->CreateTexture2D(&n, nullptr, staging_.put());
         if (FAILED(hr)) { why = "no staging texture: " + hresultText(hr); return false; }
     }
-    g_ctx->CopySubresourceRegion(staging_.get(), 0, 0, 0, 0, from, sub, nullptr);
+    ctx->CopySubresourceRegion(staging_.get(), 0, 0, 0, 0, from, sub, nullptr);
     D3D11_MAPPED_SUBRESOURCE m{};
-    HRESULT hr = g_ctx->Map(staging_.get(), 0, D3D11_MAP_READ, 0, &m);
+    HRESULT hr = ctx->Map(staging_.get(), 0, D3D11_MAP_READ, 0, &m);
     if (FAILED(hr)) { why = "reading the frame failed: " + hresultText(hr); return false; }
     out.half = d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
     const int bpp = out.half ? 8 : 4;
     out.stride = out.w * bpp;
     out.px.resize(size_t(out.stride) * out.h);
     for (int y = 0; y < out.h; ++y) memcpy(out.px.data() + size_t(y) * out.stride, static_cast<uint8_t*>(m.pData) + size_t(y) * m.RowPitch, out.stride);
-    g_ctx->Unmap(staging_.get(), 0);
+    ctx->Unmap(staging_.get(), 0);
+    // The game's own frames come as it draws them: 8 bits in the other order, or 10 bits a colour.
+    if (out.pq) return true;
+    if (d.Format == DXGI_FORMAT_R8G8B8A8_UNORM || d.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || d.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+        const bool ten = d.Format == DXGI_FORMAT_R10G10B10A2_UNORM;
+        auto* px = reinterpret_cast<uint32_t*>(out.px.data());
+        for (size_t i = 0, n = size_t(out.w) * out.h; i < n; ++i) {
+            const uint32_t v = px[i];
+            px[i] = 0xFF000000u | (ten ? ((v >> 2) & 0xFF) << 16 | ((v >> 12) & 0xFF) << 8 | ((v >> 22) & 0xFF)
+                                       : (v & 0xFF) << 16 | (v & 0xFF00) | ((v >> 16) & 0xFF));
+        }
+    }
     return true;
 }
 
 void Cap::close() {
+    if (tap_) { closeTap(); return; }
     if (!impl_) return;
     auto& I = *impl_;
     try {
@@ -417,6 +442,7 @@ Cap::~Cap() { close(); }
 namespace {
 std::mutex g_capsLock;
 std::map<std::pair<HWND, bool>, std::shared_ptr<Cap>> g_caps;
+std::map<DWORD, std::shared_ptr<Cap>> g_taps;  // a game's own frames, by its process
 }  // namespace
 
 std::shared_ptr<Cap> capFor(HWND h, bool hdr, std::string& why) {
@@ -433,6 +459,16 @@ std::shared_ptr<Cap> capFor(HWND h, bool hdr, std::string& why) {
     return c;
 }
 
+std::shared_ptr<Cap> tapFor(DWORD pid, std::string& why) {
+    std::lock_guard<std::mutex> l(g_capsLock);
+    auto it = g_taps.find(pid);
+    if (it != g_taps.end() && !it->second->closedByWindow()) { it->second->lastUse = qpcNow100ns(); return it->second; }
+    if (it != g_taps.end()) { it->second->close(); g_taps.erase(it); }
+    auto c = Cap::openTap(pid, why);
+    if (c) g_taps[pid] = c;
+    return c;
+}
+
 void closeIdleCaps(int64_t idle) {
     std::lock_guard<std::mutex> l(g_capsLock);
     const int64_t now = qpcNow100ns();
@@ -443,10 +479,18 @@ void closeIdleCaps(int64_t idle) {
             it = g_caps.erase(it);
         } else ++it;
     }
+    for (auto it = g_taps.begin(); it != g_taps.end();) {
+        if ((now - it->second->lastUse > idle && it->second.use_count() == 1) || it->second->closedByWindow()) {
+            it->second->close();
+            it = g_taps.erase(it);
+        } else ++it;
+    }
 }
 
 void closeAllCaps() {
     std::lock_guard<std::mutex> l(g_capsLock);
     for (auto& [k, c] : g_caps) c->close();
+    for (auto& [k, c] : g_taps) c->close();
     g_caps.clear();
+    g_taps.clear();
 }

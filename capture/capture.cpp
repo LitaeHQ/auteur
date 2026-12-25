@@ -4,15 +4,18 @@
 // stdin and writes one JSON answer per line on stdout ({ id, ok, ... }); requests run side by side, so a clip can
 // record while stills are taken. It ends when stdin closes, finishing any clip first so the file plays.
 //
-// Pictures come from Windows Graphics Capture: the desktop compositor hands over a copy of what the window shows.
-// Sound comes from WASAPI process loopback: what the game's process plays, nothing else on the machine. Neither
-// runs code in the game or touches its graphics device (this game's runtime loses its D3D12 device when disturbed).
+// Pictures come from Windows Graphics Capture: the desktop compositor hands over a copy of what the window shows. With
+// "tap": true they are the game's own frames, which its Auteur addon shares (tap.cpp): those are there too when Windows
+// has no picture of the window (a monitor that is off, a locked session, a minimised window).
+// Sound comes from WASAPI process loopback: what the game's process plays, nothing else on the machine. None of it
+// runs code in the game.
 // A capture stays warm after first use, so a still is a copy of the latest frame, not a new capture.
 //
-// Commands: ping, windows, still, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, probe. Times are milliseconds
+// Commands: ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe. Times are milliseconds
 // of QueryPerformanceCounter (clockMs), the clock Node's process.hrtime also reads.
 #include "common.h"
 #include "grab.h"
+#include "hudtext.h"
 #include "media.h"
 
 #include <timeapi.h>
@@ -23,7 +26,7 @@
 #include <algorithm>
 #include <winrt/Windows.Foundation.h>
 
-static const char* kVersion = "1";
+static const char* kVersion = "2";
 
 // ---- output ---------------------------------------------------------------------------------------------------
 
@@ -63,6 +66,7 @@ static double round1(double v) { return std::round(v * 10) / 10; }
 struct Target {
     HWND hwnd = nullptr;
     DWORD pid = 0;
+    bool tap = false;  // the game's own frames, not its window's
 };
 
 static Target target(const JVal& q) {
@@ -77,7 +81,8 @@ static Target target(const JVal& q) {
     t.pid = DWORD(q.num("pid", 0));
     if (!t.pid) throw Fail{"say which window: pid (the game's process) or hwnd"};
     t.hwnd = mainWindowOf(t.pid);
-    if (!t.hwnd) throw Fail{"process " + std::to_string(t.pid) + " has no visible window"};
+    t.tap = q.flag("tap", false);
+    if (!t.hwnd && !t.tap) throw Fail{"process " + std::to_string(t.pid) + " has no visible window"};
     return t;
 }
 
@@ -88,11 +93,14 @@ struct ComposeOpts {
     int boxW = 0, boxH = 0;   // a fixed output size (a clip): the picture is fitted and centred in it
     bool clientOnly = true;   // cut away the title bar and borders
     bool overlay = true;
+    float sdrWhite = 0;       // nits of SDR white in the game's own HDR frames; 0: kSdrWhite
+    bool keepHdr = false;     // keep the HDR values of the picture too, when its frame has them
     bool allowLevels = true;  // let the GPU halve the frame first when the picture is much smaller than it
 };
 
 struct Overlays {
     bool requested = false;
+    DWORD pid = 0;
     std::vector<std::shared_ptr<Cap>> caps;
     std::vector<std::string> notes;
 };
@@ -103,6 +111,7 @@ static Overlays overlaysFor(const Target& t, bool wanted, bool waitFirst) {
     Overlays o;
     o.requested = wanted;
     if (!wanted || !t.pid) return o;
+    o.pid = t.pid;
     for (HWND h : overlaysOf(t.pid, t.hwnd)) {
         std::string why;
         auto c = capFor(h, false, why);
@@ -113,12 +122,21 @@ static Overlays overlaysFor(const Target& t, bool wanted, bool waitFirst) {
     return o;
 }
 
+// What the game's own HDR frames are turned into an SDR picture by: they say nits, not where white is. 203 is what BT.2408
+// gives for a white page under HDR; 1000 is the brightest the game draws unless its settings say otherwise. Both are fixed,
+// so that two pictures can be compared.
+constexpr float kSdrWhite = 203, kHdrPeak = 1000;
+
 struct Composed {
     Image img;
     Raw raw;  // only its metadata is kept (px is released)
     int srcW = 0, srcH = 0;
-    bool toneMapped = false;
+    bool toneMapped = false;  // the frame was HDR
+    float white = 0, mapped = 0;  // nits: SDR white, and what became the brightest of the picture
+    Nits nits;
+    ImageF hdr;                // the picture with its HDR values (keepHdr)
     int overlaysIncluded = 0;
+    bool hudDrawnHere = false;  // game.hud text this helper drew into the picture, because ViceHook hides its own
     std::vector<std::string> overlayDetail, notes;
 };
 
@@ -138,14 +156,15 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
     if (!game.read(raw, why, want)) return false;
     // The client area inside the frame (in the frame's full-size pixels).
     std::string note;
-    const POINT org = frameOrigin(hwnd, raw.fullW, raw.fullH, &note);
+    const bool whole = game.isTap();  // the game's own frame has no borders to cut away
+    const POINT org = whole ? POINT{0, 0} : frameOrigin(hwnd, raw.fullW, raw.fullH, &note);
     if (!note.empty() && !IsIconic(hwnd)) out.notes.push_back(note);  // a minimised window's rectangle is not its picture's
     RECT cr{};
     GetClientRect(hwnd, &cr);
     POINT ca{0, 0};
     ClientToScreen(hwnd, &ca);
     int fx = 0, fy = 0, fcw = raw.fullW, fch = raw.fullH;
-    if (o.clientOnly && !IsIconic(hwnd) && cr.right > 0 && cr.bottom > 0) {
+    if (!whole && o.clientOnly && !IsIconic(hwnd) && cr.right > 0 && cr.bottom > 0) {
         fx = std::clamp<int>(ca.x - org.x, 0, raw.fullW - 1);
         fy = std::clamp<int>(ca.y - org.y, 0, raw.fullH - 1);
         fcw = std::min<int>(cr.right, raw.fullW - fx);
@@ -168,11 +187,16 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
         ow = std::min(o.boxW, int(fcw * s)), oh = std::min(o.boxH, int(fch * s));
     }
     Image pic;
-    if (raw.half) {
+    if (raw.guessed) out.notes.push_back(std::string("the frame has 10 bits a colour and nobody saw its colour space being set (a game started with AUTEUR_HDR_FRAMES=on is watched): it is read as ") + (raw.pq ? "HDR10, because the screen is in HDR mode" : "SDR, because the screen is not in HDR mode"));
+    if (raw.half || raw.pq) {
         ImageF f;
-        scaleHalf(raw.px.data(), raw.stride, cx, cy, cw, ch, f, ow, oh);
-        toneMap(f, pic, disp.sdrWhite, disp.peak);
+        out.white = whole ? (o.sdrWhite > 0 ? o.sdrWhite : kSdrWhite) : disp.sdrWhite;
+        out.mapped = whole ? kHdrPeak : disp.peak;
+        out.nits = (raw.pq ? measurePq10 : measureHalf)(raw.px.data(), raw.stride, cx, cy, cw, ch, out.white);
+        (raw.pq ? scalePq10 : scaleHalf)(raw.px.data(), raw.stride, cx, cy, cw, ch, f, ow, oh);
+        toneMap(f, pic, out.white, out.mapped);
         out.toneMapped = true;
+        if (o.keepHdr) out.hdr = std::move(f);
     } else if (ow <= cw) {
         scaleBGRA(raw.px.data(), raw.stride, cx, cy, cw, ch, pic, ow, oh);
     } else {
@@ -185,18 +209,26 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
                 d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
             }
     }
-    const double sx = double(ow) / fcw, sy = double(oh) / fch;
-    // Overlays, scaled by the same factor and laid where they are on screen relative to the client area.
+    // Where the picture is on screen, to lay the overlays over it: the captured area, or for the game's own frame the part
+    // of the client area it is shown in (fitted and centred: a 16:9 picture in a 16:10 window has bars).
+    RECT at{org.x + fx, org.y + fy, org.x + fx + fcw, org.y + fy + fch};
+    if (whole) {
+        const double s = cr.right > 0 && cr.bottom > 0 ? std::min(double(cr.right) / fcw, double(cr.bottom) / fch) : 1;
+        const int w = std::max(1, int(std::lround(fcw * s))), h = std::max(1, int(std::lround(fch * s)));
+        at.left = ca.x + (cr.right - w) / 2, at.top = ca.y + (cr.bottom - h) / 2, at.right = at.left + w, at.bottom = at.top + h;
+    }
+    const double sx = double(ow) / (at.right - at.left), sy = double(oh) / (at.bottom - at.top);
+    // Overlays, scaled by the same factor and laid where they are on screen relative to that.
     for (auto& oc : ovs.caps) {
         Raw orw;
         std::string ow2;
         if (!oc->read(orw, ow2, L) || orw.half) { out.overlayDetail.push_back(className(oc->hwnd()) + ": " + (ow2.empty() ? "unreadable" : ow2)); continue; }
         const POINT oo = frameOrigin(oc->hwnd(), orw.fullW, orw.fullH, nullptr);
         // The part of the overlay over the captured area, in screen pixels.
-        const int ax = std::max<int>(oo.x, org.x + fx), ay = std::max<int>(oo.y, org.y + fy);
-        const int bx = std::min<int>(oo.x + orw.fullW, org.x + fx + fcw), by = std::min<int>(oo.y + orw.fullH, org.y + fy + fch);
+        const int ax = std::max<int>(oo.x, at.left), ay = std::max<int>(oo.y, at.top);
+        const int bx = std::min<int>(oo.x + orw.fullW, at.right), by = std::min<int>(oo.y + orw.fullH, at.bottom);
         if (bx <= ax || by <= ay) { out.overlayDetail.push_back(className(oc->hwnd()) + ": not over the window"); continue; }
-        const int dx = int(std::lround((ax - org.x - fx) * sx)), dy = int(std::lround((ay - org.y - fy) * sy));
+        const int dx = int(std::lround((ax - at.left) * sx)), dy = int(std::lround((ay - at.top) * sy));
         const int dw = std::max(1, int(std::lround((bx - ax) * sx))), dh = std::max(1, int(std::lround((by - ay) * sy)));
         Image ovl;
         // The overlay was read at the game frame's reduced level too: its rectangle is divided the same way.
@@ -207,6 +239,18 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
         ++out.overlaysIncluded;
         const double age = ms100ns(qpcNow100ns() - orw.t);
         out.overlayDetail.push_back(className(oc->hwnd()) + " " + hwndText(oc->hwnd()) + ": included (its picture is " + std::to_string(int(age)) + " ms old)");
+    }
+    // Covered or minimised, the game has no overlay window: what the script shows is drawn in here instead (hudtext.cpp).
+    if (ovs.requested && !out.overlaysIncluded) {
+        const bool shown = !IsIconic(hwnd) && cr.right > 0 && cr.bottom > 0;
+        const HudText t = shown ? drawHudText(pic, ovs.pid, float((ca.x - at.left) * sx), float((ca.y - at.top) * sy), float(cr.right * sx), float(cr.bottom * sy), cr.right, cr.bottom)
+                                : drawHudText(pic, ovs.pid, 0, 0, float(ow), float(oh), fcw, fch);
+        if (t.drawn) {
+            ++out.overlaysIncluded;
+            out.hudDrawnHere = true;
+            out.overlayDetail.push_back("game.hud: " + std::to_string(t.texts) + " texts and " + std::to_string(t.bars) + " bars drawn into the picture by the capture helper (as they were " + std::to_string(t.ageMs) + " ms ago)" +
+                                        (t.leftOut ? ", " + std::to_string(t.leftOut) + " more did not fit in the list" : ""));
+        } else if (!t.why.empty()) out.overlayDetail.push_back("game.hud: " + t.why);
     }
     if (o.boxW) {
         out.img.alloc(o.boxW, o.boxH);
@@ -226,7 +270,8 @@ static std::string overlayJson(const Overlays& ovs, const Composed& c) {
     for (size_t i = 0; i < c.overlayDetail.size(); ++i) list += (i ? "," : "") + jstr(c.overlayDetail[i]);
     for (size_t i = 0; i < ovs.notes.size(); ++i) list += (list.size() > 1 ? "," : "") + jstr(ovs.notes[i]);
     o.raw("detail", list + "]");
-    if (ovs.requested && ovs.caps.empty() && ovs.notes.empty())
+    if (c.hudDrawnHere) o.add("drawnBy", "capture helper").add("note", "ViceHook hides its overlay while the game is covered or minimised: the player sees this text once the game is in view again");
+    else if (ovs.requested && ovs.caps.empty() && ovs.notes.empty())
         o.add("note", "no overlay window of the process is shown (ViceHook hides its overlay while nothing is drawn)");
     if (!ovs.requested) o.add("note", "left out on request (overlay: false)");
     return o.done();
@@ -246,6 +291,19 @@ static Prepared prepare(const JVal& q) {
     Prepared p;
     p.t = target(q);
     p.st = windowState(p.t.hwnd);
+    if (p.t.tap) {
+        std::string why;
+        const int64_t t0 = qpcNow100ns();
+        p.cap = tapFor(p.t.pid, why);
+        if (!p.cap) throw Fail{why};
+        if (p.t.hwnd) p.disp = displayOf(p.t.hwnd);
+        p.cap->hdrScreen = p.disp.hdr || q.str("hdr") == "force";
+        // Left alone for a while no frames come: one of now is waited for, never an old one given.
+        p.wasWarm = p.cap->lastFrameTime() > t0 - 500000;
+        if (!p.wasWarm && !p.cap->waitFrameAfter(t0 - 500000, 2500)) throw Fail{"no frame came from the game within 2.5 s: " + p.cap->tapWhy()};
+        p.warmupMs = ms100ns(qpcNow100ns() - t0);
+        return p;
+    }
     p.disp = displayOf(p.t.hwnd);
     const std::string hdrOpt = q.str("hdr", "auto");
     const bool fp16 = hdrOpt == "force" || (hdrOpt != "off" && p.disp.hdr);
@@ -262,22 +320,29 @@ static Prepared prepare(const JVal& q) {
     return p;
 }
 
-static void addCommon(JOut& o, const Prepared& p, const Composed& c) {
+static void addCommon(JOut& o, const Prepared& p, const Composed& c, const std::string* extra = nullptr) {
     const int64_t now = qpcNow100ns();
     JOut f;
     f.add("index", c.raw.index).add("clockMs", round1(ms100ns(c.raw.t))).add("ageMs", round1(ms100ns(now - c.raw.t)));
     o.raw("frame", f.done());
     o.raw("window", p.st.json());
     JOut h;
-    h.add("display", p.disp.hdr).add("toneMapped", c.toneMapped);
-    if (p.disp.hdr || c.toneMapped) h.add("sdrWhiteNits", round1(p.disp.sdrWhite)).add("peakNits", round1(p.disp.peak));
-    if (c.toneMapped) h.add("how", "16-bit float frames, SDR white to 1.0, highlights above 80% folded into the rest with extended Reinhard up to the display's peak, sRGB curve");
+    // display: the screen is an HDR one. frames: this frame came with HDR values. The one does not follow from the other.
+    h.add("display", p.disp.hdr).add("frames", c.toneMapped).add("toneMapped", c.toneMapped);
+    if (c.toneMapped) {
+        char above[24];  // a lamp far away is a few pixels in a million
+        snprintf(above, sizeof above, "%.9f", c.nits.above);
+        h.add("sdrWhiteNits", round1(c.white)).add("peakNits", round1(c.nits.peak)).raw("aboveWhite", above).add("mappedToNits", round1(c.mapped));
+        h.add("format", c.raw.pq ? "HDR10: 10 bits a colour, PQ, BT.2020" : "scRGB: 16-bit float");
+        h.add("how", "SDR white to 1.0, highlights above 80% folded into the rest with extended Reinhard up to mappedToNits, sRGB curve");
+    } else if (p.disp.hdr) h.add("sdrWhiteNits", round1(p.disp.sdrWhite));
+    if (extra) h.raw("kept", *extra);
     o.raw("hdr", h.done());
-    o.add("sourceWidth", c.srcW).add("sourceHeight", c.srcH).add("warm", p.wasWarm);
+    o.add("sourceWidth", c.srcW).add("sourceHeight", c.srcH).add("warm", p.wasWarm).add("source", p.t.tap ? "game" : "window");
     if (!p.wasWarm) o.add("warmupMs", round1(p.warmupMs));
     if (!p.cap->borderNote.empty() && p.cap->borderNote != "no border") o.add("border", p.cap->borderNote);
     std::vector<std::string> notes = c.notes;
-    if (p.st.minimized) notes.push_back("the window is minimised: this is the last picture it showed before that (frame.ageMs says how old)");
+    if (p.st.minimized && !p.t.tap) notes.push_back("the window is minimised: this is the last picture it showed before that (frame.ageMs says how old)");
     if (notes.size()) {
         std::string a = "[";
         for (size_t i = 0; i < notes.size(); ++i) a += (i ? "," : "") + jstr(notes[i]);
@@ -291,6 +356,7 @@ static ComposeOpts composeOpts(const JVal& q, int defW) {
     c.maxH = std::clamp(int(q.num("maxHeight", 0)), 0, 4320);
     c.clientOnly = q.str("area", "client") != "window";
     c.overlay = q.flag("overlay", true);
+    c.sdrWhite = float(std::clamp(q.num("sdrWhite", 0), 0.0, 1000.0));
     return c;
 }
 
@@ -312,22 +378,48 @@ static void deliver(JOut& o, const Image& img, const JVal& q, const std::string&
 
 // ---- commands -------------------------------------------------------------------------------------------------
 
+// Nothing but black: what Windows hands over for a window of a disconnected or locked session.
+static bool allBlack(const Image& img) {
+    for (int y = 0; y < img.h; y += 4) {
+        const uint8_t* p = img.row(y);
+        for (int x = 0; x < img.w; x += 4)
+            if (p[x * 4] > 3 || p[x * 4 + 1] > 3 || p[x * 4 + 2] > 3) return false;
+    }
+    return true;
+}
+
+// A picture from a file (the game's own frame, as the addon saved it), brought to the size and format of a still.
+static void cmdFile(const JVal& q, JOut& o) {
+    const int64_t t0 = qpcNow100ns();
+    Image full, img;
+    std::string why;
+    if (!decodeImage(widen(q.str("path")), full, why)) throw Fail{why};
+    int w = 0, h = 0;
+    fitSize(full.w, full.h, int(q.num("maxWidth", 1280)), int(q.num("maxHeight", 100000)), w, h);
+    scaleBGRA(full.px.data(), full.w * 4, 0, 0, full.w, full.h, img, w, h);
+    deliver(o, img, q, "out", nullptr);
+    o.add("sourceWidth", full.w).add("sourceHeight", full.h).add("black", allBlack(img)).add("ms", round1(ms100ns(qpcNow100ns() - t0)));
+}
+
 static void cmdStill(const JVal& q, JOut& o) {
     const int64_t t0 = qpcNow100ns();
     Prepared p = prepare(q);
-    if (q.flag("fresh", false) && !p.st.minimized && !p.cap->waitFrameAfter(t0, int(q.num("waitMs", 250))))
+    const bool draws = p.t.tap || !p.st.minimized;  // a minimised window gets no new picture
+    if (q.flag("fresh", false) && draws && !p.cap->waitFrameAfter(t0, int(q.num("waitMs", 250))))
         o.add("freshNote", "no new frame arrived within the wait: the window's picture did not change (a paused or static scene), so the latest one is used");
     // settleFrames: wait for that many new frames first (after a camera cut, the game shows the new view a frame or
     // two later, and the compositor hands that frame over a little after that).
     const int settle = std::clamp(int(q.num("settleFrames", 0)), 0, 30);
     int settled = 0;
-    for (const int64_t until = qpcNow100ns() + int64_t(q.num("settleMaxMs", 500)) * 10000; settled < settle && !p.st.minimized;) {
+    for (const int64_t until = qpcNow100ns() + int64_t(q.num("settleMaxMs", 500)) * 10000; settled < settle && draws;) {
         const int left = int((until - qpcNow100ns()) / 10000);
         if (left <= 0 || !p.cap->waitFrame(p.cap->frames(), left)) break;
         ++settled;
     }
     if (settle) o.add("settledFrames", settled);
-    const ComposeOpts co = composeOpts(q, 1280);
+    ComposeOpts co = composeOpts(q, 1280);
+    const std::string hdrOut = q.str("hdrOut");  // a file for the picture's HDR values
+    co.keepHdr = !hdrOut.empty();
     Overlays ovs = overlaysFor(p.t, co.overlay, true);
     const int64_t t1 = qpcNow100ns();
     Composed c;
@@ -336,7 +428,20 @@ static void cmdStill(const JVal& q, JOut& o) {
     const int64_t t2 = qpcNow100ns();
     double enc = 0;
     deliver(o, c.img, q, "out", &enc);
-    addCommon(o, p, c);
+    std::string kept;
+    if (!hdrOut.empty()) {
+        JOut k;
+        std::vector<uint8_t> bytes;
+        if (!c.toneMapped) k.add("saved", false).add("why", "the frame is an SDR one: there is nothing above SDR white in it to keep");
+        else {
+            if (!encodeHdrPng(c.hdr, bytes, why) || !writeFile(widen(hdrOut), bytes, why)) throw Fail{why};
+            k.add("saved", true).add("path", hdrOut).add("width", c.hdr.w).add("height", c.hdr.h).add("bytes", uint64_t(bytes.size()))
+                .add("as", "PNG, 16 bits a colour, PQ over BT.2020 (cICP 9/16/0/1), without the overlay");
+        }
+        kept = k.done();
+    }
+    addCommon(o, p, c, kept.empty() ? nullptr : &kept);
+    if (allBlack(c.img)) o.add("black", true);
     o.raw("overlay", overlayJson(ovs, c));
     JOut steps;
     steps.add("prepareMs", round1(ms100ns(t1 - t0))).add("readAndScaleMs", round1(ms100ns(t2 - t1))).add("encodeMs", round1(enc));
@@ -546,8 +651,8 @@ static void recordLoop(Clip* c) {
         if (k * period >= c->maxMs * 10000) { c->stopReason = "reached its maximum duration"; break; }
         if (now >= nextCheck) {
             nextCheck = now + 10000000;
-            if (!IsWindow(c->t.hwnd)) { c->stopReason = "the window closed"; break; }
-            minimized = IsIconic(c->t.hwnd) != 0;
+            if (c->t.tap ? c->cap->closedByWindow() : !IsWindow(c->t.hwnd)) { c->stopReason = c->t.tap ? "the game ended" : "the window closed"; break; }
+            minimized = !c->t.tap && IsIconic(c->t.hwnd) != 0;
             if (c->maxBytes) {
                 WIN32_FILE_ATTRIBUTE_DATA fa{};
                 if (GetFileAttributesExW(c->path.c_str(), GetFileExInfoStandard, &fa) &&
@@ -616,7 +721,7 @@ static std::string finishClipOnce(Clip& c) {
     if (!c.lastError.empty()) fr.add("lastError", c.lastError);
     o.raw("frames", fr.done());
     o.add("resized", c.resized).add("encoder", c.mp4.encoder).add("bitrate", c.mp4.bitrate);
-    if (c.audioOn) o.raw("sound", c.tl.json());
+    if (c.audioOn) { o.add("soundFrom", c.audio.tapped ? "game" : "windows"); if (!c.audio.lost.empty()) o.add("soundLost", c.audio.lost); o.raw("sound", c.tl.json()); o.raw("outputs", soundOutputs(c.t.pid).json()); }
     else o.add("sound", "none: " + c.audioNote);
     // What the file holds, read back from it.
     Probe pr = probeFile(c.path);
@@ -641,6 +746,7 @@ static void cmdClipStart(const JVal& q, JOut& o) {
     // even numbers with the width a multiple of 16 (what H.264 encoders take without padding).
     WinState st = windowState(p.t.hwnd);
     int cw = st.client.right - st.client.left, ch = st.client.bottom - st.client.top;
+    if (p.t.tap) p.cap->size(cw, ch);
     if (cw <= 0 || ch <= 0) { Raw r; std::string w; if (p.cap->read(r, w)) cw = r.w, ch = r.h; }
     if (cw <= 0 || ch <= 0) throw Fail{"the window has no size"};
     int ow, oh;
@@ -653,14 +759,17 @@ static void cmdClipStart(const JVal& q, JOut& o) {
     if (q.flag("audio", true)) {
         Clip* cp = c.get();
         c->tl.out = [cp](const int16_t* d, uint32_t n, uint64_t at) { std::string w; cp->mp4.audio(d, n, at, w); };
-        c->audioOn = c->audio.start(p.t.pid, [cp](const int16_t* d, uint32_t n, int64_t qpc, bool silent) {
+        const AudioCap::Sink sink = [cp](const int16_t* d, uint32_t n, int64_t qpc, bool silent) {
             if (!cp->audioReady) return;
             std::lock_guard<std::mutex> l(cp->tlLock);
             // Packets reach here some tens of ms after they played; half a second back is surely complete, so
             // up to there a time without packets (the process played nothing) is written as silence.
             if (!d) cp->tl.padTo(qpcNow100ns() - 5000000);
             else cp->tl.packet(d, n, qpc, silent);
-        }, c->audioNote);
+        };
+        std::string noTap;
+        c->audioOn = (q.flag("soundTap", false) && c->audio.startTap(p.t.pid, sink, noTap)) || c->audio.start(p.t.pid, sink, c->audioNote);
+        if (!noTap.empty()) o.add("soundTapWhy", noTap);
     } else c->audioNote = "not asked for (audio: false)";
     if (!c->mp4.open(c->path, c->W, c->H, c->fps, c->audioOn, why)) { c->audio.stop(); throw Fail{why}; }
     c->start = qpcNow100ns();
@@ -683,7 +792,7 @@ static void cmdClipStart(const JVal& q, JOut& o) {
     });
     o.add("clip", c->id).add("path", c->pathU8).add("width", c->W).add("height", c->H).add("fps", c->fps)
         .add("maxMs", c->maxMs).add("startClockMs", round1(ms100ns(c->start))).add("encoder", c->mp4.encoder).add("bitrate", c->mp4.bitrate)
-        .add("sound", c->audioOn ? std::string("recording the process's sound (process loopback)") : "none: " + c->audioNote);
+        .add("sound", c->audioOn ? std::string(c->audio.tapped ? "recording the sound the game hands to Windows, before the volume mixer" : "recording the process's sound (process loopback)") : "none: " + c->audioNote).add("source", p.t.tap ? "game" : "window");
     o.raw("window", p.st.json());
     if (!p.cap->borderNote.empty() && p.cap->borderNote != "no border") o.add("border", p.cap->borderNote);
 }
@@ -754,11 +863,18 @@ static void cmdSound(const JVal& q, JOut& o) {
     std::mutex m;
     tl.out = [&](const int16_t* d, uint32_t n, uint64_t) { pcm.insert(pcm.end(), d, d + size_t(n) * kChannels); };
     std::string why;
-    tl.start = qpcNow100ns();
-    if (!a.start(pid, [&](const int16_t* d, uint32_t n, int64_t qpc, bool silent) {
-            std::lock_guard<std::mutex> l(m);
-            if (d) tl.packet(d, n, qpc, silent);
-        }, why)) throw Fail{why};
+    std::atomic<bool> ready{false};
+    const AudioCap::Sink sink = [&](const int16_t* d, uint32_t n, int64_t qpc, bool silent) {
+        if (!ready) return;
+        std::lock_guard<std::mutex> l(m);
+        if (d) tl.packet(d, n, qpc, silent);
+    };
+    std::string noTap;
+    if (!(q.flag("soundTap", false) && a.startTap(pid, sink, noTap)) && !a.start(pid, sink, why)) throw Fail{why};
+    if (!noTap.empty()) o.add("soundTapWhy", noTap);
+    o.add("from", a.tapped ? "game" : "windows");
+    tl.start = qpcNow100ns();  // the time it took to get at the sound is not part of the recording
+    ready = true;
     const int64_t end = tl.start + int64_t(secs * 10000000);
     sleepUntil(end + 1500000);  // a little longer, so the last packets (they arrive late) are in
     a.stop();
@@ -768,7 +884,19 @@ static void cmdSound(const JVal& q, JOut& o) {
     if (!writeWav(widen(out), pcm, why)) throw Fail{why};
     o.add("path", out).add("seconds", secs).add("startClockMs", round1(ms100ns(tl.start))).add("packets", a.packets);
     o.raw("sound", tl.json());
+    if (!a.lost.empty()) o.add("soundLost", a.lost);
+    o.raw("outputs", soundOutputs(pid).json());
     o.add("format", "WAV, 16-bit PCM, 48 kHz stereo");
+}
+
+// The sound track of a finished clip as a WAV, decoded from the file.
+static void cmdTrack(const JVal& q, JOut& o) {
+    const std::string path = q.str("path"), out = q.str("out");
+    if (path.empty() || out.empty()) throw Fail{"path (the clip) and out (the .wav file to write)"};
+    std::vector<int16_t> pcm;
+    std::string why;
+    if (!decodeSound(widen(path), pcm, why) || !writeWav(widen(out), pcm, why)) throw Fail{why};
+    o.add("path", out).add("ms", round1(pcm.size() / double(kChannels) * 1000 / kRate)).add("from", "decoded from the clip file");
 }
 
 static void cmdWindows(const JVal& q, JOut& o) {
@@ -820,6 +948,7 @@ static void handle(std::string line) {
             o.add("version", kVersion).add("clockMs", round1(ms100ns(qpcNow100ns()))).add("graphicsCapture", ok).add("initSteps", g_initTimes);
             if (!ok) o.add("why", why);
         } else if (cmd == "still") cmdStill(q, o);
+        else if (cmd == "file") cmdFile(q, o);
         else if (cmd == "burst") cmdBurst(q, o);
         else if (cmd == "sheet") cmdSheet(q, o);
         else if (cmd == "clipStart") cmdClipStart(q, o);
@@ -827,9 +956,10 @@ static void handle(std::string line) {
         else if (cmd == "clipStatus") cmdClipStatus(q, o);
         else if (cmd == "clipSheet") cmdClipSheet(q, o);
         else if (cmd == "sound") cmdSound(q, o);
+        else if (cmd == "track") cmdTrack(q, o);
         else if (cmd == "windows") cmdWindows(q, o);
         else if (cmd == "probe") cmdProbe(q, o);
-        else throw Fail{"unknown command \"" + cmd + "\" (ping, windows, still, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, probe)"};
+        else throw Fail{"unknown command \"" + cmd + "\" (ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe)"};
         o.add("doneClockMs", round1(ms100ns(qpcNow100ns())));
         send(o.done());
     } catch (const Fail& f) {
