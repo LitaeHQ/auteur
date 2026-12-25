@@ -5,63 +5,71 @@ Common requests should take one short script. For a request nobody anticipated, 
 to discover the relevant game systems, combine them in JavaScript and save a useful new command for next time.
 Keep that path open even when there is no dedicated command.
 
-## What works today
-
-On build `1794606036`, an agent can [find and play a clip](language.md#animation-and-directing-actors-animation),
-direct actors alongside a camera timeline and check whether each actor is still playing at a chosen time.
-The [engine discovery tools](language.md#the-games-natives-scripts-and-memory-speech-core) connect a request
-to commands, native signatures and game code. Each of the four items below now has a first implementation.
-[Status and limits](status.md) records the evidence for each.
+[Status and limits](status.md) has the evidence for what works today.
 
 ## What to build next
 
-The four items this list held were built and shown in the game on build `1794606036` on December 18
-([status](status.md) has the evidence for each). What each still leaves open:
+**Show it on the code as it is now**
+- A full run of all checks in the game that passes as a whole, and more than one on the same code.
+- A game started from a packed release, on a computer without a compiler, up to a clip with sound.
+- The checks that have not passed yet: a smile that shows on the face, doorways of every kind of building,
+  the 26 kinds of material that should take a color and were not seen to.
+- The [settings that have no trial of their own](status.md#settings-not-on-the-list).
 
-1. **Engine access.** Method observation counts the calls of running scripts exactly and is removed cleanly;
-   scene recipes are compared with the roles bound during playback; body layers are confirmed by measured bone
-   motion per rig. Open: scenes that need props or mission state, facial layers, and a second game build.
-2. **Spatial reasoning.** Projected boxes agree with pictures from outside, close up and inside a model, and
-   material regions are confirmed against the pixels that change. Open: regions are boxes per material, not
-   outlines, and occlusion is probed at points, not across the mesh.
-3. **Correction.** The [correction loop](language.md#checking-the-result-and-fixing-what-is-wrong-correct)
-   corrected a multi-part scene with checks that measure the captured picture, kept the best round and
-   restored the scene and the picture on undo. Open: a check can measure colour and change in a box; whether a
-   scene looks right is still a person's call.
-4. **Agent efficiency.** The [trial tasks](bench.md) have positive and negative controls, every trial runs
-   under its own client name, and fresh agents were given the sentences ([results](bench.md#results-so-far)).
-   Open: more tasks and more runs per task, other models, and trials after each change to the language.
+**Engine access**
+- Anim scenes that play where you ask, and those that need props or the state of a mission. Facial layers.
+- Starting a mission away from its marker, and a safe way to jump further in the story than 40 nodes.
+- Why somebody told to crouch now and then stays up, and why a face now and then stays still while its talking clip plays.
+- A person's color put back after the game rebuilds the body.
+- A handshake between two people of different height.
+- What switches a whole venue on. Two of the venues visited stayed empty.
+
+**Spatial reasoning**
+- Outlines of a material instead of boxes, and occlusion across the whole mesh instead of at points.
+- The last arrival points. Of 1,502, 1,416 are proven, and for 8 no way out was found. For 60 of the proven ones the player walked through the door
+  beside them, and what lies behind it was not followed to the street.
+
+**Correction**
+- Whether a scene looks right. `vision.judge` answers claims about a recorded scene and says when it cannot tell. It was held against
+  two viewers on 29 scenes, both agents; it needs many more, busier ones, and people's verdicts.
+
+**Agent efficiency**
+- More [blind trials](bench.md): more tasks, more runs of each, other models, and new trials after each change to the language.
 
 ## A test that ties it together
 
 > Make a drivable car out of scaled-down buildings with pink windows.
 
-An earlier replay confirmed seating, material changes and cleanup, but its captured view showed no building
-shell. The acceptance script then passed all seven mechanical stages live at `0d1638d`:
+A clean session gets only that sentence. The agent finds suitable pieces, fits them around a vehicle, colors the windows and looks at the
+result from several angles. Then it drives, turns and films it. The shell should be visible, recognizable and move with the car. The windows
+should read as pink. A second instance keeps its original materials. At the end the car is gone and the camera is back.
 
-- **The shell.** It was visible from three angles, its windows turned pink, and it stayed with the car through
-  a 53 m drive and a 30° turn.
-- **The twin.** It kept its original glass.
-- **Cleanup.** Nothing was left behind.
+**Where it stands**
+- `prefab.car({ windows: "pink", inside: true })` makes it in one call. A hidden vehicle carries seven copies of a yellow shop as
+  hood, middle and trunk, the tiled roof of an apartment block as their lids, a glass skylight as the cabin, and vents and wall lamps
+  as nose and tail, with wheels outside the body. The buildings are whole pieces of the map at about a tenth of their size.
+- [tools/acceptance/building-car.mjs](../tools/acceptance/building-car.mjs) builds it, pictures it from four sides, films a drive and a turn,
+  and reads the seat, the places of the pieces and the glass from the game. The car as it is now passed it once, the earlier shape three times of three. It always ends as
+  `pending_visual_review` (exit code 3), because a program cannot say whether it looks like a car.
+- Five fresh agents got the sentence on December 24 (task `building-car-pink`, [results](bench.md#results-so-far)). Three passed, one passed
+  without its picture, and one failed on a branch that hung in the view of the check. The last one built the car as it is now, with `prefab.car`.
 
-The result still does not look like a car made of buildings. The pieces read as a cage of shopfront
-frames, they cover only about 40% of each side, and the roof piece stands upright. That run is
-`pending_visual_review`, not a visual pass, and the visual test remains open. See the
-[release notes](release-notes.md#visually-pending-the-building-car).
+**What is open**
+- Wheel arches, panes one can see through, and the same shape in other parts of the map. Three agents who were told nothing did see a
+  car made of building pieces. In the earlier shape of two buildings, viewers saw a house on car wheels.
+- More than one blind run on the same code.
 
-The [acceptance script](../tools/acceptance/car-from-buildings.mjs) exercises a fixed set of assets.
-Its mechanical checks cover placement, shell framing from three angles, attachment, movement and turning,
-part drift relative to the car, material isolation and cleanup. A mechanically successful run remains
-`pending_visual_review`: open the report’s stills and driving clip to verify the shell and visible pink windows.
-Run `node tools/acceptance/car-from-buildings.mjs --dry` to validate all stages without the game.
-A live run exits 1 on failure and 3 when incomplete or waiting for visual review.
-The visual review is pending. The shorter blind trial asks for a building car and has a different scope.
+**What was learned**
+- Which buildings the game can make depends on where the player is. `prefab.pieces()` asks it.
+- Flat shopfront pieces, [one for each side](../tools/acceptance/car-from-buildings.mjs), leave the corners and the roof open and read as a cage.
+- The windows of a building are seldom drawn by a shader called glass. `standard_alpha` is a pane, and a shader that ends in `_interior` is a
+  window with a painted room behind it. A color the game holds is not always one you see, so `prefab.car` says `partial` on a building
+  nobody has pictured with colored windows.
+- The top of a building's box is not its roof. The cabin's height comes from the roof line and the feet of the cabin's walls, measured on the
+  models. On a body nobody measured the cabin stands on the box, and `report.problems` says so.
+- The game turns the right wheel bones of a car half round, but on some cars only when somebody gets in. So `prefab.car` hangs two wheels
+  back to back on each right bone, and one of them always shows its outer side.
+- A reading of a part on a moving car is one frame old, so the part seems to trail. The script takes that off and checks again at rest.
 
-Start with that sentence and a clean session. The agent should find suitable pieces, fit them around
-the vehicle, recolour the windows and inspect the result from several angles. Drive, turn and film it.
-The shell should be visible, recognisable and move with the car. The windows should read as pink.
-Check that a second instance keeps its original materials, then remove the assembly and restore the camera.
-
-Save pictures before and after corrections, the script and the measurements. A valid seat and material
-readback are useful evidence, but neither proves the car looks right. Repeat with new requests that
-exercise different systems. Track current evidence separately in [status](status.md).
+Save pictures before and after corrections, the script and the measurements. A seat and a material that read back right are useful
+evidence. Neither proves that the car looks right.

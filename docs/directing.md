@@ -51,7 +51,7 @@ const [chassis, panelNow] = await spatial.inShot([car, wall]); // current view, 
 return { size: bounds.size, contact, views: plan.views, panelNow };
 ```
 
-The scale must be a number above 0 and below 2. It changes the estimated box and centre probe
+The scale must be a number above 0 and at most 20 (2 to 5 are proven in the game, 10 and 20 were tried once). It changes the estimated box and centre probe
 about the prop's pivot, not the prop itself. `scaleSource: "supplied"` is not a new measurement.
 For an Assembly, `cam.inspect` uses the collision probe when available. With only a requested scale
 it frames both the original and requested extents. A scaled part can still produce a `partial`

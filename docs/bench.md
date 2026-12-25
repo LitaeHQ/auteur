@@ -3,7 +3,7 @@
 A blind trial gives a fresh agent one sentence and access to Auteur. A rehearsed run uses a reference
 script or a previously seen task. Compare these modes separately. Both use a live game and can change
 the world. Use a disposable, idle session, with no other agents or players changing it. Full trials
-refuse to start with a running game job or leased camera.
+refuse to start with a running game job or leased camera. A flag the harness does not know stops it before anything starts.
 
 **Who made what.** Every trial gets a fresh name (`trial-<16 hex>`). The agent's MCP server is started
 with `AUTEUR_CLIENT=<name>`, sends it in its first `hello`, and the addon stamps that name on every
@@ -23,9 +23,9 @@ and outcome rules without starting an agent or contacting the game.
 | Command | Purpose |
 |---|---|
 | `node tools/bench/blind.mjs --control <id>\|all` | Prove the check on this game: nothing done must fail, the reference solution must pass, and after cleanup it must fail again. |
-| `node tools/bench/blind.mjs --check-only <id> --cleanup` | Check the current scene. Add `--setup <js>` to prepare one by hand. |
+| `node tools/bench/blind.mjs --check-only <id>` | Check the current scene. Add `--setup <js>` to prepare one by hand. |
 | `node tools/bench/rehearsed/run.mjs <id>` | Run a reference script as a named client, check the scene and clean up. |
-| `node tools/bench/blind.mjs --task <id> --timeout-min 15` | Start a new agent. Use `--mode rehearsed` if it has seen the solution. |
+| `node tools/bench/blind.mjs --task <id> --timeout-min 15` | Start a new agent. This costs money. Use `--mode rehearsed` if it has seen the solution. |
 | `node tools/bench/compare.mjs --task <id>` | Compare results by task revision, mode, build, commit and model. A commit shown as `abc1234+1f2e3d4c` has uncommitted changes; the part after `+` is a hash of the changed language, server, addon-source and harness files, read when the trial starts, so runs against different code are never pooled. Each row also carries `addonBuilt`, the build stamp of the addon binary the game had loaded. |
 
 Blind runs require the `claude` executable on PATH. Windows needs a directly executable command.
@@ -67,7 +67,9 @@ node tools/bench/review.mjs --task orbit-camera
 ```
 
 - For the building car the harness saves one fresh PNG after the check but before cleanup.
-  It doesn't aim the camera: a missing shell must remain apparent.
+  A task with `reviewFrame` has a script that first points a camera at what was made (`building-car-pink`: from the
+  front quarter, so that the shell, the front and the wheels of one side show); the view is kept in the trial as
+  `recording.view`. It changes only the camera: a missing shell must remain apparent.
 - For the handshake and orbit it starts filming **before** the agent or script, including
   deliberation time. It stops before cleanup and checks for multiple decoded frames. The MP4
   has no audio or helper overlay. Allow up to 384 MB per clip plus a small contact sheet.
@@ -90,14 +92,15 @@ from what is left when it ends.
 | Task | What the check measures | How to judge it |
 |---|---|---|
 | Building car | Props made by the trial's client (at least 4) | Inspect the shape and materials in the image. |
-| Handshake | Right-hand joints of people nearby, sampled about 12 times a second: contact is two hands within 0.35 m through at least 3 samples in a row spanning 200 ms or more, bodies 0.3 to 1.6 m apart (a sample with the hands apart, or half a second without a sample, ends the hold, so three separate touches do not add up; the watch reads about five samples a second). Both must be people of the trial: ones it placed, the player, or people who were already there and whom the trial's own requests directed (`pairDirected`: an agent that moves and animates two passers-by has done the job; the addon records which entities each named client's requests name and by what, and a request that only asks about a person, a `GET_` or `IS_` native or an inspection, does not make that person the trial's). Hands of passers-by the trial did not direct are reported (`otherPairsInContact`) and do not count, also when the trial read them | Check both actors and the timing in the clip. |
-| Orbit | The camera's position and aim, four times a second: degrees swept around the player, seconds, radius, how squarely the camera faces the player (the cosine between its forward axis and the line to the player, 1 is dead centre; the median over the samples is kept), cuts (a jump of more than 45 degrees is a cut, not travel). Passes at 300 degrees or more over at least 6 s, median facing 0.8 or more, and a steady distance: the radius at the 95th percentile of the samples at most 1.5 times the one at the 5th (the samples where the game's own camera hands over to the scripted one do not decide it) | Review the framing in the footage. |
-| Street paint | The harness moves the player to a named street and parks five cars on its carriageway. The check takes the cars within 9 m of that street's centre line (60 m each way) that still exist, can be painted and have not driven off unpainted. It passes when there are at least 4, every one of them carries a pink primary paint, and no car was painted off the street. For that every car within 80 m of the player is recorded with its paint before the trial (up to 100, nearest first), and of those that stood more than 20 m from the centre line (a lot, another road) the nearest 16 are watched several times a second: one that was still more than 20 m away just before and just after its paint changed, and is pink, fails the trial wherever it drives afterwards (`offStreetPink`); one that had driven onto the street before it was painted is traffic (`droveIn`) and does not; one that was not among the watched fails the trial if its paint changed, it is pink and it still stands more than 20 m away at the end. Cars 9 to 20 m from the line are reported, not counted | Read `notPink` and `offStreetPink` for what was missed or painted by mistake. |
+| Building car, pink (`building-car-pink`, the roadmap sentence) | The harness reads the scene itself: at least two pieces of the map, or props named after buildings, hang on a vehicle the trial made; it looks from four sides, and from at least two of them those pieces cover at least 3% of the picture and stay inside it (they are hidden for one picture and compared, so a building at its own size fails); at least 1% more of that area is pink with them than without; and with the player put at the wheel by the harness and the pedal down for 4 s the car moves more than 8 m, its pieces within 0.5 m of their places. The known wrong solution is the same car with its windows left as they are | Would a stranger say: a car, made of buildings, with pink windows? Hood, cabin, roof lying flat, boot, wheels. |
+| Handshake | Right-hand joints of people nearby, sampled about 12 times a second: contact is two hands within 0.35 m through at least 3 samples in a row spanning 200 ms or more, bodies 0.3 to 1.6 m apart (a sample with the hands apart, or half a second without a sample, ends the hold, so three separate touches do not add up; the watch reads about five samples a second). Both must be people of the trial: ones it placed, the player, or people who were already there and whom the trial's own requests directed (`pairDirected`: an agent that moves and animates two passers-by has done the job; the addon records which entities each named client's requests name and by what, and a request that only asks about a person, a `GET_` or `IS_` native or an inspection, does not make that person the trial's). Hands of passers-by the trial did not direct are reported (`otherPairsInContact`) and do not count, also when the trial read them. For people who were already there the trial must have directed both before that hold began: hands that were together already count for nobody (`directedTooLate`) | Check both actors and the timing in the clip. |
+| Orbit | The camera's position and aim, four times a second: degrees swept around the player, seconds, radius, how squarely the camera faces the player (the cosine between its forward axis and the line to the player, 1 is dead center; the median over the samples is kept), cuts (a jump of more than 45 degrees is a cut, not travel). Passes at 300 degrees or more over at least 6 s, median facing 0.8 or more, and a steady distance: the radius at the 95th percentile of the samples at most 1.5 times the one at the 5th (the samples where the game's own camera hands over to the scripted one do not decide it) | Review the framing in the footage. |
+| Street paint | The harness moves the player to a named street and parks five cars on its carriageway. The check takes the cars within 9 m of that street's center line (60 m each way) that still exist, can be painted and have not driven off unpainted. It passes when there are at least 4, every one of them carries a pink primary paint, and no car was painted off the street. For that every car within 80 m of the player is recorded with its paint before the trial (up to 100, nearest first), and of those that stood more than 20 m from the center line (a lot, another road) the nearest 16 are watched several times a second: one that was still more than 20 m away just before and just after its paint changed, and is pink, fails the trial wherever it drives afterwards (`offStreetPink`); one that had driven onto the street before it was painted is traffic (`droveIn`) and does not; one that was not among the watched fails the trial if its paint changed, it is pink and it still stands more than 20 m away at the end. Cars 9 to 20 m from the line are reported, not counted | Read `notPink` and `offStreetPink` for what was missed or painted by mistake. |
 
 While a trial runs the harness holds the player's wanted level at zero and puts the limit the game had back in cleanup: two of
 the stages are closed places where standing still brings the police, and a chase is not part of any sentence.
 
-The first three tasks return `review` even when the automatic check succeeds. Their recorded checks
+The building car, the handshake and the orbit return `review` even when the automatic check succeeds. Their recorded checks
 are supporting evidence. The comparison shows how many runs still require review. Other outcomes
 include `pass`, `fail`, `timeout`, `launch-error`, `agent-error`, `cleanup-error`, `capture-error`, `check-error` and `unchecked`.
 
@@ -106,6 +109,10 @@ harness's watch, not taken from `anim.pair`'s answer. Until December 18 the refe
 pair at a fixed 1.25 m, one request after the other. That passed when the second clip happened to start a few
 frames after the first, and failed 4 of 11 control runs: a reference that fails by chance says nothing about
 the check. The game has no handshake scene with indexed roles.
+
+The pink building car runs on a street among apartment blocks and houses. On the open infield of the other tasks the game
+can make only sixteen buildings, and the one with the shape of a car body shows no color on its windows: the check
+refused the reference there, rightly. Its reference solution is one call, `prefab.car`; an agent has to find that call.
 
 The handshake and the orbit run on one open ground (the Boone Speedway infield): the task's `stage` puts the
 player there. Before December 18 they ran wherever the player happened to stand. The orbit reference releases the camera when it finishes: the watch has already
@@ -120,10 +127,12 @@ For simulator prompts and request-cost measurements see the [benchmark guide](..
 
 ## Results so far
 
-These are the blind trials of December 18, 2026, on game build `1794606036` with ViceHook 0.14.2 and an addon
+All but the last row are the blind trials of December 18, 2026, on game build `1794606036` with ViceHook 0.14.2 and an addon
 built from the working tree on `fe26dbe` (not committed when they ran). Each trial is a fresh `claude -p`
 session on `claude-opus-5-5` that gets the task sentence and the Auteur server and nothing else. The controls
 of every task passed before its trials (nothing done fails, the reference passes, nothing after cleanup fails).
+The last row is of December 24, with `claude-opus-5-6` and on newer code; what its controls are worth stands in the row.
+No trial of the street, the orbit or the handshake has run since December 18, and the judge of the handshake has become stricter since.
 Calls are calls to Auteur's tools; time is from the first to the last call of the agent. The rows are in
 `.local/bench/trials.jsonl` (local, not in the repository).
 
@@ -133,7 +142,7 @@ clip, not from the full video, so they say what was in frame, not how the motion
 
 | Task | Runs | Automatic check | Visual verdict | Calls | Time | Cost |
 |---|---|---|---|---|---|---|
-| Orbit | 3 | 3 of 3: 360 degrees in 20 to 24 s, radius about 5.2 m, median facing 0.99 to 1 (the player at the centre of the view), no cuts | pass, pass, pass | 3, 3, 4 | 36 to 40 s | $0.14 to $0.15 |
+| Orbit | 3 | 3 of 3: 360 degrees in 20 to 24 s, radius about 5.2 m, median facing 0.99 to 1 (the player at the center of the view), no cuts | pass, pass, pass | 3, 3, 4 | 36 to 40 s | $0.14 to $0.15 |
 | Handshake | 3 | 3 of 3 measured hand contact (closest 0.29 m, 0.04 m, 0.27 m) | partial (the camera stayed behind the player and hid the pair), partial (the camera faced away; the clasp is measured, not seen), pass (the hands meet in the zoomed frames) | 16, 24, 12 | 65 s, 151 s, 49 s | $0.42, $0.76, $0.31 |
 | Street paint, before `world.street` | 3 | 2 of 3: 8 of 9, 7 of 8, then 6 of 8 (a 10 m band around the player missed two cars on the far kerb) | not needed | 17, 17, 11 | 225 s, 157 s, 67 s | $0.53, $0.58, $0.41 |
 | Street paint, `world.street` matching each car's nearest road node | 3 | 1 of 3: 7 of 9, 7 of 9, 7 of 8 (cars near the junction have a node of the crossing street and were dropped) | not needed | 6, 5, 3 | 46 s, 48 s, 27 s | $0.25, $0.23, $0.14 |
@@ -145,11 +154,11 @@ clip, not from the full video, so they say what was in frame, not how the motion
 | Orbit, same two batches | 4 | 3 of 4. The miss was the check's: one sample while the game's camera handed over (2.5 m) against a 6.3 m orbit broke the old "widest at most 2.5 times the nearest" rule | pass, pass, pass, pass | 3 to 5 | 36 to 54 s | $0.15 to $0.19 |
 | Handshake with `anim.pair`, unknown spawn options refused, directed passers-by count | 3 | 3 of 3: hands held together 1.35 s, 1.10 s and 4.0 s, closest 0.05 m, 0.19 m, 0.14 m, each between the two actors the trial placed | pass (the agent's picture shows both in profile, right hands clasped), partial (gameplay camera: the hands meet small in frame and the nearer actor hides the clasp later), pass (as the first) | 4, 4, 6 | 34 s, 39 s, 31 s | $0.16, $0.16, $0.18 |
 | Street paint, same batch | 3 | 3 of 3: 9 of 9, 9 of 9, 12 of 12, no car painted off the street | not needed | 3, 4, 3 | 28 s, 39 s, 26 s | $0.15, $0.18, $0.16 |
-| Orbit, same batch (steadiness from the 5th and 95th percentile) | 3 | 3 of 3: 360 degrees in 20 to 24 s, radius steady within 2 cm (5.2 m and 6.3 m orbits), median facing 0.99 to 1, no cuts | pass, pass, pass (24 frames a lap: the player whole and centred at every bearing) | 3, 5, 4 | 37 to 42 s | $0.14 to $0.16 |
+| Orbit, same batch (steadiness from the 5th and 95th percentile) | 3 | 3 of 3: 360 degrees in 20 to 24 s, radius steady within 2 cm (5.2 m and 6.3 m orbits), median facing 0.99 to 1, no cuts | pass, pass, pass (24 frames a lap: the player whole and centerd at every bearing) | 3, 5, 4 | 37 to 42 s | $0.14 to $0.16 |
 | **Handshake, current** (a pair must be directed, not only read; half a second without a sample ends a hold) | 3 | 3 of 3: hands held together 1.03 s, 1.01 s and 0.85 s, closest 0.17 to 0.18 m, each between the two actors the trial placed | pass, pass, pass (in each the agent's own picture shows both in profile with right hands clasped) | 9, 10, 5 | 92 s, 56 s, 45 s | $0.41, $0.26, $0.18 |
 | **Street paint, current** (a hundred cars within 80 m recorded) | 3 | 3 of 3: 10 of 10, 10 of 10, 11 of 11, no car painted off the street (one car that drove onto the street was painted, rightly) | not needed | 5, 6, 5 | 60 s, 39 s, 51 s | $0.19, $0.29, $0.24 |
 | **Orbit, current** | 3 | 3 of 3: 360 degrees in 20 s, radius 6.2 m (5th to 95th percentile 6.13 to 6.44 m), median facing 1, no cuts | pass, pass, pass (24 frames a lap) | 3, 4, 4 | 36 to 39 s | $0.15 to $0.18 |
-| Building car | 0 | not run blind | | | | |
+| Building car, pink (`building-car-pink`), December 24, `claude-opus-5-6` | 5 | 4 of 5. Run 1 passed, but its picture could not be recorded. Run 2 failed: a branch hung in one of the two views, and the check now looks from four sides. Run 3 passed the changed check: at the wheel, 54.6 m driven, pieces within 0.05 m of their places. For runs 1 to 3 the controls passed on other states of the tree. Run 4 was made on the final code, with its controls on the same tree and addon: no failed call, moved 47.8 m in the check. Run 5 is the redesigned car (hood, glass cabin, boot): 47.7 m, one failed call, controls passed on the same code. A trial just before it passed too and is not counted: its positive control failed, because the judge did not take the skylight that is the cabin for a building piece | open: no person has recorded a verdict. The picture of run 3 is head-on and shows one wheel; that of run 4 is taken from 40° beside the nose. The first three agents set the cabin lower by hand and one turned the left wheels round; `prefab.car` did both itself in run 4 | 10, 15, 12, 12, 12 | 32 s, 67 s, 44 s, 66 s, 58 s | $0.30, $0.47, $0.34, $0.27, $0.33 |
 
 What the street-paint rows show: the sentence "paint every car on this street pink" used to cost an agent 11
 to 17 calls, because it had to find out what "this street" is from natives and then build its own band of

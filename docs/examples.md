@@ -5,7 +5,7 @@ question the agent can answer without a game connection. Then try a shot in free
 
 ## Can I try Auteur without running GTA VI?
 
-Yes. With Node.js 22+ and a [recursive clone](install.md#install), run these commands
+Yes. With Node.js 22.13+ and an unpacked release or a [recursive clone](install.md#install), run these commands
 in PowerShell from the repository root. This example uses the built-in command reference.
 It needs no game data download, client registration or add-on build.
 

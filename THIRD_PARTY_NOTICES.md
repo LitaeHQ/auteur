@@ -5,9 +5,13 @@ Auteur's own code has no license yet (see the README). The material below is oth
 ## ViceHook (MIT)
 
 [ViceHook](https://github.com/0x000NULL/vicehook) by 0x000NULL and contributors: `upstream/vicehook` is a git submodule
-pinned to a release (v0.14.2), with its own `LICENSE` and `NOTICE.md`. None of its files are copied here. The addon builds
+pinned to a release (v0.32.0), with its own `LICENSE` and `NOTICE.md`. None of its files are copied here. The addon builds
 against its SDK headers (`upstream/vicehook/sdk/inc`); `addon/ViceHook.def` lists the function names that header
 declares, and `tools/sim/` implements the same interface as a stand-in for testing.
+
+Two pieces are adapted from its source: `addon/src/engine/hostsdk.cpp` reads and sets the rounds in a gun from the same
+ammo records, found and checked the same way, as ViceHook's `src/ammo.cpp`; `addon/src/engine/settings.cpp` writes the size of
+a mark on the map where `markerSize` in its `src/spawn.cpp` does, and keeps it the same way.
 
 ## Kerosene (MIT)
 
@@ -17,12 +21,12 @@ Auteur builds and runs independently of that project.
 
 | File | What |
 |---|---|
-| `addon/src/engine/builds/b1794606036.h` | Addresses and first-byte signatures adapted from Kerosene, which in turn credits arcalone, nvianin, dschmidt10, Protagonist Swap Mod (Sweet-Victory), Modmee Character Editor (Modmee), KLVS and Z-ROX, SixNG (holdmysocks) and VISE (letilav0). |
+| `addon/src/engine/builds/where_1794606036.h` (the numbers), `b1794606036.h` (their names) | Addresses and first-byte signatures adapted from Kerosene, which in turn credits arcalone, nvianin, dschmidt10, Protagonist Swap Mod (Sweet-Victory), Modmee Character Editor (Modmee), KLVS and Z-ROX, SixNG (holdmysocks) and VISE (letilav0). |
 | `addon/src/engine/looks_body.cpp`, `metaped.cpp`, `protagonists.cpp`, `vehiclemods.cpp`, `weapons.cpp`, `world.cpp` | Adapted from Kerosene's `looks.cpp`, `bodyshape.cpp`, `metaped.cpp`, `game.cpp`, `vehmods.cpp`, `vehpresets.cpp`, its inventory transaction sequence and `teleport.cpp`. |
 | `addon/src/auteur.cpp`, `addon/src/engine/spawn.cpp` | Two facts read in Kerosene's `game.cpp`: the layout of the game's nearby-entity lists, and that a ped created directly starts invisible. |
 | `mcp/lang/engine.mjs` | The flag sets of the driving styles, as Kerosene's `autodrive.cpp` sets them. |
-| `addon/src/engine/garage.h`, `addon/src/engine/vehiclemods.cpp`, `tools/sim/ext/w10.inc` | Vehicle customisation in the game: the routine addresses and layouts (mod component, slot reader, slot and part lists, fitted parts, kit, the game's add, the mod item catalogue walk), the natives and their argument layouts, the mod shop's fit order with its 0.4 s check and add fallback, the paint catalogue and nearest-colour match, the bodyless-preset body list, and snapshot restore order, from Kerosene's `vehmods.cpp`, `vehcustom.cpp`, `vehshop.cpp`, `vehpresets.cpp`, `vehsaved.cpp` and `research/paint`, `research/vehicles` notes (which credit letilav0/VISE, menyoo-dx12, Marek-Codex, Gamen0ut and fraustiz). |
-| `mcp/knowledge/garage_names.mjs` | Copies the slot, part, kit and preset names of Kerosene 0.13.1's `data/vehicle_parts.txt` and `data/vehicles.txt` from a local clone into `mcp/knowledge/data/garage-names.txt` (game data: kept local, not in git). |
+| `addon/src/engine/garage.h`, `addon/src/engine/vehiclemods.cpp`, `tools/sim/ext/w10.inc` | Vehicle customisation in the game: the routine addresses and layouts (mod component, slot reader, slot and part lists, fitted parts, kit, the game's add, the mod item catalog walk), the natives and their argument layouts, the mod shop's fit order with its 0.4 s check and add fallback, the paint catalog and nearest-color match, the bodyless-preset body list, and snapshot restore order, from Kerosene's `vehmods.cpp`, `vehcustom.cpp`, `vehshop.cpp`, `vehpresets.cpp`, `vehsaved.cpp` and `research/paint`, `research/vehicles` notes (which credit letilav0/VISE, menyoo-dx12, Marek-Codex, Gamen0ut and fraustiz). |
+| `mcp/knowledge/garage_names.mjs` | Copies the slot, part, kit and preset names of Kerosene 0.14.5's `data/vehicle_parts.txt` and `data/vehicles.txt` from a local clone into `mcp/knowledge/data/garage-names.txt` (game data: kept local, not in git). |
 | `mcp/lang/modules/garage.mjs` | Names slots, parts, kits and presets from that local file. |
 | `mcp/knowledge/native_meta.mjs` | Reads the argument names in the native calls of a local clone's `src/` as one weighted source of parameter names for `native.info`; the result is written to a local file (`mcp/knowledge/data/native-meta-<build>.json`, not in git). |
 
@@ -57,11 +61,17 @@ SOFTWARE.
 ## GTA VI NativeDB (CC BY 4.0)
 
 Native names, ids and parameter lists come from the GTA VI NativeDB of
-[ScriptHook VI](https://github.com/modpapi/scripthook-vi), licensed under
+ScriptHook VI (`github.com/modpapi/scripthook-vi`, no longer online), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as shipped by ViceHook
 (`upstream/vicehook/data/natives-1794606036.json`, license in `upstream/vicehook/data/LICENSE-nativedb`). The database
 is read from the submodule; the names and ids of the natives Auteur calls appear in its source
 (`addon/src/engine/builds/b1794606036.h`, `mcp/natives.mjs`, `mcp/lang/`, `tools/sim/gen.mjs`).
+
+## File layouts
+
+`mcp/lang/mesh-pack.mjs` writes a shape into a model of the game in the layout that
+[vicerpf](https://github.com/0x000NULL/vicerpf) documents (`docs/FORMAT.md`, MIT). The code is Auteur's own; no code of
+vicerpf is included. Its program is run when you install it yourself.
 
 ## Data fetched or generated on your machine
 
@@ -73,7 +83,7 @@ None of this is in the repository. The tools fetch or build it locally, into fol
 | Names for natives NativeDB leaves unnamed | [ragetools/vi-natives](https://github.com/ragetools/vi-natives) | No license stated: do not redistribute. |
 | Vehicle and ped models, classes, years, animation dictionaries | [DurtyFree/gta-vi-data-dumps](https://github.com/DurtyFree/gta-vi-data-dumps) | See that repository. |
 | Articles | [gta.wiki](https://gta.wiki) and its contributors | CC BY-NC-SA 3.0. |
-| Decompiled game scripts, clip and ped catalogues | Your own copy of the game, with OpenRage and vicerpf | The game's content is Rockstar Games' and Take-Two Interactive's: never redistribute. |
+| Decompiled game scripts, clip and ped catalogs | Your own copy of the game, with OpenRage and vicerpf | The game's content is Rockstar Games' and Take-Two Interactive's: never redistribute. |
 
 ## The game
 

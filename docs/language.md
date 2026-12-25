@@ -4,7 +4,7 @@
 
 | Tool | |
 |---|---|
-| `help` | An entry's name (`"prefab.build"`, `"until"`) prints that entry in full: options, units, what the answer holds, an example. A goal in the user's words answers with where the player is, the records and figures that fit, the calls, the game's own scripts about it and known limits. With neither, the whole reference. |
+| `help` | An entry's name (`"prefab.build"`, `"until"`) prints that entry in full: options, units, what the answer holds, an example. A goal in the user's words answers with where the player is, the records and figures that fit, the calls, the game's own scripts about it and known limits. An area (`"vehicles"`, `"people"`, `"world"`, `"screen"`, `"game"`...) or a namespace (`"law"`) lists its calls with a line each; `"production"` the offline planning tools; `"all"` the whole reference. With nothing: every call by name. |
 | `run` | Run a GTA-language script: look up, act, wait for the outcome, check, in one call. `background` keeps one running. |
 | `find` | One search over everything by words (`vehicle`, `weapon`, `ped`, `place`, `interior`, `clothing`, `animation`, `object`, `native`, `api`, `example`, `script`, `clip`, `wiki`...). |
 | `status` | Whether the game answers, the player, what is nearby, jobs, routines, the knowledge base. When the game is gone or not answering: see [When the game goes away](#when-the-game-goes-away). |
@@ -24,9 +24,16 @@ and the rest) and checks. `mcp/lang/modules.mjs` describes the contract. A modul
 Two views are generated from the reference and need no game:
 
 ```powershell
-node -e "import('./mcp/lang/card.mjs').then(m => console.log(m.capabilityCard()))"    # the whole language on one screen
+node -e "import('./mcp/lang/card.mjs').then(m => console.log(m.card()))"    # every call that acts on the game, by name
 node -e "import('./mcp/instructions.mjs').then(m => console.log(m.instructions()))"    # what an agent is told on connecting
 ```
+
+What an agent is told on connecting is written in order of need, because clients cut it at different lengths: how to
+work and how to find anything stands in the first 2,000 characters, then come the calls by name, then what costs
+sessions when it is not known. `mcp/lang/areas.mjs` divides the language into the areas of the card and tells the calls
+that act on the game from the planning tools; `mcp/knowledge/api_search.mjs` ranks calls for a goal in a player's words
+(`help`, and `find` with kind `api`). `node tools/check-discovery.mjs` measures it on seven sets of requests. The last
+set was written before the ranking was last changed and measured once afterwards: the right call was named for 34 of 40.
 
 Rules that hold in every call: angles are degrees and distances metres; positions are `[x, y, z]` in the world;
 headings count counter-clockwise from north. The game's raw natives are not so uniform: `native.info(name)` gives
@@ -49,7 +56,19 @@ Areas: [the player](#the-player) ·
 [animation and directing actors](#animation-and-directing-actors-animation) ·
 [animation layers and rigs](#animation-layers-and-rigs-layers) ·
 [the game's own anim scenes](#the-games-own-anim-scenes-scenes) ·
-[speech](#speech-speech) ·
+[speech and sound](#speech-and-sound-speech-voice) ·
+[people on their feet](#people-on-their-feet-moving) ·
+[what people do, feel and suffer](#what-people-do-feel-and-suffer-people_acts-condition-faces-routine) ·
+[clothes by kind](#clothes-by-kind-wardrobe) ·
+[doors of buildings and ways in](#doors-of-buildings-and-ways-in-doors-openings) ·
+[ropes, towing and lifting](#ropes-towing-and-lifting-ropes) ·
+[flying](#flying-flying) ·
+[effects in the air](#effects-in-the-air-effects) ·
+[police, crowds and trouble](#police-crowds-and-trouble-law-cues) ·
+[how things drive and shoot](#how-things-drive-and-shoot-dynamics) ·
+[shooting, sides and the player's controls](#shooting-sides-and-the-players-controls-gunplay-sides-controls) ·
+[when something happens](#when-something-happens-gamewhen) ·
+[messages, story and saves](#messages-story-and-saves-hud-story) ·
 [natives, scripts and memory](#the-games-natives-scripts-and-memory-speech-core) ·
 [materials](#materials-materials) ·
 [checking and fixing the result](#checking-the-result-and-fixing-what-is-wrong-correct) ·
@@ -70,7 +89,8 @@ const r = await me.goto("VCIA Central Terminal"); return [r.surface, r.surfaceZ,
 
 A script's variables end with it. `entity.name("getaway")` and `entity.tag("cast")` mark what a later script will
 want; `entity("getaway")` and `world.find({ kind, tag, near })` get it back; `state.get` / `state.set` keep plain
-values. Names survive a reload of the plugins for as long as the game process runs.
+values, which every client of the game on the same data folder shares. Names and values survive a reload of the
+plugins for as long as the game process runs.
 
 ```js
 const car = await spawn.vehicle("emerus", { inside: false }); await car.name("getaway");
@@ -85,9 +105,18 @@ not have (`pos`, `position`, `rotation`) is refused before anything is made, and
 has here; it used to be ignored, which put two actors on the same spot without a word.
 `prefab.build({ root, parts })` builds a tree of parts (model, offset, rotation in degrees, scale, transparency, tint,
 `against` a face of the parent, `ring`) and gives back one `Assembly` that moves, changes, clones and is deleted
-together. `entity.attachTo(parent, { offset, rot, bone })` speaks degrees; `entity.appearance()` sets scale, alpha,
+together. A part can be placed by its box instead of its origin: `centre: [x, y, z]` is where the middle comes and `sizeM`
+how large it gets, which is what a map piece needs, whose origin can be anywhere. `prefab.pieces()` lists the buildings the
+game can make where the player is, with their sizes; `prefab.car({ windows: "pink", inside: true })` makes a drivable car
+out of shops, a tiled roof and a glass skylight, with a hood, a cabin and a boot (near [-2548, -3213]; elsewhere, or with a
+`body` and `cabin` of your own, a long low building with a shorter one on top). A colour name for `windows` is taken a little
+lighter, as tinted glass; `[r, g, b]` exactly. A vehicle root built with `inside: true` answers in
+`report.driver` who the game says sits at the wheel. `entity.attachTo(parent, { offset, rot, bone })` speaks degrees; `entity.appearance()` sets scale, alpha,
 visibility, collision, tint and light colour, each read back where the game can say. `world.clear()` and
 `entity.delete()` (module `clear`) remove things and say what stayed.
+`appearance({ scale })` takes an object from just above 0 to 20 times its size (measured at 2, 3 and 5; a crate and a chair at 10 and 20). The drawing, the collision, the distance it
+is drawn at and the box the game leaves it out of the picture by grow together; other props of the model stay as they are,
+and `scale: 1` puts it back. People and vehicles keep their size: a scale on them is refused. `entity.viewBox()` reads that box, for something that vanishes while part of it is in view.
 
 ```js
 const car = await spawn.vehicle("emerus", { inside: false }); const sign = await spawn.model("mint_am_junction_box");
@@ -146,13 +175,19 @@ Keep the returned `undo` token, including `err.undo` on errors after movement. C
 and inspect its per-entity results. It checks position, rotation and attachment. For objects whose previous
 scale was unknown, it assumes unit scale.
 
+`place.on(thing, "the table")` finds the surface by words (a table, the hood of a car, the ground), sets the thing down on
+what a probe really hits and lets physics bring it to rest; `place.settle(thing)` lets go of it where it is.
+
 ### Vehicles (`garage`)
 
 `vehicle.customs()` lists every slot, part, paint, tint and preset the game offers for that vehicle.
 `vehicle.paint(colour)` picks the nearest catalogue paint and says how near (when nothing is close, the near-ties
 are ordered by how much of the colour's strength they keep: "hot pink" gets the catalogue's vivid pink, not the
-greyish mauve that is 0.6 nearer by CIEDE2000); `windowTint`, `fit`, `removePart`,
+greyish mauve that is 0.6 nearer by CIEDE2000). `{ exact: true }` gives the
+body of that one car the very RGB you ask, with the finish of the nearest paint, until anything paints it again.
+Painting the body also takes off the second paint many cars come with, which shows through where they are worn (`value.under`). Further: `windowTint`, `fit`, `removePart`,
 `wheels`, `applyPreset`; `snapshot()` and `restore()` put a vehicle back as it was.
+`vehicle.dirt()` reads how dirty it is, 0 clean to 1 filthy; `vehicle.dirt(level)` sets that and reads it back.
 
 ```js
 const car = await spawn.vehicle("lowline"); const p = await car.paint("hot pink"); log(p.value.layers[0].name, p.value.layers[0].match); return p.state
@@ -162,7 +197,8 @@ const car = await spawn.vehicle("lowline"); const p = await car.paint("hot pink"
 
 `me.give(weapon)` and `ped.give(weapon)` grant through the game's own inventory and read back what arrived, the ammo
 and what is in hand; `ped.ammo(weapon)` reads it. `ped.hold()`, `ped.calm()`, `ped.behavior()` and `ped.stop()`
-answer which of their effects were read back and which this build cannot read.
+answer which of their effects were read back and which this build cannot read. `ped.ammo()` without a weapon lists
+every gun carried with what is in the magazine and in reserve.
 
 ```js
 const g = await me.give("sticky bomb"); log(g.ammo.after, "of", g.ammo.max); return g
@@ -179,13 +215,56 @@ as 0..1 across and down), read from the game before the picture is taken; a focu
 camera that could not be aimed, or a subject that falls outside the frame, is said in `warning`: the picture is
 still returned, so read `warning` before trusting it);
 `capture.sheet()` tiles a few seconds of motion into one; `capture.clip()` / `capture.start()` record MP4 with the
-game's sound; `capture.sound()` only the sound. Clips, sheets and bursts need the capture helper (`capture\build.bat`,
-built by `tools\sync.ps1`).
+game's sound; `capture.sound()` only the sound. Both take the sound where the game hands it to Windows, so the game's volume in
+the mixer does not matter (`soundFrom: "windows"` records what Windows plays instead), and say `silent` and why when
+nothing was heard. A PC without a sound output (the headset is off) records too: the game then plays to an output of its own that
+nobody hears, and `soundFrom` says so; `sound.output()` tells where the sound goes. A headset put on or taken off halfway does not end
+the recording; what is missing stands in `sound.lost`, with from when to when. `capture.hear(clip,
+{ from, to, band, like })` measures a recording: its level over time, its strongest tones, and whether a known WAV is in it
+(a clip's sound track is decoded from the file). Clips, sheets and bursts need the capture helper (`capture\build.bat`,
+built by `tools\sync.ps1`). `shot({ save, attach: false })` keeps the picture as a file only, to compare with `vision.diff`.
+
+Pictures normally come from the game's window. On a computer whose display is off, locked or disconnected that window
+gives only black. Every capture then takes the frames the game itself draws, straight from its memory and just as fast:
+stills, sheets, bursts and clips up to 60 frames a second. The answer says which it was (`source: "window"` or `"game"`),
+and `frames: "window"` or `"game"` in `shot` asks for one of the two.
+
+`game.hud` text is in the pictures and clips of a covered or minimised game too. ViceHook hides its overlay there, so the
+capture helper draws the same text in the same places into the picture, and says so: `overlay.drawnBy` is `"capture helper"`.
+On the screen itself the text shows once the game is in view again. A `game.notify` message is ViceHook's own and is not in
+the picture of a covered game.
+
+**HDR pictures.** `shot({ hdr: true })` keeps the light of the game's own frame, above SDR white too: `hdr.kept.path` is a
+PNG of 16 bits a colour (PQ over BT.2020, marked so with cICP), without ViceHook's overlay. The attached picture is the same
+frame tone-mapped. `hdr.frames` says whether the frame was HDR, `peakNits` how bright its brightest pixel is, `aboveWhite` which
+share of it is above `sdrWhiteNits` (203, by BT.2408: the frame itself does not say where white is). `capture.light(shot, { region })`
+reads the file back in nits. These are the nits the game asks for, at most 1000 unless its settings say otherwise.
+
+The game decides once, at its start, whether it draws HDR: `hdr = on` in its `settings.ini`, and a screen in HDR mode. On an
+ordinary screen, start it with the environment variable `AUTEUR_HDR_FRAMES=on` as well: the addon then answers the game's question
+about its screen, inside the game only. Windows shows such a game on the ordinary screen as well as that can. Nothing in Windows
+changes. Without the variable the addon does nothing about HDR until `capture.hdr()` asks; on a screen in HDR mode the
+frames are then read as HDR10 by their ten bits, and `notes` says that this was not seen for certain. `capture.hdr()` tells which of these holds. In a game that draws SDR nothing is
+kept, and `hdr.kept.why` says so.
 
 ```js
 const shot = await timeline.start({ duration: 3, tracks: [{ name: "cam", kind: "camera", follow: me, aim: me, spline: true, keys: [{ at: 0, pos: [0, -6, 2], fov: 50 }, { at: 3, pos: [3, -3, 1.5], fov: 45, ease: "smooth" }] }] });
 try { await sleep(1500); return await shot.status(); } finally { await shot.stop(); }
 ```
+
+`cam.trace({ seconds, watch, read })` writes down the camera in every frame of the game while a shot plays: position,
+rotation and field of view of the picture as the game reads them back, whose camera it is, what the timeline asked for in that
+frame, and for a watched person how tall they stand in the picture. `rows()` or `stop()` gives the rows. That is how to
+tell whether a cut jumped, when a cue had its effect (`read` calls up to 16 natives in every frame), whether a move kept
+somebody the same size, and whether the player's own camera came back. A trace goes on when the client that started it is gone;
+`cam.traced(id)` reads it from another. A camera track with cut keys also reports each cut itself in `status()`
+(`tracks[].cuts`: the frame before, the frame after, the jump, and how long after its time it came).
+
+`avoid` on a camera track moves the path clear of what it meets and keeps 0.3 m of room (`margin` sets another), and
+`cam.clearance(points)` measures the room round any path, or round the one a trace says the camera really took.
+
+A timeline gives the camera back when it ends, when it is stopped, when its client is gone, and when the script that
+started it dies on an error or runs out of time. A script that returns while its timeline plays leaves it playing.
 
 ### Animation and directing actors (`animation`)
 
@@ -227,36 +306,47 @@ Cancellation or disconnection can prevent cleanup.
 
 `anim.pair(a, b, "handshake", { spacingM, picture })` is two people doing one thing together, in one call. It
 finds the game's own two-person clip pair for the words (one dictionary holding `..._ped_00` and `..._ped_01`,
-with no car or prop in it), stands `b` in front of `a`, waits until both stand still, starts both halves in the
-same frame and measures the distance between their right hands through the clip: `value.contact` has the
-closest they came (`minM`), when (`atMs`) and for how long they stayed within reach (`heldMs`). `state` is
-`"verified"` only when the hands stayed within 0.3 m for half a second; hands that pass each other are
-`"partial"`, with the distance in `reason`. The files do not say what spacing a clip pair was made for, so each
-pair is tried at 1.25 m, once more closer by the measured gap after a near miss, and the next pair after a wide
-one; every attempt is in `value.tried`. `picture: true` takes a picture of both the moment the hands meet.
-Live: the greeting handshake on two placed actors, hands 0.15 m apart for 1.3 s, and the same clips at 2.6 m
-reported as a miss of more than 0.8 m. The clips are made for two men; on other bodies the hands may not meet,
-and the call says so.
+with no car or prop in it), stands `b` in front of `a`, waits until both stand still and face each other, starts both halves in the
+same frame and measures the distance between their right hands in every frame of the clip (the addon reads them, so a busy
+computer does not hide a clasp; `everyFrame` is false where it could not): `value.contact` has the
+closest they came (`minM`), when (`atMs`) and for how long they stayed within reach (`heldMs`). That is measured at the
+wrists; the palms are measured too, `palmsM` apart while the hands were together and `palmsOffM` in which direction (along the
+line between the two, across, up). `state` is `"verified"` only when the hands stayed within 0.3 m for half a second (0.3 s
+without a measurement ends a hold, `longestGapMs` is the longest there was) and, in a handshake, the palms were within
+0.1 m; anything else is `"partial"`, with the centimetres in `reason`, and so are palms that could not be measured. The files do not say what spacing a clip pair was made
+for, so each pair is tried at 1.25 m, closer by the measured gap after a near miss, and the next pair after a wide one; when
+the palms then miss each other by more than 3 cm the clips are played once more with the spacing put right. Every attempt is in
+`value.tried`. `picture: true` plays the clasp once more with the camera already on the side where the hands meet, and takes
+the picture in the middle of it.
+In the game: the greeting handshake of two men, at 1.29 m, palms 0.06 m apart, hands together for 1.3 s; the same clips at
+2.6 m are a miss of more than 0.8 m. The game's two handshakes are made for two people of one height. When a tall and a short
+one miss each other's palm in height, the two change halves of the clip: a man and a shorter woman were 0.17 m apart one way and
+0.12 m the other, and 0.31 m in a later run: a gap in the picture and so `"partial"`.
 
 `anim.layer(ped, dict, clip, { layer, loop, durationMs, blendIn, blendOut, rate, phase, checkMs })` plays a
 clip and reads back `playing` and `phase` (0..1) after `checkMs`. It returns `cleanup()`. `anim.layers(ped,
 [[dict, clip], ...])` reads several named pairs in one frame with `IS_ENTITY_PLAYING_ANIM` and
 `GET_ENTITY_ANIM_CURRENT_TIME`. The game cannot list clips you do not name. `anim.stopLayer` stops one clip
-and confirms that it stopped.
+and confirms that it stopped. Some clips end after one pass even with `loop: true`; `playing` tells. Now and then
+a person takes no clip for some seconds; `anim.layer` then orders it up to three times (`orders` says how many)
+and answers `failed` or `partial` when that was not enough.
 
 The addon forwards `rate`, `phase`, a bone filter and three flag words to `PLAY_ENTITY_SCRIPTED_ANIM`.
 `layer: "upper"` and `layer: "arms"` pass the filters the game's own scripts pass. With `confirm: true` the
 call measures which bones moved against a whole-body reference of the same clip and reports
 `effect.confirmed`: true when the legs stayed and the arms moved, false when the whole body moved, null with a
-reason when it could not be measured (an animal has no such bones).
+reason when it could not be measured (an animal has no such bones). The bones are read in every frame of the
+game. The player also shifts their weight with no clip playing (0.58 m at the legs has been measured), so "the
+whole body moved" is only said after three measurements that agree; `effect.measuredTimes` counts them.
 
-Checked in the game on 2026-12-18 with `gameplay@sports@pool@proto@outro/outro_fwd_0` (the `layers` game check):
+Checked in the game on 2026-12-24, one check for each claim (the `layers` game checks), the clip's library loaded
+afresh each time:
 
-- Whole-body, upper-body and arms layers confirmed by measured bone motion on a male NPC, a female NPC and the
-  player.
-- Half rate advances the phase about half as far in the same time, and a start phase of 0.5 is read back past
-  the middle.
-- A human clip asked of an animal rig comes back unconfirmed with the reason, when an animal is near.
+- On a male NPC, a female NPC and the player the upper-body layer moves the arms and leaves the legs within
+  0.06 m, where the same clip on the whole body moves them 0.29 to 0.5 m. The arms layer leaves the head alone too.
+- A filter the game does not know plays the whole body, and the answer is `failed`.
+- Rates 0.5, 2 and 0 run at half, double and no speed; a start phase is read back as given.
+- A human clip asked of a dog is never `verified`.
 - Facial layers are not covered.
 
 ### The game's own anim scenes (`scenes`)
@@ -286,8 +376,9 @@ return await anim.scene.play("0x8BD45BC8", {
 ```
 
 `anim.scene.create(hash)` returns a scene object for staged work: `bind`, `set`, `get`, `origin`,
-`start`, `state`, `wait`, `stop`, `ped(role)` and `release`. `bind` reads the role back. A new scene
-ignores roles for its first few frames, so `bind` retries for up to 1.5 s. `play` reports any bound
+`load`, `start`, `state`, `wait`, `stop`, `ped(role)` and `release`. `start` loads the scene first, which can take a second:
+`await sc.load()` beforehand when it has to begin on a cue. `bind` reads the role back. A new scene
+ignores roles for its first few frames, so `bind` retries for up to 5 s. `play` reports any bound
 ped that ended more than 25 m from where it started. A scene belongs to a game script thread. Release
 it when you are done.
 
@@ -300,13 +391,227 @@ session to load the names. A matching hash is a clue to a method's purpose. Veri
 with the names the scripts use. `scripts.call(obj, "GetPhase")` calls one. Arguments marshal as the VM
 expects: an entity or `[x, y, z]` is two cells, a fraction is a float, and a name is hashed.
 
-### Speech (`speech`)
+### Speech and sound (`speech`, `voice`)
 
 `ped.speak(cue)` plays one of the game's recorded lines by hash and says whether the voice has it.
 
 ```js
 const r = await me.speak(0x080AD4ED); await check("Jason spoke", r.accepted && r.playing); return r
 ```
+
+`ped.say("...")` speaks any sentence with a Windows voice, placed at the ped and fading with distance; it is not the
+character's own voice. The lips move with the game's own talking animation, not matched to the words. In some sentences they stop early;
+the answer then says `partial`, and `mouthSeconds` says for how long they moved (not measured with `wait: false`). `sound.play(file, { at })` plays a sound file in the
+world (`silent: true` when the camera is out of its range), `radio.tune(station)` changes the radio of the car you are in.
+
+### People on their feet (`moving`)
+
+`ped.goTo(where)` walks or runs there by the game's navigation and says how near they came, `ped.follow(me)` keeps going
+after someone until `ped.stop()`, `ped.getIn(car)` and `ped.getOut()` use the doors, `ped.hand(thing)` puts a thing in a
+hand. `world.path(from, to)` answers whether one can walk there, with the corner points. `ped.wander()` strolls about like
+any passer-by, `ped.patrol([a, b, c])` walks a round; both go on when the script has ended.
+
+A model can be an everyday word: `spawn.ped("a man")`, `"woman"`, `"cop"`, `"businessman"`, `"doctor"`.
+
+```js
+const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); await p.hand("prop_am_beer_aleusion_bottle_01a"); return await p.goTo(me, { withinM: 2 })
+```
+
+### What people do, feel and suffer (`people_acts`, `condition`, `faces`, `routine`)
+
+| Call | |
+|---|---|
+| `ped.handsUp({ pose })`, `ped.cower()`, `ped.crouch()`, `ped.cuff()` | Give up (standing, kneeling, sitting), duck down in fear, move low, hands cuffed behind the back |
+| `ped.takeCover({ from })`, `world.cover(me, { from })` | Run behind something solid between them and a threat; or only list the places, measured with rays |
+| `ped.jump()`, `ped.climb({ over })`, `ped.throw("grenade", at)` | One jump, over a fence or onto a car, a throw at someone or something |
+| `ped.carry(who, { how })`, `ped.putDown({ into: car })`, `vehicle.trunk(who)` | Lift someone awake, unconscious or dead over the shoulder, in the arms or on the back, walk off, lay them down or into a trunk |
+| `ped.knockOut({ seconds })`, `ped.wakeUp()`, `ped.ragdoll({ up, toward, kmh })` | Down and out but alive; limp for a moment, thrown if asked |
+| `ped.condition({ drunk, wet, sweat, limp, marks, clean })` | The state someone is in, read and set; `marks` puts blood, mud or wounds on them by name and costs no health |
+| `ped.walkStyle("zombie")` | How they walk and stand from now on |
+| `ped.mood("angry")`, `ped.expression("wink")`, `anim.faces("smile")` | A mood in the face and the posture until told otherwise; a short expression over it; what there is |
+| `world.activity()`, `world.staff()`, `ped.usePoint(spot)` | What goes on in a place and which spots are free; fill them with people of yours, each doing what the spot is for |
+| `world.venue(name)`, `world.venues({ kind })` | A venue's own routine from the game's files: activities with their hours, the people who belong there with their day, named crowds, the scenes its scripts play. On it: `live()` who is there now, `check()` that against the map, `start(activity)`, `fill({ count, hour })`, `goto()` |
+
+Each of these ends with `ped.stop()` or takes `{ seconds }`, works on a group as well, and reads back what the game says of
+the person. Where the game gives no way to read something, the answer is `partial` and says what.
+
+```js
+const [a, b] = await spawn.peds("a man", 2), [x, y, z] = await me.pos(); await b.knockOut(); const c = await a.carry(b); await a.goTo([x + 6, y, z]); return [c.state, (await a.putDown()).state]
+```
+
+### Clothes by kind (`wardrobe`)
+
+`wardrobe.wear` takes a piece by name or id, a description ("red dress") or `{ category, type, colour, name, for, ped }`.
+`wardrobe.classes()` lists the 42 kinds; `wardrobe.find` gives the pieces of one, also with the game closed. A piece
+counts as on when the person's components hold it, and what the game does not take is returned with the reason.
+`cameOff` lists what the game took off to make room: a shirt can cost the trousers it does not go with.
+`wardrobe.wearing(ped)` gives each piece its class: from the catalogue, or, for what no shop sells, from the part of the
+look it sits on. `wardrobe.takeOff("hat")` takes off what is on of that kind.
+
+```js
+const p = await spawn.ped("business woman");
+return await wardrobe.wear({ category: "dress", colour: "red", ped: p });
+```
+
+### Doors of buildings and ways in (`doors`, `openings`)
+
+`world.doors()` lists the doors of buildings nearby from the game's own records, with how far each stands open and whether
+it is locked; `world.door()` is the nearest. `door.open()` waits until it stands open and unlocks it first when it has to,
+`door.close({ lock: true })`, `door.lock()`, `door.unlock()`, and `door.release()` gives it back to the game.
+
+`world.openings()` measures the ways between inside and outside with rays and tells a doorway from a window, a door that is
+shut, a drop, a gap that is too narrow or a ledge too high to walk up. After a jump it waits until five seconds have passed:
+posts and doors come in later than walls. A door says `locked`, by the game's own record of it; one that is not locked opens to
+a push, or with `(await world.door(opening.door)).open()` when it slides, so it counts as walkable where the floor goes on through it.
+`blockedBy` names anything else that stands in an opening one could walk through without it. `me.goto([x, y, z])` picks a safe spot on the ground there.
+
+`world.footing(who)` says whether someone stands well: a floor right under the feet, no wall through the body, no sinking
+or sliding, and a way out on foot by the game's navigation. `tools/survey-arrivals.mjs` asks it at every place and interior.
+Where a machine has been surveyed, `me.goto(place)` goes to the point that was found good and answers with `proven`; a
+place nobody can stand at says so, with the reason. `find` shows both. Where the way out is not one on foot, the record's
+`arrivalLeaves` says which it is: `"door opened by door.open()"` (the door beside the point is shut or locked until you call
+that) or `"boat"`. `arrivalPart` names the part of the map that holds an interior which is not in the world in free play, with
+the hash for `REQUEST_IPL_HASH`. `world.interior()` gives an interior's name.
+
+```js
+const door = await world.door(); const o = await door.open(); return [o.open, o.wasLocked, o.state]
+```
+
+### Ropes, towing and lifting (`ropes`)
+
+`world.rope(from, to, { lengthM, look })` ties the game's own rope between two ends: a hand, a vehicle, a thing, a place or a
+point in the air. It sags, swings, pulls and carries. `rope.setLength(3, { seconds: 4 })` winches, `rope.cut()` leaves two
+pieces, `rope.letGo("to")` unties one end, `world.ropes()` lists what is there.
+
+`car.tow(what)` hangs something behind a vehicle in the way that fits: a trailer on the coupling, a car on the hook of a tow
+truck, anything else on a rope. A helicopter lifts any vehicle on a hook under its belly:
+
+```js
+const heli = await spawn.vehicle("maverick", { inside: false }), car = await spawn.vehicle("emperor", { inside: false }), pilot = await spawn.ped("a man");
+await pilot.fly(heli, { to: car, heightM: 14, wait: true }); const t = await heli.tow(car);
+await pilot.fly(heli, { to: me, heightM: 30, wait: true }); return [t.state, (await car.pos())[2] - (await me.pos())[2]]
+```
+
+`rope.setLength` lowers or raises the load; `heli.tow(null)` lets go of it, so lower it first. Ropes stay after a script
+has ended and are found again by any later one.
+
+### Flying (`flying`)
+
+`ped.fly(aircraft, …)` puts someone at the controls of a helicopter or a plane and gives them one thing to do, which goes on
+inside the game until the next `ped.fly` or `ped.stop()`:
+
+| Option | Helicopter | Plane |
+|---|---|---|
+| nothing | goes up and hovers | circles here |
+| `to` | flies there and hovers over it | flies there and circles over it |
+| `circle` | flies round it at `radiusM` | the same, wider |
+| `follow` | stays `behindM` behind something that moves | circles above it as it goes |
+| `land: true` or where | comes down on the spot | lands on the nearest runway, or the one named |
+
+A plane takes off from a runway and lands on one. Four are known, with heading and length: two at VCIA, one at Edwards and one
+at Wild Hog (`facts.places("runway")`). `liftIfGrounded: true` puts a plane that stands somewhere else in the air. `wait: true`
+returns when it is there or has landed.
+
+```js
+await me.goto("VCIA south runway"); const plane = await spawn.vehicle("dodo", { inside: false }), pilot = await spawn.ped("a man"); return await pilot.fly(plane, { circle: true, heightM: 120 })
+```
+
+The autopilot keeps 7 to 18 m off the ground, so the last metres of a landing are Auteur's own. The world is solid only
+within about 120 m of the player. A plane that lands further away is put on its wheels on the runway, and the result says so.
+
+### Effects in the air (`effects`)
+
+`fx.play("smoke", { at, seconds })` shows one of the game's 2,800 particle effects at a point or on an entity's bone, by a
+plain word or by its own name (`fx.list("steam")`); `fx.stop(fx)` ends it,
+`fx.stop("all")` ends all. They are pictures only: nothing burns or is hurt.
+For that there are `world.fire` and `world.explode`.
+
+```js
+const s = await fx.play("black smoke", { on: await spawn.vehicle("emerus", { inside: false }), bone: "engine", seconds: 8 }); return [s.state, s.playing]
+```
+
+### Police, crowds and trouble (`law`, `cues`)
+
+`law.setWanted(stars)`, `law.clear()`, `law.patrol(place, { wait: 60 })`, `law.dispatch(me, { wait: 60 })`, `ped.fight(other)`, `ped.handsUp()`, `world.fire(where)`,
+`world.population({ traffic: 0 })`, `world.slowMotion(0.3)`. `cue.play("rain" | "ghost town" | "fight" | ...)` makes one
+of them happen by name and returns a token; `cue.undo(token)` takes it back, also from a later script.
+With `traffic: 0` no ordinary cars are made; buses, trains and what the game's scripts own still come, and `notReached`
+in the answer names them.
+
+### How things drive and shoot (`dynamics`)
+
+`vehicle.handling({ grip, mass, speedCap })` changes one vehicle and leaves its twins alone, `vehicle.pedals({ gas: 1 })`
+presses the pedals, `vehicle.tyres()` reads each wheel; `weapons.stats(weapon, { spread })`; `entity.field(name)` reads
+engine values that have no native. Handling is read again a moment later, and `partial` names what does not read as
+asked. Grip mostly does not on a car in use: the wheels keep it, yet it reads 1 (at half grip a car took 27 m to stop,
+each time in half a minute, and 16 m otherwise).
+
+### Messages, story and saves (`hud`, `story`)
+
+`hud.objective`, `hud.subtitle`, `hud.hint`, `hud.tip` in the game's own style (`hud.toast` is taken by the game, but none was seen on this build); `hud.ask(["Yes", "No"])` waits
+for a button. `story.status()` says whether a mission runs, `story.addMoney(n)`, `story.holdSaves(seconds)`;
+`events.next("entered_vehicle")` waits for something the game reports.
+
+`story.missions()` lists what the story offers now (title, id, node, marker, distance) and `story.running()` reads the
+mission that is running from its own script: which one, its stage, the objective on the screen. These change the story
+and need `{ confirm: true }`: `story.start("Lab Fees")` (by title, id or story node: the player is put at its marker),
+`story.pass()`, `story.leave()`, `story.fail()`, `story.skip()` (to its next stage), `story.retry()` (that stage again), `story.restart()`, and `story.jump(node)`, which moves the
+whole story to a beat. Take `const before = await story.snapshot()` first: `story.changes(before)` then says which beats
+were done, opened or undone, and what it paid.
+
+A changed story does not get into the save by itself. After `pass`, `skip`, `jump` or a changing `story.flow` line the game
+does not autosave any more, whatever hold ends and whoever disconnects; the answer's `saves` and `story.status().storyChanged`
+say so, and the player is told on the screen when an agent leaves. Starting the game again brings the old story back. To keep
+the change: `story.holdSaves(0, { keepStory: true })`, or the player saves in the pause menu, which is never held.
+
+### Shooting, sides and the player's controls (`gunplay`, `sides`, `controls`)
+
+`ped.shoot(target, { shots })` and `ped.aim(target, { seconds })` work for the player and for anyone else, on foot and
+in a vehicle, at a ped, a thing or a point. The answer says what was hit, how much health it cost and how far off the aim
+was. The game spares people on the shooter's own side: that is said, and `friends: true` shoots them anyway.
+`world.bullet(from, to, { damage })` fires one without a shooter.
+
+`world.sides({ red: [...], blue: [...] }, { fight: true })` makes groups that hate each other (or ignore or like each
+other: `feeling`), `ped.side("red")` puts one person on a side and `ped.side()` reads it.
+
+`me.press("jump")`, `me.press(["forward", "sprint"], { seconds: 2 })` and `me.press({ gas: 0.6, left: 0.5 }, { seconds: 2 })`
+press the game's own controls by an everyday word or by the game's name, without touching the computer's keyboard and
+also when the game is not in front. `controls.find("phone")` lists the controls for a word. Map and pause are refused:
+`game.pause({ seconds })` opens the menu with an end of its own. What has a better call than a press (headlights, the
+radio) says which.
+`me.press("phone")` takes the phone out and `me.press("menu back")` puts it away, a page with each press; the answer's `phone`
+says `"out"` or `"away"`. Put it away again, also when a script fails: its menu is on the screen, and in every picture. The game
+keeps the phone locked until the scene with which it loads the player in is over, and never ends that scene when the player is moved
+away before it does. A press that finds the phone locked so ends the scene (never while the player
+is still in it), says it in `unlocked`, and presses again.
+
+`game.paused()` tells whether the game is paused, by what, and what a dialog on its screen says; it answers during the
+pause, as everything that only reads does, and so does `shot()`. `game.resume()` closes the menu or answers the dialog with the
+button that changes nothing (Got It, OK, Back, Cancel, No) and says what was chosen; `{ choose: "Yes" }` names another. What was under way (a drive, a
+job, a timeline, `until`, `sleep`) goes on from the same place, its time limits too. `game.dialogs({ auto: "off" })` leaves
+dialogs to a person. `game.pause({ seconds: 10, freeze: true })` stops the world without a menu.
+
+```js
+const [a, b] = await Promise.all([spawn.ped("police"), spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00")]); await a.give("pistol"); return await a.shoot(b, { shots: 2 })
+```
+
+### When something happens (`game.when`)
+
+`game.when(condition, { then })` runs inside the game on the frame the condition becomes true, with no script waiting:
+a key the player presses, two things coming near each other, a speed, damage, stars, or what any native returns.
+
+```js
+const car = (await me.vehicle()) ?? await spawn.vehicle("emerus", { inside: false }); return await game.when(cond.key("K"), { then: [["SET_VEHICLE_FORWARD_SPEED", car, 40, false], { notify: "Go!" }], once: false, for: 600000, name: "launch" })
+```
+
+`while` is a condition (or up to eight) that must hold too: `game.when(cond.key("K"), { while: cond.inVehicle(me, car),
+then })` listens only while someone sits in that car. `game.rules()` lists what is set with how often it fired and by what,
+`game.stopRule(name)` ends one. The same conditions work in `until(...)` and `until.any(...)`.
+
+`game.every(ms, calls, { for, until, while, name })` runs calls each frame or every so many ms, and goes on when the script
+has ended. As a hold it puts its value back at its next turn: another write can be seen for a frame, now and then for two. A position in those calls can follow something by itself: `{ circle: entity, of: vehicle, radiusM: 80 }` is the
+point ahead of a vehicle on a circle round something that moves, `{ route: [a, b, c], of: vehicle, aheadM: 100 }` the point
+ahead of it on a line through points.
 
 ### The game's natives, scripts and memory (`speech`, core)
 
@@ -318,8 +623,16 @@ the outcome before saving a reusable operation with `ext.define`.
 Every native is a method: `native.NAME(...)`, `car.$.SET_VEHICLE_DOORS_LOCKED(2)`. `native.call(name, args, { read })`
 passes structs, named buffers and pointers and decodes what the native wrote; `native.info(name)` gives parameter
 names, units and real call sites mined from the game's scripts. `scripts.search` / `source` / `callers` read the
-game's own decompiled scripts; `hooks.watch` records what the game calls; `mem` reads its memory.
+game's own decompiled scripts; `hooks.watch` records what the game calls (give it a `name` and several can run side by
+side, each read and ended by that name); `mem` reads its memory.
+A watch, a trace and a clip belong to the client that began them and end when it leaves. Without a name `hooks.stop()`,
+`hooks.clear()`, `trace.stop()` and `capture.stop()` touch only this client's own; another's is refused with whose it is.
+`{ force: true }` ends its watch or trace all the same; its clip only that client can end.
 `native.refusals()` lists the natives that are refused.
+
+`game.build()` tells which build of the game runs, whether Auteur has a description of it, and part by part what works
+and why the rest does not. On an unknown build what goes by native number works, what needs the game's own code answers
+`unsupported` with the reason, and `data` says that the clips and scripts are another build's ([new build](new-build.md)).
 
 A watch of every native (`hooks.watch("*")`) fills the 8,192-event ring in a fraction of a second, so
 it lasts 600 ms by default. `hooks.top()` counts what it caught by native and script in one read.
@@ -356,9 +669,62 @@ return await native.call("GET_MODEL_DIMENSIONS", [await me.model(), { name: "min
 one and reads it back; `entity.restoreMaterials()` and `materials.restoreAll()` put the original bytes back. See
 [status.md](status.md) for how far this is checked.
 
+`entity.setMaterial({ color: "#3FA7D6" })` gives this one entity any colour and leaves every other instance of the model
+alone (a liquid excepted, which changes for its whole model). The answer's `perShader` says for each of its materials `exact` (and by which way: a texture of that colour, the
+RGB of its light with its picture made white, the palette of letters, or a plain material in place of one that holds no colour), `nearest`, `multiplied`
+(a label whose own ink darkens it, or a liquid, which changes for its whole model), `left alone` (labels, unless you name
+their shader) or `not possible` with the reason: real vehicles (use `vehicle.paint`), woven clothes on a person, numbers the
+game prints, icons of the map. [Which materials take a colour](material-palette.md#which-materials-take-a-colour) has the list.
+`replace: { from }` puts another thing's material on this one. Pick materials with `shader`: a
+coloured texture is solid, so glass turns opaque and the holes of a fence or of leaves are filled.
+`entity.appearance({ color, scale })` does the same together with other settings.
+
+A colour belongs to the client that set it last. When that client goes, what Auteur spawned keeps it (a person only until the
+game builds the body anew: other clothes, or a camera that comes much nearer or goes away; so set up the shot first and
+colour then); a thing of the
+game, and a model changed with `scope: "shared"`, get their own look back. A prop of the game itself also loses its colour when
+it streams out because the player went far away. `entity.restoreMaterials()` is about that one
+entity and is refused when it no longer exists; only `materials.restoreAll()` takes back everything, other clients' too.
+
 ```js
 const g = await spawn.model("ds_13_bglass02"); const m = await g.materials(); return m.shaders.map(s => ({ i: s.index, name: s.name, role: s.role }))
 ```
+
+### Pictures and shapes of your own (`pictures`, `mesh`)
+
+`entity.setPicture(picture)` covers one entity in a picture of yours and leaves every other instance of the model
+alone. A picture is a file, an exact colour (`"#3FA7D6"`) or words (`{ text, color, background, font }`).
+`picture.hang(picture)` hangs one in the world as a flat canvas: on the wall in front of the player, or anywhere with
+`at` and `heading`; on a wall it says whether there is wall behind all of it.
+
+`mesh.spawn(source, { at, picture, heightM, gloss })` puts a 3D shape of yours in the world: an OBJ or GLB file, or
+`{ vertices, triangles, uvs?, normals? }` computed in the script. It becomes a prop that is lit and casts shadows, and
+`spawn.model(result.model)` places more of it. Shapes with more triangles than a donor holds are made simpler.
+
+How it works: the game reads a prop's model and textures from its archives in compressed pieces. ViceHook can answer such
+a read with other bytes. So a prop that nothing nearby uses is the donor: its vertices, triangles and textures are
+written over in memory, each buffer keeping its size and place. No game file changes. Two limits follow. The game keeps
+a model it has shown in memory, so a donor takes one shape until the game is restarted: 22 different shapes for each run
+of the game (the same shape in another picture costs none). And a shape has no collision of its own.
+
+The answer says from how far the shape is seen (`seenToM`: 40 times its longest side, at least 60 m); copies made with
+`spawn.model` fade out at the donor's 30 to 60 m. Each shape has a view box of its
+own size, so it stays in the picture while any part of it is in view.
+
+Both need vicerpf 0.8 or newer in `tools/ext/vicerpf` and the game's files ([install.md](install.md)).
+
+### Doors, windows, lights, a push, a mark on the map (`quick`)
+
+`vehicle.doors({ open: ["trunk", "driver"], lock: true })` reads back how far each door stands open and whether the car
+is locked. `vehicle.windows("down")`, `vehicle.lights({ on, indicators, inside, siren, alarm })`,
+`entity.push({ kmh, direction | toward, up, spin })` (reads the speed it got and how far it moved), `hud.mark(place |
+entity)` and `hud.unmark`. No native reads the headlights, the indicators and the cabin light; they are read
+from the vehicle's own record and returned as `read`. `on: "auto"` gives the headlights back to the game.
+
+`entity.settings()` reads what no native says back: a person's combat ability, range and target loss, whether they keep
+their task and can be knocked down, a vehicle's lights and `sirenForTraffic`, the colour of a prop's lamps
+(`emitters`), and `policeIgnore` for the player. It changes nothing. [readback.md](readback.md) lists every call that
+changes something, option by option: read back (and by what), not readable, an action, or one-way.
 
 ### Checking the result and fixing what is wrong (`correct`)
 
@@ -401,6 +767,40 @@ const r = await intent.correct([
 ], { budgetMs: 4000, picture: true });
 await intent.undo(r.undo); return r.wrong;
 ```
+
+### Does it look right (`vision_judge`)
+
+`vision.take(cast, { seconds, act })` records frames together with what the game knew at each moment, and with
+pictures in which each of the cast is hidden. `vision.judge(take, sentence)` takes the sentence apart into claims and
+decides each of them on that record: `yes`, `no` or `cannot tell`, with the frame that shows it.
+
+```js
+const t = await vision.take({ woman, car }, { seconds: 12, act: async () => { await woman.getIn(car); await woman.drive(car, { to }); } });
+const r = await vision.judge(t, "the woman gets into the red car and it drives off");
+return [r.verdict, r.wrong, r.unsure, r.notJudged];
+```
+
+- Set the camera first and hold it still. The pixels that change when a thing is hidden are where it was drawn: colour,
+  light, sharpness, "not covered" and "not cut off" are measured there. With a moving camera those are mostly `cannot tell`.
+- `basis` says what an answer rests on: `picture`, `game`, or both. Facing, poses, distances, the order of events and the
+  gap to the ground come from the game's state. `fromStateOnly` marks one that the picture does not back up.
+- With `look: true` (the default) everybody named must also be uncovered, whole, sharp, lit, on the ground and not stuck in
+  something, and nothing may flicker or lie over the scene. Claims the sentence itself makes the other way are left out.
+- "is not red" and "never gets in" are judged turned round. Words that limit in another way ("only the car", "or",
+  "almost", "no longer") leave that part of the sentence at `cannot tell`.
+- A `yes` needs every word of the sentence understood and measured. `notJudged` lists the others: moods, styles, what
+  clothes are called, "slowly", "upside down". With one of them left the verdict is only `no` or `cannot tell`: read the
+  claims and look at the sheet for those.
+- A kind needs its own evidence. "a woman", "a car" and "a dog" are known; "a cop", "a taxi" or "a sedan" only when the
+  game's data of that model says so. "on the ground" is measured, "on the road" is asked of the game, "on the grass" is
+  not known. "a sunny day", "in the morning" and "at sunset" are held against the weather and the hour.
+- "the man drives the car" needs him at the wheel while it goes. "alone" counts the others of the cast too. "by" and "at"
+  a thing is within 0.6 m of it, "next to" within 1.1 m, from body to body.
+- "before", "after", "while" and "then" are judged for what happens and for what has to hold at that moment ("faces the
+  camera while the car drives off"). "never stops" is a `yes` only for one who was going.
+- `cast` names are the words of the sentence. `{ entity, words: ["getaway"] }` gives one more names; a name is no evidence of a kind. A flame or an effect is `{ fire: [x, y, z], radius }`.
+- A PNG or a clip without its record is judged on its pixels alone: sharp, light enough, flicker.
+- In a correction: `{ name, read: intent.reads.looks({ car }, "a red car, not covered"), want: intent.looksRight }`.
 
 ### Adding to the language (`extend`)
 
@@ -452,7 +852,8 @@ The catalog and field table supply the names. The addon understands operations.
 - **It learns from use.**
   - A native that ran is remembered as evidence; one that faulted too.
   - The addon marks which native the game is inside (`Auteur.now`, a memory-mapped file). If the game dies there,
-    the next start refuses that native for the build.
+    the next start refuses that native for the build. Two games started from one folder share this file, so a
+    native can end up refused though nothing went wrong.
   - Operations that were under way across frames when a game process ended are counted from the journal, and
     counted as crashes when the launcher's crash log has an entry for that process. Each is tied to the build of the
     addon that ran it, so `status` can tell evidence about the code running now from evidence about older code.
@@ -469,7 +870,7 @@ The catalog and field table supply the names. The addon understands operations.
   and stands), and what the script created that is still in the world, with ids to reuse or delete.
 - With the game gone, `status` reads its journal from the game's folder: what the last processes were asked and never
   answered, what was running across frames, and the launcher's crash entry for that process when there is one.
-- A game that runs but does not answer (a pause menu, a loading screen, a dialog that waits for a key) is not a lost
-  game: `status` says so and attaches a picture of its window.
+- A paused game answers: `status` says what paused it and what a dialog says. One that runs but does not answer (a
+  loading screen) is not a lost game: `status` says so and attaches a picture of its window.
 - What is known still answers meanwhile: `help`, `find`, `wiki`, and in `run` the `facts.*`, `scripts.*` and
   `native.find` / `info` calls.

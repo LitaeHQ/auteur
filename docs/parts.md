@@ -35,7 +35,8 @@ model instead of repeating the same attempt. Save the **request** and the
   yaw; `any` tests all six axis orders, including laying the model on its side.
   This predicts box dimensions, not the outward face, pivot or collision.
 - One uniform `scale` must satisfy every hard bound. The default range is
-  [0.001, 1.99], adjustable below 2. Scales are multiples of 0.001 so copying
+  [0.001, 1.99], adjustable up to 20 (2 to 5 are proven in the
+  game, 10 and 20 were tried once). Scales are multiples of 0.001 so copying
   the returned JSON back into a script cannot round the scale through a limit.
 - `tolerance: 0.1` permits a relative miss of at most 10% **on each target**.
   Each model contributes its best orientation and scale. The smallest worst
