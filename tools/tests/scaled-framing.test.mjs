@@ -128,7 +128,7 @@ test('scaled descriptors and measured assembly parts fit tightly and remain esti
 
 test('bad descriptors fail before reading the game and non-props cannot claim applied scale', async () => {
   const { prop, car, spatial, cam, io } = scene();
-  for (const scale of [undefined, null, 0, -1, 2, '0.5', NaN, Infinity]) {
+  for (const scale of [undefined, null, 0, -1, 21, '0.5', NaN, Infinity]) {
     const input = { entity: prop, scale };
     await assert.rejects(spatial.inShot([prop, input]), /scale/);
     await assert.rejects(spatial.box(prop, { scale }), /scale/);

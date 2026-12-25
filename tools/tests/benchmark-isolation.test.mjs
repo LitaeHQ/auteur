@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { loadTasks, withBaseline, trialOutcome, trialMcpConfig, startWatch } from '../bench/blind.mjs';
+import { loadTasks, withBaseline, trialOutcome, trialMcpConfig, startWatch, unknownFlags } from '../bench/blind.mjs';
 import { assertIdle, beginClientTrial, clientPrelude, finishTrial, newTrialClient } from '../bench/trial-state.mjs';
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
@@ -179,7 +178,8 @@ test('an orbit is measured while it happens: travel round the player counts, a c
 
 test('a handshake is measured while it happens: two right hands that stay together, not a passing brush', async () => {
   const reduce = reduceOf('peds-shake-hands');
-  const hit = (at, hand, body = 0.8, pair = 'a+b') => ({ at, pair, hand, body });
+  // did: which of the two the trial had directed before their hands were read.
+  const hit = (at, hand, body = 0.8, pair = 'a+b', did = pair.split('+')) => ({ at, pair, hand, body, did });
   const shake = await reduce([hit(0, 0.5), hit(100, 0.3), hit(200, 0.2), hit(300, 0.22), hit(400, 0.4)]);
   assert.equal(shake.contact, true);
   assert.equal((await checkOf('peds-shake-hands', shake, ['a', 'b'])).pass, true);
@@ -195,6 +195,16 @@ test('a handshake is measured while it happens: two right hands that stay togeth
   assert.equal((await checkOf('peds-shake-hands', shake, [], ['a'])).pass, false);
   const mixed = await checkOf('peds-shake-hands', shake, ['a'], ['b']);
   assert.equal(mixed.pass, true); assert.equal(mixed.pairDirected, true);
+  // Hands that were together before the trial directed the two are not its doing: not when it acts during the hold, not
+  // when it acts after it, and not when only one of the two had been directed. A hold that begins after it is.
+  const when = async (...did) => await checkOf('peds-shake-hands', await reduce(did.map((d, i) => hit(i * 100, 0.2, 0.8, 'a+b', d))), [], ['a', 'b']);
+  for (const late of [[[], [], [], []], [[], ['a', 'b'], ['a', 'b'], ['a', 'b'], ['a', 'b']], [['a'], ['a', 'b'], ['a', 'b'], ['a', 'b']]]) {
+    const r = await when(...late);
+    assert.equal(r.pass, false, JSON.stringify(late)); assert.equal(r.directedTooLate, 1);
+  }
+  const again = await reduce([...[0, 100, 200, 300, 400].map(at => hit(at, 0.2, 0.8, 'a+b', [])), hit(500, 0.5), ...[600, 700, 800].map(at => hit(at, 0.2))]);
+  const second = await checkOf('peds-shake-hands', again, [], ['a', 'b']);
+  assert.equal(second.pass, true); assert.equal(second.directedTooLate, 0);
   // Two people the trial only asked about (where they are, what their hands do) are not its own, although its
   // requests named both and their hands do meet. One of them directed and the other only read is not enough either.
   const onlyRead = await checkOf('peds-shake-hands', shake, [], [], ['a', 'b']);
@@ -329,4 +339,12 @@ test('street paint: a car painted in a lot fails the trial wherever it drives af
   // Pink before anybody acted (it still has the paint it had when the request was made) is not the trial's doing.
   const was = await run({ rgb: '#DB2C7B', item: 'grey', pos: at(5, 30) }, [tick(0, 30, false), tick(500, 30, false)]);
   assert.equal(was.pass, true); assert.equal(was.pinkBefore, 1);
+});
+
+test('a misspelt flag is named and starts nothing', () => {
+  assert.deepEqual(unknownFlags(['--task', 'orbit-camera', '--dry-run']), ['--dry-run']);
+  assert.deepEqual(unknownFlags(['--check-only', 'orbit-camera', '--cleanup']), ['--cleanup']);
+  assert.deepEqual(unknownFlags(['orbit-camera']), ['orbit-camera']);
+  assert.deepEqual(unknownFlags(['--task', 'orbit-camera', '--record', '--timeout-min', '15', '--mode', 'blind']), []);
+  assert.deepEqual(unknownFlags(['--dry']), []);
 });

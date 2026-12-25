@@ -9,12 +9,25 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { checks as paletteChecks } from '../../mcp/lang/modules/palette.mjs';
-import { selectOne, verifyOne, verifyOptions } from '../lib/verify-selection.mjs';
+import { partOf, selectOne, verifyOne, verifyOptions } from '../lib/verify-selection.mjs';
 
 const revision = 'ab'.repeat(20);
 const single = ['--one','game','--expect',revision,'--only','test: focus'];
 const sample = {name:'test: focus',code:'return await record();',in:['game'],changes:true};
 const options = verifyOptions([...single,'--all']);
+
+test('verify: a whole run can go in shares, in the game too, and every check is in exactly one', () => {
+  assert.deepEqual(verifyOptions(['--all','--part','3/20']).part,[3,20]);
+  assert.deepEqual(verifyOptions(['--sim','--part','1/4']).part,[1,4]);
+  for (const flags of [['--part','1/4'],['--all','--part','5/4'],['--all','--part','0/4'],['--all','--part','1/4','--only','x'],
+    [...single,'--all','--part','1/4']]) assert.throws(() => verifyOptions(flags));
+  const checks = Array.from({ length: 60 }, (_, i) => ({ name: 'c' + i, module: 'm' + i % 13 }));
+  const shares = [1,2,3,4,5].map(k => partOf(checks,[k,5],'no such file'));
+  assert.equal(shares.reduce((n, s) => n + s.size, 0),60);
+  for (const c of checks) assert.equal(shares.filter(s => s.has(c)).length,1);
+  for (const s of shares) assert.ok(s.size > 0);
+  for (let m = 0; m < 13; m++) assert.equal(shares.filter(s => [...s].some(c => c.module === 'm' + m)).length,1);
+});
 
 test('verify: retain normal flags and fragments, never widen a broken selector', () => {
   assert.deepEqual(verifyOptions([]),{ all:false,sim:false,only:null,one:undefined,expect:undefined });
@@ -161,7 +174,7 @@ test('one: pinned CLI does not consult the cumulative verification file; dirty a
     fs.mkdirSync(path.join(dir,path.dirname(p)),{recursive:true});
     fs.writeFileSync(path.join(dir,p),body);
   };
-  for (const p of ['verify.mjs','lib/verify-selection.mjs','preflight.mjs'])
+  for (const p of ['verify.mjs','lib/verify-selection.mjs','lib/coverage.mjs','lib/core-checks.mjs','preflight.mjs'])
     put('tools/'+p,fs.readFileSync(new URL('../'+p,import.meta.url)));
   put('mcp/lang/modules.mjs',`export const MODULE_PROBLEMS=[];
     export const MODULES=[{name:"test",checks:[{name:"focus",in:["game"],changes:true,code:"return true;"}]}];`);

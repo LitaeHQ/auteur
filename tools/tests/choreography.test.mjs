@@ -59,7 +59,8 @@ function stage(t) {
     anim: {
       async dictionary(dict, action) {
         calls.push([action, dict]);
-        return verified({ loaded: action === 'load', waitedMs: 0 });
+        // Letting go is answered as the game answers it: there is nothing to read back.
+        return action === 'load' ? verified({ loaded: true, waitedMs: 0 }) : { ok: true, state: 'dispatched', value: { loaded: false } };
       },
     },
     timeline: {

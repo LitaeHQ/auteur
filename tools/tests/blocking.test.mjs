@@ -6,6 +6,7 @@ import { Engine } from '../../mcp/lang/engine.mjs';
 import { GameError } from '../../mcp/bridge.mjs';
 import { hex, modelKey } from '../../mcp/natives.mjs';
 import { api, checks, install } from '../../mcp/lang/modules/blocking.mjs';
+import { RUNNING } from './fake-bridge.mjs';
 
 const {plan,fit} = install({GtaError:Error}).globals.blocking;
 const spec = {origin:[10,20,2],headingDeg:90,marks:{
@@ -90,6 +91,7 @@ function stage() {
   const ok = value => ({state:'verified',ok:true,value:structuredClone(value)});
   engine.hello = async () => h;
   engine.bridge = {
+    ...RUNNING,
     hello:h,notices:[],noticesTold:0,connect:async()=>{},
     async request(op,o) {
       ops.push(op);

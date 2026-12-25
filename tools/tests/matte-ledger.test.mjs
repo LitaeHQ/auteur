@@ -129,6 +129,9 @@ test('public disconnected discovery, live bytes out as selected grayscale and po
   const a=await send(prefix+'return {state:p.state,mask:matteLedger.mask(p,13,["Café/Sign"])};');
   assert.equal(a.value.state,'cryptomatte_ready');assert.equal(a.images.length,1);
   assert.equal(sha(Buffer.from(a.images[0].data,'base64')),a.value.mask.sha256);
+  const row=(await send(prefix+'return matteLedger.inspect(p,13);')).value,bad=(await send('return matteLedger.inspect(matteLedger.plan('+JSON.stringify(N)+'),13);')).value;
+  assert.equal(row.frame,13);assert.equal(row.stats.pixels,X.viewport[0]*X.viewport[1]);assert.equal(row.stats.rankPixelOverflow,0);
+  assert.notDeepEqual(row.witnesses,bad.witnesses);
   const f=await send('const n=matteLedger.plan('+JSON.stringify(N)+');const im=matteLedger.mask(n,13,["Café/Sign"]);return {state:n.state,out:im.state,file:matteLedger.handoff(n).state};');
   assert.deepEqual(f.value,{state:'matte_ledger_refused',out:'blocked',file:'blocked'});assert.equal(f.images.length,0);
   const parts=[];let o=0,r;

@@ -168,7 +168,7 @@ export function trialOutcome(task, check, timedOut, spawnError, { agentEnded, cl
 // workstation's normal MCP state. AUTEUR_CLIENT names the agent's server to the game: what it creates is
 // recorded under that name, and that record is what the check counts and the cleanup removes.
 export function trialMcpConfig(work, mode = 'blind', client = null) {
-  const env = { ...(mode === 'blind' && { AUTEUR_DATA: path.join(work, 'auteur-data') }), ...(client && { AUTEUR_CLIENT: client }) };
+  const env = { ...(mode === 'blind' && { AUTEUR_DATA: path.join(work, 'auteur-data') }), ...(client && { AUTEUR_CLIENT: client }), ...(process.env.AUTEUR_PIPE && { AUTEUR_PIPE: process.env.AUTEUR_PIPE }) };
   return { mcpServers: { auteur: { command: process.execPath, args: [path.join(root, 'mcp/server.mjs')], cwd: root, ...(Object.keys(env).length && { env }) } } };
 }
 
@@ -252,7 +252,7 @@ export async function conduct(task, act, { record = false, timeoutSec = 900, noC
   try {
     scope = await beginClientTrial(gameRun, client);
     prepared = await prepare(task, code => gameRun(script(code)));
-    const finishRecording = record ? await beginRecording(gameRun, task, resultsFile, timeoutSec) : null;
+    const finishRecording = record ? await beginRecording(gameRun, task, resultsFile, timeoutSec, task.reviewFrame ? () => gameRun(script(task.reviewFrame)) : null) : null;
     const watchRun = task.watch ? await newRun() : null;
     const watch = await startWatch(task, script, watchRun);
     try {
@@ -302,7 +302,17 @@ export function latestControls(taskId, build, { auteurCommit, dirty, tree = null
   return last ? { at: last.at, ok: last.ok === true, steps: last.steps?.map(s => `${s.kind}:${s.ok ? 'ok' : 'WRONG'}`).join(' ') } : null;
 }
 
+// A misspelt flag (--dry-run for --dry) must not start a trial: that runs a real agent for minutes, at a price.
+export const FLAGS = { dry: 0, 'as-client': 0, 'check-only': 1, control: 1, task: 1, setup: 1, mode: 1, model: 1, build: 1, tasks: 1, 'timeout-min': 1, 'no-check': 0, record: 0 };
+export function unknownFlags(argv) {
+  const bad = [];
+  for (let i = 0; i < argv.length; i++) { const k = argv[i].startsWith('--') ? argv[i].slice(2) : null; if (k !== null && Object.hasOwn(FLAGS, k)) i += FLAGS[k]; else bad.push(argv[i]); }
+  return bad;
+}
+
 if (import.meta.main) {
+  const bad = unknownFlags(process.argv.slice(2));
+  if (bad.length) { console.error(`unknown: ${bad.join(' ')}. Nothing was started. Known: ${Object.keys(FLAGS).map(k => '--' + k).join(' ')}`); process.exit(2); }
   const { tasks, problems } = loadTasks(arg('--tasks'));
   const pick = (flag) => { const t = tasks.find(t => t.id === arg(flag)); if (!t) { console.error(`${flag} <id>: one of ${tasks.map(t => t.id).join(', ')}`); process.exit(2); } return t; };
   if (process.argv.includes('--as-client')) {

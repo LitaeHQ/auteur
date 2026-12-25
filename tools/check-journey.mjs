@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { install, checks } from '../mcp/lang/modules/journey.mjs';
 import { Engine } from '../mcp/lang/engine.mjs';
 import { orient } from '../mcp/lang/assist.mjs';
+import { RUNNING } from './tests/fake-bridge.mjs';
 
 const origin = [0,0,4], a = [50,0,4], b = [50,60,4];
 function fixture(frames, opts = {}) {
@@ -166,7 +167,7 @@ function fixture(frames, opts = {}) {
   e.learned = { isStopped() {}, endings() {}, ran() {} };
   const bits = n => { const buf=Buffer.alloc(4); buf.writeFloatLE(n); return buf.readUInt32LE(); };
   let frame = 0;
-  e.bridge = { notices:[], noticesTold:0, connect:async () => {}, request:async (op,params) => {
+  e.bridge = { ...RUNNING, notices:[], noticesTold:0, connect:async () => {}, request:async (op,params) => {
     if (op === 'entity.resolve') {
       const car = params.entity === 'cab';
       return { value: {kind:car?'vehicle':'ped', handle:car?'0x2:0x0':'0x1:0x0'} };

@@ -4,12 +4,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { VICERPF } from "./vicerpf-client.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DICTS_PATH = path.join(ROOT, "mcp", "knowledge", "data", "dicts.json");
 const TSV_PATH = path.join(ROOT, "mcp", "knowledge", "data", "clips-1794606036.tsv");
 const OUT_PATH = path.join(ROOT, "mcp", "knowledge", "data", "clips-1794606036.json");
-const VICERPF = path.join(ROOT, "tools", "ext", "vicerpf", "vicerpf-v0.3.3-windows-x64", "vicerpf.exe");
 
 if (!fs.existsSync(TSV_PATH)) {
   console.error("Missing", TSV_PATH);

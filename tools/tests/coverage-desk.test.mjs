@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {crc32,inflateSync} from 'node:zlib';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -11,7 +11,6 @@ import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 import {cameraFixture} from './coverage-desk-fixture.mjs';
 
 const make=()=>{const s={images:[]};return {s,...createCoverageDesk({GtaError:Error,s})};};
-const sha=b=>createHash('sha256').update(b).digest('hex');
 function rgbPng(b){
   const w=b.readUInt32BE(16),h=b.readUInt32BE(20),parts=[];
   assert.equal(b[25],6);

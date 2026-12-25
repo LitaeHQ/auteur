@@ -222,6 +222,14 @@ await sim?.stop();
 if (isSim) {
   console.log('\nChecking alternate-build isolation (AUTEUR_SIM_ALT_BUILD=1)...');
   process.env.AUTEUR_SIM_ALT_BUILD = '1';
+  // The other build has a native catalogue of its own (this build's, under that build's number): without one the language
+  // refuses to run at all, and what is checked here is what it does when it can.
+  const { default: fsx } = await import('node:fs'), { default: osx } = await import('node:os'), { default: pathx } = await import('node:path');
+  const catalogue = pathx.join(osx.tmpdir(), `auteur-natives-alt-${process.pid}.json`), given = process.env.AUTEUR_NATIVES;
+  const from = pathx.join(import.meta.dirname, '..', 'upstream', 'vicehook', 'data');
+  const db = JSON.parse(fsx.readFileSync(pathx.join(from, fsx.readdirSync(from).find(f => /^natives-\d+\.json$/.test(f))), 'utf8'));
+  fsx.writeFileSync(catalogue, JSON.stringify({ ...db, build: { ...db.build, pe_timestamp: 2 } }));
+  process.env.AUTEUR_NATIVES = catalogue;
   const { startSim } = await import('./sim/session.mjs');
   const sim2 = await startSim();
   try {
@@ -238,6 +246,8 @@ if (isSim) {
     `);
   } finally {
     delete process.env.AUTEUR_SIM_ALT_BUILD;
+    if (given === undefined) delete process.env.AUTEUR_NATIVES; else process.env.AUTEUR_NATIVES = given;
+    fsx.rmSync(catalogue, { force: true });
     await sim2?.stop();
   }
 }

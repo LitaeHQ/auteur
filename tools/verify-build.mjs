@@ -74,9 +74,11 @@ if (fs.existsSync(asiPath)) {
   check('Auteur.asi x64 PE artifact', false, 'addon/build/Auteur.asi missing — run addon\\build.bat');
 }
 
-// 4. Verify signature byte structs in b1794606036.h are present and non-empty
-const sigs = [...bHeader.matchAll(/constexpr\s+Sig\s+(k\w+Sig)\s*=\s*\{([^;]+)\};/g)];
-check('build 1794606036 byte signatures', sigs.length >= 14, `${sigs.length} verified instruction byte signatures`);
+// 4. Every address and field the addon names (builds/needs.h) stands in the description of this build, with the code's bytes.
+const { readNeeds, readBuild, lacks, FOLDER } = await import('./port/builds.mjs');
+const needs = readNeeds(), described = readBuild(path.join(FOLDER, 'where_1794606036.h'));
+const without = needs.features.filter(f => lacks(f, described).length).map(f => f.id), bare = needs.addresses.filter(a => a.kind !== 'data' && !described.at.get(a.id)?.bytes).map(a => a.id);
+check(`build 1794606036 description (${described.at.size} addresses, ${described.fields.size} fields)`, !without.length && !bare.length, without.concat(bare).join(', ') || 'complete, each routine with its bytes');
 
 console.log(`\nverify-build: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

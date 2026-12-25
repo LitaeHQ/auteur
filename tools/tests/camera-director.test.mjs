@@ -6,6 +6,7 @@ import { operations } from '../../mcp/lang/api.mjs';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { MODULES } from '../../mcp/lang/modules.mjs';
 import { axesFromRotation, obbCorners, toLocal, toWorld } from '../../mcp/lang/modules/spatial.mjs';
+import { RUNNING } from './fake-bridge.mjs';
 
 class Entity {
   constructor(handle, pivot, rot = [0, 0, 0]) {
@@ -75,6 +76,7 @@ test('the public verifier script runs through the language engine with a synthet
   const engine = new Engine();
   engine.hello = async () => ({ simulator: true, player: 'stub' });
   engine.bridge = {
+    ...RUNNING,
     connect: async () => {}, notices: [], noticesTold: 0,
     async request(name, args) {
       const value = name === 'world.raycast' ? clear : await op(name, args);

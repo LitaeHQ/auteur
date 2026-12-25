@@ -6,12 +6,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
-export const VICERPF = path.join(ROOT, 'tools', 'ext', 'vicerpf', 'vicerpf-v0.3.3-windows-x64', 'vicerpf.exe');
+// The newest of the versions unpacked in tools/ext/vicerpf/ (vicerpf-v<version>-windows-x64, as its releases are named).
+const EXT = path.join(ROOT, 'tools', 'ext', 'vicerpf');
+const versionOf = d => (/^vicerpf-v(\d+)\.(\d+)\.(\d+)-/.exec(d) || []).slice(1).map(Number);
+const newest = (fs.existsSync(EXT) ? fs.readdirSync(EXT) : []).filter(d => versionOf(d).length === 3 && fs.existsSync(path.join(EXT, d, 'vicerpf.exe')))
+  .sort((a, b) => { const x = versionOf(a), y = versionOf(b); return y[0] - x[0] || y[1] - x[1] || y[2] - x[2]; })[0];
+export const VICERPF = path.join(EXT, newest || 'vicerpf-v0.9.8-windows-x64', 'vicerpf.exe');
+export const VICERPF_VERSION = newest ? versionOf(newest) : null;
 // The folder with the game's own files (its .rpf archives): AUTEUR_GAME_DIR, or "gameFiles" in auteur.local.json.
-// There is no default: it differs per machine (and from "gameDir" there, which is where the mods folder is).
+// Else the one Vodka's launcher starts. No other default: it differs per machine (and from "gameDir" there, which is where the mods folder is).
 function gameFilesDir() {
   if (process.env.AUTEUR_GAME_DIR) return process.env.AUTEUR_GAME_DIR;
   try { const local = JSON.parse(fs.readFileSync(path.join(ROOT, 'auteur.local.json'), 'utf8')); if (local.gameFiles) return local.gameFiles; } catch { /* no local file */ }
+  // Vodka's launcher keeps the folder it starts the game from. Only read.
+  try { const dir = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, 'app.skuza.vodka', 'launcher-config.json'), 'utf8')).paths?.gameDir; if (dir && fs.existsSync(path.join(dir, 'levels.rpf'))) return dir; } catch { /* no such launcher */ }
   return null;
 }
 export const GAME = gameFilesDir();

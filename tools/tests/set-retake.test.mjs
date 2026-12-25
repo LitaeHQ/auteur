@@ -19,7 +19,6 @@ const R=retake({GtaError:Error}), T=R.globals.setRetake;
 const exec=promisify(execFile), sha=b=>createHash('sha256').update(b).digest('hex');
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 const fingerprint=x=>sha(JSON.stringify(stable(x)));
-const approx=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
 const box={min:[-.13,-.13,0],max:[.13,.13,.42]};
 const at=[20,30,3],angle=72,a=angle*Math.PI/180;
 const world=([x,y,z=0])=>[at[0]+x*Math.cos(a)-y*Math.sin(a),at[1]+x*Math.sin(a)+y*Math.cos(a),at[2]+z];

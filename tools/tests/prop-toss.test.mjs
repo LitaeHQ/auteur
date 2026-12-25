@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {api,install} from '../../mcp/lang/modules/prop_toss.mjs';
+import {install} from '../../mcp/lang/modules/prop_toss.mjs';
 
 const P=install({GtaError:Error}).globals.propToss;
 const one=()=>({start:[0,0,.7],catch:[1.175,0,.3560125],radiusM:.1,timesS:[.65],

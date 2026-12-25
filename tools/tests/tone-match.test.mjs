@@ -132,9 +132,10 @@ test('the published example consumes the actual capture report and measures a ba
   header.writeUInt32BE(10); header.writeUInt32BE(10, 4); header[8] = 8; header[9] = 2;
   let index = 0, now = 100;
   const helper = { built: () => true, clockMs: () => now,
-    async call(op) {
+    async call(op, q) {
       if (op === 'ping') return { graphicsCapture: true, clockMs: now };
       assert.equal(op, 'still');
+      if (q.maxWidth === 160 && !q.fresh) return { black: false };   // the look at whether the window gives a picture
       const raw = Buffer.alloc(310, ++index === 4 ? 132 : 100);
       for (let i = 0; i < 10; i++) raw[i * 31] = 0;
       const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),

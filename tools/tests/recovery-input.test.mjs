@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../../mcp/lang/engine.mjs';
+import { RUNNING } from './fake-bridge.mjs';
 
 const hidden = 'C:/private/callback.log';
 const player = '0x9:0x9', actor = '0x1:0xA';
@@ -14,6 +15,7 @@ function fixture({ deletion = 'verified' } = {}) {
   const engine = new Engine();
   engine.hello = async () => h;
   engine.bridge = {
+    ...RUNNING,
     hello:h,notices:[],noticesTold:0,connect:async()=>{},
     async request(op,o) {
       ops.push(op);

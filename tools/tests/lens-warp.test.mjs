@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/lens_warp.mjs';
+import {install} from '../../mcp/lang/modules/lens_warp.mjs';
 
 const lw=install({GtaError:Error}).globals.lensWarp,rad=Math.PI/180;
 const near=(x,y,e=1e-8)=>assert.ok(Math.abs(x-y)<e,x+' != '+y);

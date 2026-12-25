@@ -145,6 +145,12 @@ test('hard constraints survive serialization; no rounding through forbidden scal
   const nearTwo = { query: 'cube', size: [2, null, null], scale: [1, 1.9999] };
   assert.equal((await plan(nearTwo)).matches[0].part.scale, 1.999);
   assert.equal((await plan({ ...nearTwo, tolerance: 0 })).matched, 0);
+  // Larger than twice has to be asked for: the default range still ends at 1.99.
+  const three = { query: 'cube', size: [3, 3, 3], tolerance: 0.01 };
+  assert.equal((await plan(three)).matched, 0);
+  const [big] = (await plan({ ...three, scale: [1, 5] })).matches;
+  assert.equal(big.part.scale, 3); assert.deepEqual(big.sizeM, [3, 3, 3]);
+  await assert.rejects(plan({ ...three, scale: [1, 20.1] }), /at most 20/);
 });
 
 test('the nearest real placement wins, not the building record or first 200 placements', async () => {
@@ -172,7 +178,7 @@ test('light emission, light sources, name clues and unavailable data stay distin
 
 test('malformed constraints fail before any query, including NaN and sparse arrays', async () => {
   for (const extra of ['min:[1,1,1], max:[1,0.5,1]', 'size:[1,,2]', 'size:[NaN,1,1]', 'size:[null,null,null]',
-    'material:"toString"', 'kind:"vehicle"', 'scale:[0,1]', 'scale:[1,2]', 'scale:[.2001,.2009]', 'near:[2,3]',
+    'material:"toString"', 'kind:"vehicle"', 'scale:[0,1]', 'scale:[1,21]', 'scale:[.2001,.2009]', 'near:[2,3]',
     'within:50', 'orient:"almost"', 'tolerance:Infinity', 'limit:0', 'exclude:[,]', 'maxx:[2,3,4]', 'query:"  "']) {
     const r = await engine.run('return await prefab.parts({size:[1,2,3],' + extra + '})');
     assert.equal(r.ok, false, extra);

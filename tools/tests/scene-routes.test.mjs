@@ -22,6 +22,7 @@ const mock = (globals = {}, know = async () => K) => install({ globals, know, Gt
 const brief = { mode: 'commands' };
 const plan = (goal, api = API) => sceneRoutes(goal, planFor(goal), api);
 const house = 'Make a drivable car out of scaled-down buildings with pink windows';
+const clad = 'Make a drivable car out of wall panels with pink windows';
 const dance = 'Rehearse two dancers and film each from three angles then restore everything';
 const withNames = names => [...API, ...names.filter(name => !commandEntry(API, name)).map(name => ({ name }))];
 
@@ -34,7 +35,7 @@ test('the offline API goal set ranks the requested call in the first three resul
 test('the same scene leads reach help and game.routes, including separate visual and motion evidence', async () => {
   const { paths, commands } = await mock()(house, { ...brief, limit: 1 });
   assert.equal(commands.length, 1);
-  assert.equal(commands[0].name, 'place.around');
+  assert.equal(commands[0].name, 'prefab.car');
   const text = K.orient(house).text;
   assert.ok(text.length <= 2450);
   assert.doesNotMatch(text, /windowTint|vehicle\.paint/i);
@@ -45,7 +46,9 @@ test('the same scene leads reach help and game.routes, including separate visual
       assert.ok(text.includes(key), 'help leads include ' + key);
     }
   }
-  assert.equal(paths[0].undo, 'place.undo');
+  assert.match(paths[0].note, /Assembly\.delete/);
+  assert.equal(plan(clad).paths[0].use, 'place.around');
+  assert.equal(plan(clad).paths[0].undo, 'place.undo');
   assert.ok(paths[1].verify.includes('Entity.materials') && paths[1].verify.includes('shot'));
   assert.ok(paths[2].verify.includes('Entity.pos') && paths[2].verify.includes('Entity.heading'));
   assert.match(paths[2].note, /not motion/);
@@ -54,7 +57,7 @@ test('the same scene leads reach help and game.routes, including separate visual
 
 test('paths adapt to installed modules and fail honestly with missing action or undo', () => {
   const api = withNames(['prefab.parts', 'cam.inspect', 'materials.palette', 'materials.undoPalette', 'anim.rehearse', 'anim.scene.planCast']);
-  const { paths } = plan(house, api);
+  const { paths } = plan(clad, api);
   assert.ok(paths[0].before.includes('prefab.parts'));
   assert.equal(paths[1].use, 'materials.palette');
   assert.equal(paths[1].undo, 'materials.undoPalette');
@@ -65,7 +68,7 @@ test('paths adapt to installed modules and fail honestly with missing action or 
   assert.ok(plan('Find panels matching these dimensions', augmented).paths.some(p => p.use === 'prefab.parts'));
   assert.ok(plan('Compare brightness before and after', augmented).paths.some(p => p.use === 'capture.observe'));
   const sparse = api.filter(a => !['place.undo', 'Entity.setMaterial', 'materials.palette'].includes(a.name));
-  const missing = plan(house, sparse);
+  const missing = plan(clad, sparse);
   assert.ok(!missing.paths.some(p => p.topic === 'Material'));
   assert.ok(!missing.paths[0].undo);
   assert.match(missing.gaps.join(' '), /recovery call unavailable.*no matching command/);

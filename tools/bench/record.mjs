@@ -29,7 +29,9 @@ export function fingerprint(file, name, media) {
 
 // Start before launching the agent or script, finish while the scene still exists.
 // Never use an unqualified capture.stop(): it could finish somebody else's take.
-export async function beginRecording(run, task, file, seconds) {
+// frame: points the camera at what was made before a still is taken (the task's reviewFrame): the view the agent left
+// can be one that hides what a viewer has to judge.
+export async function beginRecording(run, task, file, seconds, frame = null) {
   if (!task.requiresReview) throw Error('--record requires a visual task');
   const clip = task.reviewMedia === 'clip';
   const name = 'trial-' + randomUUID() + (clip ? '.mp4' : '.png');
@@ -62,18 +64,20 @@ export async function beginRecording(run, task, file, seconds) {
           throw Error('Incomplete recording: ' + (take.finishError || take.sheet?.error || take.stopped || 'missing film metadata'));
         return { name, sha256: fingerprint(file, name, 'clip'), frames, startClockMs, endClockMs, videoFrames: take.file.videoFrames };
       }
+      const aimed = frame ? await frame() : null;
+      if (frame && !aimed?.value?.view) throw Error('The camera could not be pointed at it: ' + (aimed?.error || 'nothing to point at'));
       const { value, images } = await result('return await capture.observe({ frames: 1, maxWidth: 960, overlay: false })');
-      const frame = value.frames?.[0];
-      if (value.state !== 'captured' || value.via !== 'helper' || !frame?.fresh || !Number.isFinite(frame.clockMs) ||
-          frame.issues?.length !== 0 || images?.length !== 1 || images[0].mimeType !== 'image/png')
-        throw Error('Missing or stale still: ' + (value.stopped || frame?.issues?.join(', ') || 'no fresh PNG'));
+      const still = value.frames?.[0];
+      if (value.state !== 'captured' || value.via !== 'helper' || !still?.fresh || !Number.isFinite(still.clockMs) ||
+          still.issues?.length !== 0 || images?.length !== 1 || images[0].mimeType !== 'image/png')
+        throw Error('Missing or stale still: ' + (value.stopped || still?.issues?.join(', ') || 'no fresh PNG'));
       fs.writeFileSync(output, Buffer.from(images[0].data, 'base64'), { flag: 'wx' });
       const sha256 = fingerprint(file, name, 'image-or-clip');
-      if (sha256 !== frame.sha256) throw Error('PNG differs from helper observation');
-      return { name, sha256, clockMs: frame.clockMs, width: frame.width, height: frame.height };
+      if (sha256 !== still.sha256) throw Error('PNG differs from helper observation');
+      return { name, sha256, clockMs: still.clockMs, width: still.width, height: still.height, ...(aimed ? { view: aimed.value.view } : {}) };
     } catch (e) {
       // A broken recording must never bypass cleanup or be replaced with a different take.
       return { name, error: String(e.message || e) };
-    }
+    } finally { if (frame) await run('await cam.release(); return true', 20).catch(() => {}); }
   };
 }

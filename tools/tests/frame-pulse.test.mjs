@@ -5,7 +5,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/frame_pulse.mjs';
-import {encodeSdrProofRgb,decodeSdrProofPicture} from '../../mcp/lang/modules/caption_desk.mjs';
+import {encodeSdrProofRgb} from '../../mcp/lang/modules/caption_desk.mjs';
 import {readCoveragePng} from '../../mcp/lang/modules/matte_ledger.mjs';
 
 const w=36,h=24,sha=b=>createHash('sha256').update(b).digest('hex');

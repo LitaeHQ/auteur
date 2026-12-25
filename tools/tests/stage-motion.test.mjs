@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { install } from '../../mcp/lang/modules/stage_motion.mjs';
 import { hex, modelKey } from '../../mcp/natives.mjs';
+import { RUNNING } from './fake-bridge.mjs';
 
 const clear={confirmClearStage:true};
 const player='0xAA:0xA';
@@ -116,6 +117,7 @@ function rig(change={}) {
       assert.equal(o.action,'stop');
       if(change.lostStop) throw Error('stop readback unavailable');
       state.stopped=true;
+      state.stoppedAt=state.time;
       return timeline('stopped');
     }
     if(op==='entity.delete') {
@@ -165,6 +167,7 @@ test('synthetic takes verify independent XYZ and yaw at two orientations, and st
     assert.deepEqual(w.state.rows.get(spectator),w.known);
     assert.deepEqual(new Set(result.cleanup.removed),new Set(['obj:12','obj:13']));
     assert.equal(result.cleanup.baselineRestored,true);
+    assert.ok(w.state.stoppedAt>=result.plan.moves.at(-1).untilS-.001,'the last pose is held to its end: stopped at '+w.state.stoppedAt);
     const stop=w.state.ops.findIndex(([op,o])=>op==='timeline.control'&&o.action==='stop');
     assert.ok(stop<w.state.ops.findIndex(([op])=>op==='entity.delete'));
     assert.equal(w.state.ops.some(([op])=>op==='camera.release'||op==='job.stop'),false);
@@ -234,7 +237,7 @@ async function clearanceInEngine({current=player, pos=[0,0,2], car=false, dead=f
     v.forEach((x,i)=>f.writeFloatLE(x,4*i));
     return [hex(f.readBigUInt64LE()),hex(f.readBigUInt64LE(8))];
   };
-  engine.bridge={hello:h,notices:[],noticesTold:0,connect:async()=>{},
+  engine.bridge={...RUNNING,hello:h,notices:[],noticesTold:0,connect:async()=>{},
     async request(op,o) {
       ops.push(op);
       if(op==='camera.status') return verified({active:false,exists:false,rendering:false,leaseHeld:false,ownedCamCount:0});

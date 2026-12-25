@@ -140,6 +140,9 @@ test('unassisted disconnected MCP discovery, native VTT, actual PNG and a fallib
     const v=await send(b+'const a=captionDesk.render(p,39); return {state:p.state,style:p.chosen,sha:a.sha256,visual:a.visualConfirmed};');
     assert.equal(v.parsed.state,'sampled_caption_proof_ready');assert.equal(v.parsed.style,'move');
     assert.equal(v.images.length,1);assert.equal(v.parsed.sha,sha(Buffer.from(v.images[0].data,'base64')));
+    const look=(await send(b+'return ["selected","baseline"].map(variant=>captionDesk.inspect(p,39,{variant}));')).parsed;
+    assert.equal(look[0].storage.sha256,v.parsed.sha);assert.notEqual(look[1].storage.sha256,v.parsed.sha);
+    assert.deepEqual(look.map(z=>z.diagnosticOnly),[false,true]);
     const hold=await send('const n=captionDesk.plan('+JSON.stringify(N)+');return {state:n.state,chosen:n.chosen,first:n.withheld.firstFailure.frame,packet:captionDesk.handoff(n).state};');
     assert.deepEqual(hold.parsed,{state:'blocked_withheld',chosen:'move',first:39,packet:'blocked'});
     let at=0,q;const parts=[];

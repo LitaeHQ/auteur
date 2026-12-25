@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { install } from '../../mcp/lang/modules/surround_stage.mjs';
 import { encodeStereoPCM16 } from '../render-foley.mjs';
 import { sha } from '../read-review-bag.mjs';
 
