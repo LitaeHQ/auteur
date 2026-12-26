@@ -43,7 +43,7 @@ const cards = [
     needs:['paired-review-archives','approved-edition-scope'],
     should:(q,h)=>/\b(?:retake|candidate|replacement|revision|new edition|revised cut)\b/.test(q)&&/\b(?:baseline|previous|earlier|original edition|old cut|original cut|unchanged|outside)\b/.test(q)&&
       (h('paired-review-archives')||/\b(?:review (?:archives?|bags?|packages?)|review press|recipient)\b/.test(q)),
-    local:'node tools/check-edition-guard.mjs --spec EDITION-SCOPE.json --out NEW-proof.json',
+    local:'node tools/check/check-edition-guard.mjs --spec EDITION-SCOPE.json --out NEW-proof.json',
     result:'Independently reopen both archived cuts. Require the exact intended pixel and signed PCM changes, and unchanged neighbors, captions and optionally picture owners.',
     limit:'Same original output clock/raster/transfer only. No recut, creative signoff, visual-semantic authentication, physical sync, gameplay or release.' },
 
@@ -104,7 +104,7 @@ const cards = [
   { id:'verified-viewing-impact', method:'editionImpact.plan', methods:[],
     needs:['accepted-edition-guard-proof','pinned-prior-screening-folders'],
     should:requestsEditionImpact,
-    local:'node tools/check-edition-impact.mjs --spec IMPACT.json --out NEW-report.json',
+    local:'node tools/check/check-edition-impact.mjs --spec IMPACT.json --out NEW-report.json',
     result:'After an accepted retake, independently prove which existing actual viewing copies are exactly byte-reusable and which need a replacement at original disclosure scope.',
     limit:'Report only. No replacement is written, permission is widened, approval is inherited, or files are sent.' },
   { id:'output-only-screening-window', method:'screeningWindow.plan', methods:[],

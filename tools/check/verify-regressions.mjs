@@ -1,10 +1,10 @@
 // Regression checks for failure modes seen in real use: lookups, joins and guidance in the knowledge base, and
 // (with --sim) the engine behaviours they depended on.
 //
-// Usage: node tools/verify-regressions.mjs --sim
-import * as K from '../mcp/knowledge/index.mjs';
-import { decomposeGoal } from '../mcp/knowledge/intents.mjs';
-import { Natives } from '../mcp/natives.mjs';
+// Usage: node tools/check/verify-regressions.mjs --sim
+import * as K from '../../mcp/knowledge/index.mjs';
+import { decomposeGoal } from '../../mcp/knowledge/intents.mjs';
+import { Natives } from '../../mcp/natives.mjs';
 
 const isSim = process.argv.includes('--sim');
 let pass = 0, fail = 0;
@@ -69,8 +69,8 @@ check('orient gives honest AnimScene/scenario/trace guidance',
   /anim\.resolve|trace\.start/.test(oScene), oScene.split('\n')[0].slice(0, 80));
 
 if (isSim) {
-  const { startSim } = await import('./sim/session.mjs');
-  const { LanguageHost } = await import('../mcp/lang/host.mjs');
+  const { startSim } = await import('../sim/session.mjs');
+  const { LanguageHost } = await import('../../mcp/lang/host.mjs');
   const sim = await startSim();
   try {
     const host = new LanguageHost();

@@ -1,20 +1,20 @@
 // A script that is stopped while its timeline or its slowed trace is just starting must leave nothing behind:
-//   node tools/check-stopped-starts.mjs          in the running game
-//   node tools/check-stopped-starts.mjs --sim    in a simulator of its own (tools\sim\build.bat first)
+//   node tools/check/check-stopped-starts.mjs          in the running game
+//   node tools/check/check-stopped-starts.mjs --sim    in a simulator of its own (tools\sim\build.bat first)
 // Between the request and its answer nobody but the addon knows what was started. So scripts are ended at many moments
 // around the start, and three orders are sent to the addon directly, where the moment is exact. After each the camera must
 // be free, a new timeline must be taken and no trace may slow the game. The controls end nothing: there it must be held.
 import fs from 'node:fs'; import path from 'node:path';
-const root = path.resolve(import.meta.dirname, '..'), wantSim = process.argv.includes('--sim');
+const root = path.resolve(import.meta.dirname, '..', '..'), wantSim = process.argv.includes('--sim');
 let sim = null, made = null;
 if (wantSim) {
   process.env.AUTEUR_SLOT = 'starts-' + process.pid;  // several can run at once
   const from = path.join(root, 'build/sim'), dir = path.join(root, 'build/sim-' + process.env.AUTEUR_SLOT); made = dir; fs.mkdirSync(dir, { recursive: true });
   for (const f of ['auteur-sim.exe', 'ViceHook.dll']) fs.copyFileSync(path.join(from, f), path.join(dir, f));
   fs.copyFileSync(path.join(root, 'addon/build/Auteur.asi'), path.join(dir, 'Auteur.asi'));
-  sim = await (await import('./sim/session.mjs')).startSim();
+  sim = await (await import('../sim/session.mjs')).startSim();
 }
-const { LanguageHost } = await import('../mcp/lang/host.mjs'), { Bridge } = await import('../mcp/bridge.mjs');
+const { LanguageHost } = await import('../../mcp/lang/host.mjs'), { Bridge } = await import('../../mcp/bridge.mjs');
 const host = new LanguageHost(), raw = new Bridge(), fails = [], sleep = ms => new Promise(r => setTimeout(r, ms));
 const expect = (what, ok, got) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}  ${JSON.stringify(got)}`); if (!ok) fails.push(what); };
 const SHOT = 'const p = await me.pos(); const shot = { duration: 60, loop: true, tracks: [{ name: "cam", kind: "camera", aim: me, PROBE keys: [{ at: 0, pos: [p[0] + 5, p[1], p[2] + 2] }, { at: 60, pos: [p[0] + 5, p[1] - 3, p[2] + 2] }] }] };';

@@ -32,7 +32,7 @@ What an agent is told on connecting is written in order of need, because clients
 work and how to find anything stands in the first 2,000 characters, then come the calls by name, then what costs
 sessions when it is not known. `mcp/lang/areas.mjs` divides the language into the areas of the card and tells the calls
 that act on the game from the planning tools; `mcp/knowledge/api_search.mjs` ranks calls for a goal in a player's words
-(`help`, and `find` with kind `api`). `node tools/check-discovery.mjs` measures it on seven sets of requests. The last
+(`help`, and `find` with kind `api`). `node tools/check/check-discovery.mjs` measures it on seven sets of requests. The last
 set was written before the ranking was last changed and measured once afterwards: the right call was named for 34 of 40.
 
 Rules that hold in every call: angles are degrees and distances metres; positions are `[x, y, z]` in the world;
@@ -857,7 +857,7 @@ The catalog and field table supply the names. The addon understands operations.
   - Operations that were under way across frames when a game process ended are counted from the journal, and
     counted as crashes when the launcher's crash log has an entry for that process. Each is tied to the build of the
     addon that ran it, so `status` can tell evidence about the code running now from evidence about older code.
-  - `tools/verify.mjs` records which entries passing checks exercised. Help shows that evidence beside each entry.
+  - `tools/check/verify.mjs` records which entries passing checks exercised. Help shows that evidence beside each entry.
 
   All of that is kept on the machine it happened on (`mcp/data/`): none of it is in git and nothing is sent
   anywhere.

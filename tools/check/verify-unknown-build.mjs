@@ -2,15 +2,15 @@
 // Everything tied to a build must say that it is off and why, the rest must work, and nothing may stop the process.
 // It is NOT a test on a second build of the game: the simulator has none of the game's code.
 //
-//   node tools/verify-unknown-build.mjs            the messages, part by part
-//   node tools/verify-unknown-build.mjs --suite    and the simulator's whole suite as that build, against the same as itself
+//   node tools/check/verify-unknown-build.mjs            the messages, part by part
+//   node tools/check/verify-unknown-build.mjs --suite    and the simulator's whole suite as that build, against the same as itself
 // Build first: addon\build.bat, then tools\sim\build.bat.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-const BUILD = 1800000000, root = path.join(import.meta.dirname, '..'), base = path.join(root, 'build', 'sim');
+const BUILD = 1800000000, root = path.join(import.meta.dirname, '..', '..'), base = path.join(root, 'build', 'sim');
 const files = ['auteur-sim.exe', 'ViceHook.dll', 'Auteur.asi'];
 for (const f of files) if (!fs.existsSync(path.join(base, f))) { console.error('Run addon\\build.bat then tools\\sim\\build.bat first.'); process.exit(2); }
 const slotFor = name => {  // a simulator of its own, so that others can run beside it
@@ -32,9 +32,9 @@ async function messages() {
   process.env.AUTEUR_SLOT = slot;
   process.env.AUTEUR_SIM_BUILD = String(BUILD);
   delete process.env.AUTEUR_NATIVES;
-  const sim = await (await import('./sim/session.mjs')).startSim();
+  const sim = await (await import('../sim/session.mjs')).startSim();
   try {
-    const { LanguageHost } = await import('../mcp/lang/host.mjs');
+    const { LanguageHost } = await import('../../mcp/lang/host.mjs');
     const run = async (host, code) => { const r = await host.run(code, { timeoutMs: 40000 }).catch(e => ({ ok: false, error: e.message })); return r.ok ? r.value : { failed: String(r.error) }; };
 
     const bare = await run(new LanguageHost(), 'return await game.status()');
@@ -74,7 +74,7 @@ async function suite(parts) {
     const slot = `unknown-${name}${k}`, dir = slotFor(slot);
     let out = '';
     await new Promise(done => {
-      const child = spawn(process.execPath, [path.join(root, 'tools', 'verify.mjs'), '--sim', '--part', `${k}/${parts}`], { cwd: root, windowsHide: true, env: { ...process.env, AUTEUR_PIPE: undefined, AUTEUR_DATA: undefined, AUTEUR_SIM_BUILD: undefined, AUTEUR_NATIVES: undefined, ...env, AUTEUR_SLOT: slot } });
+      const child = spawn(process.execPath, [path.join(root, 'tools', 'check', 'verify.mjs'), '--sim', '--part', `${k}/${parts}`], { cwd: root, windowsHide: true, env: { ...process.env, AUTEUR_PIPE: undefined, AUTEUR_DATA: undefined, AUTEUR_SIM_BUILD: undefined, AUTEUR_NATIVES: undefined, ...env, AUTEUR_SLOT: slot } });
       for (const s of [child.stdout, child.stderr]) { s.setEncoding('utf8'); s.on('data', t => { out += t; }); }
       child.on('close', done); child.on('error', done);
     });

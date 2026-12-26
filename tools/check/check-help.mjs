@@ -1,11 +1,11 @@
-// node tools/check-help.mjs   (game or simulator running)
+// node tools/check/check-help.mjs   (game or simulator running)
 // For a set of goals: the answer help shows, and what running the query it prints returns. They have to be the same.
-import * as K from '../mcp/knowledge/index.mjs';
-import { LanguageHost } from '../mcp/lang/host.mjs';
-import { Observed } from '../mcp/lang/observed.mjs';
+import * as K from '../../mcp/knowledge/index.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
+import { Observed } from '../../mcp/lang/observed.mjs';
 await K.ready();
 const host = new LanguageHost();
-import { cases, near, meaning, apiGoals } from '../mcp/knowledge/goals.mjs';
+import { cases, near, meaning, apiGoals } from '../../mcp/knowledge/goals.mjs';
 let missed = 0;  // reference lookups first: they need no game
 for (const [goal, want] of apiGoals) {
   const top = K.search(goal, { kinds: 'api', limit: 3 }).map(x => x.id);

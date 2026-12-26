@@ -1,11 +1,11 @@
 // Work of one client under way while another pauses the game, in the running game:
-//   node tools/check-pause.mjs [seconds of pause, 0 for the control] [menu | freeze | dialog]
+//   node tools/check/check-pause.mjs [seconds of pause, 0 for the control] [menu | freeze | dialog]
 // A job, a timeline, a car on its way, a plain wait and a wait whose time runs out are started; then the pause comes, a
 // third client connects during it, and everything has to go on from where it was and end once. The addon ends the pause.
 // "dialog": the world stands still behind a page with Retry and Got It, and the policy has to answer that page while it does.
 // On a computer too busy to draw frames the game's clock falls behind, pause or no pause, and the checks of times fail.
-import { LanguageHost } from '../mcp/lang/host.mjs';
-import { imageWriter } from './save-image.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
+import { imageWriter } from '../save-image.mjs';
 
 const seconds = Number(process.argv[2] ?? 5), dialog = process.argv[3] === 'dialog', freeze = dialog || process.argv[3] === 'freeze';
 const WORK = `

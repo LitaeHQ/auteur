@@ -2,44 +2,44 @@
 // per entry of the language and per game build: mcp/data/verified-<build>.json. help shows that evidence beside each
 // entry, so "does this work here" is answered by a run, not by a comment someone wrote.
 //
-//   node tools/verify.mjs             checks that only read
-//   node tools/verify.mjs --all       also the ones that move the player, spawn and delete things (in the game: you
+//   node tools/check/verify.mjs             checks that only read
+//   node tools/check/verify.mjs --all       also the ones that move the player, spawn and delete things (in the game: you
 //                                     end up somewhere else, in another vehicle)
-//   node tools/verify.mjs --only scan,until      only checks whose name holds one of these words
-//   node tools/verify.mjs --sim       against the simulator (starts it; build it first: tools\sim\build.bat)
-//   node tools/verify-sim.mjs         the same in four simulators side by side: a quarter of the time
-//   node tools/verify.mjs --all --part 3/20      one share of the checks in the game, to do a whole run in pieces
-//   node tools/verify.mjs --one game --expect FULL_SHA --only "readiness: distinguish simulator"
+//   node tools/check/verify.mjs --only scan,until      only checks whose name holds one of these words
+//   node tools/check/verify.mjs --sim       against the simulator (starts it; build it first: tools\sim\build.bat)
+//   node tools/check/verify-sim.mjs         the same in four simulators side by side: a quarter of the time
+//   node tools/check/verify.mjs --all --part 3/20      one share of the checks in the game, to do a whole run in pieces
+//   node tools/check/verify.mjs --one game --expect FULL_SHA --only "readiness: distinguish simulator"
 // Each check is a script of the language that returns true (or throws): the same thing an agent would write.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { verifyOptions, selectOne, verifyOne, partOf } from './lib/verify-selection.mjs';
-import { coverage, entriesOf } from './lib/coverage.mjs';
-import { CORE_CHECKS } from './lib/core-checks.mjs';
-import { candidate } from './preflight.mjs';
+import { verifyOptions, selectOne, verifyOne, partOf } from '../lib/verify-selection.mjs';
+import { coverage, entriesOf } from '../lib/coverage.mjs';
+import { CORE_CHECKS } from '../lib/core-checks.mjs';
+import { candidate } from '../preflight.mjs';
 import { fileURLToPath } from 'node:url';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 let options;
 try {
   options = verifyOptions(process.argv.slice(2));
   if (options.one) candidate(root, options.expect);
 } catch (e) { console.error('Verification stopped:', e.message); process.exit(2); }
 const { only, all, part } = options;
-const sim = options.sim ? await (await import('./sim/session.mjs')).startSim() : null;
-const { LanguageHost } = await import('../mcp/lang/host.mjs');
+const sim = options.sim ? await (await import('../sim/session.mjs')).startSim() : null;
+const { LanguageHost } = await import('../../mcp/lang/host.mjs');
 const host = new LanguageHost();
 
 const CHECKS = [...CORE_CHECKS];
 // What the language modules bring (mcp/lang/modules/*.mjs export `checks` in the same format).
-for (const m of (await import('../mcp/lang/modules.mjs')).MODULES) for (const c of m.checks) CHECKS.push({ ...c, name: `${m.name}: ${c.name}`, module: m.name });
+for (const m of (await import('../../mcp/lang/modules.mjs')).MODULES) for (const c of m.checks) CHECKS.push({ ...c, name: `${m.name}: ${c.name}`, module: m.name });
 
 if (options.one) {
   let receipt;
   try {
     try {
-      const { MODULE_PROBLEMS } = await import('../mcp/lang/modules.mjs');
+      const { MODULE_PROBLEMS } = await import('../../mcp/lang/modules.mjs');
       const check = selectOne(CHECKS, MODULE_PROBLEMS, options);
       receipt = await verifyOne(host, check, options, sim?.bridge.hello.instance, console.error);
     } finally { await sim?.stop(); }
@@ -171,7 +171,7 @@ if (held && !scene) console.log('note  the starting scene could not be read: wha
 if (scene?.parked) console.log(`note  ${scene.parked} vehicle(s) stood where checks place things, ahead of the player; parked behind the player for this run`);
 let leftBehind = 0;
 if (sim && !only && (!part || part[0] === part[1]) && !process.env.AUTEUR_SIM_BUILD) {  // the last share: the first has the longest module; not as a made-up build (verify-unknown-build), whose number it does not expect
-  const { stress } = await import('./sim/stress.mjs');
+  const { stress } = await import('../sim/stress.mjs');
   await stress(sim, host);
 }
 const mine = part && partOf(CHECKS, part, process.env.AUTEUR_PART_TIMES || (sim ? path.join(root, 'build', 'sim', 'data', 'verified-1.json') : ''));  // in the game by number: a file this run writes would shift the shares halfway
@@ -223,7 +223,7 @@ const storyLeft = !released ? '' : !released.ok ? 'THE STORY MAY BE CHANGED: it 
 if (cameFrom) await host.run(`if (await me.vehicle()) await me.leave(); await me.teleport(${JSON.stringify(cameFrom.from)}, { exact: true }); await me.setHeading(${cameFrom.heading});`, { timeoutMs: 60000 }).catch(() => {});
 // A check that no longer exists proves nothing about the language as it is now: its record goes.
 // (Not when a language module failed to load: its checks are missing from this run, not from the language.)
-const { MODULE_PROBLEMS } = await import('../mcp/lang/modules.mjs');
+const { MODULE_PROBLEMS } = await import('../../mcp/lang/modules.mjs');
 for (const p of MODULE_PROBLEMS) console.log('WARNING:', p);
 if (!MODULE_PROBLEMS.length) for (const name of Object.keys(evidence.checks)) if (!CHECKS.some(c => c.name === name)) delete evidence.checks[name];
 if (!MODULE_PROBLEMS.length) for (const name of Object.keys(evidence.notApplicable || {})) if (!CHECKS.some(c => c.name === name)) delete evidence.notApplicable[name];

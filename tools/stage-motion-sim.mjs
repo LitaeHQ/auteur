@@ -201,7 +201,7 @@ async function main(args) {
     process.env.AUTEUR_BENCH='1';
     const step=(bin,...args)=>execFileSync(bin,args,{cwd:root,stdio:'inherit'});
     step('cmd.exe','/d','/c','addon\\build.bat');
-    step(process.execPath,'tools/verify-build.mjs');
+    step(process.execPath,'tools/check/verify-build.mjs');
     step('cmd.exe','/d','/c','tools\\sim\\build.bat');
     const sim=await (await import('./sim/session.mjs')).startSim({profile});
     let report;

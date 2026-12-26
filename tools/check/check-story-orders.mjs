@@ -1,10 +1,10 @@
 // An order to end a mission lives no longer than the client that gave it, and never longer than its time limit:
-//   node tools/check-story-orders.mjs [mission title, "Lab Fees"]
+//   node tools/check/check-story-orders.mjs [mission title, "Lab Fees"]
 // Starts that mission (this changes the story: only in a game whose save may be thrown away). An order waits here
 // two seconds before it may run (afterMs), which gives its client time to leave. The last order is the control: the same
 // one, from a client that stays, does end the mission.
 import net from 'node:net';
-import { LanguageHost } from '../mcp/lang/host.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms)), fails = [];
 const expect = (what, ok, got) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}  ${JSON.stringify(got)}`); if (!ok) fails.push(what); };

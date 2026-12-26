@@ -1,16 +1,16 @@
 // The simulator suite in parts that run side by side, each part in a simulator of its own, and one result at the end:
 // the evidence put together, and the coverage of the language checked once.
 //
-//   node tools/verify-sim.mjs         four simulators
-//   node tools/verify-sim.mjs 2       two
+//   node tools/check/verify-sim.mjs         four simulators
+//   node tools/check/verify-sim.mjs 2       two
 // Build first: addon\build.bat, then tools\sim\build.bat (it takes the addon that build made).
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { coverage, entriesOf } from './lib/coverage.mjs';
+import { coverage, entriesOf } from '../lib/coverage.mjs';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const n = Number(process.argv[2] ?? 4);
 if (!Number.isInteger(n) || n < 1 || n > 12) { console.error('Give the number of simulators, 1 to 12.'); process.exit(2); }
 const base = path.join(root, 'build', 'sim'), files = ['auteur-sim.exe', 'ViceHook.dll', 'Auteur.asi'];
@@ -36,7 +36,7 @@ await Promise.all(Array.from({ length: n }, async (_, k) => {
   fs.rmSync(file, { force: true });
   let out = '';
   const code = await new Promise(done => {
-    const child = spawn(process.execPath, [path.join(root, 'tools', 'verify.mjs'), '--sim', '--part', `${k + 1}/${n}`],
+    const child = spawn(process.execPath, [path.join(root, 'tools', 'check', 'verify.mjs'), '--sim', '--part', `${k + 1}/${n}`],
       { cwd: root, windowsHide: true, env: { ...process.env, AUTEUR_SLOT: slot, AUTEUR_PIPE: undefined, AUTEUR_DATA: undefined, AUTEUR_PART_TIMES: times } });
     for (const s of [child.stdout, child.stderr]) { s.setEncoding('utf8'); s.on('data', t => { out += t; }); }
     child.on('close', done); child.on('error', e => { out += e.message; done(1); });

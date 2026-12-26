@@ -1,11 +1,11 @@
-// node tools/check-journey.mjs -- no game, simulator, SDK or local data required.
+// node tools/check/check-journey.mjs -- no game, simulator, SDK or local data required.
 // Deterministic trips exercise the language module. Then exercise the real language
 // entry point, including batch decoding and evidence, with a read-only test bridge.
 import assert from 'node:assert/strict';
-import { install, checks } from '../mcp/lang/modules/journey.mjs';
-import { Engine } from '../mcp/lang/engine.mjs';
-import { orient } from '../mcp/lang/assist.mjs';
-import { RUNNING } from './tests/fake-bridge.mjs';
+import { install, checks } from '../../mcp/lang/modules/journey.mjs';
+import { Engine } from '../../mcp/lang/engine.mjs';
+import { orient } from '../../mcp/lang/assist.mjs';
+import { RUNNING } from '../tests/fake-bridge.mjs';
 
 const origin = [0,0,4], a = [50,0,4], b = [50,60,4];
 function fixture(frames, opts = {}) {

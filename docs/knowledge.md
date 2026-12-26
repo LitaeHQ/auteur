@@ -61,7 +61,7 @@ Per game build, in `mcp/data/` (never in git):
 - `observed-<build>.json`: measurements asked of the game.
 - `learned-<build>.json`: what ran and what faulted, natives the game stopped inside, and operations that were under
   way when a game process ended (see [language.md](language.md)).
-- `verified-<build>.json`: which entries of the language passing checks exercised (`tools/verify.mjs`).
+- `verified-<build>.json`: which entries of the language passing checks exercised (`tools/check/verify.mjs`).
 - `extensions.json`: the calls kept with `ext.define`; `state/<game process>/`: values kept with `state.set`, a file for each.
 
 The source dump uses a different build identifier from ViceHook. Status and explained queries warn about this.

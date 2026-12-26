@@ -6,8 +6,8 @@
 // and alternate-build isolation.
 //
 // Usage:
-//   node tools/verify-capabilities.mjs --sim
-//   node tools/verify-capabilities.mjs          (against live game, read-only + safe checks)
+//   node tools/check/verify-capabilities.mjs --sim
+//   node tools/check/verify-capabilities.mjs          (against live game, read-only + safe checks)
 const isSim = process.argv.includes('--sim');
 
 let pass = 0, fail = 0;
@@ -23,11 +23,11 @@ async function runCheck(host, name, code, timeoutMs = 45000) {
 
 let sim = null;
 if (isSim) {
-  const { startSim } = await import('./sim/session.mjs');
+  const { startSim } = await import('../sim/session.mjs');
   sim = await startSim();
 }
 // Import LanguageHost AFTER startSim() so AUTEUR_PIPE is bound to the simulator pipe!
-const { LanguageHost } = await import('../mcp/lang/host.mjs');
+const { LanguageHost } = await import('../../mcp/lang/host.mjs');
 const host = new LanguageHost();
 
 const hello = await host.run('return await game.status()', { timeoutMs: 20000 }).catch(e => ({ ok: false, error: e.message }));
@@ -226,11 +226,11 @@ if (isSim) {
   // refuses to run at all, and what is checked here is what it does when it can.
   const { default: fsx } = await import('node:fs'), { default: osx } = await import('node:os'), { default: pathx } = await import('node:path');
   const catalogue = pathx.join(osx.tmpdir(), `auteur-natives-alt-${process.pid}.json`), given = process.env.AUTEUR_NATIVES;
-  const from = pathx.join(import.meta.dirname, '..', 'upstream', 'vicehook', 'data');
+  const from = pathx.join(import.meta.dirname, '..', '..', 'upstream', 'vicehook', 'data');
   const db = JSON.parse(fsx.readFileSync(pathx.join(from, fsx.readdirSync(from).find(f => /^natives-\d+\.json$/.test(f))), 'utf8'));
   fsx.writeFileSync(catalogue, JSON.stringify({ ...db, build: { ...db.build, pe_timestamp: 2 } }));
   process.env.AUTEUR_NATIVES = catalogue;
-  const { startSim } = await import('./sim/session.mjs');
+  const { startSim } = await import('../sim/session.mjs');
   const sim2 = await startSim();
   try {
     const host2 = new LanguageHost();

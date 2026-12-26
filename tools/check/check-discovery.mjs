@@ -1,11 +1,11 @@
-// node tools/check-discovery.mjs [--verbose]   (no game needed)
+// node tools/check/check-discovery.mjs [--verbose]   (no game needed)
 // Does help(goal) put the right call in front of the agent? Reads the "Calls" and "Plan" parts of the answer to
 // each goal of mcp/knowledge/discovery_goals.mjs, and also runs find(kind: api). Fails when fewer than 95% are named (80% of the
 // goals nobody tuned on).
-import * as K from '../mcp/knowledge/index.mjs';
-import { API } from '../mcp/lang/api.mjs';
-import { commandEntry } from '../mcp/lang/scene-routes.mjs';
-import { TUNE, HELD, FRESH, LATER, BODY, HAUL, ORDINARY } from '../mcp/knowledge/discovery_goals.mjs';
+import * as K from '../../mcp/knowledge/index.mjs';
+import { API } from '../../mcp/lang/api.mjs';
+import { commandEntry } from '../../mcp/lang/scene-routes.mjs';
+import { TUNE, HELD, FRESH, LATER, BODY, HAUL, ORDINARY } from '../../mcp/knowledge/discovery_goals.mjs';
 await K.ready();
 const verbose = process.argv.includes('--verbose');
 const named = n => commandEntry(API, n) || API.find(a => a.name === n.split('.')[0]) || null;

@@ -1,6 +1,6 @@
 // One row for every small call that no other check shows by its effect. A row makes the call and reads the game (not
 // the call's own answer) before and after; it says true, or what it saw instead. All rows of a table run, also when
-// one fails, so one log names everything that is wrong. They add no calls. node tools/verify.mjs --all --only "proofs:"
+// one fails, so one log names everything that is wrong. They add no calls. node tools/check/verify.mjs --all --only "proofs:"
 const START = `
       const MAN = "a_m_x_aa_activewear_casual_mixed_mid_00", WOMAN = "a_f_x_aa_activewear_casual_mixed_mid_00", bad = [];
       const row = async (what, run) => { let saw; try { saw = await run(); } catch (e) { saw = "threw: " + String(e.message).slice(0, 300); }

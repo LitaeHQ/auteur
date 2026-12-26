@@ -260,7 +260,7 @@ this tree.
 
 Each run used build `1794606036`, protocol 4, in its own disposable offline Story Mode session on Windows.
 Each run first passed the read-only check
-`node tools/verify.mjs --one game --expect <sha> --only "readiness: distinguish simulator"`.
+`node tools/check/verify.mjs --one game --expect <sha> --only "readiness: distinguish simulator"`.
 
 | Check | Revision | Result | What it does not show |
 |---|---|---|---|

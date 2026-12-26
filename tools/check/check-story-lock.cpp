@@ -1,4 +1,4 @@
-// The rules of engine/story_lock.h and engine/story_order.h without a game. Built and run by tools/check-story-lock.mjs.
+// The rules of engine/story_lock.h and engine/story_order.h without a game. Built and run by tools/check/check-story-lock.mjs.
 #include <cstdio>
 #include "engine/story_lock.h"
 #include "engine/story_order.h"

@@ -1,5 +1,5 @@
 // A car that wears an exact colour while the plugins reload, in the running game:
-//   node tools/check-paint-reload.mjs
+//   node tools/check/check-paint-reload.mjs
 // Two cars get a colour, then the plugins reload with both in the world. The addon has three of the game's instructions
 // pointed at itself for this: after the reload each has to name the game's own routine again, and nothing in either car's
 // data may point into the module that is gone. The game must live, work the cars' paint out again on its own, and take an
@@ -7,8 +7,8 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Bridge } from '../mcp/bridge.mjs';
-import { LanguageHost } from '../mcp/lang/host.mjs';
+import { Bridge } from '../../mcp/bridge.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 // The three instructions (build 1794606036): where each is, how many bytes stand before its distance, and what it names.
 const SITES = [['materials', 0x0082CFA1, 1, 0x03775B90], ['layers', 0x03777900, 1, 0x03779000], ['jobs done', 0x03775EC8, 3, 0x03775F10]];
@@ -69,7 +69,7 @@ try {
   const p = await run(PAINT), gone = p.module, was = await hello();
   console.log('old module', gone);
   expect('both cars wear their colour, and the addon has the three instructions', p.states.every(s => s === 'verified') && Object.values(p.redirected).every(x => !x.own), p);
-  const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'reload.mjs'), was.mods_dir], { encoding: 'utf8', timeout: 40000 }), is = await hello();
+  const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'reload.mjs'), was.mods_dir], { encoding: 'utf8', timeout: 40000 }), is = await hello();
   expect('the plugins were reloaded in the same game', r.status === 0 && is.pid === was.pid && is.instance !== was.instance, (r.stdout + r.stderr).trim());
   const a = await run(AFTER.replace('GONE', JSON.stringify(gone)));
   expect('both cars are still there', a.alive.every(Boolean), a.alive);

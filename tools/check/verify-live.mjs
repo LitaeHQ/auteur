@@ -1,7 +1,7 @@
 // Live GTA VI (build 1794606036) validation script for Auteur.
 // Runs read-only capability/signature probes + safe reversible live tests (and cleans up all spawns).
 import fs from 'node:fs';
-import { LanguageHost } from '../mcp/lang/host.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 const host = new LanguageHost();
 const results = [];

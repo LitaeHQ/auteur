@@ -166,5 +166,5 @@ delete Auteur's folder. Pictures and clips you made are in it, under `build\capt
 
 `pwsh tools\pack-release.ps1` (PowerShell 7, git and the build tools) builds both programs and writes
 `build\release\auteur-<version>-win64.zip` and its `.sha256`. It stops when a program needs a library that a clean
-Windows doesn't have. `node tools\check-release.mjs <zip> --vicehook <ViceHook.dll>` then installs that zip the way a newcomer
+Windows doesn't have. `node tools\check\check-release.mjs <zip> --vicehook <ViceHook.dll>` then installs that zip the way a newcomer
 does, with no compiler, git or PowerShell 7 to be found, and tries what works without the game. Neither uploads anything.

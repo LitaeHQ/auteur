@@ -1,7 +1,7 @@
 // Checks for things a person asks for in one breath (jobs, time and weather, lines, scenes, fights, clips, faces, shots,
 // a car's looks) that until now were only shown by the answer of the call itself. Each reads the game's own natives,
 // bones, camera or picture before, during and after, and has a control beside it that must not change. They add no calls.
-//   node tools/verify.mjs --all --only "proof_direct:"
+//   node tools/check/verify.mjs --all --only "proof_direct:"
 const START = `
       const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
       const MAN = "a_m_x_aa_activewear_casual_mixed_mid_00";

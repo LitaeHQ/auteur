@@ -1180,7 +1180,7 @@ static BOOL spawnAny(int kind, uint64_t key, Vector3 pos, float heading, Entity*
 VH_API BOOL spawnObject(uint64_t key, Vector3 pos, Object* out) { return spawnAny(3, key, pos, 0, out); }
 VH_API BOOL spawnVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out) { return spawnAny(2, key, pos, heading, out); }
 VH_API BOOL spawnPed(uint64_t key, Vector3 pos, float heading, Ped* out) { return spawnAny(1, key, pos, heading, out); }
-// AUTEUR_SIM_BUILD: a made-up timestamp, to see what Auteur does on a build nobody described (tools/verify-unknown-build.mjs).
+// AUTEUR_SIM_BUILD: a made-up timestamp, to see what Auteur does on a build nobody described (tools/check/verify-unknown-build.mjs).
 VH_API uint32_t getGameVersion() { const char* made = getenv("AUTEUR_SIM_BUILD"); return made ? uint32_t(strtoul(made, nullptr, 10)) : getenv("AUTEUR_SIM_ALT_BUILD") ? 2 : 1; }
 VH_API BOOL gameInView() { return FALSE; }  // the simulator has no window
 VH_API uint32_t getHookVersion() { return 0x000304; }

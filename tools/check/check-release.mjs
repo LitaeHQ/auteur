@@ -1,6 +1,6 @@
 // Installs a packed release the way a newcomer does, on a computer that (as far as the programs can see) has no compiler
 // and no git, and tries what works without the game. About half a minute.
-//   node tools/check-release.mjs build/release/auteur-1.0.0-win64.zip --vicehook C:/path/to/ViceHook.dll
+//   node tools/check/check-release.mjs build/release/auteur-1.0.0-win64.zip --vicehook C:/path/to/ViceHook.dll
 //     --game <folder>   install into this game folder (it needs mods\ViceHook.dll) instead of a made-up one
 //     --keep <folder>   work in this new folder and leave everything installed there
 //     --node <folder>   use the node.exe in this folder
@@ -17,7 +17,7 @@ const opt = n => { const i = argv.indexOf('--' + n); return i < 0 ? null : path.
 const flag = n => { const i = argv.indexOf('--' + n); if (i >= 0) argv.splice(i, 1); return i >= 0; };
 const vicehook = opt('vicehook'), gameGiven = opt('game'), keep = opt('keep'), nodeDir = opt('node') || path.dirname(process.execPath), data = flag('data');
 const zip = argv[0] && path.resolve(argv[0]);
-if (!zip || !fs.existsSync(zip) || !(gameGiven || (vicehook && fs.existsSync(vicehook)))) { console.error('usage: node tools/check-release.mjs <zip> --vicehook <ViceHook.dll> [--game <folder>] [--keep <new folder>] [--node <folder>] [--data]'); process.exit(2); }
+if (!zip || !fs.existsSync(zip) || !(gameGiven || (vicehook && fs.existsSync(vicehook)))) { console.error('usage: node tools/check/check-release.mjs <zip> --vicehook <ViceHook.dll> [--game <folder>] [--keep <new folder>] [--node <folder>] [--data]'); process.exit(2); }
 if (keep && fs.existsSync(keep) && fs.readdirSync(keep).length) { console.error(`${keep} is not empty`); process.exit(2); }
 
 let failed = 0;

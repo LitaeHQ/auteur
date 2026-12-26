@@ -1,7 +1,7 @@
 // Is an actor that a client had out of sight visible again, however that client ends? (addon/src/engine/unseen.cpp)
 //
-//   node tools/check-unseen.mjs          in the running game: also with clients killed in the middle of vision.take
-//   node tools/check-unseen.mjs --sim    in a simulator of its own (built by tools/sim/build.bat): the addon's part alone
+//   node tools/check/check-unseen.mjs          in the running game: also with clients killed in the middle of vision.take
+//   node tools/check/check-unseen.mjs --sim    in a simulator of its own (built by tools/sim/build.bat): the addon's part alone
 //
 // Another process hides the actor and is killed, so nothing of it is left to put things right. The control does the same
 // with the bare native, as vision.take did before December 24: there the actor stays invisible.
@@ -10,15 +10,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SELF = fileURLToPath(import.meta.url), ROOT = path.resolve(path.dirname(SELF), '..'), SIM = process.argv.includes('--sim'), child = process.argv.indexOf('--child');
+const SELF = fileURLToPath(import.meta.url), ROOT = path.resolve(path.dirname(SELF), '..', '..'), SIM = process.argv.includes('--sim'), child = process.argv.indexOf('--child');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let sim = null, own = null;
 if (SIM && child < 0) {
   const from = path.join(ROOT, 'build/sim'), slot = 'unseen-' + process.pid, dir = own = path.join(ROOT, 'build/sim-' + slot); process.env.AUTEUR_SLOT = slot;  // several can run at once
   fs.mkdirSync(dir, { recursive: true }); for (const f of ['auteur-sim.exe', 'ViceHook.dll', 'Auteur.asi']) fs.copyFileSync(path.join(from, f), path.join(dir, f));
-  sim = await (await import('./sim/session.mjs')).startSim();
+  sim = await (await import('../sim/session.mjs')).startSim();
 }
-const { Bridge } = await import('../mcp/bridge.mjs'), { Natives, buildCalls, readCalls } = await import('../mcp/natives.mjs'), { LanguageHost } = await import('../mcp/lang/host.mjs');
+const { Bridge } = await import('../../mcp/bridge.mjs'), { Natives, buildCalls, readCalls } = await import('../../mcp/natives.mjs'), { LanguageHost } = await import('../../mcp/lang/host.mjs');
 const natives = new Natives(); natives.load?.(); const bridge = new Bridge();
 const native = async (name, ...args) => { const { steps, plan } = buildCalls(natives, [{ name, args }]), r = readCalls(plan, (await bridge.request('batch', { steps })).results)[0]; if (r.error) throw Error(`${name}: ${r.error}`); return r.result; };
 

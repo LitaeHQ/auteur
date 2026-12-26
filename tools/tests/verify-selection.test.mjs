@@ -174,7 +174,7 @@ test('one: pinned CLI does not consult the cumulative verification file; dirty a
     fs.mkdirSync(path.join(dir,path.dirname(p)),{recursive:true});
     fs.writeFileSync(path.join(dir,p),body);
   };
-  for (const p of ['verify.mjs','lib/verify-selection.mjs','lib/coverage.mjs','lib/core-checks.mjs','preflight.mjs'])
+  for (const p of ['check/verify.mjs','lib/verify-selection.mjs','lib/coverage.mjs','lib/core-checks.mjs','preflight.mjs'])
     put('tools/'+p,fs.readFileSync(new URL('../'+p,import.meta.url)));
   put('mcp/lang/modules.mjs',`export const MODULE_PROBLEMS=[];
     export const MODULES=[{name:"test",checks:[{name:"focus",in:["game"],changes:true,code:"return true;"}]}];`);
@@ -193,7 +193,7 @@ test('one: pinned CLI does not consult the cumulative verification file; dirty a
   git('init','-q'); git('add','.');
   git('-c','user.name=Local','-c','user.email=local@localhost','commit','-qm','fixture');
   const sha=git('rev-parse','HEAD');
-  const run=argv=>execute(process.execPath,['tools/verify.mjs',...argv]);
+  const run=argv=>execute(process.execPath,['tools/check/verify.mjs',...argv]);
   const args=[...single.with(3,sha),'--all'];
   const ok=run(args);
   assert.equal(ok.status,0,ok.stderr);

@@ -57,9 +57,9 @@ return trip;
 
 ## Reproduce
 
-`node tools/check-journey.mjs` runs offline with synthetic samples and a test bridge
+`node tools/check/check-journey.mjs` runs offline with synthetic samples and a test bridge
 for the real language entry point. On Windows, with the simulator and facts built,
-run `node tools/verify.mjs --sim --only journey:` for two legs, a passenger, a turn
+run `node tools/check/verify.mjs --sim --only journey:` for two legs, a passenger, a turn
 and simultaneous independent observation. Neither is live-game evidence.
 
 ### Small live control (not run)

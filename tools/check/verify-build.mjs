@@ -7,9 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SIGNATURE_OVERRIDES } from '../mcp/natives.mjs';
+import { SIGNATURE_OVERRIDES } from '../../mcp/natives.mjs';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 let pass = 0, fail = 0;
 function check(label, ok, detail = '') {
   ok ? pass++ : fail++;
@@ -75,7 +75,7 @@ if (fs.existsSync(asiPath)) {
 }
 
 // 4. Every address and field the addon names (builds/needs.h) stands in the description of this build, with the code's bytes.
-const { readNeeds, readBuild, lacks, FOLDER } = await import('./port/builds.mjs');
+const { readNeeds, readBuild, lacks, FOLDER } = await import('../port/builds.mjs');
 const needs = readNeeds(), described = readBuild(path.join(FOLDER, 'where_1794606036.h'));
 const without = needs.features.filter(f => lacks(f, described).length).map(f => f.id), bare = needs.addresses.filter(a => a.kind !== 'data' && !described.at.get(a.id)?.bytes).map(a => a.id);
 check(`build 1794606036 description (${described.at.size} addresses, ${described.fields.size} fields)`, !without.length && !bare.length, without.concat(bare).join(', ') || 'complete, each routine with its bytes');

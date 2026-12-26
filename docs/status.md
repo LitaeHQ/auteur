@@ -3,7 +3,7 @@
 What is shown to work, how it was shown, and what is not. Auteur is a developer preview.
 
 Everything here is for one game build: GTA VI Xbox Series 1.0.2.1, build `1794606036`. [What is new](release-notes.md) is told in
-the release notes. On your own machine `node tools\verify.mjs` and the `capabilities` tool say what holds there.
+the release notes. On your own machine `node tools\check\verify.mjs` and the `capabilities` tool say what holds there.
 
 ## How to read the tables
 
@@ -209,7 +209,7 @@ All of it is counted from the data on a machine that has built everything ([wher
 
 | What | Shown | Measured, and what is missing |
 |---|---|---|
-| Installing a release without Visual Studio, git or PowerShell 7 | Game, Dec 24 | `tools/check-release.mjs` installs the packed zip by its own guide, with none of them to be found. A game started from such an install ran a script, made a picture and a clip with sound, and took up a new addon while it ran. Taking the addon out of a running game worked in both runs, but was reported as unconfirmed; after a repair a third run said rightly that the addon had left and the game ran on. The compiler was hidden from the install on this computer; no other computer was tried. |
+| Installing a release without Visual Studio, git or PowerShell 7 | Game, Dec 24 | `tools/check/check-release.mjs` installs the packed zip by its own guide, with none of them to be found. A game started from such an install ran a script, made a picture and a clip with sound, and took up a new addon while it ran. Taking the addon out of a running game worked in both runs, but was reported as unconfirmed; after a repair a third run said rightly that the addon had left and the game ran on. The compiler was hidden from the install on this computer; no other computer was tried. |
 | Readback of settings | Game, Dec 24, once on the final version | The list of settings is long and not complete. It covers 382 calls that can change something, with 1,185 entries: 219 are settings the game says back, 18 are settings it does not, 607 are actions, 57 are one-way and 284 change nothing. For the 219, 188 rows set the value, read it later, refuse an impossible one and restore it, 29 of them read by the same call that sets; some calls share a row. One more check measures the grip of a car. What cannot be put back, such as money sent to the stash, is counted as one-way. The gaps known today are listed under [Settings not on the list](#settings-not-on-the-list). Of the actions, 265 have no check on record that passes that option. Earlier the crouch did not hold in 3 of 15 runs, cause unknown: somebody ignores three orders and goes down later; the call then says `partial` ([readback.md](readback.md)). |
 | Grip of one car (`vehicle.handling({ grip })`) | Game, Dec 24, once | On a car in use it reads 1, yet the wheels keep it: at half grip a car took 27 to 28 m to stop in eight runs over half a minute, also after it was left and entered again, and 16 m before and after. The call says `partial` when the number has gone back to 1 while it looks, and `verified` when it has not. |
 | A slow change of weather (`game.weather(name, { transitionS })`) | Game, Dec 24, once | The game names the new weather only when the blend is over (after 3.9 s of 4). Until then the call says `dispatched`. |

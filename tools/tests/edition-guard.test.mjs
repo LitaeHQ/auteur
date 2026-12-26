@@ -52,7 +52,7 @@ function receipt(d,base,candidate,variant){
 }
 function cli(d,x,which,name){
   const spec=join(d,'scope.json'),path=join(d,name);writeFileSync(spec,JSON.stringify(x));
-  return {path,r:exec(process.execPath,['tools/check-edition-guard.mjs','--spec',spec,which,path],undefined,'utf8')};
+  return {path,r:exec(process.execPath,['tools/check/check-edition-guard.mjs','--spec',spec,which,path],undefined,'utf8')};
 }
 test('exact scopes are immutable, retain full signed clock and cannot overlap or authorize terminal audio padding',()=>{
   const x=spec(),q=plan(x);assert.equal(q.state,'planned');assert.equal(q.filesRead,false);assert.equal(q.approval,null);

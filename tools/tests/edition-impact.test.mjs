@@ -68,7 +68,7 @@ test('real retake and original folders selectively replace exposed audio or chan
   if(!['ffmpeg','ffprobe'].every(k=>exec(k,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-edition-impact-case-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const q=spec(),binding=fixture(d);Object.assign(q.editionGuard,binding);
-  const ed=cli(d,'check-edition-guard',q.editionGuard,'--out','edition-proof.json');
+  const ed=cli(d,'check/check-edition-guard',q.editionGuard,'--out','edition-proof.json');
   assert.equal(JSON.parse(ok(ed.r)).state,'verified-scoped-edition');
   q.editionProof.sha256=sha(readFileSync(ed.path));
   for(const w of q.windows){
@@ -78,15 +78,15 @@ test('real retake and original folders selectively replace exposed audio or chan
     w.priorProofSha256=sha(readFileSync(join(p.path,'local-proof.json')));
   }
   const priors=q.windows.map(w=>sha(readFileSync(join(d,w.priorFolder,'share','screening.mov'))));
-  const result=cli(d,'check-edition-impact',q,'--out','impact.json'),a=JSON.parse(ok(result.r));
+  const result=cli(d,'check/check-edition-impact',q,'--out','impact.json'),a=JSON.parse(ok(result.r));
   assert.equal(a.state,'verified-edition-delivery-impact');assert.deepEqual(a.reuse,['watched-mute']);
   assert.deepEqual(a.replace,['watched-audio','watched-picture']);assert.equal(a.replacedFiles,0);assert.equal(a.approvalInherited,false);
   assert.deepEqual(a.windows[1].change.pictureFrames,[]);assert.equal(a.windows[1].change.audio.changed,true);
   assert.deepEqual(a.windows[2].change.pictureFrames,[422,423]);assert.equal(a.windows[2].change.audio.included,false);
   const widen=structuredClone(q);widen.windows[0].audio='exact-pcm';
-  const wr=cli(d,'check-edition-impact',widen,'--out','widening.json');assert.equal(wr.r.status,1);assert.match(wr.r.stderr,/disclosure scope/);assert.ok(!existsSync(wr.path));
+  const wr=cli(d,'check/check-edition-impact',widen,'--out','widening.json');assert.equal(wr.r.status,1);assert.match(wr.r.stderr,/disclosure scope/);assert.ok(!existsSync(wr.path));
   writeFileSync(join(d,'old-picture','share','source-not-approved.otio'),'never copy this');
-  const fail=cli(d,'check-edition-impact',q,'--out','extra.json');
+  const fail=cli(d,'check/check-edition-impact',q,'--out','extra.json');
   assert.equal(fail.r.status,1);assert.match(fail.r.stderr,/unexpected asset/);assert.ok(!existsSync(fail.path));
   assert.deepEqual(q.windows.map(w=>sha(readFileSync(join(d,w.priorFolder,'share','screening.mov')))),priors);
 });

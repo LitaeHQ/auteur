@@ -1,7 +1,7 @@
 // Whose work a call ends: two clients at one game. Without a name trace.stop, hook.unwatch, hook.clear and capture.stop
 // touch only what their own client began; what is of the other is refused, with its name, unless force: true; and what a
 // client began ends when it leaves.
-//   node tools/check-owners.mjs trace | hook | capture     (all three without a word; the capture part films the game)
+//   node tools/check/check-owners.mjs trace | hook | capture     (all three without a word; the capture part films the game)
 // The trace and hook parts also run in the simulator: tools/tests/whose-work.test.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const NATIVE = '0x6C660BB25792A0F9';  // GET_ENTITY_COORDS: scripts call it all the time
 
 export async function client(name) {
-  const { Bridge } = await import('../mcp/bridge.mjs');
+  const { Bridge } = await import('../../mcp/bridge.mjs');
   const before = process.env.AUTEUR_CLIENT, bridge = new Bridge();
   process.env.AUTEUR_CLIENT = name;
   try { await bridge.connect(); } finally { if (before === undefined) delete process.env.AUTEUR_CLIENT; else process.env.AUTEUR_CLIENT = before; }
@@ -118,7 +118,7 @@ async function otherClient(clip) {
 }
 async function language(name) {
   process.env.AUTEUR_CLIENT = name;  // read by the bridge and by the capture module as they load
-  const { LanguageHost } = await import('../mcp/lang/host.mjs');
+  const { LanguageHost } = await import('../../mcp/lang/host.mjs');
   const host = new LanguageHost();
   return { run: async code => { const r = await host.run(code, { timeoutMs: 60000 }); assert.ok(r.ok, r.error); return r.value; } };
 }

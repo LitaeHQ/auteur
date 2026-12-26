@@ -1,13 +1,13 @@
-// node tools/check-examples.mjs [regex of call names] [--part 1/8]
+// node tools/check/check-examples.mjs [regex of call names] [--part 1/8]
 // Runs the documented example of every call that acts on the running game, as written, each in a language of its own. An
 // example that ends in an error fails; one that says itself that less happened than asked ("partial", "dispatched") is
-// listed as NOT SHOWN, unless tools/examples-may.json gives the reason why it can't say more. Needs the game
+// listed as NOT SHOWN, unless tools/check/examples-may.json gives the reason why it can't say more. Needs the game
 // (tools/game.ps1 start -Wait), changes what is around the player, and takes about a quarter of an hour for all.
 import fs from 'node:fs';
 import path from 'node:path';
-import { API } from '../mcp/lang/api.mjs';
-import { isCore } from '../mcp/lang/areas.mjs';
-import { LanguageHost } from '../mcp/lang/host.mjs';
+import { API } from '../../mcp/lang/api.mjs';
+import { isCore } from '../../mcp/lang/areas.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 // What a run needs that the words of an example can't show by themselves.
 const AFTER = { 'me.switchTo': r => (r.value?.switched && r.value.character ? `await me.switchTo(${JSON.stringify(/jason/i.test(r.value.character) ? 'Lucia' : 'Jason')})` : 'return 1') };
@@ -15,7 +15,7 @@ const AFTER = { 'me.switchTo': r => (r.value?.switched && r.value.character ? `a
 // failed, refused or unsupported is listed as NOT SHOWN and counts against the run.
 const MAY = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'examples-may.json'), 'utf8'));
 
-const root = path.join(import.meta.dirname, '..'), argv = process.argv.slice(2), at = argv.indexOf('--part');
+const root = path.join(import.meta.dirname, '..', '..'), argv = process.argv.slice(2), at = argv.indexOf('--part');
 const [part, of] = at < 0 ? [1, 1] : argv.splice(at, 2)[1].split('/').map(Number);
 if (!(part >= 1 && part <= of)) { console.error('--part 1/8'); process.exit(2); }
 const only = argv[0] ? new RegExp(argv[0]) : null;

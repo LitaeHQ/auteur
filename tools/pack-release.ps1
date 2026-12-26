@@ -9,7 +9,7 @@
   folder, tools\sync.ps1 installs from prebuilt\. Publishing the file is up to you.
 
   It stops when a program needs something a clean Windows does not have, or when a file holds this computer's user
-  folder or the email address git commits with. tools\check-release.mjs then installs the zip the way a newcomer does.
+  folder or the email address git commits with. tools\check\check-release.mjs then installs the zip the way a newcomer does.
 
 .PARAMETER NoBuild
   Pack the programs that are already built. They must be newer than their sources.
@@ -92,4 +92,4 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 "$(Sha $zip)  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
 Write-Host "$zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB, $(@($files).Count + @($vice).Count + 3) files)"
 if ($stale) { Write-Host "REHEARSAL ONLY: $($stale.Count) source(s) are newer than the programs in it, for example $($stale[0])." }
-else { Write-Host "Now try it as a newcomer would: node tools\check-release.mjs `"$zip`" --vicehook <a ViceHook.dll>" }
+else { Write-Host "Now try it as a newcomer would: node tools\check\check-release.mjs `"$zip`" --vicehook <a ViceHook.dll>" }

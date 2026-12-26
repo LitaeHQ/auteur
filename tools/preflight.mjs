@@ -119,7 +119,7 @@ export function preflight(args, cwd = root) {
     if (!tests.length) throw Error('No portable tests found');
     // Pass concrete filenames: shell glob expansion differs between Windows and Unix.
     node('--test', ...tests.map(f => 'tools/tests/' + f), 'tools/bench/review.test.mjs');
-    node('tools/check-journey.mjs');
+    node('tools/check/check-journey.mjs');
     node('tools/bench/blind.mjs', '--dry');
     node('tools/acceptance/car-from-buildings.mjs', '--dry');
     if (opt.windows) {
@@ -127,9 +127,9 @@ export function preflight(args, cwd = root) {
       env.AUTEUR_NATIVES = path.join(cwd, sdk, database);
       const build = file => step('cmd.exe', '/d', '/c', file);
       build('addon\\build.bat');
-      node('tools/verify-build.mjs');
+      node('tools/check/verify-build.mjs');
       build('tools\\sim\\build.bat');
-      node('tools/verify.mjs', '--sim', '--only', 'palette:');
+      node('tools/check/verify.mjs', '--sim', '--only', 'palette:');
       build('capture\\build.bat');
       console.log('Palette simulator passed; capture helper built, not tested. Slot:', slot);
     }

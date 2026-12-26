@@ -1,13 +1,13 @@
 // A prop's own size has to outlast a reload of the plugins, in the running game:
-//   node tools/check-scale-reload.mjs [rounds, 1]
+//   node tools/check/check-scale-reload.mjs [rounds, 1]
 // Two props are grown and a third is given a box of its own. All have one from the game before that, as each of nineteen props
 // tried has: one without was not found, so that case is not shown here. Then the plugins reload: the module that knew the originals is gone. The new one has to scale from the
 // originals, not from what it finds, and scale 1 has to bring back the box and the draw distance of before.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Bridge } from '../mcp/bridge.mjs';
-import { LanguageHost } from '../mcp/lang/host.mjs';
+import { Bridge } from '../../mcp/bridge.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 const LOOK = `const NAMES = ['scale-reload-crate', 'scale-reload-chair', 'scale-reload-own'];
 const look = async () => Object.fromEntries(await Promise.all(NAMES.map(async n => { const e = await entity(n), v = await e.viewBox(), [far] = await native.batch([['GET_ENTITY_LOD_DIST', e]]);
@@ -33,7 +33,7 @@ for (let round = 1; round <= Number(process.argv[2] ?? 1); round++) try {
   console.log(`round ${round}`);
   const { before, boxed, grown, handles } = await run(GROW), was = await hello();
   expect('all three stand at 3 before the reload', times(plain(before.crate), grown.crate, 3) && times(plain(before.chair), grown.chair, 3) && times(boxed.own, grown.own, 3), { before, boxed, grown });
-  const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'reload.mjs'), was.mods_dir], { encoding: 'utf8', timeout: 40000 }), is = await hello();
+  const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'reload.mjs'), was.mods_dir], { encoding: 'utf8', timeout: 40000 }), is = await hello();
   expect('the plugins were reloaded in the same game', r.status === 0 && is.pid === was.pid && is.instance !== was.instance, (r.stdout + r.stderr).trim());
   const there = await run(`const NAMES = ['scale-reload-crate', 'scale-reload-chair', 'scale-reload-own'], out = []; for (const [k, h] of ${JSON.stringify(handles)}.entries()) { const [exists] = await native.batch([['DOES_ENTITY_EXIST', h]]); let named = false; try { named = (await entity(NAMES[k])).handle === h; } catch {} out.push([!!Number(exists), named]); } return out;`);
   expect('the three are still there, under their names', there.every(([exists, named]) => exists && named), there);

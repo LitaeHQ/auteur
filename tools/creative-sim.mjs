@@ -170,7 +170,7 @@ async function windows(opt) {
     process.env.AUTEUR_NATIVES = join(root, 'upstream/vicehook/data/natives-1794606036.json');
     const step = (bin, ...args) => execFileSync(bin, args, {cwd:root, stdio:'inherit'});
     step('cmd.exe', '/d', '/c', 'addon\\build.bat');
-    step(process.execPath, 'tools/verify-build.mjs');
+    step(process.execPath, 'tools/check/verify-build.mjs');
     step('cmd.exe', '/d', '/c', 'tools\\sim\\build.bat');
     const sim = await (await import('./sim/session.mjs')).startSim();
     let report;

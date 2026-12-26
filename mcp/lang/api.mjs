@@ -1,6 +1,6 @@
 // Auteur (GTA VI Engine Cockpit) - the GTA language: what a script given to the `run` tool can use. This list is
 // the single source of truth for the reference (`help`), for the knowledge index, and for the checks in
-// tools/verify.mjs (engine.mjs implements exactly these names).
+// tools/check/verify.mjs (engine.mjs implements exactly these names).
 //
 // A script is the body of an async JavaScript function. Everything below is a global. Calls that touch the game are
 // async: `await` them. The script's return value is the tool's answer.

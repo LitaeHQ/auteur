@@ -1,5 +1,5 @@
-// Which calls of the language a run has shown to work (a passing check made them), and where the rest is shown instead. Used by tools/verify.mjs
-// and by tools/verify-sim.mjs, which puts the evidence of simulators that ran side by side together first.
+// Which calls of the language a run has shown to work (a passing check made them), and where the rest is shown instead. Used by tools/check/verify.mjs
+// and by tools/check/verify-sim.mjs, which puts the evidence of simulators that ran side by side together first.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

@@ -70,10 +70,11 @@ test('portable CLI stops at a failed step, isolates the game pipe and rejects li
   const dir = scratch(t), script = path.join(dir, 'tools/preflight.mjs');
   fs.mkdirSync(path.join(dir, 'tools/tests'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'tools/bench'));
+  fs.mkdirSync(path.join(dir, 'tools/check'));
   fs.copyFileSync(new URL('../preflight.mjs', import.meta.url), script);
   fs.writeFileSync(path.join(dir, 'tools/tests/demo.test.mjs'), 'if (process.env.AUTEUR_PIPE === "live" || process.env.VICEHOOK_SDK) process.exit(1);');
   fs.writeFileSync(path.join(dir, 'tools/bench/review.test.mjs'), '');
-  fs.writeFileSync(path.join(dir, 'tools/check-journey.mjs'), 'process.exit(7)');
+  fs.writeFileSync(path.join(dir, 'tools/check/check-journey.mjs'), 'process.exit(7)');
   const env = { ...process.env, AUTEUR_PIPE: 'live', VICEHOOK_SDK: 'foreign SDK' };
   const r = spawnSync(process.execPath, [script], { env, encoding: 'utf8' });
   assert.equal(r.status, 1);

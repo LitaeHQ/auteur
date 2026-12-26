@@ -160,7 +160,7 @@ export class Engine {
         }
         if (String(v.game_build) !== String(build)) warnings.push('Verification build ' + v.game_build + ' ignored for build ' + build);
         else if (v.format === 2) verified = v;
-        else warnings.push('Legacy verification ignored. Run tools/verify.mjs for this build.');
+        else warnings.push('Legacy verification ignored. Run tools/check/verify.mjs for this build.');
       } catch (e) { if (e.code !== 'ENOENT') warnings.push(e.message); }
     }
     return { build, warnings, verified };

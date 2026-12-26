@@ -2,7 +2,7 @@
 // and carried out by the mission's own thread, which looks at the clock itself: an order whose operation nobody steps any
 // more (a pause, a client that left) cannot run late. What it did is read by the operation that gave it, a frame or a whole
 // pause later: until then no other order may write over it, or a change that was made would be taken for one that was not
-// and the saves let go for it (story_lock.h). The rule alone, without the game: tools/check-story-lock.mjs tries it.
+// and the saves let go for it (story_lock.h). The rule alone, without the game: tools/check/check-story-lock.mjs tries it.
 #pragma once
 #include <atomic>
 #include <cstdint>

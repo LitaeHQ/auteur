@@ -12,7 +12,7 @@ before(async () => {
   for (const f of ['auteur-sim.exe', 'ViceHook.dll', 'Auteur.asi']) fs.copyFileSync(path.join(root, process.env.AUTEUR_SIM_FROM ?? (f === 'Auteur.asi' ? 'addon/build' : 'build/sim'), f), path.join(dir, f));
   process.env.AUTEUR_SLOT = slot;
   sim = await (await import('../sim/session.mjs')).startSim();
-  owners = await import('../check-owners.mjs');
+  owners = await import('../check/check-owners.mjs');
 });
 after(async () => { await sim?.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 

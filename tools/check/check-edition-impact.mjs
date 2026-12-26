@@ -4,11 +4,11 @@ import {createHash} from 'node:crypto';
 import {lstatSync,readFileSync,readdirSync,realpathSync,writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {install} from '../mcp/lang/modules/edition_impact.mjs';
-import {witnessDigest} from '../mcp/lang/modules/take_witness.mjs';
-import {decodeReviewJSON} from './post/read-review-bag.mjs';
+import {install} from '../../mcp/lang/modules/edition_impact.mjs';
+import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
+import {decodeReviewJSON} from '../post/read-review-bag.mjs';
 import {checkEditionGuard} from './check-edition-guard.mjs';
-import {buildScreeningWindow} from './export/export-screening-window.mjs';
+import {buildScreeningWindow} from '../export/export-screening-window.mjs';
 
 const tool=install({GtaError:Error});
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -90,7 +90,7 @@ export function checkEditionImpact(input,root){
 }
 function main(args){
   need(args.length===4&&args[0]==='--spec'&&['--out','--verify'].includes(args[2]),
-    'usage: node tools/check-edition-impact.mjs --spec IMPACT.json --out NEW-report.json | --verify EXISTING-report.json');
+    'usage: node tools/check/check-edition-impact.mjs --spec IMPACT.json --out NEW-report.json | --verify EXISTING-report.json');
   const cfg=resolve(args[1]),out=resolve(args[3]),mode=args[2],data=decodeReviewJSON(file(cfg,144<<10));
   need(/\.json$/i.test(out),'output or proof must be a named .json file');
   if(mode==='--out')need(!lstatSync(out,{throwIfNoEntry:false}),'new output required; existing file never overwritten');

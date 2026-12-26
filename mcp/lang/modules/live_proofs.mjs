@@ -1,5 +1,5 @@
 // Checks that need the running game and belong to no single module: things that were only ever shown offline or in
-// the simulator. They add no calls. node tools/verify.mjs --all --only "live_proofs:"
+// the simulator. They add no calls. node tools/check/verify.mjs --all --only "live_proofs:"
 export const checks = [
   { name: 'game: a second vehicle never takes away a first one that was not made for the player to sit in', in: ['game'], changes: true, code: `
       const made = [];

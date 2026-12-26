@@ -1,5 +1,5 @@
 // Whether the game's own camera is back after a client that held it is gone, in the running game:
-//   node tools/check-camera.mjs
+//   node tools/check/check-camera.mjs
 // One client traces the camera frame by frame and only watches. Another starts a timeline that loops for a minute and
 // is then lost, in four ways: it stops the timeline (the plain case), its script dies on an error, its script runs out of
 // time, and its whole process is killed. A fifth round is the control: nobody goes away, and the camera must NOT be back.
@@ -8,8 +8,8 @@
 // Each round compares the rendered camera with the game's own and with where it was before, and takes a picture.
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LanguageHost } from '../mcp/lang/host.mjs';
-import { imageWriter } from './save-image.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
+import { imageWriter } from '../save-image.mjs';
 
 const SHOT = `const p = await me.pos(); const h = await timeline.start({ duration: 60, loop: true, tracks: [{ name: "cam", kind: "camera", aim: me, keys: [
   { at: 0, pos: [p[0] + 5, p[1] + 3, p[2] + 2.5], fov: 40 }, { at: 60, pos: [p[0] + 5, p[1] - 3, p[2] + 2.5], fov: 40 }] }] }); await sleep(700);`;

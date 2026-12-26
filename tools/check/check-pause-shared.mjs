@@ -1,8 +1,8 @@
 // What one client may not do to another, and to the user, around pauses, dialogs and held saves, in the running game:
-//   node tools/check-pause-shared.mjs [names of parts]      parts: zero, policy, mixed, foreign, hold
+//   node tools/check/check-pause-shared.mjs [names of parts]      parts: zero, policy, mixed, foreign, hold
 // The hold part moves the player far away, so that the game asks for an autosave; that is made when the last hold ends: run
 // it where that is welcome. (A save asked for through Auteur is not held, only what the game's own scripts ask for.)
-import { Bridge } from '../mcp/bridge.mjs';
+import { Bridge } from '../../mcp/bridge.mjs';
 
 const parts = process.argv.slice(2), sleep = ms => new Promise(r => setTimeout(r, ms)), fails = [];
 const a = new Bridge(), all = [a];

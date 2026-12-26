@@ -1,9 +1,9 @@
 // A changed story never gets into the save by itself: whoever ends a hold, and whichever client leaves.
-//   node tools/check-story-saves.mjs [mission title, "Gear Up"]
+//   node tools/check/check-story-saves.mjs [mission title, "Gear Up"]
 // Passes that mission without playing it, ends every hold and lets every client go, and looks whether the game saves.
 // The last step is the control: the change is kept on purpose, and only then the game's saves go on. It writes a save:
 // only for a game whose saves may be thrown away, and which is started again from its own copy afterwards.
-import { LanguageHost } from '../mcp/lang/host.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms)), fails = [];
 const expect = (what, ok, got) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}  ${JSON.stringify(got)}`); if (!ok) fails.push(what); };

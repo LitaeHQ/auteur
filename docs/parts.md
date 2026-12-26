@@ -64,8 +64,8 @@ model instead of repeating the same attempt. Save the **request** and the
 - Offline: `node --test tools/tests/parts.test.mjs`. Synthetic facts, placement
   grid, real MCP help/run via an isolated endpoint, prefab preflight with
   intercepted dispatch, and a seeded comparison against exhaustive scale search.
-- Windows with local facts: run `node tools\verify.mjs --sim --only prefab_parts:`
-  first, then `node tools\verify.mjs --only prefab_parts:` in Story Mode.
+- Windows with local facts: run `node tools\check\verify.mjs --sim --only prefab_parts:`
+  first, then `node tools\check\verify.mjs --only prefab_parts:` in Story Mode.
   The read-only check requests a catalog prop at native dimensions, scale
   [1,1] and tolerance 0, then excludes its model and requires that it not
   return. Record build, model, dimensions, scale, errorPct, excluded count

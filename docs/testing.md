@@ -13,7 +13,7 @@ or an agent account:
 node --test tools/tests/*.test.mjs tools/bench/review.test.mjs
 node tools/bench/blind.mjs --dry
 node tools/acceptance/car-from-buildings.mjs --dry
-node tools/check-journey.mjs
+node tools/check/check-journey.mjs
 ```
 
 These check the language registry, deterministic behavior and benchmark evidence rules. Mocked
@@ -23,7 +23,7 @@ readback and syntax checks do not prove a feature behaves the same in ViceHook o
 
 ```powershell
 cmd /c addon\build.bat                    # the addon compiles
-node tools\verify-build.mjs               # native IDs (also those modules declare), signatures, overrides, PE check of the built addon
+node tools\check\verify-build.mjs               # native IDs (also those modules declare), signatures, overrides, PE check of the built addon
 cmd /c capture\build.bat                  # the capture helper and its test window
 node capture\test.mjs                     # stills, overlay, bursts, sheets, a clip with sound, against test windows of its own
 ```
@@ -37,11 +37,11 @@ read `mcp/knowledge/data/facts.json`, a local file: run `node mcp\knowledge\buil
 
 ```powershell
 cmd /c tools\sim\build.bat                 # after addon\build.bat: it takes the addon that was built last
-node tools\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
-node tools\verify.mjs --sim               # the language checks (core and every module's), stress tests, coverage of the reference
-node tools\verify.mjs --sim --only garage,timeline   # only checks whose name holds one of these words
-node tools\verify-capabilities.mjs --sim  # capabilities, leases, rollback, a second simulated build
-node tools\verify-regressions.mjs --sim   # regression checks for failures seen in real use
+node tools\check\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
+node tools\check\verify.mjs --sim               # the language checks (core and every module's), stress tests, coverage of the reference
+node tools\check\verify.mjs --sim --only garage,timeline   # only checks whose name holds one of these words
+node tools\check\verify-capabilities.mjs --sim  # capabilities, leases, rollback, a second simulated build
+node tools\check\verify-regressions.mjs --sim   # regression checks for failures seen in real use
 node mcp\knowledge\eval.mjs               # offline catalog, goal and recipe checks
 node tools\replay.mjs                     # every recipe, from two starts
 node tools\bench.mjs                      # the scripted benchmark cases
@@ -54,7 +54,7 @@ keeps the checks of one module together, and evens the parts out by how long the
 writes `addon\build-<name>`, `tools\sim\build.bat` writes `build\sim-<name>`, and the simulator session uses its own
 pipe, so several builds and simulators can run at once.
 
-**What the checks are.** The core checks are in `tools/verify.mjs`; each language module in `mcp/lang/modules/`
+**What the checks are.** The core checks are in `tools/check/verify.mjs`; each language module in `mcp/lang/modules/`
 brings its own in its `checks` export, named `<module>: <check>`. A check marked `in: ['sim']` runs only against the
 simulator, `in: ['game']` only against the game, and `changes: true` only with `--all` in the game. The coverage line
 counts an entry of the reference as covered when a passing check really made that call, and lists the ones left; a name in
@@ -84,8 +84,8 @@ Four more programs need no game:
 node tools\coverage.mjs                    # which calls a check or test has really made, from the records of earlier runs
 node tools\audit-setters.mjs --check       # every option that changes something has a class, a row and a passing run
 node tools\audit-setters.mjs --list        # the classes and rows alone, without the runs
-node tools\check-discovery.mjs             # does help name the right call for requests in ordinary words
-node tools\check-release.mjs <zip> --vicehook <ViceHook.dll>   # installs a packed release the way a newcomer does
+node tools\check\check-discovery.mjs             # does help name the right call for requests in ordinary words
+node tools\check\check-release.mjs <zip> --vicehook <ViceHook.dll>   # installs a packed release the way a newcomer does
 ```
 
 ## One check at an exact revision
@@ -98,11 +98,11 @@ Start in a clean, separate checkout. The candidate must still match at the end.
 
 ```powershell
 # Windows, simulator already built here. Select just its palette check.
-node tools/verify.mjs --sim --one sim --expect $sha --only "palette: materials palette previews"
+node tools/check/verify.mjs --sim --one sim --expect $sha --only "palette: materials palette previews"
 
 # Separate session: only after independently establishing offline Story Mode
 # and sole access. This check reads; it does not stage or film a scene.
-node tools/verify.mjs --one game --expect $sha --only "readiness: distinguish simulator"
+node tools/check/verify.mjs --one game --expect $sha --only "readiness: distinguish simulator"
 ```
 
 All modes reject unknown flags, repeated options and blank comma-list items.
@@ -177,32 +177,32 @@ comes from games under Vodka, with other settings.
 ## Against the running game
 
 ```powershell
-node tools\verify.mjs                     # read-only checks
-node tools\verify.mjs --all               # also moves the player and spawns things
-node tools\verify.mjs --all --only world3d,garage   # the game checks of some modules
-node tools\verify.mjs --all --only "pilot a"        # boat and helicopter waypoint checks
-node tools\verify.mjs --all --only animation:,routes:  # clip search, playback, interruption, cast and engine discovery
-node tools\verify-live.mjs                # capability probes and reversible live tests, with a report file
-node tools\check-help.mjs                 # what help shows against what running its query returns
-node tools\check-examples.mjs             # runs the documented example of every core call in the game, about 15 minutes; an expression picks some: check-examples.mjs "^law", --part 1/8 a part. One that says less than it asked for needs its reason in tools\examples-may.json
-node tools\verify.mjs --all --only proofs:          # one row for each small call, by its effect (this takes live_proofs along)
-node tools\verify.mjs --all --only live_proofs:     # what else was only shown offline: assemblies, cuts and cues, dolly zoom, clip sound, boat and helicopter
+node tools\check\verify.mjs                     # read-only checks
+node tools\check\verify.mjs --all               # also moves the player and spawns things
+node tools\check\verify.mjs --all --only world3d,garage   # the game checks of some modules
+node tools\check\verify.mjs --all --only "pilot a"        # boat and helicopter waypoint checks
+node tools\check\verify.mjs --all --only animation:,routes:  # clip search, playback, interruption, cast and engine discovery
+node tools\check\verify-live.mjs                # capability probes and reversible live tests, with a report file
+node tools\check\check-help.mjs                 # what help shows against what running its query returns
+node tools\check\check-examples.mjs             # runs the documented example of every core call in the game, about 15 minutes; an expression picks some: check-examples.mjs "^law", --part 1/8 a part. One that says less than it asked for needs its reason in tools\check\examples-may.json
+node tools\check\verify.mjs --all --only proofs:          # one row for each small call, by its effect (this takes live_proofs along)
+node tools\check\verify.mjs --all --only live_proofs:     # what else was only shown offline: assemblies, cuts and cues, dolly zoom, clip sound, boat and helicopter
 ```
 
 Some things cannot be shown by one script, because they are about losing a client, reloading or pausing. Each has a program:
 
 | Program | What it shows |
 |---|---|
-| `node tools\check-pause.mjs 5 menu` | Work of one client goes on after a pause of 5 seconds that another one made. `0` is the control, `dialog` puts a page up. |
-| `node tools\check-pause-shared.mjs` | One client cannot end another's hold on the saves or change its choice about dialogs. |
-| `node tools\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |
-| `node tools\check-stopped-starts.mjs` | A script that ends while its shot is just starting leaves nothing behind. Also with `--sim`. |
-| `node tools\check-unseen.mjs` | Somebody hidden for a picture is visible again when the client dies. Also with `--sim`. |
-| `node tools\check-scale-reload.mjs`, `node tools\check-paint-reload.mjs` | A grown prop and an exact paint across a reload of the plugins. |
+| `node tools\check\check-pause.mjs 5 menu` | Work of one client goes on after a pause of 5 seconds that another one made. `0` is the control, `dialog` puts a page up. |
+| `node tools\check\check-pause-shared.mjs` | One client cannot end another's hold on the saves or change its choice about dialogs. |
+| `node tools\check\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |
+| `node tools\check\check-stopped-starts.mjs` | A script that ends while its shot is just starting leaves nothing behind. Also with `--sim`. |
+| `node tools\check\check-unseen.mjs` | Somebody hidden for a picture is visible again when the client dies. Also with `--sim`. |
+| `node tools\check\check-scale-reload.mjs`, `node tools\check\check-paint-reload.mjs` | A grown prop and an exact paint across a reload of the plugins. |
 | `node tools\acceptance\materials-reload.mjs` | Coloured things are deleted while the addon is loaded again, and nothing new is drawn with their materials. |
 | `node tools\acceptance\person-look-after-close.mjs` | Somebody keeps the colour they were given after the client that gave it is gone. |
 | `node tools\judge-compare.mjs --set <truth.json>` | How often `vision.judge` is right, on recorded takes whose truth is written down. Needs no game. |
-| `node tools\check-story.mjs` | Starts, fails, leaves and passes missions. **Only with a save that may be thrown away.** |
+| `node tools\check\check-story.mjs` | Starts, fails, leaves and passes missions. **Only with a save that may be thrown away.** |
 
 [Status and limits](status.md) says which of these have passed.
 
@@ -235,4 +235,4 @@ Start on foot on a clear dry road. Water can prevent a driver from moving, a pla
 or a voice from speaking. The game window may lie behind others. The pilot checks visit open water and a runway and return to the starting
 position. Entering the airport can raise the wanted level.
 
-`node tools\verify.mjs` and the `capabilities` tool say what holds on the machine and build in front of you.
+`node tools\check\verify.mjs` and the `capabilities` tool say what holds on the machine and build in front of you.

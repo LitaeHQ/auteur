@@ -83,7 +83,7 @@ was measured. `entity.setMaterial({ replace: { from: "model" } })` puts another 
 ## Checks
 
 `node --test tools/tests/palette.test.mjs` uses real language scripts with synthetic
-addon replies. On Windows run `node tools/verify.mjs --sim --only palette:` for
+addon replies. On Windows run `node tools/check/verify.mjs --sim --only palette:` for
 mixed colour routes, control checks and undo in the simulator. This [focused check](preview.md)
 passed at `787226c` on Windows. The simulator does not render the panels.
 
@@ -95,7 +95,7 @@ checkout, set `$sha` to the approved full commit. Run the
 [focused verifier](testing.md#one-check-at-an-exact-revision) once:
 
 ```powershell
-node tools/verify.mjs --one game --expect $sha --all --only "palette: game:"
+node tools/check/verify.mjs --one game --expect $sha --all --only "palette: game:"
 ```
 
 This spawns two `ds_13_bglass02` panels 5 m apart, freezes them, previews and

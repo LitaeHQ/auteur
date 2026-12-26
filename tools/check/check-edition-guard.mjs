@@ -7,11 +7,11 @@ import {spawnSync} from 'node:child_process';
 import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
-import {install} from '../mcp/lang/modules/edition_guard.mjs';
-import {witnessDigest} from '../mcp/lang/modules/take_witness.mjs';
-import {readReviewBag,decodeReviewJSON,maxArchive} from './post/read-review-bag.mjs';
-import {reopenReviewDesk} from './post/reopen-review-bag.mjs';
-import {decodeStereoPCM16} from './post/mux-proxy-preview.mjs';
+import {install} from '../../mcp/lang/modules/edition_guard.mjs';
+import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
+import {readReviewBag,decodeReviewJSON,maxArchive} from '../post/read-review-bag.mjs';
+import {reopenReviewDesk} from '../post/reopen-review-bag.mjs';
+import {decodeStereoPCM16} from '../post/mux-proxy-preview.mjs';
 
 const tool=install({GtaError:Error});
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -119,7 +119,7 @@ export function checkEditionGuard(input,root){
 }
 function main(args){
   need(args.length===4&&args[0]==='--spec'&&['--out','--verify'].includes(args[2]),
-    'usage: node tools/check-edition-guard.mjs --spec manifest.json --out NEW-proof.json | --verify EXISTING-proof.json');
+    'usage: node tools/check/check-edition-guard.mjs --spec manifest.json --out NEW-proof.json | --verify EXISTING-proof.json');
   const config=resolve(args[1]),out=resolve(args[3]),mode=args[2],v=decodeReviewJSON(file(config,88<<10));
   need(/\.json$/i.test(out),'proof path must end in .json');
   if(mode==='--out')need(!lstatSync(out,{throwIfNoEntry:false}),'new proof output required; existing file never overwritten');

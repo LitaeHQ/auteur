@@ -1,13 +1,13 @@
 // The story's checks one after the other in one game, with everything they log and what each found:
-//   node tools/check-story.mjs [words of check names, comma separated] [--no-orders] [--pics folder]
+//   node tools/check/check-story.mjs [words of check names, comma separated] [--no-orders] [--pics folder]
 // They start, fail, leave and pass missions: only for a game whose save may be thrown away, and which is started again from
 // its save afterwards. The first mark of a run ("story before") is then the same as the first mark of the run before it.
-// These are the checks of mcp/lang/modules/story.mjs themselves; tools/verify.mjs runs them too, but shortens their logs.
+// These are the checks of mcp/lang/modules/story.mjs themselves; tools/check/verify.mjs runs them too, but shortens their logs.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LanguageHost } from '../mcp/lang/host.mjs';
-import { checks } from '../mcp/lang/modules/story.mjs';
-import { imageWriter } from './save-image.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
+import { checks } from '../../mcp/lang/modules/story.mjs';
+import { imageWriter } from '../save-image.mjs';
 
 const args = process.argv.slice(2), at = args.indexOf('--pics');
 if (at >= 0) process.chdir(args.splice(at, 2)[1]);  // where the pictures go
