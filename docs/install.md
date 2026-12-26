@@ -69,7 +69,7 @@ If that build fails, stills fall back to a slower path and there are no clips or
 This works the same for a release and a clone. Skip it at first: the call that needs one of these says so.
 
 It takes [vicerpf](https://github.com/0x000NULL/vicerpf) 0.8 or newer, a program that reads the game's archives. Unpack its Windows release into
-`tools\ext\vicerpf\`; the newest version found there is used. The game's files are found through the Vodka launcher's
+`tools\ext\vicerpf\`; the newest version found there is used. The game's files are found through the Tequila launcher's
 settings, or name the folder with `levels.rpf` in `auteur.local.json`: `"gameFiles": "D:/Games/GTA6"`.
 
 With vicerpf there, pictures and shapes of your own work at once (`entity.setPicture`, `picture.hang`, `mesh.spawn`). The rest takes one line

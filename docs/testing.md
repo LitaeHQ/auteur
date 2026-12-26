@@ -146,20 +146,33 @@ These receipts never merge or update the ordinary verifier's cumulative credits.
 `node --test tools/tests/verify-selection.test.mjs` uses synthetic responses,
 including a temporary Git checkout with a fake host. It cannot certify the game.
 
-## A profile for testing
+## Test games: profiles and lanes
 
-`pwsh tools\game.ps1 start -Wait` starts the game through Vodka with settings of its own, made to look good and leave
-room: 2560x1440, DLSS quality with ray reconstruction, no frame generation, 60 fps, full textures, draw distance 80%,
-crowds and traffic 75%, no HDR, motion blur or vignette. It waits until the player is in the world. The game
-starts in the background and stays behind your other windows; `-Front` starts it the ordinary way. `stop` closes only the game it started, `status` says
-how it runs, `reset` writes the settings again, `reset -Saves` also takes a fresh copy of the saves. Everything lives in
-`.local\test-profile`: the launcher's own settings and saves are read, never written. A first start after an update of the
-game or the launcher compiles shaders for many minutes.
+`pwsh tools\game.ps1 start -Wait` starts the game under Tequila's native engine and waits until the player is in the world.
+It starts in the background and stays behind your other windows; `-Front` starts it the ordinary way. Each test game runs in a
+**lane**: its own settings, saves, mods folder, caches, log and pipe in `.local\lanes\<n>`. Tequila's launcher settings and your
+saves are read, never written, and `stop` closes only what this script started.
 
-**Wait four minutes and ten seconds after a start in the background before you trust a check.** To get past the title, a controller that exists
-only inside the game presses A every 15 s until 250 s after the start. Those presses reach the game too: they can answer a question on
-the screen or press a button in the middle of a check. With `-Front` there are none. The test games behind the evidence of December 24 had the same presses
-until 15:17 that day, so what was measured in the first four minutes of a game before then had them in it.
+| `-Profile` | For | Picture | Rest |
+|---|---|---|---|
+| `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing with ray reconstruction | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
+| `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, no ray tracing: dark indoors, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
+
+Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution` and `-FrameRate` change one start.
+
+```powershell
+pwsh tools\game.ps1 start -Wait                              # lane 1, look: every tool finds it as it is
+pwsh tools\game.ps1 start -Lane 2 -Profile state -Wait       # a second game; it prints the AUTEUR_PIPE and AUTEUR_DATA to set for its tools
+pwsh tools\game.ps1 status                                   # memory, frame rate and pid of each lane
+pwsh tools\game.ps1 reload -Lane 2                           # the addon that was built last, without a restart
+pwsh tools\game.ps1 stop                                     # every lane; -Lane 2 stops one
+```
+
+A start is refused when too little memory is free, or when a game runs that no lane started. The first start of a lane copies
+Tequila's compiled pipelines (3.4 GB). `prepare` does that ahead of time. `reset` gives a lane fresh saves and caches.
+
+These profiles were written on December 26, 2026 and have not been measured in a game yet. The evidence before that date
+comes from games under Vodka, with other settings.
 
 ## Against the running game
 

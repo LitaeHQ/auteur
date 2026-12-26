@@ -9,7 +9,7 @@
   Works in PowerShell 7 and in the Windows PowerShell 5.1 every Windows has.
 
 .PARAMETER GameDir
-  The folder with the mods folder in it (for Vodka, the one with vodka.exe), or that mods folder. Remembered after the
+  The folder with the mods folder in it (for Tequila, the one with tequila.exe), or that mods folder. Remembered after the
   first run. Found by itself when the game is running.
 
 .PARAMETER RemoveAddon
@@ -85,10 +85,10 @@ if (-not $GameDir) {
         if ($GameDir) { break }
     }
 }
-if (-not $GameDir) { throw "Where is the game? Start it (it is found while it runs), or pass -GameDir <the folder with the mods folder, e.g. the one with vodka.exe>." }
+if (-not $GameDir) { throw "Where is the game? Start it (it is found while it runs), or pass -GameDir <the folder with the mods folder, e.g. the one with tequila.exe>." }
 # A quote at the end is what a Windows command line makes of "C:\My Game\".
 $GameDir = $GameDir.Trim('"', ' ')
-if (-not (Test-Path -LiteralPath $GameDir -PathType Container)) { throw "There is no folder $GameDir. Pass -GameDir <the folder with the mods folder, e.g. the one with vodka.exe>." }
+if (-not (Test-Path -LiteralPath $GameDir -PathType Container)) { throw "There is no folder $GameDir. Pass -GameDir <the folder with the mods folder, e.g. the one with tequila.exe>." }
 $GameDir = (Resolve-Path -LiteralPath $GameDir).ProviderPath.TrimEnd('\')
 if ((Split-Path -Leaf $GameDir) -eq 'mods' -and -not (Find-ModsDir $GameDir)) { $GameDir = Split-Path -Parent $GameDir }
 $Mods = Find-ModsDir $GameDir

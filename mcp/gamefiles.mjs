@@ -173,7 +173,7 @@ export function endedInFlight(h) {
   } catch { return []; }
 }
 
-// The launcher's own crash log, where there is one. Vodka writes blocks of
+// The runtime's own crash log, where there is one. Tequila, and Vodka before it, write blocks of
 //   unix time <seconds>, process <pid>
 //   larp: unhandled exception 0xc0000005 at <module>+0x<rva> (read 0x8: nothing mapped there)
 // AUTEUR_CRASH_LOG names another file; auteur.local.json may hold "crashLog".
@@ -181,7 +181,11 @@ function crashLogFiles() {
   const out = [];
   if (process.env.AUTEUR_CRASH_LOG) out.push(process.env.AUTEUR_CRASH_LOG);
   try { const local = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'auteur.local.json'), 'utf8')); if (local.crashLog) out.push(local.crashLog); } catch { /* no local file */ }
-  for (const base of [process.env.APPDATA && path.join(process.env.APPDATA, 'app.skuza.vodka', 'data'), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'larp', 'data')]) {
+  // The test games of tools/game.ps1 keep theirs in their lanes.
+  const lanes = path.join(HERE, '..', '.local', 'lanes');
+  let own = [];
+  try { own = fs.readdirSync(lanes).map(n => path.join(lanes, n, 'data')); } catch { /* no lanes here */ }
+  for (const base of [...own, ...['app.tequila.launcher', 'app.skuza.vodka'].map(n => process.env.APPDATA && path.join(process.env.APPDATA, n, 'data')), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'larp', 'data')]) {
     if (!base) continue;
     try { for (const title of fs.readdirSync(base)) out.push(path.join(base, title, 'crashes.log')); } catch { /* not this launcher */ }
   }

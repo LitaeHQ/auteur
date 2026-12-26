@@ -14,12 +14,12 @@ const newest = (fs.existsSync(EXT) ? fs.readdirSync(EXT) : []).filter(d => versi
 export const VICERPF = path.join(EXT, newest || 'vicerpf-v0.9.8-windows-x64', 'vicerpf.exe');
 export const VICERPF_VERSION = newest ? versionOf(newest) : null;
 // The folder with the game's own files (its .rpf archives): AUTEUR_GAME_DIR, or "gameFiles" in auteur.local.json.
-// Else the one Vodka's launcher starts. No other default: it differs per machine (and from "gameDir" there, which is where the mods folder is).
+// Else the one Tequila's launcher starts, or Vodka's before it. No other default: it differs per machine (and from "gameDir" there, which is where the mods folder is).
 function gameFilesDir() {
   if (process.env.AUTEUR_GAME_DIR) return process.env.AUTEUR_GAME_DIR;
   try { const local = JSON.parse(fs.readFileSync(path.join(ROOT, 'auteur.local.json'), 'utf8')); if (local.gameFiles) return local.gameFiles; } catch { /* no local file */ }
-  // Vodka's launcher keeps the folder it starts the game from. Only read.
-  try { const dir = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, 'app.skuza.vodka', 'launcher-config.json'), 'utf8')).paths?.gameDir; if (dir && fs.existsSync(path.join(dir, 'levels.rpf'))) return dir; } catch { /* no such launcher */ }
+  // The launcher keeps the folder it starts the game from. Only read.
+  for (const app of ['app.tequila.launcher', 'app.skuza.vodka']) try { const dir = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, app, 'launcher-config.json'), 'utf8')).paths?.gameDir; if (dir && fs.existsSync(path.join(dir, 'levels.rpf'))) return dir; } catch { /* no such launcher */ }
   return null;
 }
 export const GAME = gameFilesDir();

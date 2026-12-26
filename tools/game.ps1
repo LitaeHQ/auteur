@@ -1,101 +1,80 @@
 <#
 .SYNOPSIS
-  Starts, stops or reports the game under Vodka with a profile made for testing Auteur.
+  Starts, stops or reports test games under Tequila's native engine, each with a profile and a lane of its own.
 
 .DESCRIPTION
-  The profile is separate from the player's: its own settings.ini and its own copy of the saves, in
-  .local\test-profile (git ignores it). The game never writes to the player's saves or settings from here. The shader
-  and streaming caches are shared with the launcher, because they are large and hold nothing personal.
+  A lane is one test game: its own settings, saves, mods folder, caches, log and pipe, in .local\lanes\<n> (git ignores it).
+  Several lanes can run at once. Tequila's launcher, its settings and its saves are only read, never written, and a lane
+  never touches a game this script did not start.
 
-  The game starts in the background: its window stays behind all others, it never takes the front, and nothing is typed or
-  clicked through Windows. The press the title waits for comes from a controller that exists only inside the game process.
-  Your keyboard and mouse do nothing in it. -Front starts it the ordinary way, to play or look yourself.
+  Two profiles:
+    look   a picture good enough to judge by: 2560x1440 from 1707x960 (DLSS quality), ray tracing with ray reconstruction,
+           Series X textures, 40 fps.
+    state  for checks that read the game and take no picture: 1280x720 from 640x360, no ray tracing, Series S memory,
+           shorter draw distance, thinner crowds, 30 fps (the game's own rate). Its pictures are dark indoors: do not judge by them.
 
-  What the profile is for: a picture good enough to judge a result by, frame times steady enough to measure with, and
-  nothing on screen that is not the game. So: 2560x1440 from a 1707x960 render (DLSS quality), 60 fps, no
-  generated frames, no motion blur, no HDR, no overlay.
+  Lane 1 answers on the usual pipe, so every tool works with it as it is. For lane 2 and up set AUTEUR_PIPE first; start says how.
+  The game starts in the background: its window stays behind all others and nothing is typed or clicked through Windows.
+  Tequila itself presses A on the title until the world is there, and then stops. -Front starts it the ordinary way.
 
 .PARAMETER Action
-  start | stop | status | reset. reset writes the profile's settings.ini again; with -Saves it also copies the player's
-  saves again (the test saves are moved aside, not deleted).
+  start | stop | status | prepare | reload | reset. prepare makes a lane ready without starting it. stop without -Lane stops every lane. reload puts the addon that was built last into a
+  running lane. reset takes fresh test saves for a lane and drops its caches; the old saves are moved aside.
 
 .EXAMPLE
   pwsh tools\game.ps1 start -Wait
+  pwsh tools\game.ps1 start -Lane 2 -Profile state -Wait
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true, Position = 0)][ValidateSet('start', 'stop', 'status', 'reset')][string]$Action,
-    [string]$Resolution = '2560x1440',
-    [ValidateSet('series-x', 'series-s')][string]$Console = 'series-x',
-    [int]$FrameRate = 60,
-    [switch]$Saves,
+    [Parameter(Mandatory = $true, Position = 0)][ValidateSet('start', 'stop', 'status', 'prepare', 'reload', 'reset')][string]$Action,
+    [ValidateSet('look', 'state')][string]$Profile = 'look',
+    [ValidateRange(0, 9)][int]$Lane = 0,          # 0: lane 1, or every lane for stop and status
+    [ValidatePattern('^$|^\d+x\d+$')][string]$Resolution = '',
+    [ValidateRange(0, 240)][int]$FrameRate = 0,
     [switch]$Wait,
-    [int]$WaitSeconds = 1200,   # a first start of a game or launcher version compiles shaders for many minutes
-    [switch]$Front,             # start it like any program: in front, with the keyboard and mouse
-    [switch]$Force
+    [int]$WaitSeconds = 600,
+    [int]$NeedCommitGB = 19,     # what a game took under Vodka, until a native one is measured
+    [int]$NeedRamGB = 9,
+    [switch]$Front,              # start it like any program: in front, with the keyboard and mouse
+    [switch]$Force               # start although a game of somebody else runs
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Profile_ = Join-Path $Root '.local\test-profile'
-$Data = Join-Path $Profile_ 'data'
+$Lanes = Join-Path $Root '.local\lanes'
 $TitleId = '7952987A'
+$Presets = @{
+    look  = @{ console = 'series-x'; resolution = '2560x1440'; fps = 40; mode = 'quality';     rr = 'on';  rays = 'hardware'; draw = '80%'; people = '65%'; workers = 8; card = 12288 }
+    state = @{ console = 'series-s'; resolution = '1280x720';  fps = 30; mode = 'performance'; rr = 'off'; rays = 'off';      draw = '60%'; people = '40%'; workers = 5; card = 6144 }
+}
 
 function Read-Json($path) { if (Test-Path -LiteralPath $path) { Get-Content -Raw -LiteralPath $path | ConvertFrom-Json } else { $null } }
+function Get-Memory { $o = Get-CimInstance Win32_OperatingSystem; [pscustomobject]@{ Ram = $o.FreePhysicalMemory / 1MB; Commit = $o.FreeVirtualMemory / 1MB } }
+function Get-LaneDir([int]$n) { Join-Path $Lanes "$n" }
+function Get-PipeName([int]$n) { if ($n -eq 1) { 'auteur' } else { "auteur-$n" } }
+# The process a lane started, and the native game that one starts. A process number is given out again, so its start time counts too.
+function Get-Lane([int]$n) {
+    $note = Read-Json (Join-Path (Get-LaneDir $n) 'game.json')
+    if (-not $note) { return }
+    $starter = Get-Process -Id $note.pid -ErrorAction SilentlyContinue
+    if (-not $starter -or $starter.StartTime.Ticks -ne $note.started) { return }
+    $child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($note.pid) AND Name='tequila.exe'" |
+        Where-Object { $_.ExecutablePath -like '*\native\tequila.exe' -and $_.CommandLine -notmatch 'prepare|pc-program' } | Select-Object -First 1
+    [pscustomobject]@{ Lane = $n; Starter = $starter; Game = if ($child) { Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue }; Profile = $note.profile }
+}
+function Get-AllLanes { if (Test-Path -LiteralPath $Lanes) { Get-ChildItem -LiteralPath $Lanes -Directory | Where-Object Name -Match '^\d$' | ForEach-Object { Get-Lane ([int]$_.Name) } } }
+function Test-Pipe([int]$n) { [IO.Directory]::GetFiles('\\.\pipe\') -contains "\\.\pipe\$(Get-PipeName $n)" }
+function Use-Pipe([int]$n) { $env:AUTEUR_PIPE = "\\.\pipe\$(Get-PipeName $n)" }
+
 $local = Read-Json (Join-Path $Root 'auteur.local.json')
-if (-not $local.gameDir) { throw 'auteur.local.json has no gameDir. Run tools\sync.ps1 once.' }
-$Vodka = $local.gameDir
-$Exe = Join-Path $Vodka 'vodka.exe'
-if (-not (Test-Path -LiteralPath $Exe)) { throw "No vodka.exe in $Vodka. This script starts the game under Vodka only." }
+if (-not $local.gameDir) { throw 'auteur.local.json has no gameDir. Run tools\sync.ps1 -GameDir <the folder with tequila.exe> once.' }
+$Tequila = $local.gameDir
+$Exe = Join-Path $Tequila 'tequila.exe'
+if (-not (Test-Path -LiteralPath $Exe)) { throw "No tequila.exe in $Tequila. This script starts the game under Tequila only." }
 # The launcher knows where the game's files, saves and caches are. Only read, never written.
-$launcher = Read-Json (Join-Path $env:APPDATA 'app.skuza.vodka\launcher-config.json')
-if (-not $launcher.paths.gameDir) { throw 'Vodka''s launcher has no game folder set. Start vodka-launcher.exe once and choose it.' }
+$launcher = Read-Json (Join-Path $env:APPDATA 'app.tequila.launcher\launcher-config.json')
+if (-not $launcher.paths.gameDir) { throw 'Tequila''s launcher has no game folder set. Start tequila-launcher.exe once and choose it.' }
 $Paths = $launcher.paths
-
-function Get-Game { Get-Process -Name 'vodka' -ErrorAction SilentlyContinue }
-function Test-Pipe {
-    $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', 'auteur', [System.IO.Pipes.PipeDirection]::InOut)
-    try { $p.Connect(200); $true } catch { $false } finally { $p.Dispose() }
-}
-
-$Settings = @"
-[picture]
-upscaler = dlss
-upscaler_mode = quality
-ray_reconstruction = on
-frame_generation = off
-frame_rate = $FrameRate
-frame_pacing = on
-frame_warp = off
-reflex = on
-hdr = off
-neural_rendering = off
-first_person = off
-motion_blur = off
-vignette = off
-texture_detail = full
-draw_scale = 80%
-crowd_density = 75%
-traffic_density = 75%
-panel_key = off
-"@
-
-function Write-Settings {
-    $dir = Join-Path $Data $TitleId
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    Set-Content -LiteralPath (Join-Path $dir 'settings.ini') -Value $Settings -Encoding utf8
-}
-function Copy-Saves {
-    $src = Join-Path $Paths.dataDir $TitleId
-    $dst = Join-Path $Data $TitleId
-    New-Item -ItemType Directory -Force $dst | Out-Null
-    foreach ($n in 'saves', 'storage') {
-        $from = Join-Path $src $n
-        $to = Join-Path $dst $n
-        if (-not (Test-Path -LiteralPath $from)) { continue }
-        if (Test-Path -LiteralPath $to) { Move-Item -LiteralPath $to "$to-$(Get-Date -Format yyyyMMdd-HHmmss)" }
-        Copy-Item -LiteralPath $from $to -Recurse
-    }
-}
 
 Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
@@ -136,81 +115,207 @@ public static class AuteurBg {
   }
 }
 "@
-# Is the player in the world? The addon answers earlier than that.
-function Test-Playing {
-    if (-not (Test-Pipe) -or -not (Get-Command node -ErrorAction SilentlyContinue)) { return $false }
-    $out = & node (Join-Path $Root 'tools\gta-run.mjs') 'return (await me.exists()) && (await me.pos()).some(v => Math.abs(v) > 1)' 2>&1
-    [bool]($out -match '=> true')
+
+function Stop-Lane([int]$n) {
+    $l = Get-Lane $n
+    Remove-Item -LiteralPath (Join-Path (Get-LaneDir $n) 'game.json') -Force -ErrorAction SilentlyContinue
+    if (-not $l) { "lane ${n}: not running"; return }
+    $all = @($l.Game, $l.Starter) | Where-Object { $_ }
+    $all | ForEach-Object { try { [void]$_.CloseMainWindow() } catch { } }
+    try { $all | Wait-Process -Timeout 12 -ErrorAction Stop } catch { $all | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue }
+    "lane ${n}: stopped"
 }
-$PidFile = Join-Path $Profile_ 'game.pid'
+
+function Copy-Mods([int]$n) {
+    $from = Join-Path $Tequila 'mods'; $to = Join-Path (Get-LaneDir $n) 'mods'
+    New-Item -ItemType Directory -Force $to | Out-Null
+    Copy-Item -LiteralPath (Join-Path $from 'ViceHook.dll') $to -Force
+    # The newest build of this checkout; without one, what is installed.
+    $built = Join-Path $Root 'addon\build\Auteur.asi'
+    Copy-Item -LiteralPath $(if (Test-Path -LiteralPath $built) { $built } else { Join-Path $from 'Auteur.asi' }) $to -Force
+    # What the game was seen to end in is worth knowing in a new lane; a lane that has its own list keeps it.
+    $refused = Join-Path $from 'Auteur.refused'
+    if ((Test-Path -LiteralPath $refused) -and -not (Test-Path -LiteralPath (Join-Path $to 'Auteur.refused'))) { Copy-Item -LiteralPath $refused $to }
+    Set-Content -LiteralPath (Join-Path $to 'ViceHook.ini') -Encoding ascii -Value "[pipe]`non = 1`nname = ViceHook-$n"
+    $to
+}
+
+function Copy-Saves([int]$n) {
+    $src = Join-Path $Root ".local\test-profile\data\$TitleId"      # the test saves there have been since December 22
+    if (-not (Test-Path -LiteralPath (Join-Path $src 'saves'))) { $src = Join-Path $Paths.dataDir $TitleId }
+    $dst = Join-Path (Get-LaneDir $n) "data\$TitleId"
+    New-Item -ItemType Directory -Force $dst | Out-Null
+    foreach ($x in 'saves', 'storage') {
+        $a = Join-Path $src $x; $b = Join-Path $dst $x
+        if (-not (Test-Path -LiteralPath $a)) { continue }
+        if (Test-Path -LiteralPath $b) { Move-Item -LiteralPath $b "$b-$(Get-Date -Format yyyyMMdd-HHmmss)" }
+        Copy-Item -LiteralPath $a $b -Recurse
+    }
+}
+
+# Compiled pipelines are one file that the game adds to, so lanes cannot share it with each other or with the player. A copy of
+# the player's saves a lane from compiling 114,000 of them.
+function Copy-Cache([int]$n) {
+    $cache = Join-Path (Get-LaneDir $n) 'cache'
+    $to = Join-Path $cache 'pipelines\pc'
+    New-Item -ItemType Directory -Force (Join-Path $cache 'dstorage') | Out-Null
+    if (Test-Path -LiteralPath (Join-Path $to 'pipelines.bin')) { return $cache }
+    $from = Join-Path $Paths.cacheDir 'pipelines\pc'
+    if (-not (Test-Path -LiteralPath (Join-Path $from 'pipelines.bin'))) { throw "Tequila has no compiled pipelines in $from yet. Start the native version once from its launcher." }
+    if (Get-Foreign) { throw 'A new lane copies the compiled pipelines, and the game that runs now may be writing them. Close it first.' }
+    $part = "$to.part"
+    if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Recurse -Force }
+    New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
+    Copy-Item -LiteralPath $from $part -Recurse
+    if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Recurse -Force }
+    Move-Item -LiteralPath $part $to
+    $cache
+}
+
+function Write-Settings([int]$n, $p) {
+    $dir = Join-Path (Get-LaneDir $n) "data\$TitleId"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'settings.ini') -Encoding utf8 -Value @"
+[picture]
+upscaler = dlss
+upscaler_mode = $($p.mode)
+ray_reconstruction = $($p.rr)
+beer_rr = off
+frame_generation = off
+frame_warp = off
+frame_rate = $($p.fps)
+reflex = off
+hdr = off
+neural_rendering = off
+first_person = off
+motion_blur = off
+vignette = off
+texture_detail = full
+draw_scale = $($p.draw)
+crowd_density = $($p.people)
+traffic_density = $($p.people)
+perf_alerts = off
+"@
+}
+
+# Whose games run that no lane started? The player's, most likely.
+function Get-Foreign {
+    $mine = @(Get-AllLanes | ForEach-Object { $_.Starter.Id; if ($_.Game) { $_.Game.Id } })
+    Get-Process -Name 'tequila', 'vodka' -ErrorAction SilentlyContinue | Where-Object { $mine -notcontains $_.Id }
+}
+
+# Does this lane's own game answer, through the addon from this lane's folder, with the player in the world?
+function Test-Playing([int]$n) {
+    if (-not (Test-Pipe $n)) { return $false }
+    $out = & node (Join-Path $Root 'tools\lib\lane-ready.mjs') (Join-Path (Get-LaneDir $n) 'mods') 2>&1
+    if ($LASTEXITCODE -eq 3) { throw "lane ${n}: $out" }
+    $LASTEXITCODE -eq 0
+}
+
+# Everything a lane needs before its game starts. Returns what the start has to know.
+function Initialize-Lane([int]$n) {
+    $p = $Presets[$Profile].Clone()
+    if ($Resolution) { $p.resolution = $Resolution }
+    if ($FrameRate) { $p.fps = $FrameRate }
+    New-Item -ItemType Directory -Force (Get-LaneDir $n) | Out-Null
+    $p.cache = Copy-Cache $n
+    if (-not (Test-Path -LiteralPath (Join-Path (Get-LaneDir $n) "data\$TitleId\saves"))) { Copy-Saves $n }
+    Write-Settings $n $p
+    $p.mods = Copy-Mods $n
+    $p
+}
 
 switch ($Action) {
-    'status' {
-        $g = Get-Game
-        if (-not $g) { 'not running'; break }
-        "running: pid $($g.Id -join ','), pipe $(if (Test-Pipe) { 'answers' } else { 'not up yet' })"
-        $log = Join-Path $Profile_ 'game.log.err'
-        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 400 | Select-String ' fps, ' | Select-Object -Last 1 | ForEach-Object { $_.Line -replace '^.*?(\d+\.\d fps, [^(]+).*$', '$1' } }
+    'prepare' {
+        if (-not $Lane) { $Lane = 1 }
+        if (Get-Lane $Lane) { throw "Lane $Lane runs already." }
+        [void](Initialize-Lane $Lane)
+        "lane ${Lane}: ready for $Profile"
     }
-    'stop' {
-        $g = Get-Game
-        if (-not $g) { 'not running'; break }
-        # Only the game this script started: the owner may be playing their own.
-        $mine = if (Test-Path -LiteralPath $PidFile) { [int](Get-Content -LiteralPath $PidFile -Raw) } else { 0 }
-        if (-not $Force -and $g.Id -notcontains $mine) { throw "The running game (pid $($g.Id -join ',')) was not started by this script. -Force stops it anyway." }
-        $g | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-        try { $g | Wait-Process -Timeout 15 -ErrorAction Stop } catch { Get-Game | Stop-Process -Force -ErrorAction SilentlyContinue }
-        'stopped'
+    'status' {
+        $m = Get-Memory
+        "free: $([math]::Round($m.Ram, 1)) GB of memory, $([math]::Round($m.Commit, 1)) GB of commit"
+        $running = @(Get-AllLanes | Where-Object { -not $Lane -or $_.Lane -eq $Lane })
+        if (-not $running) { 'no lane runs' }
+        foreach ($l in $running) {
+            $g = if ($l.Game) { $l.Game } else { $l.Starter }
+            "lane $($l.Lane): $($l.Profile), $(if ($l.Game) { 'native' } else { 'no native game yet' }), pid $($g.Id), $([math]::Round($g.WorkingSet64 / 1GB, 1)) GB in memory, $([math]::Round($g.PrivateMemorySize64 / 1GB, 1)) GB private, pipe $(if (Test-Pipe $l.Lane) { 'is there' } else { 'not up yet' })"
+            Get-ChildItem -LiteralPath (Get-LaneDir $l.Lane) -Filter '*.log*' | Sort-Object LastWriteTime -Descending | ForEach-Object {
+                Get-Content -LiteralPath $_.FullName -Tail 400 | Select-String 'render::frames: [\d.]+ fps' | Select-Object -Last 1 } | Select-Object -First 1 |
+                ForEach-Object { '  ' + ($_.Line -replace '^.*render::frames: ', '') }
+        }
+        $other = @(Get-Foreign); if ($other) { "not started here: pid $($other.Id -join ', ')" }
+    }
+    'stop' { if ($Lane) { Stop-Lane $Lane } else { $l = @(Get-AllLanes); if ($l) { $l | ForEach-Object { Stop-Lane $_.Lane } } else { 'no lane runs' } } }
+    'reload' {
+        if (-not $Lane) { $Lane = 1 }
+        if (-not (Get-Lane $Lane)) { throw "Lane $Lane does not run." }
+        $mods = Copy-Mods $Lane; Use-Pipe $Lane
+        & node (Join-Path $Root 'tools\reload.mjs') $mods
+        if ($LASTEXITCODE) { throw "Lane $Lane did not take the new addon." }
     }
     'reset' {
-        if (Get-Game) { throw 'The game is running. Stop it first.' }
-        Write-Settings
-        if ($Saves) { Copy-Saves }
-        "settings written$(if ($Saves) { ', saves copied' }) in $Data"
+        if (-not $Lane) { $Lane = 1 }
+        if (Get-Lane $Lane) { throw "Lane $Lane runs. Stop it first." }
+        $cache = Join-Path (Get-LaneDir $Lane) 'cache'
+        if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force }
+        Copy-Saves $Lane
+        "lane ${Lane}: fresh saves; its caches are made again at the next start"
     }
     'start' {
-        $running = Get-Game
-        if ($running -and -not $Wait) { 'already running'; break }
-        if ($running) {
-            # Already up: wait for it.
-            $mine = if (Test-Path -LiteralPath $PidFile) { [int](Get-Content -LiteralPath $PidFile -Raw) } else { 0 }
-            $p = $running | Where-Object Id -EQ $mine | Select-Object -First 1
-            if (-not $p) { throw "The running game (pid $($running.Id -join ',')) was not started by this script." }
-        } else {
-            if (-not (Test-Path -LiteralPath (Join-Path $Data "$TitleId\saves"))) { Copy-Saves }
-            Write-Settings
-            $envs = @{
-                LARP_GAME_DIR = $Paths.gameDir; LARP_DATA_DIR = $Data; LARP_CACHE_DIR = $Paths.cacheDir
-                LARP_DLSS_PATH = Join-Path $Vodka 'dlss'; LARP_STREAMLINE_DIR = Join-Path $Vodka 'streamline'
-                LARP_FSR_PATH = Join-Path $Vodka 'fsr'; LARP_MNK_BINDINGS = $Paths.bindings
-                LARP_RESOLUTION = $Resolution; LARP_RT = 'hardware'; LARP_ASYNC_COMPUTE = '1'
-                LARP_SUBRENDER_WORKERS = '8'; LARP_RAIN_FIX = '1'; LARP_PERF_OVERLAY = '0'; LARP_VSYNC = '0'
-            }
-            foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
-            $log = Join-Path $Profile_ 'game.log'
-            if (-not $Front) {
-                $keys = Join-Path $Profile_ 'title-press.txt'
-                [IO.File]::WriteAllText($keys, ((1..16 | ForEach-Object { 10 + 15 * $_ } | ForEach-Object { "${_}s press A 200" }) -join "`n") + "`n")
-                [Environment]::SetEnvironmentVariable('LARP_INPUT_SCRIPT', $keys, 'Process')
-                [Environment]::SetEnvironmentVariable('LARP_MNK', '0', 'Process')
-                [Environment]::SetEnvironmentVariable('LARP_DISPLAY_MODE', 'windowed', 'Process')
-                [void][AuteurBg]::Back(0)
-            }
-            # Its output goes to files of its own: a game that held this script's output open would keep "game.ps1 start | ..." waiting.
-            $p = Get-Process -Id ([AuteurBg]::Start($Exe, "run `"$(Join-Path $Paths.gameDir 'game_scarlett_master.exe')`" --execute --console $Console", $Vodka, $log))
-            Set-Content -LiteralPath $PidFile -Value $p.Id
-            "started pid $($p.Id)"
+        if (-not $Lane) { $Lane = 1 }
+        $dir = Get-LaneDir $Lane
+        if (Get-Lane $Lane) { throw "Lane $Lane runs already." }
+        $other = @(Get-Foreign)
+        if ($other -and -not $Force) { throw "A game runs that no lane started (pid $($other.Id -join ', ')). It may be the player's: -Force starts beside it." }
+        if (Test-Pipe $Lane) { throw "Something answers on lane $Lane's pipe already." }
+        $m = Get-Memory
+        if ($m.Commit -lt $NeedCommitGB -or $m.Ram -lt $NeedRamGB) { throw "NOT STARTED: $([math]::Round($m.Ram, 1)) GB of memory and $([math]::Round($m.Commit, 1)) GB of commit are free; $NeedRamGB and $NeedCommitGB are needed." }
+        $p = Initialize-Lane $Lane
+
+        # Nothing that is set in this shell for a game of the player's may reach a lane.
+        Get-ChildItem Env: | Where-Object Name -Match '^(LARP|TEQUILA)_' | ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, $null, 'Process') }
+        $envs = @{
+            LARP_ENGINE = 'native'; LARP_GAME_DIR = $Paths.gameDir; LARP_DATA_DIR = Join-Path $dir 'data'; LARP_CACHE_DIR = $p.cache
+            LARP_MODS_DIR = $p.mods; LARP_LOG_FILE = Join-Path $dir 'tequila.log'
+            LARP_DLSS_PATH = Join-Path $Tequila 'dlss'; LARP_STREAMLINE_DIR = Join-Path $Tequila 'streamline'
+            LARP_RESOLUTION = $p.resolution; LARP_RAY_TRACING = $p.rays; LARP_RT = $p.rays; LARP_SUBRENDER_WORKERS = "$($p.workers)"; LARP_ASYNC_COMPUTE = '1'
+            LARP_VSYNC = '0'; LARP_PERF_OVERLAY = '0'; LARP_HIDE_PIPELINE_BANNER = '1'
+            LARP_SKIP_INTRO = 'all'; LARP_SKIP_START = '1'
+            LARP_DSTORAGE_CACHE_GB = '6'; LARP_INFLATE_CACHE_MB = '128'     # the engine's own: 256 GB on disk, 768 MB in memory
+            LARP_KEEP_AWAKE = '0'; LARP_CARD_AWAKE = '0'                    # the screen may sleep; no thread that only keeps the card busy
+            LARP_DS_HAPTICS = '0'; LARP_DS_TRIGGERS = '0'; LARP_DS_SPEAKER = '0'   # the player's controller stays still
+            AUTEUR_PIPE = "\\.\pipe\$(Get-PipeName $Lane)"
         }
-        if ($Wait) {
-            $until = (Get-Date).AddSeconds($WaitSeconds)
-            $began = Get-Date
-            while ((Get-Date) -lt $until) {
-                if ($p.HasExited) { throw "The game ended with code $($p.ExitCode). See $log.err" }
-                if (Test-Playing) { "in the world after $([int]((Get-Date) - $began).TotalSeconds) s"; return }
-                # Every 100 ms: a window that comes up in front goes back before anybody has typed into it.
-                for ($i = 0; $i -lt 10; $i++) { if (-not $Front) { [void][AuteurBg]::Back($p.Id) }; Start-Sleep -Milliseconds 100 }
+        if (-not $Front) { $envs.LARP_MNK = '0'; $envs.LARP_DISPLAY_MODE = 'windowed'; [void][AuteurBg]::Back(0) }
+        foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
+        $began = Get-Date
+        $gameArgs = "run `"$(Join-Path $Paths.gameDir 'game_scarlett_master.exe')`" --execute --console $($p.console) --card-budget $($p.card)"
+        $s = Get-Process -Id ([AuteurBg]::Start($Exe, $gameArgs, $Tequila, (Join-Path $dir 'game.log')))
+        @{ pid = $s.Id; started = $s.StartTime.Ticks; profile = $Profile } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'game.json') -Encoding utf8
+        "lane ${Lane}: $Profile, pid $($s.Id)"
+        if ($Lane -ne 1) { "for its tools: `$env:AUTEUR_PIPE = '$($envs.AUTEUR_PIPE)'; `$env:AUTEUR_DATA = '$(Join-Path $dir 'auteur-data')'" }
+        if (-not $Wait) { break }
+        $next = Get-Date
+        while (((Get-Date) - $began).TotalSeconds -lt $WaitSeconds) {
+            if ($s.HasExited) { throw "The game ended with code $($s.ExitCode). See $dir\game.log" }
+            $l = Get-Lane $Lane
+            $m = Get-Memory
+            if ($m.Commit -lt 4 -or $m.Ram -lt 2.5) { [void](Stop-Lane $Lane); throw "STOPPED: memory ran low while lane $Lane loaded." }
+            if ((Get-Date) -ge $next) {
+                if (Test-Playing $Lane) {
+                    # Tequila falls back to the classic engine by itself: that would be another test than the one asked for.
+                    if (-not $l.Game) { [void](Stop-Lane $Lane); throw "Lane $Lane came up in the classic engine. $dir\game.log says why." }
+                    "lane ${Lane}: in the world after $([int]((Get-Date) - $began).TotalSeconds) s"; return
+                }
+                $next = (Get-Date).AddSeconds(2)
             }
-            throw "The player was not in the world after $WaitSeconds s (pipe $(if (Test-Pipe) { 'answers' } else { 'never came up' })). See $log.err"
+            # Every 100 ms: a window that comes up in front goes back before anybody has typed into it.
+            for ($i = 0; $i -lt 10; $i++) {
+                if (-not $Front) { foreach ($q in @($l.Starter, $l.Game)) { if ($q) { [void][AuteurBg]::Back($q.Id) } } }
+                Start-Sleep -Milliseconds 100
+            }
         }
+        throw "Lane $Lane was not in the world after $WaitSeconds s (pipe $(if (Test-Pipe $Lane) { 'is there' } else { 'never came up' })). It still runs. See $dir\game.log"
     }
 }
