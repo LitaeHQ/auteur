@@ -460,10 +460,13 @@ int clients() {
 // (the answer to `reload`): so it reads that, and then hears that the pipe is gone.
 void closePipes() {
     g_pipesClosed = true;
-    for (Conn& c : g_conns) {
-        if (c.h != INVALID_HANDLE_VALUE) CloseHandle(c.h);
-        c = Conn{};
-    }
+    // The ones nobody is on go first: a client that hears it and comes back at once must not get one that is about to close.
+    for (const bool connected : {false, true})
+        for (Conn& c : g_conns) {
+            if (c.connected != connected) continue;
+            if (c.h != INVALID_HANDLE_VALUE) CloseHandle(c.h);
+            c = Conn{};
+        }
 }
 
 // ---------------------------------------------------------------------------------------------
