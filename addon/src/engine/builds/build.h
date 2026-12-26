@@ -44,6 +44,7 @@ constexpr uint32_t kNoField = 0x7FFFFFF0u;
 uint64_t whereIs(Addr a);    // from the image's start
 uint32_t offsetIn(Fld f);
 uint64_t imageBytes();    // the size of the image in memory, from its own header
+bool imageHasMore();      // the known game with sections behind it: Tequila's native engine (engine/image.h)
 uint64_t codeEnd();       // where its .text ends, 0 when the build is not known
 
 struct AdrOf {

@@ -7,6 +7,7 @@
 // prompts, sounds that follow someone) is also let go when that client leaves.
 #include "engine/pause.h"
 #include "ownoutput.h"
+#include "engine/store_swap.h"
 #include "engine/story_lock.h"
 #include "engine/settings.h"
 #include "engine/builds/b1794606036.h"
@@ -1400,18 +1401,19 @@ Json opLimits(const Json&, int, uint64_t, std::string& err) {
 // The game reads a store texture in pieces, from the store file, when something that shows it streams in. ViceHook hands
 // it these bytes for those reads instead: the pieces of one texture, as vicerpf's "texture encode" wrote them. They stay
 // until they are taken away or the addon unloads, since the game may stream the texture in again at any time.
-struct TextureSwap { std::string store, key; std::vector<int> ids; double at = 0; };
+// Tequila's native engine has no such storage to hook: there the addon does the same itself (engine/store_swap.h).
+struct TextureSwap { bool own = false; std::string store, key; std::vector<int> ids; double at = 0; };
 std::vector<TextureSwap> g_textures;
 
 int textureReads(const TextureSwap& t) {
     int n = 0;
     std::string ignore;
-    for (int id : t.ids) guard([&] { n += std::max(0, VH(textureSwapReads)(id)); }, ignore);
+    for (int id : t.ids) if (t.own) n += storeSwapReads(id); else guard([&] { n += std::max(0, VH(textureSwapReads)(id)); }, ignore);
     return n;
 }
 void textureDrop(TextureSwap& t) {
     std::string ignore;
-    for (int id : t.ids) guard([&] { VH(textureSwapRemove)(id); }, ignore);
+    for (int id : t.ids) if (t.own) storeSwapRemove(id); else guard([&] { VH(textureSwapRemove)(id); }, ignore);
     t.ids.clear();
 }
 Json textureJson(const TextureSwap& t) {
@@ -1440,11 +1442,14 @@ Json opTextureSwap(const Json& req, int, uint64_t, std::string& err) {
     }
     // The same texture again: the new picture takes the old one's place.
     for (size_t i = g_textures.size(); i-- > 0;) if (g_textures[i].store == t.store && g_textures[i].key == t.key) { textureDrop(g_textures[i]); g_textures.erase(g_textures.begin() + ptrdiff_t(i)); }
+    t.own = imageHasMore() && !simAdapter();
+    if (std::string why; t.own && !storeSwapReady(&why)) return envelope("failed", "engine.textures", t.key, {}, {}, {}, why);
     for (size_t i = 0; i < bytes.size(); ++i) {
         const Json& p = pieces->a[i];
         int id = 0;
-        if (!guard([&] { id = VH(textureSwapAdd)(t.store.c_str(), uint64_t(p.num("offset", 0)), uint32_t(p.num("stored", 0)), uint32_t(bytes[i].size()), bytes[i].data()); }, err)) { textureDrop(t); return {}; }
-        if (!id) { textureDrop(t); return envelope("failed", "engine.textures", t.key, {}, {}, {}, "ViceHook could not hook the game's storage (ViceHook.log says why; [textures] storage_hook=0 in ViceHook.ini turns it off)"); }
+        if (t.own) id = storeSwapAdd(uint64_t(p.num("offset", 0)), uint32_t(p.num("stored", 0)), std::move(bytes[i]));
+        else if (!guard([&] { id = VH(textureSwapAdd)(t.store.c_str(), uint64_t(p.num("offset", 0)), uint32_t(p.num("stored", 0)), uint32_t(bytes[i].size()), bytes[i].data()); }, err)) { textureDrop(t); return {}; }
+        if (!id) { textureDrop(t); return envelope("failed", "engine.textures", t.key, {}, {}, {}, t.own ? "a piece is empty or too large" : "ViceHook could not hook the game's storage (ViceHook.log says why; [textures] storage_hook=0 in ViceHook.ini turns it off)"); }
         t.ids.push_back(id);
     }
     t.at = nowMs();

@@ -247,7 +247,7 @@ only before the call. The simulator has no method invoker: a methods watch there
 | `camera.trace` | `action` (`start`, `read`, `stop`), `seconds` (at most 120), `watch`, `steps`, `slowMs` | A row for every frame: the camera as the game reads it back, whose it is, and what `steps` read. |
 | `camera.clearance` | `points` (at most 400), `radius`, `ignore` | The room round a path, by rays. |
 | `story.running`, `story.nodes`, `story.act` | `nodes`, `ids`; `action` (`pass`, `leave`, `retry`, `skip`), `confirm: true` | The mission that runs, from its own script; the story's nodes; an order to that mission. The order is taken back when its client leaves. |
-| `build.parts` | | Which build runs and, for 30 parts of the addon, whether each is on and why not. |
+| `build.parts` | | Which build runs and, for 31 parts of the addon, whether each is on and why not. |
 | `person.read` | `entity`, `marks` | What the game says of a ped: drunk, wet, sweat, limp, cuffed, knocked out, and which of the named marks (blood, mud, wounds) are on it. |
 | `face.read`, `face.mood`, `face.play` | `entity`; `mood`; `clip`, `dict` | The ped's face component: the mood that stands, and whether a clip plays on the face. |
 | `world.cover` | `at`, `threat`, `radius`, `max`, `ignore` | The places near a point where a crouching person is hidden from the threat, by rays through the world as it is. |

@@ -8,11 +8,23 @@ there is another, what happens before that is done, and how much of it has been 
 On a build Auteur has no description of nothing is guessed. `game.build()` says so:
 
 - What goes by **native number** works: spawning, moving, tasks, cameras, the clock, most of the language.
-- What reads or calls the **game's own code or structures** is off, 30 parts of it. Each says why, also in the reason of
+- What reads or calls the **game's own code or structures** is off, 31 parts of it. Each says why, also in the reason of
   every call that needs it (`unsupported`, with the number of the build).
 - **Clips and scripts** on this machine are those of build 1794606036. They still answer, and `game.build().data` says
   that they are another build's. What the scripts tell about the cells of a native is not carried over.
 - The language wants a table of natives with the new timestamp and refuses to run without one. The porting tool writes it.
+
+### Tequila's native engine is not a new build
+
+Its `native\tequila.exe` is the game's program with sections added behind it, so its image is larger. We compared both programs on
+December 26 (Tequila 0.7.1): all ten sections of the game are the same byte for byte and stand in the same places. Auteur takes such an
+image for the known build when the code ends where it did and the first new section starts right where the game's image ended
+(`addon/src/engine/image.h`). The bytes of each routine are still compared before it is used. All 31 parts are on there. The porting tool
+is not needed for it.
+
+One thing is different: the native engine has no Xbox storage interface, which ViceHook swaps textures through. There Auteur hands a
+picture or a shape over itself, where the game orders the pieces of a file (`addon/src/engine/store_swap.cpp`). Tequila's cache of
+unpacked textures does not get to see them.
 
 ## The steps
 

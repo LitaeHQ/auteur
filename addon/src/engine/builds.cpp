@@ -1,5 +1,6 @@
 // Auteur - the builds of the game there is a description of, and what each part of Auteur can do on the one that runs.
 #include "engine/engine.h"
+#include "engine/image.h"
 #include "runtime/runtime.h"
 
 #include <array>
@@ -104,7 +105,7 @@ Now look() {
         return n;
     }
     const Known* k = it->second();
-    if (k->imageSize != size) {
+    if (k->imageSize != size && !image::onlyAddedTo(base, k->imageSize, k->codeEnd, readMem)) {
         n.why = "the game says it is build " + std::to_string(n.stamp) + ", but its image is " + hex(size) + " bytes and not " + hex(k->imageSize);
         return n;
     }
@@ -138,6 +139,7 @@ bool checkBuild(std::string* why) {
 uint64_t whereIs(Addr a) { const Known* k = now().known; return k && a < Addr::count ? k->at[size_t(a)].rva : kNowhere; }
 uint32_t offsetIn(Fld f) { const Known* k = now().known; return k && f < Fld::count ? k->field[size_t(f)] : kNoField; }
 uint64_t imageBytes() { return now().imageSize; }
+bool imageHasMore() { const Known* k = now().known; return k && now().imageSize > k->imageSize; }
 uint64_t codeEnd() { const Known* k = now().known; return k ? k->codeEnd : 0; }
 
 bool fits(AdrOf a) { return compare(a.id, 0) != 0; }
