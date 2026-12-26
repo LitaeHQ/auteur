@@ -1,13 +1,13 @@
-// node tools/survey-arrivals.mjs plan                 lists every arrival point, in an order that saves streaming
-// node tools/survey-arrivals.mjs run [--seconds 60]   goes to those nobody has done yet, nearest first (needs the game)
-// node tools/survey-arrivals.mjs merge                one line per site, judged, and the totals
-// node tools/survey-arrivals.mjs again <words>        forgets the results whose verdict holds one of the words
-// node tools/survey-arrivals.mjs repair [--seconds 60] looks for a better point where a visit failed: the doorways of
+// node tools/data/survey-arrivals.mjs plan                 lists every arrival point, in an order that saves streaming
+// node tools/data/survey-arrivals.mjs run [--seconds 60]   goes to those nobody has done yet, nearest first (needs the game)
+// node tools/data/survey-arrivals.mjs merge                one line per site, judged, and the totals
+// node tools/data/survey-arrivals.mjs again <words>        forgets the results whose verdict holds one of the words
+// node tools/data/survey-arrivals.mjs repair [--seconds 60] looks for a better point where a visit failed: the doorways of
 //                                                     the interior, its rooms, the pavement (needs the game)
-// node tools/survey-arrivals.mjs ways [--seconds 60] [--only <words>] [--long | --budget <seconds a point>] looks harder where no road or doorway was reached (arrival-ways.mjs):
+// node tools/data/survey-arrivals.mjs ways [--seconds 60] [--only <words>] [--long | --budget <seconds a point>] looks harder where no road or doorway was reached (arrival-ways.mjs):
 //                                                     through the door beside the point, to more roads, in legs; and where nobody
 //                                                     could stand, at the other places the same interior stands (needs the game)
-// node tools/survey-arrivals.mjs export               writes inventory.jsonl (every point: status, floor, layers, way out, reason),
+// node tools/data/survey-arrivals.mjs export               writes inventory.jsonl (every point: status, floor, layers, way out, reason),
 //                                                     data/arrivals-<build>.json and openings-survey-<build>.json,
 //                                                     which mcp/knowledge/build.mjs --facts and world.openings read
 //
@@ -20,15 +20,15 @@
 // is kept as it came; what it means is decided at the merge, so a better rule needs no new visit.
 import fs from 'node:fs';
 import path from 'node:path';
-import { LanguageHost } from '../mcp/lang/host.mjs';
-import { joaat } from '../mcp/natives.mjs';
-import { rotate } from '../mcp/knowledge/assets.mjs';
-import { allOpenings, openingKey, openingsOf, surveyFile } from '../mcp/knowledge/openings.mjs';
-import { arrivalsFile } from '../mcp/knowledge/arrivals.mjs';
-import { interiorHash } from '../mcp/knowledge/name-hash.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
+import { joaat } from '../../mcp/natives.mjs';
+import { rotate } from '../../mcp/knowledge/assets.mjs';
+import { allOpenings, openingKey, openingsOf, surveyFile } from '../../mcp/knowledge/openings.mjs';
+import { arrivalsFile } from '../../mcp/knowledge/arrivals.mjs';
+import { interiorHash } from '../../mcp/knowledge/name-hash.mjs';
 import { WAYS } from './arrival-ways.mjs';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
+const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const [what = 'merge', ...rest] = process.argv.slice(2);
 const opt = (n, d) => { const i = rest.indexOf('--' + n); return i < 0 ? d : rest[i + 1]; };
 const DIR = path.resolve(ROOT, opt('dir', 'build/arrival-survey'));
@@ -361,7 +361,7 @@ function exportData() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   fs.mkdirSync(DIR, { recursive: true });
-  if (what !== 'plan' && !fs.existsSync(PLAN)) { console.log(`no plan in ${DIR}: run node tools/survey-arrivals.mjs plan first`); process.exit(1); }
+  if (what !== 'plan' && !fs.existsSync(PLAN)) { console.log(`no plan in ${DIR}: run node tools/data/survey-arrivals.mjs plan first`); process.exit(1); }
   if (what === 'plan') {
     const list = records(), sites = plan(list); fs.writeFileSync(PLAN, JSON.stringify(sites));
     console.log(`${list.length} records (${list.filter(r => r.kind === 'place').length} places, ${list.filter(r => r.kind === 'interior').length} interiors), ${sites.length} different arrival points`);

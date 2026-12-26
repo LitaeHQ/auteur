@@ -4,8 +4,8 @@ import { judge } from '../../mcp/lang/modules/arrivals.mjs';
 import { install as moving } from '../../mcp/lang/modules/moving.mjs';
 import { layArrivals } from '../../mcp/knowledge/arrivals.mjs';
 import { interiorHash, name64 } from '../../mcp/knowledge/name-hash.mjs';
-import { WAYS } from '../arrival-ways.mjs';
-import { inBox, plan, repaired, rightRoom, unproven, verdict, wayOf, whose } from '../survey-arrivals.mjs';
+import { WAYS } from '../data/arrival-ways.mjs';
+import { inBox, plan, repaired, rightRoom, unproven, verdict, wayOf, whose } from '../data/survey-arrivals.mjs';
 
 const free = [0, 0, 0, 0, 0, 0, 0, 0].map(() => false), way = { to: 'road', lengthM: 20 };
 const stood = { floor: { z: 5, feetAboveM: 0.02 }, inWater: false, sankM: 0, movedM: 0, blocked: free, headroomM: null, way };

@@ -1,4 +1,4 @@
-// The way out of an arrival point, looked for harder than world.footing does: tools/survey-arrivals.mjs ways runs this
+// The way out of an arrival point, looked for harder than world.footing does: tools/data/survey-arrivals.mjs ways runs this
 // in the game at the points where footing reached open ground only, or nothing.
 //
 //   1. the doorway the point lies at: walked through by the player, with "forward" held. A door that the game keeps

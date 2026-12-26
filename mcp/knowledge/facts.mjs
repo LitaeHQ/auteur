@@ -160,7 +160,7 @@ export async function buildFacts(problems){
   }
   // The peds the game itself has kits for (raw/game/catalogue.json): the lists above hold fewer than half of them.
   let cat=null
-  try{cat=JSON.parse(read('raw/game/catalogue.json'))}catch{problems.push('raw/game/catalogue.json is missing: only the ped models the community lists name are known. Run node tools/extract-assets.mjs catalogue')}
+  try{cat=JSON.parse(read('raw/game/catalogue.json'))}catch{problems.push('raw/game/catalogue.json is missing: only the ped models the community lists name are known. Run node tools/data/extract-assets.mjs catalogue')}
   if(cat){
     const have=new Set(records.filter(r=>r.kind==='ped').map(r=>r.id.toLowerCase()))
     const pedDump=await dump('peds')
@@ -297,7 +297,7 @@ export async function buildFacts(problems){
   // The game's own definitions (handling, performance, catalog, interiors, areas, places, radio, weather) over all of it.
   const game=await applyGameData(records,problems)
   for(const r of records.filter(r=>r.kind==='place'))enrich(r,wiki)
-  // Entrances, floors and materials, from the asset files tools/extract-assets.mjs read out of the game.
+  // Entrances, floors and materials, from the asset files tools/data/extract-assets.mjs read out of the game.
   game.counts.assets=applyAssets(records,problems)
   console.log('assets',JSON.stringify(game.counts.assets))
   // Where buildings and props stand (data/instances.bin, read on demand), rooms with names and centres, and the

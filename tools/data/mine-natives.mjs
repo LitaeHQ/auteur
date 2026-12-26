@@ -1,13 +1,13 @@
 // Mine the game's decompiled scripts (and every other native source on this machine) into
 // mcp/knowledge/data/native-meta-<build>.json: parameter names, units, common values, call sites and struct layouts.
 //
-//   node tools/mine-natives.mjs                 mine and write the file, print the coverage
-//   node tools/mine-natives.mjs --check         mine, write, then assert known facts (and that a rerun is identical)
-//   node tools/mine-natives.mjs --limit 40      only the first 40 scripts (a quick look; the file is not written)
-//   node tools/mine-natives.mjs --show NAME     print what the written file says of one native or struct type
+//   node tools/data/mine-natives.mjs                 mine and write the file, print the coverage
+//   node tools/data/mine-natives.mjs --check         mine, write, then assert known facts (and that a rerun is identical)
+//   node tools/data/mine-natives.mjs --limit 40      only the first 40 scripts (a quick look; the file is not written)
+//   node tools/data/mine-natives.mjs --show NAME     print what the written file says of one native or struct type
 //   --build <n>, --dir <scripts folder>         another build or folder
-import { mineNativeMeta, writeNativeMeta, loadNativeMeta, nativeMeta, structMeta, metaFile } from '../mcp/knowledge/native_meta.mjs';
-import { findNativeCallers } from '../mcp/knowledge/scripts_index.mjs';
+import { mineNativeMeta, writeNativeMeta, loadNativeMeta, nativeMeta, structMeta, metaFile } from '../../mcp/knowledge/native_meta.mjs';
+import { findNativeCallers } from '../../mcp/knowledge/scripts_index.mjs';
 
 const argv = process.argv.slice(2);
 const opt = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };

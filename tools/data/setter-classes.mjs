@@ -1,4 +1,4 @@
-// What each call that may change something does with each of its options: the decisions of tools/audit-setters.mjs that no
+// What each call that may change something does with each of its options: the decisions of tools/data/audit-setters.mjs that no
 // code can make. Everything else on docs/readback.md is worked out from the language itself.
 //
 // One line per decision: `call | CLASS options : reason`. `$` is the call itself, with what it takes before its options.

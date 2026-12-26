@@ -1,20 +1,20 @@
 // Finds everything Auteur needs in another build of the game, and writes the file the addon chooses by the exe's own
 // timestamp. docs/new-build.md has the whole procedure.
 //
-//   node tools/port-build.mjs <the game's exe>                 finds; writes where_<timestamp>.h, all.h, the table of natives and a report
-//   node tools/port-build.mjs <exe> --out <folder>             the same into a folder, the addon is left alone
-//   node tools/port-build.mjs <exe> --check                    finds in a build that has a file, and compares. Writes nothing
-//   node tools/port-build.mjs <exe> --prove [--seeds 1,2] [--level middle]   the same on altered copies (in memory)
-//   node tools/port-build.mjs <exe> --learn                    makes the fingerprints again from a build that has a file
+//   node tools/data/port-build.mjs <the game's exe>                 finds; writes where_<timestamp>.h, all.h, the table of natives and a report
+//   node tools/data/port-build.mjs <exe> --out <folder>             the same into a folder, the addon is left alone
+//   node tools/data/port-build.mjs <exe> --check                    finds in a build that has a file, and compares. Writes nothing
+//   node tools/data/port-build.mjs <exe> --prove [--seeds 1,2] [--level middle]   the same on altered copies (in memory)
+//   node tools/data/port-build.mjs <exe> --learn                    makes the fingerprints again from a build that has a file
 //
 // The finding itself sees the fingerprints and the exe, never an address of another build.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { openImage } from './port/image.mjs';
-import { learn, find } from './port/match.mjs';
-import { scramble, random } from './port/scramble.mjs';
-import { FOLDER, PRINTS, readNeeds, readBuild, buildFrom, writeBuild, writeList, lacks, nativesFor } from './port/builds.mjs';
+import { openImage } from '../port/image.mjs';
+import { learn, find } from '../port/match.mjs';
+import { scramble, random } from '../port/scramble.mjs';
+import { FOLDER, PRINTS, readNeeds, readBuild, buildFrom, writeBuild, writeList, lacks, nativesFor } from '../port/builds.mjs';
 
 export const LEVELS = {
     moved: {},
@@ -26,7 +26,7 @@ export const LEVELS = {
     extreme: { edited: 1, depth: 0.3, fields: true },
 };
 export const readPrints = (file = PRINTS) => {
-    if (!fs.existsSync(file)) throw new Error(`No fingerprints on this machine (${file}). They are made from the exe of a build Auteur knows: node tools/port-build.mjs <that exe> --learn`);
+    if (!fs.existsSync(file)) throw new Error(`No fingerprints on this machine (${file}). They are made from the exe of a build Auteur knows: node tools/data/port-build.mjs <that exe> --learn`);
     return JSON.parse(zlib.gunzipSync(fs.readFileSync(file)));
 };
 const hex = x => '0x' + x.toString(16).toUpperCase();
@@ -119,13 +119,13 @@ function main(argv) {
     const result = find(img, prints), build = buildFrom(img, needs, result), folder = out ?? FOLDER;
     const homeFile = path.join(FOLDER, `where_${prints.from}.h`), home = fs.existsSync(homeFile) ? readBuild(homeFile) : null;
     fs.mkdirSync(folder, { recursive: true });
-    writeBuild(path.join(folder, `where_${img.stamp}.h`), build, needs, `Build ${img.stamp}, found by tools/port-build.mjs with the fingerprints of ${prints.from}. Not run in the game yet.`);
+    writeBuild(path.join(folder, `where_${img.stamp}.h`), build, needs, `Build ${img.stamp}, found by tools/data/port-build.mjs with the fingerprints of ${prints.from}. Not run in the game yet.`);
     writeList(folder);
     const text = report(img, needs, build, result, home), reportFile = path.join(out ?? path.join(FOLDER, '../../../../build'), `port-${img.stamp}.md`);
     fs.mkdirSync(path.dirname(reportFile), { recursive: true });
     fs.writeFileSync(reportFile, text);
     // The language wants a table of natives for the build it talks to.
-    const nativesFrom = path.join(import.meta.dirname, '../upstream/vicehook/data', `natives-${prints.from}.json`), nativesTo = path.join(out ?? path.join(import.meta.dirname, '../mcp/data'), `natives-${img.stamp}.json`);
+    const nativesFrom = path.join(import.meta.dirname, '../../upstream/vicehook/data', `natives-${prints.from}.json`), nativesTo = path.join(out ?? path.join(import.meta.dirname, '../../mcp/data'), `natives-${img.stamp}.json`);
     let natives = `no table of natives: ${nativesFrom} is not there`;
     if (fs.existsSync(nativesFrom)) {
         const old = JSON.parse(fs.readFileSync(nativesFrom, 'utf8')), made = nativesFor(img, old), n = Object.keys(made.table.natives).length;

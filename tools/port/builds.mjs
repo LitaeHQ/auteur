@@ -56,7 +56,7 @@ export function nativesFor(img, table) {
         if (ins.immLen === 8 && !ins.rel) { const name = wanted.get(b.readBigUInt64LE(p + ins.imm)); if (name) found.set(name, found.has(name) && found.get(name) !== start[f] ? -1 : start[f]); }
     const natives = {}, gone = [];
     for (const [name, n] of Object.entries(table.natives)) if (found.has(name)) natives[name] = { ...n, rva: found.get(name) < 0 ? null : '0x' + found.get(name).toString(16).toUpperCase() }; else gone.push(name);
-    return { table: { _about: `Made by tools/port-build.mjs from the table of build ${table.build.pe_timestamp}: names, parameters and cells are that build's, the natives and their places this one's. ${table._about ?? ''}`, build: { exe: table.build.exe, version: null, pe_timestamp: img.stamp }, natives }, gone };
+    return { table: { _about: `Made by tools/data/port-build.mjs from the table of build ${table.build.pe_timestamp}: names, parameters and cells are that build's, the natives and their places this one's. ${table._about ?? ''}`, build: { exe: table.build.exe, version: null, pe_timestamp: img.stamp }, natives }, gone };
 }
 
 const hex = (x, n = 8) => '0x' + x.toString(16).toUpperCase().padStart(n, '0');
@@ -102,7 +102,7 @@ export function writeBuild(file, build, needs, note) {
 // The list of builds the addon is made with: every where_<timestamp>.h in the folder.
 export function writeList(folder = FOLDER) {
     const stamps = fs.readdirSync(folder).map(f => /^where_(\d+)\.h$/.exec(f)?.[1]).filter(Boolean).sort();
-    const o = ['// Written by tools/port-build.mjs: every build there is a file for.'];
+    const o = ['// Written by tools/data/port-build.mjs: every build there is a file for.'];
     for (const s of stamps) o.push(`#define GTA_BUILD ${s}`, `#define GTA_BUILD_FILE "engine/builds/where_${s}.h"`, '#include "engine/builds/one.h"');
     fs.writeFileSync(path.join(folder, 'all.h'), o.join('\n') + '\n');
     return stamps;

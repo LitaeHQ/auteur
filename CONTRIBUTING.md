@@ -44,7 +44,7 @@ Never in git, and `.gitignore` is set up so that a plain `git add -A` keeps it t
 | `build/`, `addon/build/`, `*.asi`, `*.dll`, `*.exe`, `*.lib`, `*.obj`, `*.pdb` | Build output. |
 | `mcp/knowledge/raw/`, `mcp/knowledge/data/` | Game data dumps, the wiki mirror, decompiled game scripts, clip and ped catalogues. They are Rockstar's, the wiki's contributors' or unlicensed third parties': not ours to redistribute. |
 | `mcp/data/` | What one machine's game reported, per game build. |
-| `tools/port/fingerprints.json.gz` | Made from the game's exe by `node tools/port-build.mjs <exe> --learn`. |
+| `tools/port/fingerprints.json.gz` | Made from the game's exe by `node tools/data/port-build.mjs <exe> --learn`. |
 | `auteur-shot-*.jpg`, `live-validation-*.json` | Screenshots of the game and reports of runs against it. |
 | `tools/ext/` | Downloaded third-party binaries. |
 | `tools/bench/*.json` | Benchmark reports. |

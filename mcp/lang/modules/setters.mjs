@@ -3,7 +3,7 @@
 // setting. A check per area walks through its rows and asks four things of each: the value changed to what was asked, an
 // impossible request to the same living thing is refused and changes nothing (asked before the change and after it), the
 // call said "verified", and the old value came back. Rows whose only reader is the call itself have a check of their own.
-// docs/readback.md is made from the same rows (tools/audit-setters.mjs).
+// docs/readback.md is made from the same rows (tools/data/audit-setters.mjs).
 
 // The fields of settings.read under the names the calls use.
 const named = r => {

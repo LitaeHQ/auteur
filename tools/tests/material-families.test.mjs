@@ -1,7 +1,7 @@
 // The table of all kinds of material: the counts, the rule it takes from setMaterial, and what counts as seen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { families, table } from '../material-families.mjs';
+import { families, table } from '../data/material-families.mjs';
 
 const props = { 'a/crate.zdr': ['standard', 'signs'], 'a/crate_hi.zdr': ['standard', 'signs'], 'a/box.zdr': ['standard'], 'b/map_arrow.zdr': ['radar'], 'b/van_batchlod.zdr': ['prop_batch_slod'] };
 const slots = { standard: { textures: ['DiffuseTex'], values: [] }, signs: { textures: ['0x0149D3C3'], values: ['0xB3A79C9A'] }, radar: { textures: [], values: [] }, prop_batch_slod: { textures: ['TintPaletteTex'], values: [] } };

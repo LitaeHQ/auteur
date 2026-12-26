@@ -36,7 +36,7 @@ const NOT_OURS = /pole|lap_?dance|strip|sex/i;
 const DEFAULT = ['a_f_x_aa_genpopbasic_mixed_mixed_low_00', 'a_m_x_aa_genpopbasic_mixed_mixed_low_00'];
 
 export function install({ calls, call1, point, me, sleep, GtaError, Entity, round, globals }) {
-  const need = () => { const M = venueMap(); if (!M) throw new GtaError('world.venue: the map of venues is not built on this machine: node tools/extract-venues.mjs'); return M; };
+  const need = () => { const M = venueMap(); if (!M) throw new GtaError('world.venue: the map of venues is not built on this machine: node tools/data/extract-venues.mjs'); return M; };
   const clockHour = async () => { const [h, m] = await calls([{ name: 'GET_CLOCK_HOURS', args: [] }, { name: 'GET_CLOCK_MINUTES', args: [] }]); return Number(h) + Number(m) / 60; };
   const hourOf = async h => { if (h === undefined) return round(await clockHour(), 2); if (!(h >= 0 && h < 24)) throw new GtaError('hour is 0 to 24, in the game\'s time.'); return h; };
 

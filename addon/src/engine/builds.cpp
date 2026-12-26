@@ -100,7 +100,7 @@ Now look() {
     if (gameBuild() && gameBuild() != n.stamp) n.stamp = gameBuild();
     const auto it = all().find(n.stamp);
     if (it == all().end()) {
-        n.why = "Auteur has no description of build " + std::to_string(n.stamp) + " of the game, so what works through the game's own code is off; what goes by native number works. tools/port-build.mjs makes the description (docs/new-build.md)";
+        n.why = "Auteur has no description of build " + std::to_string(n.stamp) + " of the game, so what works through the game's own code is off; what goes by native number works. tools/data/port-build.mjs makes the description (docs/new-build.md)";
         return n;
     }
     const Known* k = it->second();

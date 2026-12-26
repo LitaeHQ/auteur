@@ -1,6 +1,6 @@
 // Everything Auteur knows about ONE build of the game, by name: the addresses, the fields of the game's structures, and what
 // each part of Auteur needs. Where they are is in the file of a build (where_<timestamp>.h), one for each build there is.
-// tools/port-build.mjs reads this file too, and finds the addresses in another exe: docs/new-build.md.
+// tools/data/port-build.mjs reads this file too, and finds the addresses in another exe: docs/new-build.md.
 //
 //   ADDRESS(name, kind, skip, "what it is")   fn: a function begins there; code: a place inside one; data: a global or a table.
 //                                              skip: so many first bytes are not compared, as ViceHook or the layer puts a jump there

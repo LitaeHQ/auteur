@@ -29,7 +29,7 @@ export function install(ctx) {
     const e = effectOf(effect);
     if (!e) {
       const near = findEffects(effect, { max: 5 }).map(x => x.name);
-      throw new GtaError(`fx.play: no effect fits "${effect}". ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/extract-assets.mjs effects.'}`);
+      throw new GtaError(`fx.play: no effect fits "${effect}". ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/data/extract-assets.mjs effects.'}`);
     }
     noLostOptions(arguments[1], ['at', 'on'], 'fx.play', GtaError);
     if (at !== undefined && on !== undefined) throw new GtaError('fx.play: give at (it stays there) or on (it goes with the entity), not both.');

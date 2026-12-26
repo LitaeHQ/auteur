@@ -77,7 +77,7 @@ lies in the points of the model, or they have no material that can be drawn. Wov
 another material makes them lose their shape. `materials.palette` takes the textures and lights; use `setMaterial` for the
 others.
 
-`node tools/material-families.mjs <folder>` writes the table of all 220 again, from lists of the game's files and of what
+`node tools/data/material-families.mjs <folder>` writes the table of all 220 again, from lists of the game's files and of what
 was measured. `entity.setMaterial({ replace: { from: "model" } })` puts another thing's material on this one.
 
 ## Checks

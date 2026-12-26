@@ -383,7 +383,7 @@ ped that ended more than 25 m from where it started. A scene belongs to a game s
 it when you are done.
 
 The optional method miner saves additional names under the ignored `mcp/data/` directory.
-Run `node tools/mine-method-names.mjs --fetch --write` with the game available, then start a new MCP
+Run `node tools/data/mine-method-names.mjs --fetch --write` with the game available, then start a new MCP
 session to load the names. A matching hash is a clue to a method's purpose. Verify the effect separately.
 
 `scripts.methods({ type })` and `scripts.methods({ record })` list methods without a live object.
@@ -466,7 +466,7 @@ a push, or with `(await world.door(opening.door)).open()` when it slides, so it 
 `blockedBy` names anything else that stands in an opening one could walk through without it. `me.goto([x, y, z])` picks a safe spot on the ground there.
 
 `world.footing(who)` says whether someone stands well: a floor right under the feet, no wall through the body, no sinking
-or sliding, and a way out on foot by the game's navigation. `tools/survey-arrivals.mjs` asks it at every place and interior.
+or sliding, and a way out on foot by the game's navigation. `tools/data/survey-arrivals.mjs` asks it at every place and interior.
 Where a machine has been surveyed, `me.goto(place)` goes to the point that was found good and answers with `proven`; a
 place nobody can stand at says so, with the reason. `find` shows both. Where the way out is not one on foot, the record's
 `arrivalLeaves` says which it is: `"door opened by door.open()"` (the door beside the point is shut or locked until you call

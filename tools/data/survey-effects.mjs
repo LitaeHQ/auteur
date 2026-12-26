@@ -1,13 +1,13 @@
-// node tools/survey-effects.mjs   (needs the game; the player goes to the airport's apron)
+// node tools/data/survey-effects.mjs   (needs the game; the player goes to the airport's apron)
 // Starts every particle effect of the game once and takes it away again: "lasting" (goes on until it is stopped) or "burst"
 // (over by itself, or nothing came of it). Adds to mcp/knowledge/data/effects-seen.json, which fx.play and fx.list read.
 import fs from 'node:fs';
 import path from 'node:path';
-import { LanguageHost } from '../mcp/lang/host.mjs';
-import { effects } from '../mcp/knowledge/effects.mjs';
-import { joaat } from '../mcp/natives.mjs';
+import { LanguageHost } from '../../mcp/lang/host.mjs';
+import { effects } from '../../mcp/knowledge/effects.mjs';
+import { joaat } from '../../mcp/natives.mjs';
 
-const FILE = path.resolve(import.meta.dirname, '..', 'mcp', 'knowledge', 'data', 'effects-seen.json');
+const FILE = path.resolve(import.meta.dirname, '..', '..', 'mcp', 'knowledge', 'data', 'effects-seen.json');
 const read = () => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { effects: {} }; } };
 const host = new LanguageHost();
 const run = async (code, seconds) => { const r = await host.run(code, { timeoutMs: seconds * 1000 }); if (!r.ok) throw new Error(String(r.error).slice(0, 500)); return r.value; };

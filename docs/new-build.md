@@ -21,8 +21,8 @@ On a build Auteur has no description of nothing is guessed. `game.build()` says 
 2. **Look for everything.** Only the game's exe is read, never changed.
 
    ```
-   node tools/port-build.mjs <the new exe> --out build/port     into a folder, to read first
-   node tools/port-build.mjs <the new exe>                      into the addon
+   node tools/data/port-build.mjs <the new exe> --out build/port     into a folder, to read first
+   node tools/data/port-build.mjs <the new exe>                      into the addon
    ```
 
    It writes `where_<timestamp>.h` (addresses, the bytes that stand there, field offsets), `all.h` (the list of builds the
@@ -33,11 +33,11 @@ On a build Auteur has no description of nothing is guessed. `game.build()` says 
 4. **Build** the addon (`addon/build.bat`). It holds every build there is a file for and chooses by the timestamp in the
    exe's own header. The bytes at an address are compared before it is used; if they differ, that part is off and says which.
 5. **In the game**, in this order: `return await game.build()`, then `node tools/check/verify.mjs`, then `--all`.
-6. **Its data**: `node tools/index-clips.mjs` for the clips, an export of the scripts, then `node tools/mine-natives.mjs`.
+6. **Its data**: `node tools/data/index-clips.mjs` for the clips, an export of the scripts, then `node tools/data/mine-natives.mjs`.
    A set stands in `mcp/knowledge/data` as `<kind>-<timestamp>`, or together with the others of its build in a folder
    `<timestamp>/`. The one of the running game is taken.
 7. **Learn from the new build** when it works, so that the build after it is compared with this one:
-   `node tools/port-build.mjs <exe> --learn`.
+   `node tools/data/port-build.mjs <exe> --learn`.
 
 ## What the tool cannot find
 
@@ -53,7 +53,7 @@ A new use of an address in the addon starts there and in the file of each known 
 ## How it finds things
 
 The tool compares with the fingerprints of about 1,300 functions (`tools/port/fingerprints.json.gz`), which hold no address. They are
-made from the game's exe, so they are not in the repository: `node tools/port-build.mjs <the exe of a build Auteur knows> --learn` makes
+made from the game's exe, so they are not in the repository: `node tools/data/port-build.mjs <the exe of a build Auteur knows> --learn` makes
 them on your machine. Do that **before** the game updates, or keep a copy of the old exe. A
 fingerprint is what the instructions are without registers, addresses and distances; the rare strings and constants a
 function uses (a native's number is one); who calls it and whom it calls; its place in a table of functions; its
@@ -68,7 +68,7 @@ There is one build of the game on the computer this was made on. **None of this 
 |---|---|---|
 | The tool finds what is known | The real exe with its addresses withheld (`--check`) | 153 of 153 addresses, none wrong. 64 of 68 field offsets, none wrong; the other four (`draw_radius`, `weapon_hash`, `weapon_ammo`, `weapon_record`) are not found by any search yet |
 | It finds things that have moved and changed | 42 altered copies of the real exe (`--prove`): every function, global and padding moved, then numbers, registers, field offsets and instructions changed in up to all functions, or up to 60 of the needed functions taken out | 5,764 of 5,984 addresses (96.3%), **none wrong**, no field wrong. Only moved: all. Changed: 97.9% (lightly) down to 92.2% (nearly every function). With needed functions taken out: 95.1 to 96.6% of the rest, and none taken for another |
-| The addon uses what the tool writes | `tools/port-try.mjs`: the addon's own selection code on an altered copy with a timestamp of its own | Three copies, all 12 checks each: every address and field it uses is right, the same parts are on as in the report, one changed byte switches its part off, a timestamp nobody knows switches everything off |
+| The addon uses what the tool writes | `tools/data/port-try.mjs`: the addon's own selection code on an altered copy with a timestamp of its own | Three copies, all 12 checks each: every address and field it uses is right, the same parts are on as in the report, one changed byte switches its part off, a timestamp nobody knows switches everything off |
 | The addon still does the same | The file the tool writes for the real exe has the same 153 addresses and bytes as the one in use, and the 64 fields it finds are the same. Then checks in the game on the addon in use | Three runs each: 26 of 26 parts on; 102 routines compared with the game's memory, those that differ (three to six) are Auteur's own hooks, and one byte further none fits. Doors, car paint, car parts, materials, a part changed alone and pools pass. Clothes, looks, body, settings, mood, pause, story, doors and native watching answer (read only) |
 | An unknown build is taken well | `tools/check/verify-unknown-build.mjs`: the simulator with a made-up timestamp | Three runs, 9 of 9: refused without a table of natives, every part off with its reason, natives and cameras work. Of the simulator's own suite 243 of 244 checks pass normally and 222 as the made-up build; the 22 are all about materials, car parts, clothes, looks, pools, or data mined from the scripts |
 

@@ -1,6 +1,6 @@
 // Where the game's models stand: every placement the map files make of a model that has a record (a building, a prop)
 // and every single placement of any other named model (batched scatter of models without a record is left out),
-// read out of the game by tools/extract-assets.mjs (stages instances and rooms) into raw/game/, kept here in a file
+// read out of the game by tools/data/extract-assets.mjs (stages instances and rooms) into raw/game/, kept here in a file
 // of their own with a grid over it, and read only when a question needs it. About 1.5 million placements would
 // treble facts.json if they were fields of the records; a record keeps only what answers most questions about it
 // (a building's position and the height of its top, how often a prop is placed).
@@ -52,7 +52,7 @@ const NOT_A_PIECE = /(^|_)(s?lod|lod\d|batchlod|batch_slod|slod\d?|proxy|occl|sh
 
 export function applyInstances(records, problems) {
   const dir = at('raw/game/cache/instances/');
-  if (!fs.existsSync(dir)) { problems.push('raw/game/cache/instances is missing: buildings have no positions. Run node tools/extract-assets.mjs instances'); return {}; }
+  if (!fs.existsSync(dir)) { problems.push('raw/game/cache/instances is missing: buildings have no positions. Run node tools/data/extract-assets.mjs instances'); return {}; }
   const names = load('names.json')?.names || {};
   const types = load('types.json');
   const C = Object.fromEntries(types.columns.map((c, i) => [c, i]));
@@ -170,7 +170,7 @@ export function applyInstances(records, problems) {
     buf.writeUInt16LE(r[7], o + 22); buf.writeUInt16LE(r[8], o + 24);
   });
   fs.writeFileSync(at('data/instances.bin'), buf);
-  fs.writeFileSync(at('data/instances.json'), JSON.stringify({ from: 'the map files (.zmap) and interior types (.ztyp) of the game, by tools/extract-assets.mjs', count: rows.length, models, interiors, grid: { cell: CELL, minX, minY, cols, rows: rowsN, starts } }));
+  fs.writeFileSync(at('data/instances.json'), JSON.stringify({ from: 'the map files (.zmap) and interior types (.ztyp) of the game, by tools/data/extract-assets.mjs', count: rows.length, models, interiors, grid: { cell: CELL, minX, minY, cols, rows: rowsN, starts } }));
 
   // What the records keep: a building's place and the height of its top, a prop's count.
   const count = new Array(models.length).fill(0), inside = new Array(models.length).fill(0), best = new Array(models.length).fill(null);
@@ -226,7 +226,7 @@ export function applyInstances(records, problems) {
       const label = near && near.d < 1500 ? `${type} near ${near.q.name}` : `${type}${area ? ' in ' + area : ''}`;
       const id = `${type.replace(/ /g, '_')}_${Math.round(shape.centre[0])}_${Math.round(shape.centre[1])}`;
       const r = { kind: 'feature', id, name: label, featureType: type, category: type, tags: [type, area].filter(Boolean), aliases: [type],
-        sources: ['game files (zmap placements: tools/extract-assets.mjs instances)'],
+        sources: ['game files (zmap placements: tools/data/extract-assets.mjs instances)'],
         x: r2(shape.centre[0]), y: r2(shape.centre[1]), z: r2(shape.centre[2]), pos: shape.centre.map(r2),
         posKind: 'centre of the placed pieces' + (F.note ? ` (${F.note})` : ''),
         lengthM: r1(shape.lengthM), widthM: r1(shape.widthM), headingDeg: shape.headingDeg, topZ: r1(top), pieceCount: g.length,
@@ -379,12 +379,12 @@ function rowOf(D, i, d) {
 }
 
 // ---- skeletons ----------------------------------------------------------------------------------------------------
-// The bones of vehicles and of props that are fragments, as the model's glTF names them (tools/extract-assets.mjs
+// The bones of vehicles and of props that are fragments, as the model's glTF names them (tools/data/extract-assets.mjs
 // bones): [name, parent index (-1 for the root's children), x, y, z] in the model's own space, x right, y forward,
 // z up, at rest. Read from the stage's cache, so a partly finished stage gives what it has read.
 export function applyBones(records, problems) {
   const dir = at('raw/game/cache/bones/');
-  if (!fs.existsSync(dir)) { problems.push('raw/game/cache/bones is missing: no bones. Run node tools/extract-assets.mjs bones'); return {}; }
+  if (!fs.existsSync(dir)) { problems.push('raw/game/cache/bones is missing: no bones. Run node tools/data/extract-assets.mjs bones'); return {}; }
   const bones = new Map();
   for (const f of fs.readdirSync(dir)) {
     const c = JSON.parse(fs.readFileSync(new URL(f, dir), 'utf8'));

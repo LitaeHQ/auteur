@@ -2,18 +2,18 @@
 // coverage of verify.mjs and verify-sim.mjs counts from that record: a call is shown offline when a test that passed made
 // it, and only as long as neither the test nor the module it came from has changed since.
 //
-//   node tools/offline-calls.mjs                every test
-//   node tools/offline-calls.mjs --shard 1/4    a quarter of them; the parts can run side by side
-//   node tools/offline-calls.mjs --owed         only those without a record that counts: after an edit, or when some failed
-//   node tools/offline-calls.mjs scout walk     tests whose file name holds one of these words
+//   node tools/data/offline-calls.mjs                every test
+//   node tools/data/offline-calls.mjs --shard 1/4    a quarter of them; the parts can run side by side
+//   node tools/data/offline-calls.mjs --owed         only those without a record that counts: after an edit, or when some failed
+//   node tools/data/offline-calls.mjs scout walk     tests whose file name holds one of these words
 // Written to mcp/data/offline-calls/, one file per test.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { offlineCalls } from './lib/coverage.mjs';
+import { offlineCalls } from '../lib/coverage.mjs';
 
-const root = path.join(import.meta.dirname, '..'), dir = path.join(root, 'mcp', 'data', 'offline-calls'), tests = path.join(root, 'tools', 'tests');
+const root = path.join(import.meta.dirname, '..', '..'), dir = path.join(root, 'mcp', 'data', 'offline-calls'), tests = path.join(root, 'tools', 'tests');
 const argv = process.argv.slice(2), at = argv.indexOf('--shard'), shard = at < 0 ? null : argv.splice(at, 2)[1].split('/').map(Number);
 if (shard && !(shard[0] >= 1 && shard[0] <= shard[1])) { console.error('--shard 1/4'); process.exit(2); }
 fs.mkdirSync(dir, { recursive: true });

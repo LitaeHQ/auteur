@@ -16,7 +16,7 @@ test('not applicable: counted apart, named, and the earlier proof is kept', t =>
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const k of Object.keys(env)) if (/^(NODE_TEST_CONTEXT|AUTEUR_(PIPE|DATA|SLOT|PART_TIMES))$/.test(k)) delete env[k];
   const put = (p, body) => { fs.mkdirSync(path.join(dir, path.dirname(p)), { recursive: true }); fs.writeFileSync(path.join(dir, p), body); };
-  for (const p of ['tools/check/verify.mjs', 'tools/coverage.mjs', 'tools/lib/verify-selection.mjs', 'tools/lib/coverage.mjs', 'tools/lib/core-checks.mjs', 'tools/preflight.mjs']) put(p, fs.readFileSync(path.join(ROOT, p)));
+  for (const p of ['tools/check/verify.mjs', 'tools/data/coverage.mjs', 'tools/lib/verify-selection.mjs', 'tools/lib/coverage.mjs', 'tools/lib/core-checks.mjs', 'tools/preflight.mjs']) put(p, fs.readFileSync(path.join(ROOT, p)));
   put('mcp/lang/api.mjs', 'export const API = [{ name: "shot" }];');
   put('mcp/lang/areas.mjs', 'export const isCore = () => true;');
   put('mcp/lang/modules.mjs', `export const MODULE_PROBLEMS = [], API = [{ name: "shot" }];
@@ -49,7 +49,7 @@ test('not applicable: counted apart, named, and the earlier proof is kept', t =>
   const kept = file();
   assert.deepEqual(Object.entries(kept.checks).find(([n]) => /light/.test(n))[1], proof);
   assert.equal(Object.keys(kept.checks).some(n => /dusk/.test(n)), false);
-  const told = run('tools/coverage.mjs', []);
+  const told = run('tools/data/coverage.mjs', []);
   assert.match(told.out, /2 not applicable in the game they met last: /);
   assert.match(told.out, /light \(this game draws SDR; passed before, 20/);
   assert.match(told.out, /dusk \(this game draws SDR; NEVER SHOWN\)/);
@@ -57,8 +57,8 @@ test('not applicable: counted apart, named, and the earlier proof is kept', t =>
   const modules = fs.readFileSync(path.join(dir, 'mcp/lang/modules.mjs'), 'utf8');
   put('mcp/lang/modules.mjs', modules.replace('"LIGHT"', '" LIGHT"'));
   run('tools/check/verify.mjs', ['--only', 'light'], { GAME: 'sdr' });
-  assert.match(run('tools/coverage.mjs', []).out, /light \(this game draws SDR; passed before, [^ ]+, with ANOTHER VERSION of the check\)/);
-  assert.match(run('tools/coverage.mjs', []).out, /1 rewritten since they ran, not counted: .*light/);
+  assert.match(run('tools/data/coverage.mjs', []).out, /light \(this game draws SDR; passed before, [^ ]+, with ANOTHER VERSION of the check\)/);
+  assert.match(run('tools/data/coverage.mjs', []).out, /1 rewritten since they ran, not counted: .*light/);
   put('mcp/lang/modules.mjs', modules);
   const mixed = run('tools/check/verify.mjs', ['--only', 'light,zebra'], { GAME: 'sdr' });
   assert.equal(mixed.code, 0, mixed.out);

@@ -17,7 +17,7 @@ export function entriesOf(checks) {
   return entries;
 }
 
-// What offline tests that passed really called (tools/offline-calls.mjs wrote it down): name -> the test. A record counts
+// What offline tests that passed really called (tools/data/offline-calls.mjs wrote it down): name -> the test. A record counts
 // only while the test and the module the call came from are the files it was made with; one made with others is stale.
 export function offlineCalls(root) {
   const dir = path.join(root, 'mcp', 'data', 'offline-calls'), made = new Map(), stale = new Map(), sums = new Map(), current = new Set();
@@ -63,6 +63,6 @@ export async function coverage(root, entries, where) {
     where === 'sim' ? `called by a passing check in the game only (${uncovered.filter(n => inGame.has(n)).length}): ` + uncovered.filter(n => inGame.has(n)).join(', ') : '',
     `called by a passing offline test only: ${uncovered.filter(n => !inGame.has(n) && inTests(n)).length}`,
     `missing (${missing.length}), of the running game: ` + (core.join(', ') || 'none') + '; planning and review: ' + (rest.join(', ') || 'none'),
-    old.length ? `${old.length} of the missing were called by a test or a module that has changed since: node tools/offline-calls.mjs` : ''].filter(Boolean).join(' | ');
+    old.length ? `${old.length} of the missing were called by a test or a module that has changed since: node tools/data/offline-calls.mjs` : ''].filter(Boolean).join(' | ');
   return { missing, text, offline: uncovered.filter(n => !inGame.has(n) && inTests(n)) };
 }

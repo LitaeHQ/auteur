@@ -16,12 +16,12 @@ if(args.includes('--refresh')){
   for(const r of await refreshSources(problems))console.log('source',r.file,r.state)
 }
 // The game's own asset files (interiors, doors, floors, model materials), read out of the installed game into
-// raw/game/ by tools/extract-assets.mjs. Not part of --all: a first run takes about 45 minutes; later runs read only
+// raw/game/ by tools/data/extract-assets.mjs. Not part of --all: a first run takes about 45 minutes; later runs read only
 // what their cache lacks. --facts lays whatever raw/game/ holds over the records.
 if(args.includes('--assets')){
   const {spawnSync}=await import('node:child_process')
-  const r=spawnSync(process.execPath,[new URL('../../tools/extract-assets.mjs',import.meta.url).pathname.replace(/^\/(\w:)/,'$1'),'all'],{stdio:'inherit'})
-  if(r.status)problems.push('tools/extract-assets.mjs ended with '+r.status+': the asset fields are what raw/game/ already held')
+  const r=spawnSync(process.execPath,[new URL('../../tools/data/extract-assets.mjs',import.meta.url).pathname.replace(/^\/(\w:)/,'$1'),'all'],{stdio:'inherit'})
+  if(r.status)problems.push('tools/data/extract-assets.mjs ended with '+r.status+': the asset fields are what raw/game/ already held')
 }
 if(all||args.includes('--natives')||args.includes('--facts')||args.includes('--assets')||args.includes('--refresh')){
   const {buildNatives}=await import('./sources.mjs')

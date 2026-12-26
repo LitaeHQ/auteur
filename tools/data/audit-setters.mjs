@@ -1,36 +1,36 @@
 // Which options of the language change something in the game, what they use for it, and whether the game says it back.
 //
-//   node tools/audit-setters.mjs              writes docs/readback.md
-//   node tools/audit-setters.mjs --json FILE  the whole table as data
-//   node tools/audit-setters.mjs --check      exits 1 when an option has no class, a setting with a getter has no row, a row
+//   node tools/data/audit-setters.mjs              writes docs/readback.md
+//   node tools/data/audit-setters.mjs --json FILE  the whole table as data
+//   node tools/data/audit-setters.mjs --check      exits 1 when an option has no class, a setting with a getter has no row, a row
 //                                             has no passing check, or docs/readback.md is old
-//   node tools/audit-setters.mjs --list       the same for the classes and rows alone, without the runs and the page
+//   node tools/data/audit-setters.mjs --list       the same for the classes and rows alone, without the runs and the page
 //   ... --record FILE,FILE                    counts the runs in these records too; of each check the latest one
-//   node tools/audit-setters.mjs --call NAME  one call: its natives, operations, getter candidates and options
+//   node tools/data/audit-setters.mjs --call NAME  one call: its natives, operations, getter candidates and options
 //
 // The calls and their options come from the registry (mcp/lang/api.mjs) and the functions' own parameter lists, what each
 // one does from the code of the function that runs for it (and of the helpers and addon operations it reaches), the getters
 // from the names and signatures of the build's natives. What no code can tell, whether an option is a setting, an action or
-// a wait, stands in one table with a reason each: tools/setter-classes.mjs. The pairs that a check proves in the game are the
+// a wait, stands in one table with a reason each: tools/data/setter-classes.mjs. The pairs that a check proves in the game are the
 // rows of mcp/lang/modules/setters.mjs, which that check runs from; the last run of every check is read from mcp/data.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 const arg = n => { const i = process.argv.indexOf('--' + n); return i < 0 ? null : process.argv[i + 1] ?? true; };
 
 // The language wraps every call in a Proxy to count it. The wrapped function is what is read here, so it is remembered.
 const inner = new WeakMap(), RealProxy = globalThis.Proxy;
 globalThis.Proxy = new RealProxy(RealProxy, { construct(T, [target, handler]) { const p = new T(target, handler); if (typeof target === 'function') inner.set(p, target); return p; } });
-const { Engine } = await import('../mcp/lang/engine.mjs');
-const { GameError } = await import('../mcp/bridge.mjs');
-const { API } = await import('../mcp/lang/api.mjs');
-const { MODULES } = await import('../mcp/lang/modules.mjs');
-const { isCore, areaOf, callsOf } = await import('../mcp/lang/areas.mjs');
-const { optionKeys } = await import('../mcp/lang/options.mjs');
+const { Engine } = await import('../../mcp/lang/engine.mjs');
+const { GameError } = await import('../../mcp/bridge.mjs');
+const { API } = await import('../../mcp/lang/api.mjs');
+const { MODULES } = await import('../../mcp/lang/modules.mjs');
+const { isCore, areaOf, callsOf } = await import('../../mcp/lang/areas.mjs');
+const { optionKeys } = await import('../../mcp/lang/options.mjs');
 // --classes reads the decisions from another file: the test shows with it that a missing or false one is noticed.
 const { DECISIONS } = await import(arg('classes') ? pathToFileURL(path.resolve(arg('classes'))).href : './setter-classes.mjs');
 const bare = f => { while (inner.has(f)) f = inner.get(f); return f; };
@@ -239,7 +239,7 @@ const rows = audit();
 if (arg('call')) { console.log(JSON.stringify(rows.filter(r => r.call === arg('call')), null, 1)); process.exit(0); }
 if (arg('json')) fs.writeFileSync(arg('json'), JSON.stringify(rows, null, 1));
 // ---- the decisions ---------------------------------------------------------------------------------------------
-const { PAIRS, MEASURED = [], EXCEPTIONS = [], READ_ELSEWHERE = {}, checkOf, unitsOf } = await import('../mcp/lang/modules/setters.mjs');
+const { PAIRS, MEASURED = [], EXCEPTIONS = [], READ_ELSEWHERE = {}, checkOf, unitsOf } = await import('../../mcp/lang/modules/setters.mjs');
 // The record of the runs. --record adds others (a lane's own, comma between them): of each check the latest run counts.
 const proven = {};
 for (const f of [path.join(ROOT, 'mcp', 'data', 'verified-1794606036.json'), ...(arg('record') ? arg('record').split(',') : [])]) for (const [k, c] of Object.entries(JSON.parse(fs.readFileSync(f, 'utf8')).checks)) if (!proven[k] || c.at > proven[k].at) proven[k] = c;
@@ -280,7 +280,7 @@ const noRow = settings.filter(u => !rowFor.has(u)), noPass = settings.filter(u =
 const stray = [...rowFor.keys()].filter(u => decided.get(u)?.kind !== 'G');
 
 // The check that shows an action: it ran in the game and passed, and its code names the call, and the option inside it.
-const { CORE_CHECKS } = await import('./lib/core-checks.mjs');
+const { CORE_CHECKS } = await import('../lib/core-checks.mjs');
 const WRITTEN = [...CORE_CHECKS.map(c => ({ name: c.name, code: String(c.code ?? '') })), ...MODULES.flatMap(m => (m.checks || []).map(c => ({ name: `${m.name}: ${c.name}`, code: String(c.code ?? '') })))];
 const CHECKS = WRITTEN.filter(c => proven[c.name]?.ok && proven[c.name].where === 'game');
 const uses = new Map();
@@ -307,7 +307,7 @@ const unshown = actions.flatMap(g => g.shown.filter(([, c]) => !c).map(([d]) => 
 const works = changing.filter(r => ['$', ...r.options].some(o => decided.get(unit(r.call, o))?.kind !== 'R'));
 const page = `# What is read back
 
-Made by \`node tools/audit-setters.mjs\` from the language's own code, the decisions in \`tools/setter-classes.mjs\` and the rows of \`mcp/lang/modules/setters.mjs\`; do not edit it by hand.
+Made by \`node tools/data/audit-setters.mjs\` from the language's own code, the decisions in \`tools/data/setter-classes.mjs\` and the rows of \`mcp/lang/modules/setters.mjs\`; do not edit it by hand.
 
 The unit is one option of one call. ${changing.length} calls can change something in the game or belong to an entry that can; with their options they are ${units.length} units, and each has one class:
 
@@ -374,6 +374,6 @@ const inList = [...wrong, ...unclassified.map(u => `no class: ${u}`), ...noRow.m
 if (arg('list')) { if (inList.length) console.log(inList.join('\n')); process.exit(inList.length ? 1 : 0); }
 const faults = [...inList, ...noPass.map(u => `no passing check on record: ${u}`)];
 if (faults.length) console.log(faults.join('\n'));
-if (arg('check')) { if (old !== page) console.log('docs/readback.md is old: run node tools/audit-setters.mjs'); process.exit(old !== page || faults.length ? 1 : 0); }
+if (arg('check')) { if (old !== page) console.log('docs/readback.md is old: run node tools/data/audit-setters.mjs'); process.exit(old !== page || faults.length ? 1 : 0); }
 fs.writeFileSync(file, page);
 process.exit(0);

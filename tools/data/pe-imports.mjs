@@ -1,5 +1,5 @@
 // What a program or library needs before Windows will load it: its import tables, read from the file.
-//   node tools/pe-imports.mjs addon/build/Auteur.asi capture/build/auteur-capture.exe
+//   node tools/data/pe-imports.mjs addon/build/Auteur.asi capture/build/auteur-capture.exe
 // ends with 1 when one of them needs something a clean Windows does not have (the Visual C++ runtime, a debug library).
 import fs from 'node:fs';
 import path from 'node:path';

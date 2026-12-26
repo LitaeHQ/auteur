@@ -46,7 +46,7 @@ node mcp\knowledge\eval.mjs               # offline catalog, goal and recipe che
 node tools\replay.mjs                     # every recipe, from two starts
 node tools\bench.mjs                      # the scripted benchmark cases
 node tools\bench-perf.mjs                 # request counts and latency of representative scripts
-node tools\mine-natives.mjs --check       # mines the local decompiled scripts, then asserts known facts and a stable rerun
+node tools\data\mine-natives.mjs --check       # mines the local decompiled scripts, then asserts known facts and a stable rerun
 ```
 
 Run the other simulator commands one at a time. `verify-sim.mjs` gives each of its simulators a pipe and folder of its own,
@@ -59,7 +59,7 @@ brings its own in its `checks` export, named `<module>: <check>`. A check marked
 simulator, `in: ['game']` only against the game, and `changes: true` only with `--all` in the game. The coverage line
 counts an entry of the reference as covered when a passing check really made that call, and lists the ones left; a name in
 a test's text counts for nothing. In the simulator an entry that only a passing check in the game made counts too, and is
-listed as covered in the game only. The planning calls are exercised by the offline tests: `node tools\offline-calls.mjs`
+listed as covered in the game only. The planning calls are exercised by the offline tests: `node tools\data\offline-calls.mjs`
 runs those and records every call they make, and a record counts until its test or its module changes. `--shard 1/8` runs a
 part of them, `--owed` only those whose record does not count any more. `proofs.mjs` holds the tables of small calls that no other check shows by their effect.
 
@@ -81,9 +81,9 @@ The [benchmark protocol](../tools/bench/README.md) describes the agent interface
 Four more programs need no game:
 
 ```powershell
-node tools\coverage.mjs                    # which calls a check or test has really made, from the records of earlier runs
-node tools\audit-setters.mjs --check       # every option that changes something has a class, a row and a passing run
-node tools\audit-setters.mjs --list        # the classes and rows alone, without the runs
+node tools\data\coverage.mjs                    # which calls a check or test has really made, from the records of earlier runs
+node tools\data\audit-setters.mjs --check       # every option that changes something has a class, a row and a passing run
+node tools\data\audit-setters.mjs --list        # the classes and rows alone, without the runs
 node tools\check\check-discovery.mjs             # does help name the right call for requests in ordinary words
 node tools\check\check-release.mjs <zip> --vicehook <ViceHook.dll>   # installs a packed release the way a newcomer does
 ```
@@ -115,7 +115,7 @@ running game. Only add `--all` for a reviewed check that changes the scene.
 A check that finds it cannot prove its claim in the game it meets returns `{ notApplicable: "why" }`: the HDR checks do in a
 game that draws SDR and was not started for HDR frames. That is neither a pass nor a fault. The last line counts and names
 these apart, what the check showed before stays on record, a run in which nothing else ran ends with exit code 2, and
-`node tools/coverage.mjs` lists them with their earlier proof or `NEVER SHOWN`.
+`node tools/data/coverage.mjs` lists them with their earlier proof or `NEVER SHOWN`.
 
 The one-check path reads [readiness](readiness.md) and status around the
 check in a single language script. The source must match and player evidence

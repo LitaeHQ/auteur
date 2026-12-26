@@ -1,5 +1,5 @@
 // Is this a good place to stand: a solid floor under the feet, not in a wall, not sinking, and a way out on foot.
-// tools/survey-arrivals.mjs asks it at every arrival point of the map; an agent can ask it about anybody, anywhere.
+// tools/data/survey-arrivals.mjs asks it at every arrival point of the map; an agent can ask it about anybody, anywhere.
 import { openingsNear } from '../../knowledge/openings.mjs';
 
 export const api = [

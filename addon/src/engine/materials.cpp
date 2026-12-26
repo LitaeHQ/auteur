@@ -69,7 +69,7 @@ constexpr uint64_t kNatSetMaterialFillForEnt   = 0x4D610E569969AA00ull;  // _SET
 // Core hashes needed by the addon's own logic (emissive/glass/surface role detection, diffuse texture
 // slot default, and colour/glow intent shortcuts). The full 860-shader / 76-parameter name table is NOT
 // compiled into git; it is extracted per machine into git-ignored mcp/knowledge/data/material-names.json
-// by `node tools/extract-material-names.mjs` and applied by mcp/lang/modules/materials.mjs.
+// by `node tools/data/extract-material-names.mjs` and applied by mcp/lang/modules/materials.mjs.
 constexpr uint32_t kHashDiffuseTex      = 0xC8E8C282u;  // joaat("DiffuseTex")
 constexpr uint32_t kHashEmissiveColor   = 0x7AB0FD74u;  // float3 RGB emissive colour on standard_emissive* (live visual proof)
 constexpr uint32_t kHashTintOverride    = 0xF08653A5u;  // joaat("tintOverride"), float4 [r, g, b, strength]

@@ -23,7 +23,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-unknown-')), table = 
 let bad = 0;
 const check = (what, ok, detail = '') => { if (!ok) ++bad; console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? '\n        ' + String(detail).slice(0, 400) : ''}`); };
 
-// The natives of the known build under the made-up number, as tools/port-build.mjs would write them for a real one.
+// The natives of the known build under the made-up number, as tools/data/port-build.mjs would write them for a real one.
 const data = path.join(root, 'upstream', 'vicehook', 'data'), db = JSON.parse(fs.readFileSync(path.join(data, fs.readdirSync(data).find(f => /^natives-\d+\.json$/.test(f))), 'utf8'));
 fs.writeFileSync(table, JSON.stringify({ ...db, build: { ...db.build, pe_timestamp: BUILD } }));
 

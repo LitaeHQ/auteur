@@ -105,7 +105,7 @@ export class Engine {
     let h = this.bridge.hello;
     if (!h) h = this.bridge.hello = await this.bridge.request('hello');
     if (!this.natives.load(h.game_build)) {
-      throw new GtaError(`No matching native catalogue for game build ${h.game_build}. Install natives-${h.game_build}.json in mcp/data or point AUTEUR_NATIVES at a catalogue with that PE timestamp. node tools/port-build.mjs <the game's exe> writes one, with the addresses the addon needs (docs/new-build.md).`);
+      throw new GtaError(`No matching native catalogue for game build ${h.game_build}. Install natives-${h.game_build}.json in mcp/data or point AUTEUR_NATIVES at a catalogue with that PE timestamp. node tools/data/port-build.mjs <the game's exe> writes one, with the addresses the addon needs (docs/new-build.md).`);
     }
     setRunningBuild(h.game_build);  // the clips and scripts that answer are this build's
     if (!this.observed || this.observed.build !== String(h.game_build)) {

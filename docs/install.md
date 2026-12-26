@@ -77,8 +77,8 @@ each. Run it again after a game update:
 
 | Line | Time | What it is for |
 |---|---|---|
-| `node tools\extract-material-names.mjs` | seconds | A color on a prop, a building piece or a person (`entity.setMaterial({ color })`). It tells a car's paint and printed labels from plain surfaces. Without it such a color is refused. |
-| `node tools\extract-venues.mjs` | under a minute | What goes on in bars, shops and other venues (`world.venue`, `world.venues`). |
+| `node tools\data\extract-material-names.mjs` | seconds | A color on a prop, a building piece or a person (`entity.setMaterial({ color })`). It tells a car's paint and printed labels from plain surfaces. Without it such a color is refused. |
+| `node tools\data\extract-venues.mjs` | under a minute | What goes on in bars, shops and other venues (`world.venue`, `world.venues`). |
 | `node mcp\knowledge\build.mjs --assets` | about 45 minutes, once | Entrances, floors, rooms, and where every building and prop stands. |
 
 The names and maps they write come from the game, so no release holds them.

@@ -1,5 +1,5 @@
 // The checks that belong to no module of the language: the core (entities, waits, jobs, spawning, driving). Written like the
-// `checks` of a module and kept apart from tools/check/verify.mjs, so that tools/coverage.mjs can tell whether a pass on file
+// `checks` of a module and kept apart from tools/check/verify.mjs, so that tools/data/coverage.mjs can tell whether a pass on file
 // was of the check as it stands now.
 // in: where it can run ('sim', 'game'; default both).
 export const CORE_CHECKS = [

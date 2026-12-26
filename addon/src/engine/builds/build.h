@@ -1,7 +1,7 @@
 // Auteur - which build of the game this is, and where things are in it. The code names an address (adr::door_pool) and a
 // field of a structure (fld::door_flags); the number comes from the description of the build that runs, chosen once by the
 // timestamp in the exe's header. needs.h names them all, where_<timestamp>.h holds the numbers of one build, and
-// tools/port-build.mjs writes that file for another: docs/new-build.md.
+// tools/data/port-build.mjs writes that file for another: docs/new-build.md.
 //
 // On a build without a description, or for something that was not found in it, an address is kNowhere: no memory can be
 // there, so a check of it fails and a read of it is refused. A part of Auteur asks buildHas() before it uses any of them.

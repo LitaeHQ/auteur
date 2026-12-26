@@ -2,7 +2,7 @@
 // parameter names into mcp/knowledge/data/material-names.json (git-ignored, generated per machine).
 //
 // Usage (from repo root):
-//   node tools/extract-material-names.mjs [--game-files <dir>] [--spsdb <presets.spsdb>] [--out <file>]
+//   node tools/data/extract-material-names.mjs [--game-files <dir>] [--spsdb <presets.spsdb>] [--out <file>]
 //
 // Reads "gameFiles" from auteur.local.json (or $GTA6_DIR) when --game-files is not passed.
 import fs from 'node:fs';
@@ -11,9 +11,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 // The same game folder and the same (newest) vicerpf that pictures of your own use, the launcher's settings included.
-const { GAME = null, VICERPF = null } = await import('./vicerpf-client.mjs').catch(() => ({}));
+const { GAME = null, VICERPF = null } = await import('../vicerpf-client.mjs').catch(() => ({}));
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function joaat(s) {
   let h = 0;

@@ -37,7 +37,7 @@ export const FIELDS = {
     seatSlots: { numeric: ['seats', 'seat', 'seat slots'], unit: 'seat slots (some are not real seats)', from: 'live', live: 'model', words: [['most seats', -1], ['seats', -1], ['passengers', -1]] },
     seats: { unit: 'seats', from: 'wiki' },
     tows: { from: 'tried' }, towedBy: { from: 'tried' },
-    // What the model is made of, read from its shaders in the game's files (tools/extract-assets.mjs). glassBy says
+    // What the model is made of, read from its shaders in the game's files (tools/data/extract-assets.mjs). glassBy says
     // whether glass comes from a shader with the reflection slot or from the model's name alone.
     materials: { from: 'files' }, glass: { from: 'files', facet: true }, glassBy: { from: 'files', facet: true }, glassShaders: { from: 'files' },
     emissive: { from: 'files', facet: true }, emissiveShaders: { from: 'files' }, tintSlot: { from: 'files', facet: true },
@@ -115,7 +115,7 @@ export const FIELDS = {
     name: { from: 'files' }, group: { from: 'files', facet: true }, breakable: { from: 'files', facet: true },
     sizeM: { unit: 'm (longest side)', from: 'files', words: [['biggest', -1], ['largest', -1], ['huge', -1], ['smallest', 1], ['tiny', 1]] },
     heightM: { unit: 'm', numeric: ['m tall', 'metres tall', 'meters tall', 'm high'], from: 'files', words: [['tallest', -1]] }, widthM: { unit: 'm', from: 'files' }, lengthM: { unit: 'm', from: 'files' },
-    // What the model is made of, read from its shaders in the game's files (tools/extract-assets.mjs). glassBy says
+    // What the model is made of, read from its shaders in the game's files (tools/data/extract-assets.mjs). glassBy says
     // whether glass comes from a shader with the reflection slot or from the model's name alone.
     materials: { from: 'files' }, glass: { from: 'files', facet: true }, glassBy: { from: 'files', facet: true }, glassShaders: { from: 'files' },
     emissive: { from: 'files', facet: true }, emissiveShaders: { from: 'files' }, tintSlot: { from: 'files', facet: true },
@@ -137,7 +137,7 @@ export const FIELDS = {
     heightM: { unit: 'm', numeric: ['m tall', 'metres tall', 'meters tall', 'm high'], from: 'files', words: [['tallest', -1], ['highest', -1], ['lowest', 1]] },
     widthM: { unit: 'm', from: 'files' }, lengthM: { unit: 'm', from: 'files' },
     sizeM: { unit: 'm (longest side)', from: 'files', words: [['biggest', -1], ['largest', -1], ['smallest', 1]] }, lodDistM: { unit: 'm', from: 'files' },
-    // What the model is made of, read from its shaders in the game's files (tools/extract-assets.mjs). glassBy says
+    // What the model is made of, read from its shaders in the game's files (tools/data/extract-assets.mjs). glassBy says
     // whether glass comes from a shader with the reflection slot or from the model's name alone.
     materials: { from: 'files' }, glass: { from: 'files', facet: true }, glassBy: { from: 'files', facet: true }, glassShaders: { from: 'files' },
     emissive: { from: 'files', facet: true }, emissiveShaders: { from: 'files' }, tintSlot: { from: 'files', facet: true },

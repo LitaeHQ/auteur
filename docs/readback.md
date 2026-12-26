@@ -1,6 +1,6 @@
 # What is read back
 
-Made by `node tools/audit-setters.mjs` from the language's own code, the decisions in `tools/setter-classes.mjs` and the rows of `mcp/lang/modules/setters.mjs`; do not edit it by hand.
+Made by `node tools/data/audit-setters.mjs` from the language's own code, the decisions in `tools/data/setter-classes.mjs` and the rows of `mcp/lang/modules/setters.mjs`; do not edit it by hand.
 
 The unit is one option of one call. 382 calls can change something in the game or belong to an entry that can; with their options they are 1185 units, and each has one class:
 

@@ -4,9 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { VICERPF } from "./vicerpf-client.mjs";
+import { VICERPF } from "../vicerpf-client.mjs";
 
-const ROOT = path.resolve(import.meta.dirname, "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const DICTS_PATH = path.join(ROOT, "mcp", "knowledge", "data", "dicts.json");
 const TSV_PATH = path.join(ROOT, "mcp", "knowledge", "data", "clips-1794606036.tsv");
 const OUT_PATH = path.join(ROOT, "mcp", "knowledge", "data", "clips-1794606036.json");

@@ -105,10 +105,10 @@ async function capture() {
 // The names of the game's materials come from the user's own files: not in the zip, but the step that makes them is, the
 // install guide gives it, and until it was run a colour is refused with that step and not put where it never shows.
 async function materialNames() {
-  const step = 'tools/extract-material-names.mjs', guide = fs.readFileSync(path.join(dir, 'docs', 'install.md'), 'utf8');
+  const step = 'tools/data/extract-material-names.mjs', guide = fs.readFileSync(path.join(dir, 'docs', 'install.md'), 'utf8');
   const all = fs.readdirSync(dir, { recursive: true }).map(String);
   expect('no list of the game\'s material names came along', !all.some(f => /material-names\.json$/i.test(f)), all.filter(f => /material-names\.json$/i.test(f)).join());
-  expect('the step that makes it did, and the guide gives it', fs.existsSync(path.join(dir, step)) && guide.includes('node tools\\extract-material-names.mjs'));
+  expect('the step that makes it did, and the guide gives it', fs.existsSync(path.join(dir, step)) && guide.includes('node tools\\data\\extract-material-names.mjs'));
   const ask = "import('./mcp/lang/modules/materials.mjs').then(m => console.log(JSON.stringify([m.colourPlan({ hash: '0x12345678', textures: [{ paramHash: '0x346394EA', bound: true }] }), m.colourPlan({ name: 'standard_glass_breakable', textures: [{ paramHash: '0xC8E8C282', bound: true }] })])))";
   const r = await run(path.join(nodeDir, 'node.exe'), ['-e', ask], { cwd: dir }); let a = []; try { a = JSON.parse(r.out.trim()); } catch { /* the line below says what came */ }
   expect('without it an unnamed material is refused and the step named; one with a known name still takes a colour', a[0]?.via === null && a[0].why.includes(step) && a[1]?.via === 'texture', r.out);

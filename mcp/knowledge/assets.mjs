@@ -1,6 +1,6 @@
 // What the game's own asset files say about places and models, laid over the records: where an interior really stands,
 // its doors to the outside, its floors, and for a model the materials and parts it is made of. The files are read
-// out of the installed game by tools/extract-assets.mjs into raw/game/ (types.json, placements.json, materials.json);
+// out of the installed game by tools/data/extract-assets.mjs into raw/game/ (types.json, placements.json, materials.json);
 // this file only interprets them. Without them every place still says what its pos is (posKind), and nothing else
 // is guessed.
 //
@@ -132,7 +132,7 @@ export function applyAssets(records, problems) {
   const labels = new Set(places.map(p => (p.coords || p.pos || []).join(',')));
   for (const r of byName.values()) if (r.pos) r.posKind = labels.has(r.pos.join(',')) ? 'its location\'s map label (the dump files every interior of a location at that point), not the interior\'s own origin' : 'position from the dump (vi-data/interiors.json)';
 
-  if (!types) { problems.push('raw/game/types.json is missing: places have no entrances or floors and models no materials. Run node tools/extract-assets.mjs'); return counts; }
+  if (!types) { problems.push('raw/game/types.json is missing: places have no entrances or floors and models no materials. Run node tools/data/extract-assets.mjs'); return counts; }
   // The doorways and windows of every interior, for world.openings and the survey of arrival points.
   counts.openings = buildOpenings(types, placed, names).openings;
   const mlos = types.interiors || {};
@@ -235,7 +235,7 @@ function applyMaterials(records, types, mats, names) {
   const C = types.columns ? Object.fromEntries(types.columns.map((c, i) => [c, i])) : null;
   const arch = new Map(C ? types.archetypes.map(a => [a[C.name], a]) : []);
   const put = (r, o) => { for (const [k, v] of Object.entries(o)) if (v !== undefined) r[k] = v; };
-  const src = 'game files (model shaders: tools/extract-assets.mjs)';
+  const src = 'game files (model shaders: tools/data/extract-assets.mjs)';
   let objects = 0, vehicles = 0, lights = 0;
   for (const r of records) {
     if (r.kind !== 'object' && r.kind !== 'vehicle') continue;

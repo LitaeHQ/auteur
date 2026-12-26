@@ -2,17 +2,17 @@
 // game's: an altered copy, with another timestamp and everything somewhere else (tools/port/scramble.mjs). Nothing is started
 // or installed. It is NOT a test on a second build of the game. Needs Visual C++.
 //
-//   node tools/port-try.mjs <the game's exe> [--level middle] [--seed 1] [--src <addon/src>]
+//   node tools/data/port-try.mjs <the game's exe> [--level middle] [--seed 1] [--src <addon/src>]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { openImage } from './port/image.mjs';
+import { openImage } from '../port/image.mjs';
 import { prove, readPrints } from './port-build.mjs';
-import { readNeeds, readBuild, buildFrom, writeBuild, writeList, lacks, FOLDER } from './port/builds.mjs';
+import { readNeeds, readBuild, buildFrom, writeBuild, writeList, lacks, FOLDER } from '../port/builds.mjs';
 
 const opt = (n, d) => { const i = process.argv.indexOf('--' + n); return i < 0 ? d : process.argv[i + 1]; };
-const root = path.join(import.meta.dirname, '..'), src = path.resolve(opt('src', path.join(root, 'addon/src')));
+const root = path.join(import.meta.dirname, '..', '..'), src = path.resolve(opt('src', path.join(root, 'addon/src')));
 let bad = 0;
 const check = (what, ok, detail = '') => { if (!ok) ++bad; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${detail ? ': ' + detail : ''}`); };
 

@@ -5,11 +5,11 @@
 //   slots.json   { kind: { textures: [name or hash], values: [name or hash] } }, from its effect databases
 //   seen.jsonl   one line for each kind measured in the game: { type, model, before, colour, back } (shares of the picture
 //                that have the asked colour before, with it, and after the restore) or { type, model, note }
-// The rule is the language's own (colourPlan), so the table is what setMaterial answers: node tools/material-families.mjs <folder>
+// The rule is the language's own (colourPlan), so the table is what setMaterial answers: node tools/data/material-families.mjs <folder>
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { colourPlan } from '../mcp/lang/modules/materials.mjs';
+import { colourPlan } from '../../mcp/lang/modules/materials.mjs';
 
 const SEEN = 0.01;  // so much more of the picture has the colour with it than without
 const WAYS = { texture: 'a texture of the colour', glow: 'the colour of its light', replace: 'a plain material in its place', palette: 'the letters\' palette', liquid: 'what the liquid scatters (whole model)' };
@@ -40,8 +40,8 @@ export function table(r) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const dir = process.argv[2]; if (!dir) { console.error('node tools/material-families.mjs <folder with props.json, slots.json, seen.jsonl>'); process.exit(2); }
-  const read = f => fs.readFileSync(path.join(dir, f), 'utf8'), names = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'mcp', 'knowledge', 'data', 'material-names.json');
+  const dir = process.argv[2]; if (!dir) { console.error('node tools/data/material-families.mjs <folder with props.json, slots.json, seen.jsonl>'); process.exit(2); }
+  const read = f => fs.readFileSync(path.join(dir, f), 'utf8'), names = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'mcp', 'knowledge', 'data', 'material-names.json');
   const hashOf = { DiffuseTex: '0xC8E8C282', DiffuseTex2: '0x0DF47048', TintPaletteTex: '0x2C8D7182', DirtDiffuseTex: '0x7485DAFB' };
   if (fs.existsSync(names)) for (const [h, name] of Object.entries(JSON.parse(fs.readFileSync(names, 'utf8')).params ?? {})) hashOf[name] ??= '0x' + h.slice(2).toUpperCase();
   const r = families({ props: JSON.parse(read('props.json')), slots: JSON.parse(read('slots.json')), seen: read('seen.jsonl').split('\n').filter(Boolean).map(l => JSON.parse(l)), hashOf });

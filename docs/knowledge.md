@@ -9,10 +9,10 @@ on your machine by `node mcp\knowledge\build.mjs` and the tools, into folders gi
 | Vehicle handling and performance, the item catalog (weapons, clothing, prices), ped kits, scenarios, blips, interiors, areas, map places, objects, radio, weather | The game's files as dumped by [ragetools/vi-data](https://github.com/ragetools/vi-data) | `mcp/knowledge/raw/vi-data` |
 | Names for every native, parameter names, descriptions | ViceHook's NativeDB (ScriptHook VI, CC BY 4.0), then [ragetools/vi-natives](https://github.com/ragetools/vi-natives) for the ones it leaves unnamed | `mcp/knowledge/raw/vi-natives` |
 | Articles | [gta.wiki](https://gta.wiki) (CC BY-NC-SA 3.0) | `mcp/knowledge/raw/wiki`, `data/wiki.sqlite` |
-| Interiors (rooms, portals, doors), where each interior stands, the archetype of every model (box, extensions, lights), the shaders of 42,000 models | Your own copy of the game, read with vicerpf by `node mcp\knowledge\build.mjs --assets` (`tools/extract-assets.mjs`) | `mcp/knowledge/raw/game` |
-| The game's scripts, decompiled; animation clip names; the outfits of every ped kit (`node tools/ped-kits.mjs`) | Your own copy of the game, with OpenRage and vicerpf (downloaded to `tools/ext/`) | `mcp/knowledge/data/scripts-<build>/`, `clips-<build>.*`, `peds-catalogue-<build>.tsv` |
-| Venues (`world.venue`): their activities with hours, their people and crowds | Your own copy of the game, read with vicerpf by `node tools\extract-venues.mjs` | `mcp/knowledge/data/venues.json` |
-| Parameter names, units, common values, call sites and struct layouts of natives | The decompiled scripts above, the natives databases and, when there is a local clone, the argument names in [Kerosene](https://github.com/ACDevkit/Kerosene)'s source; `node tools\mine-natives.mjs` | `mcp/knowledge/data/native-meta-<build>.json` |
+| Interiors (rooms, portals, doors), where each interior stands, the archetype of every model (box, extensions, lights), the shaders of 42,000 models | Your own copy of the game, read with vicerpf by `node mcp\knowledge\build.mjs --assets` (`tools/data/extract-assets.mjs`) | `mcp/knowledge/raw/game` |
+| The game's scripts, decompiled; animation clip names; the outfits of every ped kit (`node tools/data/ped-kits.mjs`) | Your own copy of the game, with OpenRage and vicerpf (downloaded to `tools/ext/`) | `mcp/knowledge/data/scripts-<build>/`, `clips-<build>.*`, `peds-catalogue-<build>.tsv` |
+| Venues (`world.venue`): their activities with hours, their people and crowds | Your own copy of the game, read with vicerpf by `node tools\data\extract-venues.mjs` | `mcp/knowledge/data/venues.json` |
+| Parameter names, units, common values, call sites and struct layouts of natives | The decompiled scripts above, the natives databases and, when there is a local clone, the argument names in [Kerosene](https://github.com/ACDevkit/Kerosene)'s source; `node tools\data\mine-natives.mjs` | `mcp/knowledge/data/native-meta-<build>.json` |
 | Names of vehicle mod slots, parts, kits and presets | A local clone of Kerosene (MIT) in `build/kerosene`, copied by `node mcp\knowledge\garage_names.mjs` (also on the garage's first use) | `mcp/knowledge/data/garage-names.txt` |
 | A model's size and seat slots | The running game, one explicitly requested model at a time | `mcp/data/observed-<build>.json` |
 
@@ -48,10 +48,10 @@ piece's name decides) or low (name and category disagree).
 
 The outfits come from `data/peds-catalogue-<build>.tsv`: one row per outfit of every kit file in `packs.rpf`
 (kit, character, tags, parts as slot/item/pack/drawable, source), as `openrage-cli rpf9 catalogue peds` prints them,
-with kits and drawables always by key. `node tools/ped-kits.mjs` makes the file; with `--check` it reads the game again
+with kits and drawables always by key. `node tools/data/ped-kits.mjs` makes the file; with `--check` it reads the game again
 and compares. On 1.0.2.1 all 33,644 rows of 2,715 kits came out the same (OpenRage 0.2.0).
 
-Rebuild after new game files, in this order: `node tools/ped-kits.mjs`, `node tools/extract-assets.mjs catalogue`, `node mcp/knowledge/ped_traits.mjs`
+Rebuild after new game files, in this order: `node tools/data/ped-kits.mjs`, `node tools/data/extract-assets.mjs catalogue`, `node mcp/knowledge/ped_traits.mjs`
 (with `--scenes` to read the scene and mission files again, which takes the extractor), `node mcp/knowledge/build.mjs --facts`.
 
 ## What the running game teaches
@@ -70,7 +70,7 @@ are ignored.
 
 ## Arrival points, materials and structure (from the game's asset files)
 
-`node mcp\knowledge\build.mjs --assets` runs `tools/extract-assets.mjs` (vicerpf, read-only on the game folder) and
+`node mcp\knowledge\build.mjs --assets` runs `tools/data/extract-assets.mjs` (vicerpf, read-only on the game folder) and
 then the facts build. Its stages are each cached per file under `raw/game/cache/`, so a stopped run resumes
 and a second run only reads what is missing (about 1 minute when nothing is):
 
@@ -112,7 +112,7 @@ level first. Coverage on
 1.0.2.1: of 1,357 interiors, 1,355 are placed; 75 have a door entrance, 1,263 an opening, 12 an estimate, 5 only an
 elevator. Of 717 places, 579 have an entrance from data, 3 an estimate, 135 the map label only.
 
-The files do not say whether one can stand there. `tools/survey-arrivals.mjs` finds that out in the game, for one build at a
+The files do not say whether one can stand there. `tools/data/survey-arrivals.mjs` finds that out in the game, for one build at a
 time: `plan`, then `run` as often as needed (each run goes on where the others stopped), `repair` for the ones that
 failed, `ways` for those without a road or doorway (their own door, more roads, longer routes in legs, lifts, boats),
 `export`, and the facts build. A record then carries `arrivalProven` (with the build and the way out that was
@@ -193,7 +193,7 @@ type), door and nav data beyond portals.
 
 ## Natives
 
-`node tools\mine-natives.mjs` reads every decompiled script once and writes, per native, the parameter names and
+`node tools\data\mine-natives.mjs` reads every decompiled script once and writes, per native, the parameter names and
 units it can establish, the values the game's scripts pass most, a few real call sites, and the byte layout of structs
 passed by pointer (`mcp/knowledge/native_meta.mjs` says how each is weighed and where each came from). `native.info`,
 `native.find` and the warnings of `native.call` read that file; it is optional, and without it they say only what the

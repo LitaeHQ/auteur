@@ -1,5 +1,5 @@
 // Runs the addon's own code for choosing a build (addon/src/engine/builds.cpp, unchanged) on an exe that is mapped as a file
-// is, not started: tools/port-try.mjs compiles it with a description the porting tool wrote. Prints one JSON line.
+// is, not started: tools/data/port-try.mjs compiles it with a description the porting tool wrote. Prints one JSON line.
 //   harness.exe <image> [address to spoil, hex]
 #include "engine/engine.h"
 #include "runtime/runtime.h"

@@ -44,7 +44,7 @@ if ($NoBuild) {
     }
     if ($stale -and -not $AllowStale) { throw "The built programs are older than $($stale.Count) source(s): $($stale[0..4] -join ', '). Build again (without -NoBuild)." }
 }
-$need = & node (Join-Path $PSScriptRoot 'pe-imports.mjs') $asi $cap 2>&1
+$need = & node (Join-Path $PSScriptRoot 'data\pe-imports.mjs') $asi $cap 2>&1
 if ($LASTEXITCODE -ne 0) { throw "A program needs more than a clean Windows has:`n$($need | Out-String)" }
 
 $version = (Select-String -LiteralPath (Join-Path $Root 'mcp\server.mjs') -Pattern "const VERSION = '([^']+)'").Matches[0].Groups[1].Value

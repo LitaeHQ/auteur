@@ -2,20 +2,20 @@
 // Reads what the knowledge base needs about the game's assets out of the installed game's archives, with vicerpf,
 // into mcp/knowledge/raw/game/ (never in git: it is derived from the game). Read-only on the game folder.
 //
-//   node tools/extract-assets.mjs types       every archetype definition (.ztyp): models with their box, kind,
+//   node tools/data/extract-assets.mjs types       every archetype definition (.ztyp): models with their box, kind,
 //                                             texture dictionary and extensions; interiors with rooms, portals
 //                                             and what each portal holds (doors)
-//   node tools/extract-assets.mjs placements  where each interior stands in the world (.zmap instances found
+//   node tools/data/extract-assets.mjs placements  where each interior stands in the world (.zmap instances found
 //                                             through vicerpf's reference index)
-//   node tools/extract-assets.mjs rooms       what stands in each interior: its entities and the room each is in
-//   node tools/extract-assets.mjs roomnames   room names, found by hashing candidate strings (no game files read)
-//   node tools/extract-assets.mjs materials   per object model: the shaders and textures its drawable names
-//   node tools/extract-assets.mjs instances   where every named model stands: each placed entity of the map files
+//   node tools/data/extract-assets.mjs rooms       what stands in each interior: its entities and the room each is in
+//   node tools/data/extract-assets.mjs roomnames   room names, found by hashing candidate strings (no game files read)
+//   node tools/data/extract-assets.mjs materials   per object model: the shaders and textures its drawable names
+//   node tools/data/extract-assets.mjs instances   where every named model stands: each placed entity of the map files
 //                                             (a whole archive converted at a time; about 15 minutes for the map)
-//   node tools/extract-assets.mjs bones       the skeleton of every fragment (vehicles first), from its glTF
-//   node tools/extract-assets.mjs catalogue   every ped model the game has a kit for
-//   node tools/extract-assets.mjs effects     the names of the particle effects, per file of effects (seconds)
-//   node tools/extract-assets.mjs all         all of them, in that order
+//   node tools/data/extract-assets.mjs bones       the skeleton of every fragment (vehicles first), from its glTF
+//   node tools/data/extract-assets.mjs catalogue   every ped model the game has a kit for
+//   node tools/data/extract-assets.mjs effects     the names of the particle effects, per file of effects (seconds)
+//   node tools/data/extract-assets.mjs all         all of them, in that order
 // Options: --limit N (entries per stage, to sample), --workers N (parallel vicerpf processes, default 10).
 //
 // Every stage keeps one small file per entry it read under raw/game/cache/<stage>/, so a run that is stopped picks
@@ -23,12 +23,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
-import { openVicerpf, VICERPF, GAME, ROOT } from './vicerpf-client.mjs';
+import { openVicerpf, VICERPF, GAME, ROOT } from '../vicerpf-client.mjs';
 if (!GAME) { console.error('Where are the game\'s own files? Set AUTEUR_GAME_DIR to the folder with its .rpf archives, or put "gameFiles": "<that folder>" in auteur.local.json.'); process.exit(1); }
-import { parseXml, MEMBERS as M, child, items, val, nums, int, hash } from '../mcp/knowledge/pso.mjs';
-import { joaat as joaatOf } from '../mcp/natives.mjs';
-import { isMapPiece } from '../mcp/knowledge/assets.mjs';
-import { effectNames } from '../mcp/knowledge/effects.mjs';
+import { parseXml, MEMBERS as M, child, items, val, nums, int, hash } from '../../mcp/knowledge/pso.mjs';
+import { joaat as joaatOf } from '../../mcp/natives.mjs';
+import { isMapPiece } from '../../mcp/knowledge/assets.mjs';
+import { effectNames } from '../../mcp/knowledge/effects.mjs';
 
 const OUT = path.join(ROOT, 'mcp', 'knowledge', 'raw', 'game');
 const args = process.argv.slice(2);
@@ -230,7 +230,7 @@ async function stageRoomNames() {
     for (const c of top) tryS(a + '_' + b + '_' + c, 'triple');
     for (let k = 0; k < 10; k++) { tryS(a + '_' + b + '_0' + k, 'pair and number'); tryS(a + '_' + b + k, 'pair and number'); tryS(a + k + '_' + b, 'pair and number'); tryS(a + '_' + k + '_' + b, 'pair and number'); }
   }
-  fs.writeFileSync(path.join(OUT, 'room-names.json'), JSON.stringify({ from: 'joaat of candidate strings (tools/extract-assets.mjs roomnames)', names: Object.fromEntries(found) }));
+  fs.writeFileSync(path.join(OUT, 'room-names.json'), JSON.stringify({ from: 'joaat of candidate strings (tools/data/extract-assets.mjs roomnames)', names: Object.fromEntries(found) }));
   console.log(`room-names.json: ${found.size} of ${want.size} room name hashes resolved`);
 }
 
@@ -315,7 +315,7 @@ function partNames(buf, model) {
   return [...seen].filter(Boolean).slice(0, 40);
 }
 async function stageMaterials() {
-  const { shaderBlocks } = await import('../mcp/knowledge/shaders.mjs');
+  const { shaderBlocks } = await import('../../mcp/knowledge/shaders.mjs');
   const want = wantedModels();
   const byArchive = new Map();
   for (const e of [...find('*.zft'), ...find('*.zdr')]) {

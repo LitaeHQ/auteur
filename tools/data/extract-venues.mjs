@@ -2,13 +2,13 @@
 // What goes on in the venues, out of the installed game's archives with vicerpf (read-only on the game folder), into
 // mcp/knowledge/data/venues.json (not in git: it is derived from the game). Under a minute in all.
 //
-//   node tools/extract-venues.mjs            converts what is not in the cache yet, then builds
-//   node tools/extract-venues.mjs --build    only builds again from the cache
+//   node tools/data/extract-venues.mjs            converts what is not in the cache yet, then builds
+//   node tools/data/extract-venues.mjs --build    only builds again from the cache
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
-import { openVicerpf, VICERPF, GAME, ROOT } from './vicerpf-client.mjs';
-import { buildVenues } from '../mcp/knowledge/venues.mjs';
+import { openVicerpf, VICERPF, GAME, ROOT } from '../vicerpf-client.mjs';
+import { buildVenues } from '../../mcp/knowledge/venues.mjs';
 
 const at = process.argv.indexOf('--cache'), CACHE = at > 0 ? path.resolve(process.argv[at + 1]) : path.join(ROOT, 'mcp', 'knowledge', 'raw', 'game', 'cache', 'venues');
 const AI = ['persistentcharacters', 'pedschedulesets', 'ambientpedmodelsets', 'propsets'], t0 = Date.now(), log = s => console.log(`${((Date.now() - t0) / 1000).toFixed(1)} s  ${s}`);

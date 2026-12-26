@@ -1,19 +1,19 @@
 // How much of the language has been shown to work, read from what earlier runs left behind; it runs nothing itself.
 //
-//   node tools/coverage.mjs                                         the evidence in mcp/data
-//   node tools/coverage.mjs --also "build/lanes/*/mcpdata"     and that of other data folders (AUTEUR_DATA), * for each folder
+//   node tools/data/coverage.mjs                                         the evidence in mcp/data
+//   node tools/data/coverage.mjs --also "build/lanes/*/mcpdata"     and that of other data folders (AUTEUR_DATA), * for each folder
 //
 // The same check may have run in several places: its newest result counts, so one that fails now is not saved by an older pass.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { coverage, entriesOf } from './lib/coverage.mjs';
-import { CORE_CHECKS } from './lib/core-checks.mjs';
-import { MODULES } from '../mcp/lang/modules.mjs';
+import { coverage, entriesOf } from '../lib/coverage.mjs';
+import { CORE_CHECKS } from '../lib/core-checks.mjs';
+import { MODULES } from '../../mcp/lang/modules.mjs';
 
-const root = path.join(import.meta.dirname, '..'), folders = [path.join(root, 'mcp', 'data')], argv = process.argv.slice(2);
+const root = path.join(import.meta.dirname, '..', '..'), folders = [path.join(root, 'mcp', 'data')], argv = process.argv.slice(2);
 while (argv.length) {
-  if (argv.shift() !== '--also' || !argv.length) { console.error('node tools/coverage.mjs [--also <folder>]…'); process.exit(2); }
+  if (argv.shift() !== '--also' || !argv.length) { console.error('node tools/data/coverage.mjs [--also <folder>]…'); process.exit(2); }
   const [before, after] = path.resolve(root, argv.shift()).split('*');
   if (after === undefined) folders.push(before); else for (const d of fs.existsSync(before) ? fs.readdirSync(before) : []) folders.push(before + d + after);
 }

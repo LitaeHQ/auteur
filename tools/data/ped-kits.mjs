@@ -5,9 +5,9 @@
 // (hash_<16 digits>), which is what the game's files hold. Two files are the same when their rows are, the folder part
 // of the source aside, which OpenRage gives by name or as a hash.
 //
-//   node tools/ped-kits.mjs --check           reads the game's files again and says whether the file here is the same
-//   node tools/ped-kits.mjs                   writes the file when it is not there yet; one that differs is left alone
-//   node tools/ped-kits.mjs --replace         writes it over the one that is there
+//   node tools/data/ped-kits.mjs --check           reads the game's files again and says whether the file here is the same
+//   node tools/data/ped-kits.mjs                   writes the file when it is not there yet; one that differs is left alone
+//   node tools/data/ped-kits.mjs --replace         writes it over the one that is there
 //   --build <number>                          the build in the file's name (default: the one of data/scripts-<build>)
 //
 // Needs OpenRage in tools/ext/openrage/ and the game's folder (AUTEUR_GAME_DIR, see tools/vicerpf-client.mjs).
@@ -15,8 +15,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { ROOT, GAME } from './vicerpf-client.mjs';
-import { modelKey } from '../mcp/natives.mjs';
+import { ROOT, GAME } from '../vicerpf-client.mjs';
+import { modelKey } from '../../mcp/natives.mjs';
 
 const HEADER = 'kit\tcharacter\ttags\tparts\tsource', DATA = path.join(ROOT, 'mcp', 'knowledge', 'data');
 const args = process.argv.slice(2), has = f => args.includes(f);

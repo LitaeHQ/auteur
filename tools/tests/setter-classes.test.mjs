@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DECISIONS } from '../setter-classes.mjs';
+import { DECISIONS } from '../data/setter-classes.mjs';
 
-const AUDIT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'audit-setters.mjs');
+const AUDIT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'audit-setters.mjs');
 const list = (...more) => { const r = spawnSync(process.execPath, [AUDIT, '--list', ...more], { encoding: 'utf8', windowsHide: true }); return { code: r.status, text: r.stdout + r.stderr }; };
 const withDecisions = (text, look) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-setters-')), file = path.join(dir, 'classes.mjs');

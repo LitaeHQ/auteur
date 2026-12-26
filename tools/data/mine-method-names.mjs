@@ -3,7 +3,7 @@
 // them against the live method hashes of an engine type. Matches are sanity-checked against argCells/resultCells
 // (Get* returns something, Set* takes arguments, Is*/Has*/Can* return one cell).
 //
-//   node tools/mine-method-names.mjs [--fetch] [--cache methods.json] [--write]
+//   node tools/data/mine-method-names.mjs [--fetch] [--cache methods.json] [--write]
 //     --fetch   read the live method list of AnimScene (0xC000003A) from the running game (a few seconds) into the cache,
 //               and of the types of the objects its GetBlackboard (and --follow A,B: other no-argument methods) return
 //     --cache   JSON file of { "<typeToken>": [[slot, "0xHASH", argCells, resultCells, "0xKINDS"], ...] }
@@ -11,15 +11,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { METHOD_NAMES, joaatExact, namesFile } from '../mcp/lang/method_names.mjs';
+import { METHOD_NAMES, joaatExact, namesFile } from '../../mcp/lang/method_names.mjs';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..');
 const argv = process.argv.slice(2);
 const opt = k => { const i = argv.indexOf(k); return i >= 0 ? (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true) : null; };
 const cache = typeof opt('--cache') === 'string' ? opt('--cache') : path.join(os.tmpdir(), 'auteur-method-hashes.json');
 
 if (opt('--fetch')) {
-  const { LanguageHost } = await import('../mcp/lang/host.mjs');
+  const { LanguageHost } = await import('../../mcp/lang/host.mjs');
   const host = new LanguageHost();
   // AnimScene itself, then the objects its methods hand back (an engine object's +0x00 is its type record, which is
   // all object.methods reads, so any returned object pointer names another type without creating one of it).
