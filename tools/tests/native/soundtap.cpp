@@ -48,8 +48,10 @@ void release(void* what) { onRelease<0>(what); }
 void begin(void*) {}
 void release(void*) {}
 #endif
-HRESULT STDMETHODCALLTYPE releaseOk(void*, UINT32, DWORD) { return S_OK; }
-HRESULT STDMETHODCALLTYPE volumeOk(void*, float) { return S_OK; }
+DWORD toldFlags = 0;
+float toldVolume = 1;
+HRESULT STDMETHODCALLTYPE releaseOk(void*, UINT32, DWORD f) { toldFlags = f; return S_OK; }
+HRESULT STDMETHODCALLTYPE volumeOk(void*, float v) { toldVolume = v; return S_OK; }
 float* mixed;
 HRESULT STDMETHODCALLTYPE mixedBuffer(void*, UINT32, BYTE** d) { *d = reinterpret_cast<BYTE*>(mixed); return S_OK; }
 Fake* make() {
@@ -90,6 +92,26 @@ int main(int argc, char** argv) {
         begin(&stream); onObjBuffer(b, &d, &n); onEnd(&stream);
         if (kept(&stream) != 960) return fail("two passes are 960 frames");
         for (auto& s : g_head->stream) if (s.owner == uint64_t(&stream) && (s.data[0] != 0.5f || s.data[1] != 0)) return fail("the front left channel goes left");
+#if defined(SOUNDTAP_SILENT)
+    } else if (what == "silent") {  // Windows is told to play nothing, recorded or not, and what is recorded is whole
+        Fake* a = make();
+        for (int i = 0; i < 480 * 2; ++i) mixed[i] = 0.25f;
+        const auto pass = [&] { toldVolume = 1; begin(&stream); onObjBuffer(a, &d, &n); onEnd(&stream); };
+        pass(); play(client(1));
+        if (toldVolume != 1 || toldFlags) return fail("without it nothing is changed");
+        g_silent = true;
+        for (const bool on : {false, true}) {
+            record(on); pass(); play(client(1));
+            if (toldVolume != 0 || !(toldFlags & AUDCLNT_BUFFERFLAGS_SILENT)) return fail("Windows was handed sound");
+            begin(&stream); onObjBuffer(a, &d, &n); toldVolume = 1; onObjVolume(a, 0.5f); onEnd(&stream);
+            if (toldVolume != 0) return fail("the game's own volume went through");
+        }
+        if (kept(&stream) != 1440 || kept(client(1)) != 960) return fail("the recording lacks something");
+        for (auto& s : g_head->stream) {
+            if (s.owner == uint64_t(&stream) && (s.data[0] != 0.5f || s.data[480 * 2] != 0.5f || s.data[960 * 2] != 0.25f)) return fail("the recorded sound was changed");
+            if (s.owner == uint64_t(client(1)) && (s.data[0] != 0.25f || s.data[480 * 2] != 0.25f)) return fail("the recorded mix was changed");
+        }
+#endif
     } else if (what == "ran-out") {  // the recording runs out inside a pass, the object goes, another recording starts
         Fake *a = make(), *b = make();
         begin(&stream); onObjBuffer(a, &d, &n);

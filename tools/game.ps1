@@ -8,10 +8,10 @@
   never touches a game this script did not start.
 
   Two profiles:
-    look   a picture good enough to judge by: 2560x1440 from 1707x960 (DLSS quality), ray tracing with ray reconstruction,
-           Series X textures, 40 fps.
-    state  for checks that read the game and take no picture: 1280x720 from 640x360, no ray tracing, Series S memory,
-           shorter draw distance, thinner crowds, 30 fps (the game's own rate). Its pictures are dark indoors: do not judge by them.
+    look   a picture good enough to judge by: 2560x1440 from 1707x960 (DLSS quality), ray tracing, Series X
+           textures, 40 fps. No ray reconstruction in either: with it a new color takes seconds to show.
+    state  for checks that read the game and take no picture: 1280x720 from 640x360, Series S memory,
+           shorter draw distance, thinner crowds, 30 fps (the game's own rate). Its pictures are coarse: do not judge by them.
 
   Lane 1 answers on the usual pipe, so every tool works with it as it is. For lane 2 and up set AUTEUR_PIPE first; start says how.
   The game starts in the background: its window stays behind all others and nothing is typed or clicked through Windows.
@@ -34,8 +34,9 @@ param(
     [ValidateRange(0, 240)][int]$FrameRate = 0,
     [switch]$Wait,
     [int]$WaitSeconds = 600,
-    [int]$NeedCommitGB = 19,     # what a game took under Vodka, until a native one is measured
-    [int]$NeedRamGB = 9,
+    [int]$NeedCommitGB = 20,     # a native game takes 18.5 GB (look) or 14.8 GB (state), of it 9 to 11 GB in memory
+    [int]$NeedRamGB = 13,
+    [switch]$Sound,              # let it be heard: a lane plays silence, and recordings have its sound all the same
     [switch]$Front,              # start it like any program: in front, with the keyboard and mouse
     [switch]$Force               # start although a game of somebody else runs
 )
@@ -43,9 +44,12 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Lanes = Join-Path $Root '.local\lanes'
 $TitleId = '7952987A'
+# No ray reconstruction: it carries the light of earlier frames along, and a new colour on a thing that stands still shows for
+# more than three seconds as a mix with the old one. Without it the first picture is right.
+# Ray tracing stays on in both: with LARP_RAY_TRACING=off the native engine of Tequila 0.7.1 ends while it starts.
 $Presets = @{
-    look  = @{ console = 'series-x'; resolution = '2560x1440'; fps = 40; mode = 'quality';     rr = 'on';  rays = 'hardware'; draw = '80%'; people = '65%'; workers = 8; card = 12288 }
-    state = @{ console = 'series-s'; resolution = '1280x720';  fps = 30; mode = 'performance'; rr = 'off'; rays = 'off';      draw = '60%'; people = '40%'; workers = 5; card = 6144 }
+    look  = @{ console = 'series-x'; resolution = '2560x1440'; fps = 40; mode = 'quality';     rr = 'off'; rays = 'hardware'; draw = '80%'; people = '65%'; workers = 8; card = 12288 }
+    state = @{ console = 'series-s'; resolution = '1280x720';  fps = 30; mode = 'performance'; rr = 'off'; rays = 'hardware'; draw = '60%'; people = '40%'; workers = 5; card = 6144 }
 }
 
 function Read-Json($path) { if (Test-Path -LiteralPath $path) { Get-Content -Raw -LiteralPath $path | ConvertFrom-Json } else { $null } }
@@ -129,7 +133,9 @@ function Stop-Lane([int]$n) {
 function Copy-Mods([int]$n) {
     $from = Join-Path $Tequila 'mods'; $to = Join-Path (Get-LaneDir $n) 'mods'
     New-Item -ItemType Directory -Force $to | Out-Null
-    Copy-Item -LiteralPath (Join-Path $from 'ViceHook.dll') $to -Force
+    # A running game holds ViceHook.dll: it is copied only when it is another one.
+    $hook = Join-Path $from 'ViceHook.dll'; $mine = Join-Path $to 'ViceHook.dll'
+    if (-not (Test-Path -LiteralPath $mine) -or (Get-FileHash -LiteralPath $mine).Hash -ne (Get-FileHash -LiteralPath $hook).Hash) { Copy-Item -LiteralPath $hook $mine -Force }
     # The newest build of this checkout; without one, what is installed.
     $built = Join-Path $Root 'addon\build\Auteur.asi'
     Copy-Item -LiteralPath $(if (Test-Path -LiteralPath $built) { $built } else { Join-Path $from 'Auteur.asi' }) $to -Force
@@ -207,7 +213,8 @@ function Get-Foreign {
 # Does this lane's own game answer, through the addon from this lane's folder, with the player in the world?
 function Test-Playing([int]$n) {
     if (-not (Test-Pipe $n)) { return $false }
-    $out = & node (Join-Path $Root 'tools\lib\lane-ready.mjs') (Join-Path (Get-LaneDir $n) 'mods') 2>&1
+    $out = & node (Join-Path $Root 'tools\lib\lane-ready.mjs') (Join-Path (Get-LaneDir $n) 'mods') $(if (-not $Sound) { '--silent' }) 2>&1
+    if ($LASTEXITCODE -eq 4) { [void](Stop-Lane $n); throw "lane ${n} was stopped: $out" }
     if ($LASTEXITCODE -eq 3) { throw "lane ${n}: $out" }
     $LASTEXITCODE -eq 0
 }
@@ -287,6 +294,7 @@ switch ($Action) {
             LARP_DS_HAPTICS = '0'; LARP_DS_TRIGGERS = '0'; LARP_DS_SPEAKER = '0'   # the player's controller stays still
             AUTEUR_PIPE = "\\.\pipe\$(Get-PipeName $Lane)"
         }
+        if (-not $Sound) { $envs.AUTEUR_SILENT = 'on' }
         if (-not $Front) { $envs.LARP_MNK = '0'; $envs.LARP_DISPLAY_MODE = 'windowed'; [void][AuteurBg]::Back(0) }
         foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
         $began = Get-Date
@@ -301,6 +309,9 @@ switch ($Action) {
             if ($s.HasExited) { throw "The game ended with code $($s.ExitCode). See $dir\game.log" }
             $l = Get-Lane $Lane
             $m = Get-Memory
+            # The native game ended while it started: Tequila goes on with the classic engine, which is another test.
+            $died = Select-String -LiteralPath (Join-Path $dir 'game.log') -Pattern '^native .*the game ended while starting' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($died) { [void](Stop-Lane $Lane); throw "Lane ${Lane}: the native game ended while it started. See $dir\tequila-native.log and data\$TitleId\crashes.log" }
             if ($m.Commit -lt 4 -or $m.Ram -lt 2.5) { [void](Stop-Lane $Lane); throw "STOPPED: memory ran low while lane $Lane loaded." }
             if ((Get-Date) -ge $next) {
                 if (Test-Playing $Lane) {

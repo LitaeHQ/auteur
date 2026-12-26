@@ -117,6 +117,7 @@ Nothing has to be set by hand. What you can set, in the file or as environment v
 | `AUTEUR_PIPE` | Another pipe name than `\\.\pipe\auteur` (the simulator uses one, so it can run beside the game). |
 | `AUTEUR_DATA` | Another folder for `mcp/data` (what the running game taught, per game build; kept extensions and state). |
 | `AUTEUR_SCRIPTS_DIR`, `AUTEUR_SCRIPTS_CACHE_MB` | Where the decompiled scripts are, and how much of their text to keep in memory (64 MB). |
+| `AUTEUR_SILENT` | `on` in the game's environment: nobody hears the game, and recordings have its sound all the same ([testing.md](testing.md)). Set before the game starts. |
 | `AUTEUR_NATIVES` | Another natives database than the one in `upstream/vicehook/data`. |
 | `AUTEUR_CRASH_LOG` | The launcher's crash log, read by `status` when a game process ended. |
 | `AUTEUR_GAME_DIR` | The folder with the game's own files (its `.rpf` archives) for `build.mjs --assets`. `"gameFiles"` in `auteur.local.json` says the same. There is no default. |

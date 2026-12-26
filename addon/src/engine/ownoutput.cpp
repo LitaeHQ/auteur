@@ -247,6 +247,15 @@ bool askSound(const char* what, const Json& q, Json& answer, std::string& why) {
     return to.ok;
 }
 
+void soundSilentStart() {
+    wchar_t w[8] = L"";
+    const DWORD n = GetEnvironmentVariableW(L"AUTEUR_SILENT", w, 8);
+    if (simAdapter() || !(n > 0 && n < 8 && (!_wcsicmp(w, L"on") || !wcscmp(w, L"1")))) return;
+    Json v;
+    std::string why;
+    askSound("silence", Json::object(), v, why);  // sound.output says whether it holds
+}
+
 SoundOutput outputNow(bool give) {
     Json v;
     std::string why;
@@ -316,6 +325,7 @@ Json outputAnswer(bool give, bool take) {
     }
     Json v = Json::object().set("from", from).set("own", g_allowed.load()).set("playing", from == "windows" || s.spatial > 0);
     if (!why.empty()) v.set("why", why);
+    if (silenceAsked()) v.set("silent", from != "windows" || silenceHolds());
     if (s.on || s.passes)
         v.set("ours", Json::object().set("gameStreams", double(s.spatial)).set("fileStreams", double(s.mixed)).set("passes", double(s.passes)).set("late", double(s.late))
                           .set("gamePasses", double(s.spatialPasses)).set("fileBlocks", double(s.mixedBlocks)).set("ended", double(s.invalidated)));
@@ -333,7 +343,7 @@ void ask(const char* what, const char* json, void (*tell)(void*, const char*), v
         std::string err;
         if (Json::parse(json, q, err)) {
             ks::outputTold(q);
-            a = !strcmp(what, "tap") ? ks::tapAnswer(q.num("ms", 10000)) : ks::outputAnswer(q.boolean("give", false), q.boolean("take", false));
+            a = !strcmp(what, "tap") ? ks::tapAnswer(q.num("ms", 10000)) : !strcmp(what, "silence") ? ks::silenceAnswer() : ks::outputAnswer(q.boolean("give", false), q.boolean("take", false));
         }
         out = a.dump();
         if (SUCCEEDED(com)) CoUninitialize();

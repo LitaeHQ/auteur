@@ -741,8 +741,8 @@ DWORD WINAPI watchThread(void*) {
         const HRESULT hr = e ? e->GetDefaultAudioEndpoint(eRender, eConsole, &d) : E_FAIL;
         if (d) d->Release();
         const bool none = hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        if ((ks::tapWanted() || ks::silenceAsked()) && SUCCEEDED(hr)) ks::tapSource();  // first the hooks, then the game may go there
         if (ks::tapWanted()) {
-            if (SUCCEEDED(hr)) ks::tapSource();  // first the hooks, then the game may go there
             std::string why;
             if (none && !g_on) ks::outputGive(why);
         }

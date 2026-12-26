@@ -155,8 +155,8 @@ saves are read, never written, and `stop` closes only what this script started.
 
 | `-Profile` | For | Picture | Rest |
 |---|---|---|---|
-| `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing with ray reconstruction | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
-| `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, no ray tracing: dark indoors, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
+| `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
+| `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, ray tracing: coarse, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
 
 Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution` and `-FrameRate` change one start.
 
@@ -171,8 +171,23 @@ pwsh tools\game.ps1 stop                                     # every lane; -Lane
 A start is refused when too little memory is free, or when a game runs that no lane started. The first start of a lane copies
 Tequila's compiled pipelines (3.4 GB). `prepare` does that ahead of time. `reset` gives a lane fresh saves and caches.
 
-These profiles were written on December 26, 2026 and have not been measured in a game yet. The evidence before that date
-comes from games under Vodka, with other settings.
+A lane is **silent**: the game hands Windows silence, and `capture.sound`, `capture.clip` and `capture.hear` have its sound all
+the same (they take it before that; `soundFrom: "windows"` hears nothing). `start -Wait` stops a game that turns out not to be
+silent. `-Sound` lets it be heard. Windows' volume mixer is left alone, because it remembers a program's volume for its next start.
+
+Measured on December 26, 2026 with Tequila 0.7.1 and ViceHook 0.35.0 (RTX 5090, Ryzen 7 9800X3D, 64 GB):
+
+With ray reconstruction in `look`, as it was then:
+
+| Running | In the world after | Frame rate | Processor (whole PC) | Private memory |
+|---|---|---|---|---|
+| one `look` | 21 to 24 s | 40, its limit | 29 to 31% | 18.5 GB |
+| one `look`, two `state` | 22 and 42 s for the `state` ones | `look` 27, `state` 30 | 78% | 18.4 + 14.8 + 14.6 GB; 8 GB of memory left |
+
+So two at once is the working number beside somebody who uses the computer. With `LARP_RAY_TRACING=off` the native engine ends
+while it starts (eight of eight starts), so both profiles have ray tracing on. Ray reconstruction is off in both: with it a
+new color on a thing that stands still showed for more than three seconds as a mix with the old one (a white car painted red: red 97 of
+255 after half a second, 161 after 1.5 s, 215 after 3.5 s), without it the first picture was right. Evidence before that date comes from games under Vodka.
 
 ## Against the running game
 

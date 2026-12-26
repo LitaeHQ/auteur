@@ -17,6 +17,10 @@
 // is copied out just before). A pass that was under way when the addon or a recording came is not read. An object is asked
 // nothing after the call it came with, and nothing of it is remembered once it is released. Every copy is guarded besides.
 // What cannot be kept is counted.
+//
+// A silent game (AUTEUR_SILENT=on, for a test game beside somebody who uses the computer): the hooks go in when the addon is
+// loaded, before the game plays anything, and what the game hands over is played as silence. Recordings are not changed by
+// it: the samples are copied first. Windows' mixer is left alone, because it remembers a program's volume for its next start.
 #include "../soundtap.h"
 #include "../ownoutput.h"
 #include "runtime/runtime.h"
@@ -91,6 +95,8 @@ LONG g_faults = 0;
 bool copyOut(const void* from, size_t bytes, void* to) {
     __try { memcpy(to, from, bytes); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); return false; }
 }
+
+std::atomic<bool> g_silent{false};  // nobody at the computer hears the game
 
 bool wanted() { return g_head && clock100ns() < g_head->wantedUntil; }
 
@@ -182,7 +188,7 @@ HRESULT STDMETHODCALLTYPE onReleaseBuffer(void* self, UINT32 frames, DWORD flags
         }
         ReleaseSRWLockExclusive(&g_lock);
     }
-    return o_releaseBuffer(self, frames, flags);
+    return o_releaseBuffer(self, frames, g_silent && frames ? flags | AUDCLNT_BUFFERFLAGS_SILENT : flags);
 }
 
 // Under g_lock: an object's samples are laid over those of its pass.
@@ -244,6 +250,7 @@ Object* objectOf(void* who, int64_t now) {
 }
 HRESULT STDMETHODCALLTYPE onObjBuffer(void* self, BYTE** data, UINT32* bytes) {
     const HRESULT hr = o_objBuffer(self, data, bytes);
+    if (g_silent && SUCCEEDED(hr) && o_objVolume) o_objVolume(self, 0);  // in every pass: whoever set it to what, and when
     if (SUCCEEDED(hr) && data && *data && bytes && wanted()) {
         AudioObjectType t = AudioObjectType_None;  // asked now: at the end of the pass the object may be gone
         if (FAILED(static_cast<ISpatialAudioObjectBase*>(self)->GetAudioObjectType(&t))) t = AudioObjectType_None;
@@ -277,7 +284,7 @@ HRESULT STDMETHODCALLTYPE onObjVolume(void* self, float v) {
         objectOf(self, clock100ns())->volume = v;
         ReleaseSRWLockExclusive(&g_lock);
     }
-    return o_objVolume(self, v);
+    return o_objVolume(self, g_silent ? 0 : v);
 }
 HRESULT STDMETHODCALLTYPE onEnd(void* self) {
     const bool want = wanted();
@@ -456,6 +463,16 @@ const OpModule kSoundTap{"engine.soundtap", available, {
 // ---- in the copy, for the other files -------------------------------------------------------------------------------------
 
 bool tapWanted() { return wanted(); }
+bool silenceAsked() { return g_silent; }
+bool silenceHolds() {
+    std::lock_guard<std::mutex> lock(g_sourceLock);
+    return g_silent && g_how.isObj() && g_how.str("releaseBuffer") == "hooked" && g_how.str("objectBuffer") == "hooked" && g_how.str("objectVolume") == "hooked";
+}
+Json silenceAnswer() {
+    g_silent = true;
+    if (outputAnswer(false, false).str("from") == "windows") tapSource();  // else the watch does it when there is an output
+    return Json::object().set("silent", silenceHolds());
+}
 
 void tapSource() {
     std::lock_guard<std::mutex> lock(g_sourceLock);

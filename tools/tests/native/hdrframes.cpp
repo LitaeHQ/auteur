@@ -68,6 +68,7 @@ Json envelope(const std::string&, const std::string&, const std::string&, Json v
 static void (*g_shutdown)() = nullptr;
 OpModule::OpModule(const char*, bool (*)(std::string*), std::initializer_list<OpInfo>, OpHooks h) { g_shutdown = h.shutdown; }
 const SimAdapterV1* simAdapter() { return nullptr; }
+void soundSilentStart() {}
 }
 #ifdef BEFORE  // as it was: a thread from DllMain
 BOOL APIENTRY DllMain(HMODULE m, DWORD r, LPVOID) { if (r == DLL_PROCESS_ATTACH) ks::hdrFramesStart(m); return TRUE; }
