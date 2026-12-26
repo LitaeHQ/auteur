@@ -27,7 +27,12 @@ the knowledge base. Both write only to ignored folders and to the game's own `mo
 | `mcp/lang/modules/` | Language modules: each adds reference entries, calls and checks (see "Adding capability"). |
 | `mcp/knowledge/` | The knowledge base: `build.mjs` builds it, `index.mjs` is the runtime, `fields.mjs` describes every field once. Its `raw/` and `data/` folders are local. |
 | `mcp/guide/recipes/` | Written example scripts. |
-| `tools/` | Install (`sync.ps1`), the checks (`verify*.mjs`, `replay.mjs`, `bench.mjs`, `bench-perf.mjs`), the simulator (`sim/`), the asset and native miners (`extract-assets.mjs`, `mine-natives.mjs`), and terminal helpers (`gta-run.mjs`, `mcp-call.mjs`). |
+| `tools/` | What is used every day: install (`sync.ps1`), test games (`game.ps1`), the offline tests (`test.mjs`, `preflight.mjs`), and terminal helpers (`gta-run.mjs`, `mcp-call.mjs`, `replay.mjs`). |
+| `tools/check/` | Checks in the game or the simulator (`verify*.mjs`, `check-*.mjs`). |
+| `tools/data/` | What reads the game's files or surveys the game (`extract-*.mjs`, `mine-*.mjs`, `survey-*.mjs`), and the port to a new game build (`port-*.mjs`). |
+| `tools/export/`, `tools/post/` | Exports of scenes, cuts and proofs; work on the pictures, sound and edits that come out. |
+| `tools/bench/` | Speed and quality measurements (`bench.mjs`, `bench-perf.mjs`). |
+| `tools/tests/`, `tools/sim/` | The offline tests; the simulator. |
 | `tools/sim/ext/` | Simulator extensions: natives and per-frame behaviour added without editing `sim.cpp`. |
 | `upstream/vicehook` | ViceHook's source (a git submodule), a read-only reference. |
 | `branding/` | The wordmark. |

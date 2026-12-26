@@ -130,7 +130,7 @@ or prove a shared subject. Never combine different scripts to fill a gap.
 - `source`: caller label `game`, `simulator`, `fixture` or `provided` (default).
   `revision`: caller's 7–40 hex Git revision for the take. Neither is verified.
 - `verification`: optionally pass a parsed format-2 report from
-  [tools/verify](testing.md). The card counts checks by exact `invoked`
+  [tools/check/verify](testing.md). The card counts checks by exact `invoked`
   method and runtime, including failures and latest timestamps. It ignores
   success-only `entries`, method mentions, paths, notes and check names.
   An invoked method may not have caused a failure or even been asserted.
