@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { candidate, checkSdk } from './preflight.mjs';
+import { candidate, checkSdk } from '../preflight.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = fileURLToPath(new URL('../../', import.meta.url));
 export const profile = 'stage-motion-v1';
 export const fixtureModel = '0x53494D50524F5031';
 const version = 'auteur-stage-motion-sim/1';
-const usage = `node tools/stage-motion-sim.mjs --windows --profile ${profile} --expect FULL_SHA [--sdk-from LOCAL_VICEHOOK_REPO]
+const usage = `node tools/bench/stage-motion-sim.mjs --windows --profile ${profile} --expect FULL_SHA [--sdk-from LOCAL_VICEHOOK_REPO]
 Runs the real addon's timeline through MCP, on a fresh isolated Windows simulator.
 The named profile provides synthetic test geometry, not a game asset or visual evidence.
 Does not connect to, launch, install into or send commands to GTA VI.`;
@@ -171,7 +171,7 @@ async function throughMcp(instance) {
     timer=setTimeout(()=>reject(Error('MCP stage rehearsal timed out.')),105000);
   });
   try {
-    client=await Promise.race([import('./mcp-call.mjs'),deadline]);
+    client=await Promise.race([import('../mcp-call.mjs'),deadline]);
     const r=await Promise.race([client.call('run',{code:stageCode(instance),timeout_s:75}),deadline]);
     const text=r?.content?.find(c=>c.type === 'text')?.text;
     if (!text || r.isError || r.content.length !== 1) throw Error(text || 'No MCP result');
@@ -203,7 +203,7 @@ async function main(args) {
     step('cmd.exe','/d','/c','addon\\build.bat');
     step(process.execPath,'tools/check/verify-build.mjs');
     step('cmd.exe','/d','/c','tools\\sim\\build.bat');
-    const sim=await (await import('./sim/session.mjs')).startSim({profile});
+    const sim=await (await import('../sim/session.mjs')).startSim({profile});
     let report;
     try {
       const h=sim.bridge.hello;

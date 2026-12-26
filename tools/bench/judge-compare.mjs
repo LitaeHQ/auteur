@@ -1,8 +1,8 @@
 // How often is vision.judge right? Compares what it decides on recorded takes with how each take was made (the truth)
 // and with verdicts of somebody who saw only the pictures.
 //
-//   node tools/judge-compare.mjs --set <truth.json> [--takes <dir>] [--verdicts <form.json>…] [--part tune|test] [--out <report.json>] [--shard 1/4]
-//   node tools/judge-compare.mjs --merge <report.json>… [--verdicts …]        reports of shards put together
+//   node tools/bench/judge-compare.mjs --set <truth.json> [--takes <dir>] [--verdicts <form.json>…] [--part tune|test] [--out <report.json>] [--shard 1/4]
+//   node tools/bench/judge-compare.mjs --merge <report.json>… [--verdicts …]        reports of shards put together
 //
 // truth.json: { scenes: [{ id, item?, sentence, kind, right, how, part }] }. id is the take's folder, item its number in the
 // blind set, kind the claim the scene is about, right whether the scene shows the sentence, part "tune" for scenes the
@@ -12,9 +12,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { decodePng } from '../mcp/lang/modules/capture.mjs';
-import { claimsOf, expected } from '../mcp/lang/judge/sentence.mjs';
-import { measure, decide, conclude } from '../mcp/lang/judge/decide.mjs';
+import { decodePng } from '../../mcp/lang/modules/capture.mjs';
+import { claimsOf, expected } from '../../mcp/lang/judge/sentence.mjs';
+import { measure, decide, conclude } from '../../mcp/lang/judge/decide.mjs';
 
 export function wilson(k, n, z = 1.96) {
   if (!n) return [0, 1];

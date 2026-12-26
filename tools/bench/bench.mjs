@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 import { createInterface } from 'node:readline';
 import { isDeepStrictEqual as same } from 'node:util';
-import tasks from './bench/cases.mjs';
-import { startSim } from './sim/session.mjs';
+import tasks from './cases.mjs';
+import { startSim } from '../sim/session.mjs';
 const arg=process.argv[2];
 const interactive=arg==='--agent';
 const plans=arg==='--plans' ? JSON.parse(fs.readFileSync(process.argv[3])) : null;
@@ -14,8 +14,8 @@ const send=x=>console.log(JSON.stringify(x));
 process.env.AUTEUR_BENCH='1';
 const sim=await startSim();
 const build=sim.bridge.hello.game_build;
-const {call,close}=await import('./mcp-call.mjs');
-const {LanguageHost}=await import('../mcp/lang/host.mjs');
+const {call,close}=await import('../mcp-call.mjs');
+const {LanguageHost}=await import('../../mcp/lang/host.mjs');
 const host=new LanguageHost();
 async function run(code) {
   const r=await host.run(code);

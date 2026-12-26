@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { options, profile, fixtureModel, stageCode, verifyTake, requirePoseEvidence } from '../stage-motion-sim.mjs';
+import { options, profile, fixtureModel, stageCode, verifyTake, requirePoseEvidence } from '../bench/stage-motion-sim.mjs';
 import { ser } from '../../mcp/lang/engine.mjs';
 import { requireProfile, simArguments } from '../sim/session.mjs';
 
-const cli = fileURLToPath(new URL('../stage-motion-sim.mjs',import.meta.url));
+const cli = fileURLToPath(new URL('../bench/stage-motion-sim.mjs',import.meta.url));
 const sha = '1'.repeat(40);
 const win = ['--windows','--profile',profile,'--expect',sha];
 const origin = [12,22,6];

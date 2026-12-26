@@ -44,7 +44,7 @@ The separately pinned approval file contains no font or styling request:
 ```
 
 ```sh
-node tools/credit-roll-bench.mjs --spec credits.json --out fresh-credit-review
+node tools/bench/credit-roll-bench.mjs --spec credits.json --out fresh-credit-review
 ```
 
 The public MCP `creditRollBench.plan` only checks authoring bounds and the nominal native movie length. It does not open the font/approval, shape text, read frames or promise a pass. The local exporter reads only the pinned approved files inside the manifest directory. It needs Python with Pillow including RAQM and fontTools, FFmpeg/FFprobe, and Tesseract with English trained data. The tests can also reopen the marker timeline with official OpenTimelineIO.

@@ -9,12 +9,12 @@
 //   - Large response throughput (large batch > 64 KB) and parked-wait overhead
 //
 // Usage:
-//   node tools/bench-perf.mjs                       run and print table
-//   node tools/bench-perf.mjs --save file.json      also write raw JSON results
-//   node tools/bench-perf.mjs --compare before.json print before -> after comparison
+//   node tools/bench/bench-perf.mjs                       run and print table
+//   node tools/bench/bench-perf.mjs --save file.json      also write raw JSON results
+//   node tools/bench/bench-perf.mjs --compare before.json print before -> after comparison
 import fs from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { startSim } from './sim/session.mjs';
+import { startSim } from '../sim/session.mjs';
 
 const args = process.argv.slice(2);
 const argOf = flag => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : null; };
@@ -22,8 +22,8 @@ const savePath = argOf('--save');
 const comparePath = argOf('--compare');
 
 const sim = await startSim();
-const { LanguageHost } = await import('../mcp/lang/host.mjs');
-const { Bridge } = await import('../mcp/bridge.mjs');
+const { LanguageHost } = await import('../../mcp/lang/host.mjs');
+const { Bridge } = await import('../../mcp/bridge.mjs');
 
 const pingTicks = async () => (await sim.bridge.request('ping')).ticks;
 

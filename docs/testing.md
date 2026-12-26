@@ -44,8 +44,8 @@ node tools\check\verify-capabilities.mjs --sim  # capabilities, leases, rollback
 node tools\check\verify-regressions.mjs --sim   # regression checks for failures seen in real use
 node mcp\knowledge\eval.mjs               # offline catalog, goal and recipe checks
 node tools\replay.mjs                     # every recipe, from two starts
-node tools\bench.mjs                      # the scripted benchmark cases
-node tools\bench-perf.mjs                 # request counts and latency of representative scripts
+node tools\bench\bench.mjs                      # the scripted benchmark cases
+node tools\bench\bench-perf.mjs                 # request counts and latency of representative scripts
 node tools\data\mine-natives.mjs --check       # mines the local decompiled scripts, then asserts known facts and a stable rerun
 ```
 
@@ -201,7 +201,7 @@ Some things cannot be shown by one script, because they are about losing a clien
 | `node tools\check\check-scale-reload.mjs`, `node tools\check\check-paint-reload.mjs` | A grown prop and an exact paint across a reload of the plugins. |
 | `node tools\acceptance\materials-reload.mjs` | Coloured things are deleted while the addon is loaded again, and nothing new is drawn with their materials. |
 | `node tools\acceptance\person-look-after-close.mjs` | Somebody keeps the colour they were given after the client that gave it is gone. |
-| `node tools\judge-compare.mjs --set <truth.json>` | How often `vision.judge` is right, on recorded takes whose truth is written down. Needs no game. |
+| `node tools\bench\judge-compare.mjs --set <truth.json>` | How often `vision.judge` is right, on recorded takes whose truth is written down. Needs no game. |
 | `node tools\check\check-story.mjs` | Starts, fails, leaves and passes missions. **Only with a save that may be thrown away.** |
 
 [Status and limits](status.md) says which of these have passed.

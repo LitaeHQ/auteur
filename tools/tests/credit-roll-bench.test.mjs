@@ -31,7 +31,7 @@ function fixture(root,overrides={}){
     font:{file:'font.ttf',sha256:sha(tf)},approved:{file:'approved-credits.json',sha256:sha(a)},rows:structuredClone(rows)};
 }
 function invoke(dir,s,out){
-  const p=join(dir,'spec.json');writeFileSync(p,JSON.stringify(s));return exec(process.execPath,['tools/credit-roll-bench.mjs','--spec',p,'--out',out]);
+  const p=join(dir,'spec.json');writeFileSync(p,JSON.stringify(s));return exec(process.execPath,['tools/bench/credit-roll-bench.mjs','--spec',p,'--out',out]);
 }
 function refused(dir,s,out,why){
   const r=invoke(dir,s,out);assert.equal(r.status,2,String(r.stderr.length?r.stderr:r.stdout));

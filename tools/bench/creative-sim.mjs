@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { candidate, checkSdk } from './preflight.mjs';
+import { candidate, checkSdk } from '../preflight.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const version = 'auteur-creative-sim/1';
-const usage = `node tools/creative-sim.mjs --fixture
-node tools/creative-sim.mjs --windows --expect FULL_SHA [--sdk-from LOCAL_VICEHOOK_REPO]
+const usage = `node tools/bench/creative-sim.mjs --fixture
+node tools/bench/creative-sim.mjs --windows --expect FULL_SHA [--sdk-from LOCAL_VICEHOOK_REPO]
 --fixture: replay supplied data through MCP; no native simulator required.
 --windows: clean checkout, pinned SDK, Windows build tools. Builds and runs an isolated
 simulator. Reads only. No game install, real game, capture or visual verification.
@@ -153,7 +153,7 @@ async function stdio(instance) {
     timer = setTimeout(() => reject(Error('MCP rehearsal timed out')), 150000);
   });
   try {
-    client = await Promise.race([import('./mcp-call.mjs'), deadline]);
+    client = await Promise.race([import('../mcp-call.mjs'), deadline]);
     return await Promise.race([rehearse(client.call, instance), deadline]);
   } finally { clearTimeout(timer); client?.close(); }
 }
@@ -172,7 +172,7 @@ async function windows(opt) {
     step('cmd.exe', '/d', '/c', 'addon\\build.bat');
     step(process.execPath, 'tools/check/verify-build.mjs');
     step('cmd.exe', '/d', '/c', 'tools\\sim\\build.bat');
-    const sim = await (await import('./sim/session.mjs')).startSim();
+    const sim = await (await import('../sim/session.mjs')).startSim();
     let report;
     try {
       const hello = sim.bridge.hello;

@@ -5,10 +5,10 @@ import { join,resolve,dirname,relative,isAbsolute,sep } from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { install as makeRoll,eligibleText } from '../mcp/lang/modules/credit_roll_bench.mjs';
-import { videoShape,sourceCheck } from './post/reopen-review-bag.mjs';
-import { movColor } from './post/review-press.mjs';
-import { decodeReviewJSON,sha } from './post/read-review-bag.mjs';
+import { install as makeRoll,eligibleText } from '../../mcp/lang/modules/credit_roll_bench.mjs';
+import { videoShape,sourceCheck } from '../post/reopen-review-bag.mjs';
+import { movColor } from '../post/review-press.mjs';
+import { decodeReviewJSON,sha } from '../post/read-review-bag.mjs';
 
 const need=(x,msg)=>{if(!x)throw new Error('Credit Roll Bench: '+msg);};
 class Rejection extends Error{constructor(reason,details){super(reason);this.details=details;}}
@@ -188,7 +188,7 @@ export function creditRollBench(spec,load){
 function main(){
   const av=process.argv.slice(2);
   need(av.length===4&&av[0]==='--spec'&&av[2]==='--out',
-    'usage: node tools/credit-roll-bench.mjs --spec credits.json --out fresh-directory');
+    'usage: node tools/bench/credit-roll-bench.mjs --spec credits.json --out fresh-directory');
   const manifest=realpathSync(av[1]),root=dirname(manifest),out=resolve(av[3]);
   need(!existsSync(out),'output must be a new directory');
   const s=decodeReviewJSON(bytes(manifest,256*1024,'manifest'));
