@@ -36,7 +36,7 @@ patches as a recommendation for any game or display.
 ```
 
 ```sh
-node tools/export-sdr-lut.mjs --spec match.json --out workshop.cube
+node tools/export/export-sdr-lut.mjs --spec match.json --out workshop.cube
 ```
 
 Import the LUT into a pipeline using the same input/output primaries and

@@ -79,7 +79,7 @@ windows rather than supplying a single still per view).
 With a full brief, run:
 
 ```sh
-node tools/export-coverage-desk.mjs --spec inputs.json --out NEW_review --frame 905
+node tools/export/export-coverage-desk.mjs --spec inputs.json --out NEW_review --frame 905
 ```
 
 The optional frame selects an exact-address photo inspection; omit it

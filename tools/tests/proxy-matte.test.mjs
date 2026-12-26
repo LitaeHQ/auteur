@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install,matteBits } from '../../mcp/lang/modules/proxy_matte.mjs';
-import { exportProxyMatte } from '../export-proxy-matte.mjs';
+import { exportProxyMatte } from '../export/export-proxy-matte.mjs';
 
-const cli=fileURLToPath(new URL('../export-proxy-matte.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-proxy-matte.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.proxyMatte;
 const near=(a,b,u=1e-8)=>assert.ok(Math.abs(a-b)<u,a+' != '+b);
 const spec=()=>({format:'auteur.proxy-matte/1',size:[64,48],camera:{pos:[0,0,0],rotDeg:[0,0,0],verticalFov:90},samples:2,ranks:4,

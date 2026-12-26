@@ -1,6 +1,6 @@
 # Open an Auteur proxy scene in a 3D editor
 
-`tools/export-proxy-glb.mjs` writes an actual single-file glTF 2.0
+`tools/export/export-proxy-glb.mjs` writes an actual single-file glTF 2.0
 proxy. It keeps authored boxes, pivots, colors, moving props and
 perspective cameras editable instead of flattening them into an image
 sequence. It uses no game assets or textures. This is a geometric
@@ -36,7 +36,7 @@ Save `proxy-scene.json`:
 ```
 
 ```sh
-node tools/export-proxy-glb.mjs --spec proxy-scene.json --out parcel.glb
+node tools/export/export-proxy-glb.mjs --spec proxy-scene.json --out parcel.glb
 ```
 
 In Blender use **File → Import → glTF 2.0**. Choose the `wide` camera

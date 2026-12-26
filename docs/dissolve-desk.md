@@ -75,7 +75,7 @@ Schematic rows (add the remaining native frames and probes):
 ```
 
 ```sh
-node tools/export-dissolve-desk.mjs --spec inputs.json --out NEW_review --frame 886
+node tools/export/export-dissolve-desk.mjs --spec inputs.json --out NEW_review --frame 886
 ```
 
 The optional frame argument selects exact rendered diagnostics; omit it

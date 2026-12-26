@@ -153,7 +153,7 @@ test('real export/check CLI on disk, no overwrite, original-brief replay and rej
   try{
     const input=join(dir,'screen.json'), output=join(dir,'review');
     await writeFile(input,JSON.stringify(b));
-    const cli=files('export-set-screen.mjs');
+    const cli=files('export/export-set-screen.mjs');
     const saved=JSON.parse((await exec(process.execPath,[cli,'plan',input,output])).stdout);
     assert.equal(saved.commonView,'east');assert.equal(saved.artifacts,14);
     const check=JSON.parse((await exec(process.execPath,[cli,'check',input,output])).stdout);

@@ -94,7 +94,7 @@ evidence scope, and frame-guard results. To write the local sequence
 through the existing renderers, run:
 
 ```sh
-node tools/export-performance-bridge.mjs --spec take.json --out NEW-directory
+node tools/export/export-performance-bridge.mjs --spec take.json --out NEW-directory
 ```
 
 Optionally add `--camera-handoff camera.json` and, for a nonzero start,

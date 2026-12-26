@@ -11,7 +11,7 @@ import {api,install} from '../../mcp/lang/modules/fold_net.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.foldNet, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-fold-net.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-fold-net.mjs',import.meta.url));
 const rect=(id,a,b,c,d)=>({id,ringMm:[[a,b],[c,b],[c,d],[a,d]]});
 const edge=(a,b,c,d)=>[[a,b],[c,d]];
 const h=(parent,child,e,turns=[0,1,-1])=>({parent,child,edgeMm:e,turns});

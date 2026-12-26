@@ -1,6 +1,6 @@
 # Hand off articulated motion as an editable BVH
 
-Use `tools/export-marker-bvh.mjs` to take supplied joint-center
+Use `tools/export/export-marker-bvh.mjs` to take supplied joint-center
 trajectories into Blender as a fixed-length animated armature. It
 derives joint rotations from a declared rest skeleton, an aim marker
 and an explicit secondary direction. A single link direction does not
@@ -31,7 +31,7 @@ Save `markers.json`:
 ```
 
 ```sh
-node tools/export-marker-bvh.mjs --spec markers.json --out bend.bvh
+node tools/export/export-marker-bvh.mjs --spec markers.json --out bend.bvh
 ```
 
 In Blender choose **File → Import → Motion Capture (.bvh)**, Armature,

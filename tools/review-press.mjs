@@ -7,7 +7,7 @@ import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { install,stableReviewJSON } from '../mcp/lang/modules/review_press.mjs';
-import { exportEditorialOtio } from './export-edit-otio.mjs';
+import { exportEditorialOtio } from './export/export-edit-otio.mjs';
 import { planPictureConform,probeVideo } from './conform-edit-picture.mjs';
 import { conformEditAudio } from './conform-edit-audio.mjs';
 import { decodeStereoPCM16 } from './mux-proxy-preview.mjs';

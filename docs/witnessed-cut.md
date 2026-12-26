@@ -55,8 +55,8 @@ With Node, FFmpeg and FFprobe installed, keep the same original files
 alongside the spec and choose a new output directory:
 
 ```sh
-node tools/export-witnessed-cut.mjs --spec review.json --out NEW-review
-node tools/export-witnessed-cut.mjs --spec review.json --verify NEW-review
+node tools/export/export-witnessed-cut.mjs --spec review.json --out NEW-review
+node tools/export/export-witnessed-cut.mjs --spec review.json --verify NEW-review
 ```
 
 `review.tar` is an ordinary native Review Press delivery with actual

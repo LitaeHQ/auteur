@@ -162,7 +162,7 @@ function disk(root,mode=null){
 }
 test('independent tool decode proves native PTS plus foreground and artwork pixels on every actual delivered MOV frame',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-practical-screen-test-'));
-  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export-screen-playback.mjs','--spec',spec,'--out',out,'--frame','413'],{encoding:'utf8'});
+  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export/export-screen-playback.mjs','--spec',spec,'--out',out,'--frame','413'],{encoding:'utf8'});
   try{
     const good=disk(home),out=join(home,'editable'),r=invoke(good.path,out);
     assert.equal(r.status,0,r.stderr);

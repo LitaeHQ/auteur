@@ -126,7 +126,7 @@ test('CLI matches independently reproduced SetScreen files, exports only the car
   try{
     const input=join(dir,'comparison.json'), selection=join(dir,'selection.json'), source=join(dir,'review'), out=join(dir,'card');
     await writeFile(input,JSON.stringify(b));await writeFile(selection,JSON.stringify(choice));
-    const screenCLI=files('export-set-screen.mjs'),manifest=join(source,'manifest.json'),cli=files('export-set-brief.mjs');
+    const screenCLI=files('export/export-set-screen.mjs'),manifest=join(source,'manifest.json'),cli=files('export/export-set-brief.mjs');
     const produced=JSON.parse((await exec(process.execPath,[screenCLI,'plan',input,source])).stdout);
     assert.equal(produced.commonView,'east');
     const p=JSON.parse((await exec(process.execPath,[cli,'plan',input,manifest,selection,out])).stdout);

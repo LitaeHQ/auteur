@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/material_witness.mjs';
 import {encodeSdrProofRgb,decodeSdrProofPicture} from '../../mcp/lang/modules/caption_desk.mjs';
 import {writeCoveragePng} from '../../mcp/lang/modules/matte_ledger.mjs';
-import {exportTexturePack} from '../export-texture-pack.mjs';
+import {exportTexturePack} from '../export/export-texture-pack.mjs';
 
 const w=24,h=18,sha=b=>createHash('sha256').update(b).digest('hex');
 const lin=a=>{const x=a/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;};

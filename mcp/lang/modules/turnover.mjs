@@ -188,7 +188,7 @@ export const api=[{
   sig:'turnover.inspect({format:"auteur.editorial-turnover/1", name, edit, media?, conformed?, placeholders?, mix?, globalStartFrame?})',
   returns:'{state:"ready"|"draft"|"blocked", fps, outputFrames, manifest, beats, blocked, draft, audio, written:false, mediaVerified:null}',
   tags:['editorial turnover','NLE','OpenTimelineIO','OTIO','edit export','picture relink','retime','preview cut'],
-  summary:'Offline. Inspect an authored edit for editorial turnover. Native-rate clips retain source trims. Non-native ramps or holds require explicit preconformed links with a matching plan key. Reports blocked clips, out-of-range media and opt-in draft references. No media or file access; use tools/export-edit-otio.mjs to actually write the OTIO. See docs/editorial-turnover.md.',
+  summary:'Offline. Inspect an authored edit for editorial turnover. Native-rate clips retain source trims. Non-native ramps or holds require explicit preconformed links with a matching plan key. Reports blocked clips, out-of-range media and opt-in draft references. No media or file access; use tools/export/export-edit-otio.mjs to actually write the OTIO. See docs/editorial-turnover.md.',
   example:'return turnover.inspect({format:"auteur.editorial-turnover/1",name:"Draft cut",placeholders:true,edit:{fps:24,sources:{wide:{fps:24,frames:25}},segments:[{id:"opening",source:"wide",outputFrames:12,pins:[{at:0,frame:0},{at:12,frame:12}]}]}})',
 }];
 export function install({GtaError}) {

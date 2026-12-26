@@ -22,7 +22,7 @@ function exec(k,a,input,enc=null){
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function put(d,name,q){const f=join(d,name);writeFileSync(f,JSON.stringify(q,null,2)+'\n');return f;}
 function cli(d,x,f,n){
-  const path=join(d,n),r=exec(process.execPath,['tools/export-screening-window.mjs','--spec',put(d,'input.json',x),f,path],undefined,'utf8');
+  const path=join(d,n),r=exec(process.execPath,['tools/export/export-screening-window.mjs','--spec',put(d,'input.json',x),f,path],undefined,'utf8');
   return {path,r};
 }
 function fixture(d){

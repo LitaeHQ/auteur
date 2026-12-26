@@ -8,10 +8,10 @@ import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { install } from '../../mcp/lang/modules/hdr_preview.mjs';
-import { exportHdrPreview } from '../export-hdr-preview.mjs';
+import { exportHdrPreview } from '../export/export-hdr-preview.mjs';
 
 const api=install({GtaError:Error}).globals.hdrPreview;
-const cli=fileURLToPath(new URL('../export-hdr-preview.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-hdr-preview.mjs',import.meta.url));
 const spec=()=>({format:'auteur.hdr-preview/1',peakNits:1000,diffuseNits:203,sdrDiffuseNits:72});
 const near=(x,y,n)=>assert.ok(Math.abs(x-y)<n,x+' != '+y);
 function pq(l) {

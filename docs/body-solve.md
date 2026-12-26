@@ -67,8 +67,8 @@ or incidental adjacent file is accepted.
 ## 3. Create and reopen
 
 ```sh
-node tools/export-body-solve.mjs --spec RIG.json --out NEW-directory
-node tools/export-body-solve.mjs --spec RIG.json --verify EXISTING-directory
+node tools/export/export-body-solve.mjs --spec RIG.json --out NEW-directory
+node tools/export/export-body-solve.mjs --spec RIG.json --verify EXISTING-directory
 ```
 
 The exact folder holds `rig.glb` and `rig-proof.json`. Proof records bind original

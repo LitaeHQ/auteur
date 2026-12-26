@@ -8,7 +8,7 @@ Use this when an offline material library supplies separate maps and you want on
 4. Ask a fresh MCP agent for `texturePack.plan`. The real MCP call checks the plan and never accesses files or the game; it cannot report which textures actually decoded. Create the local JSON manifest `{"plan": <the original input to texturePack.plan>, "files": {...}}` and run the exporter. It refuses to overwrite an existing destination.
 
 ~~~sh
-node tools/export-texture-pack.mjs --spec material.json --out panel.glb
+node tools/export/export-texture-pack.mjs --spec material.json --out panel.glb
 ~~~
 
 `plan` contains `format:"auteur.texture-pack/1"`, `name`, `width`, `height`, `maps` and `witnesses`. Here is the logical shape of `maps` and `files` (replace the digest placeholders with the actual 64 lowercase hex characters):

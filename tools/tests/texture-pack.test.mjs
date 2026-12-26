@@ -8,9 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { install } from '../../mcp/lang/modules/texture_pack.mjs';
-import { exportTexturePack as pack } from '../export-texture-pack.mjs';
+import { exportTexturePack as pack } from '../export/export-texture-pack.mjs';
 
-const cli=fileURLToPath(new URL('../export-texture-pack.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-texture-pack.mjs',import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const be=(...xs)=>{const a=Buffer.alloc(4*xs.length);xs.forEach((v,i)=>a.writeUInt32BE(v,i*4));return a;};
 const magic=Buffer.from('89504e470d0a1a0a','hex');

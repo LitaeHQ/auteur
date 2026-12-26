@@ -158,7 +158,7 @@ test('headless Blender independently imports all real objects and checks native 
 test('actual CLI exports a standalone dressed layout and mesh, refuses overwrite and rejects changed authored bytes',async()=>{
   const f=fixture(),dir=await mkdtemp(join(tmpdir(),'set-dress-test-'));
   try{
-    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export-set-dress.mjs');
+    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export/export-set-dress.mjs');
     await writeFile(file,JSON.stringify(f));
     await exec(process.execPath,[cli,'plan',file,out]);
     const r=JSON.parse((await exec(process.execPath,[cli,'check',file,out])).stdout);

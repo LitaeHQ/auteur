@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {install} from '../../mcp/lang/modules/stage_matchmove.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
-import {encodeCameraTrack} from '../export-stage-matchmove.mjs';
+import {encodeCameraTrack} from '../export/export-stage-matchmove.mjs';
 import {cameraFixture} from './stage-matchmove-fixture.mjs';
 
 const make=()=>{const s={images:[]};return {s,tool:install({GtaError:Error,s}).globals.stageMatchmove};};
@@ -173,7 +173,7 @@ function disk(root,mode=null){
 }
 test('editable local export is recomputed from originals and retains diagnostic-only failure without replacing any output',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-stage-matchmove-test-'));
-  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export-stage-matchmove.mjs','--spec',spec,'--out',out,'--frame','237'],{encoding:'utf8'});
+  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export/export-stage-matchmove.mjs','--spec',spec,'--out',out,'--frame','237'],{encoding:'utf8'});
   try{
     const good=disk(home),out=join(home,'editable'),r=invoke(good.spec,out);
     assert.equal(r.status,0,r.stderr);

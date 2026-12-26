@@ -47,7 +47,7 @@ function writeInputs(d,q){
 }
 function cli(d,x,mode,name){
   const p=join(d,'inputs.json'),path=join(d,name);writeFileSync(p,JSON.stringify(x));
-  const r=spawnSync(process.execPath,['tools/export-motion-witness.mjs','--spec',p,mode,path],
+  const r=spawnSync(process.execPath,['tools/export/export-motion-witness.mjs','--spec',p,mode,path],
     {encoding:'utf8',timeout:85000,maxBuffer:40<<20,windowsHide:true});
   if(r.error)throw r.error;return {r,path};
 }

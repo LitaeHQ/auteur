@@ -59,7 +59,7 @@ function pathOnly(){
     bodies:[{id:'Dolly',markers:markers.map(({id,role,localM})=>({id,role,localM})),gates}]};
 }
 function run(tool,root,spec,mode,name){
-  const dest=join(root,name),p=spawnSync(process.execPath,['tools/export-'+tool+'.mjs','--spec',join(root,spec),mode,dest],
+  const dest=join(root,name),p=spawnSync(process.execPath,['tools/export/export-'+tool+'.mjs','--spec',join(root,spec),mode,dest],
     {encoding:'utf8',timeout:85000,maxBuffer:40<<20,windowsHide:true});
   if(p.error)throw p.error;return {...p,dest};
 }

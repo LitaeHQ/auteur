@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/marker_bvh.mjs';
-import { exportMarkerBvh } from '../export-marker-bvh.mjs';
+import { exportMarkerBvh } from '../export/export-marker-bvh.mjs';
 
 const cfg={GtaError:Error};
 const {markerBvh:bvh}=install(cfg).globals;
-const cli=fileURLToPath(new URL('../export-marker-bvh.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-marker-bvh.mjs',import.meta.url));
 const sum=(a,b)=>a.map((x,i)=>x+b[i]);
 const X=(p,x)=>[p[0],p[1]*Math.cos(x)-p[2]*Math.sin(x),p[1]*Math.sin(x)+p[2]*Math.cos(x)];
 const Z=(p,z)=>[p[0]*Math.cos(z)-p[1]*Math.sin(z),p[0]*Math.sin(z)+p[1]*Math.cos(z),p[2]];

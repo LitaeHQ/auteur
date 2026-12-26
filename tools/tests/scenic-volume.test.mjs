@@ -11,7 +11,7 @@ import {api,install} from '../../mcp/lang/modules/scenic_volume.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.scenicVolume, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-scenic-volume.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-scenic-volume.mjs',import.meta.url));
 const box=(id,minMm,maxMm)=>({id,minMm,maxMm});
 const point=(id,pointMm,expect)=>({id,pointMm,expect});
 const gauge=(id,minMm,maxMm,expect)=>({id,gaugeMm:{minMm,maxMm},expect});

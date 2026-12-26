@@ -58,7 +58,7 @@ function images(root,variant){
 }
 function make(t){const d=mkdtempSync(join(tmpdir(),'auteur-lens-turnover-test-'));t.after(()=>rmSync(d,{recursive:true,force:true}));return d;}
 function cli(path,mode,name){
-  const dest=join(path,name),a=spawnSync(process.execPath,['tools/export-lens-turnover.mjs','--spec',join(path,'lens.json'),mode,dest],
+  const dest=join(path,name),a=spawnSync(process.execPath,['tools/export/export-lens-turnover.mjs','--spec',join(path,'lens.json'),mode,dest],
     {encoding:'utf8',timeout:85000,maxBuffer:40<<20,windowsHide:true});
   if(a.error)throw a.error;return {...a,dest};
 }

@@ -164,7 +164,7 @@ test('local handoff CLI produces exact manifest hashes, editable GLB, replay and
   try{
     const b=fixture(),brief=join(dir,'brief.json'), out=join(dir,'pack');
     await writeFile(brief,JSON.stringify(b));
-    const cli=fileURLToPath(new URL('../export-set-journey.mjs',import.meta.url));
+    const cli=fileURLToPath(new URL('../export/export-set-journey.mjs',import.meta.url));
     const run=await exec(process.execPath,[cli,'plan',brief,out]), outInfo=JSON.parse(run.stdout);
     assert.deepEqual([outInfo.state,outInfo.repair,outInfo.replay,outInfo.runtime],['exported','raise-stand','checked','blocked']);
     const placement=await readFile(join(out,'placement.json')), glb=await readFile(join(out,'proxy.glb'));

@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/terrain_mesh.mjs';
-import {exportTerrainMesh} from '../export-terrain-mesh.mjs';
+import {exportTerrainMesh} from '../export/export-terrain-mesh.mjs';
 
 const make=opts=>{
   const s={};return install({GtaError:Error,s,...opts}).globals.terrainMesh;

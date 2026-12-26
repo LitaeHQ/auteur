@@ -49,8 +49,8 @@ frame numbers:
   addresses for the owner. It is **not part of the share folder**.
 
 ~~~sh
-node tools/export-screening-window.mjs --spec screening.json --out NEW-directory
-node tools/export-screening-window.mjs --spec screening.json --verify EXISTING-directory
+node tools/export/export-screening-window.mjs --spec screening.json --out NEW-directory
+node tools/export/export-screening-window.mjs --spec screening.json --verify EXISTING-directory
 ~~~
 
 Node, FFprobe, and FFmpeg are required. The commands independently reopen

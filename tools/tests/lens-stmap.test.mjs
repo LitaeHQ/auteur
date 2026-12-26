@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/lens_warp.mjs';
-import { exportLensSTMap } from '../export-lens-stmap.mjs';
+import { exportLensSTMap } from '../export/export-lens-stmap.mjs';
 
-const cli=fileURLToPath(new URL('../export-lens-stmap.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-lens-stmap.mjs',import.meta.url));
 const lens=install({GtaError:Error}).globals.lensWarp;
 const view={pos:[0,0,0],rotDeg:[0,0,0],fov:90,size:[128,96]};
 const pts=[[-.78,-.72],[.61,-.77],[-.25,.25],[-.8,.65],[.42,.51],[-.56,0],[.75,.8],[-.8,.34]];

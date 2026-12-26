@@ -42,14 +42,14 @@ Put the example `s` and `options` into a local JSON file as
 overwrite an output:
 
 ```sh
-node tools/export-set-proxy.mjs --spec set-brief.json --out reset.glb
+node tools/export/export-set-proxy.mjs --spec set-brief.json --out reset.glb
 ```
 
 It uses the original proxy GLB encoder and reports the SHA-256 of the file.
 Open the GLB in a compatible editor such as Blender to inspect the editable
 box meshes, transforms, camera and timeline. `setProxy.spec(plan)` gives
 the equivalent `auteur.proxy-scene/1` input for the existing
-`tools/export-proxy-glb.mjs` workflow. Retrieve that input from the original
+`tools/export/export-proxy-glb.mjs` workflow. Retrieve that input from the original
 plan receipt in the same MCP run. Longer scenes may not fit in one MCP text
 bubble; use the local command instead.
 

@@ -90,7 +90,7 @@ coordinate, rendered through Animatic, or exported as
 `auteur.chase-route/1`. Its native edit keeps the scene on one
 single take and preserves source-coordinate cue frames. Return
 `chaseRoute.handoff(original).turnover` alone if copying it through
-MCP, and pass that JSON to the existing `tools/export-edit-otio.mjs`
+MCP, and pass that JSON to the existing `tools/export/export-edit-otio.mjs`
 CLI. The OTIO file contains intentional **MissingReference**
 placeholders. No synthetic APNG is linked as actual camera footage.
 

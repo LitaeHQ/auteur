@@ -159,7 +159,7 @@ test('CLI hands another editor six ordinary inputs that work in original public 
   try{
     const input=join(dir,'request.json'),out=join(dir,'retake'),review=join(dir,'review');
     await writeFile(input,JSON.stringify(q));
-    const cli=files('export-set-retake.mjs'), screen=files('export-set-screen.mjs');
+    const cli=files('export/export-set-retake.mjs'), screen=files('export/export-set-screen.mjs');
     const proposed=JSON.parse((await exec(process.execPath,[cli,'review',input])).stdout);
     assert.equal(proposed.selected,null);
     const exported=JSON.parse((await exec(process.execPath,[cli,'plan',input,out,'clear'])).stdout);

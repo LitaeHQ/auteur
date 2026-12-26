@@ -11,7 +11,7 @@ import {api,install} from '../../mcp/lang/modules/basin_take.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.basinTake, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-basin-take.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-basin-take.mjs',import.meta.url));
 const scalar=q=>Number(q.num)/Number(q.den);
 const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
 const mm=(h,target,count)=>({frame:h,volumeMl:Math.round(target/1000),toleranceMl:count});

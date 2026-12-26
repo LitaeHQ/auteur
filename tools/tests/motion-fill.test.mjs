@@ -144,7 +144,7 @@ function disk(root,mode=null){
 }
 test('lossless native QuickTime matches independent all-frame rendering and diagnostic refusal writes no fill movie',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-witnessed-motion-test-'));
-  const invoke=(spec,out,frame)=>spawnSync(process.execPath,['tools/export-motion-fill.mjs','--spec',spec,'--out',out,'--frame',String(frame)],{encoding:'utf8'});
+  const invoke=(spec,out,frame)=>spawnSync(process.execPath,['tools/export/export-motion-fill.mjs','--spec',spec,'--out',out,'--frame',String(frame)],{encoding:'utf8'});
   try{
     const good=disk(home),out=join(home,'editable'),r=invoke(good.spec,out,105);
     assert.equal(r.status,0,r.stderr);

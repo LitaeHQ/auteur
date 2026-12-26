@@ -9,16 +9,16 @@ take as separate review images. It does not create another encoder,
 run the game, or decide that a scene is production-ready.
 
 ```sh
-node tools/export-set-performance.mjs --spec authored-transfer.json --out NEW-directory
-node tools/export-set-performance.mjs --verify NEW-directory
+node tools/export/export-set-performance.mjs --spec authored-transfer.json --out NEW-directory
+node tools/export/export-set-performance.mjs --verify NEW-directory
 ```
 
 To include a reusable copy of the supplied authored input and verify
 the workflow by rerunning it from scratch:
 
 ```sh
-node tools/export-set-performance.mjs --spec authored-transfer.json --out NEW-directory --include-recipe
-node tools/export-set-performance.mjs --verify NEW-directory --replay
+node tools/export/export-set-performance.mjs --spec authored-transfer.json --out NEW-directory --include-recipe
+node tools/export/export-set-performance.mjs --verify NEW-directory --replay
 ```
 
 `--include-recipe` is optional because the authored scene description

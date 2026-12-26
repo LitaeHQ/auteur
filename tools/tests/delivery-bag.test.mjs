@@ -9,7 +9,7 @@ import { python } from '../python.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/delivery_bag.mjs';
 import { packDeliveryBag } from '../pack-delivery-bag.mjs';
-import { exportEditorialOtio } from '../export-edit-otio.mjs';
+import { exportEditorialOtio } from '../export/export-edit-otio.mjs';
 import { renderBinauralPreview } from '../render-binaural-preview.mjs';
 
 const cli=fileURLToPath(new URL('../pack-delivery-bag.mjs',import.meta.url));

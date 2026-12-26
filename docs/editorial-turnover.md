@@ -1,7 +1,7 @@
 # Hand an Auteur edit to a finishing editor
 
 Use `turnover.inspect` to see which cuts are ready to link and which
-need rendered files. Use `tools/export-edit-otio.mjs` to write the
+need rendered files. Use `tools/export/export-edit-otio.mjs` to write the
 actual OpenTimelineIO project. Straight-speed cuts stay editable with
 their original source timecode and handles. The exporter never replaces
 a speed ramp or freeze with an ordinary clip or trusts an editor to
@@ -35,8 +35,8 @@ Save `turnover.json`:
 ```
 
 ```sh
-node tools/export-edit-otio.mjs --spec turnover.json
-node tools/export-edit-otio.mjs --spec turnover.json --out reveal.otio
+node tools/export/export-edit-otio.mjs --spec turnover.json
+node tools/export/export-edit-otio.mjs --spec turnover.json --out reveal.otio
 ```
 
 The first command reports the plan without writing a file. The second

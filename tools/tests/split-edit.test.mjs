@@ -157,7 +157,7 @@ function movie(f,kind,index=0){
 }
 test('independent tool decode and separate linked native picture/audio cuts reconstruct the true review',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-witnessed-split-test-'));
-  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export-split-edit.mjs','--spec',spec,'--out',out,'--frame','906'],{encoding:'utf8'});
+  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export/export-split-edit.mjs','--spec',spec,'--out',out,'--frame','906'],{encoding:'utf8'});
   try{
     const good=disk(home),out=join(home,'editable'),r=invoke(good.spec,out);
     assert.equal(r.status,0,r.stderr);

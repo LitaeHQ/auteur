@@ -15,7 +15,7 @@ export const api=[
     example:sample+'return foldNet.panel(foldNet.plan(s),"back");'},
   {name:'foldNet.page',sig:'foldNet.page(original,{asset="folded",offset=0,length=4608}?)',tags,
     returns:'{state,asset,format,offset,next,total,sha256,base64,executed:false,visualConfirmed:null}',
-    summary:'Page exact editable flat/folded OBJ or diagram SVG bytes. Use tools/export-fold-net.mjs for complete native artwork.',
+    summary:'Page exact editable flat/folded OBJ or diagram SVG bytes. Use tools/export/export-fold-net.mjs for complete native artwork.',
     example:sample+'return foldNet.page(foldNet.plan(s),{asset:"diagram",length:128});'},
   {name:'foldNet.check',sig:'foldNet.check(spec,manifest)',tags,
     returns:'{state,reason?,choices?,surface?,manifest?,executed:false,visualConfirmed:null}',

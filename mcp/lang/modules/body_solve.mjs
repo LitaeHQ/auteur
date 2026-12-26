@@ -104,8 +104,8 @@ export function install({GtaError}){
     bodies:[{id:'case-distinct body name',markers:[{id:'one previously witnessed marker ID, used by one body',role:'fit or withheld',
       localM:['X','Y','Z']}],gates:defaults}],
     thresholds:'2–4 sources, 1–3 bodies, 4–8 marks/body. At least 3 separate fit points and an off-plane withheld marker for each body; source frame bytes, measured fixed controls and native clocks must all match.',
-    local:{build:'node tools/export-body-solve.mjs --spec RIG.json --out NEW-directory',
-      reopen:'node tools/export-body-solve.mjs --spec RIG.json --verify EXISTING-directory'},scope};}
+    local:{build:'node tools/export/export-body-solve.mjs --spec RIG.json --out NEW-directory',
+      reopen:'node tools/export/export-body-solve.mjs --spec RIG.json --verify EXISTING-directory'},scope};}
   function local(out){const x=values.get(out);need(x,'use original bodySolve plan');return structuredClone(x);}
   return {globals:{bodySolve:{plan,schema:()=>structuredClone(schema())}},local};
 }

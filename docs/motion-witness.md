@@ -45,8 +45,8 @@ the local command returns per-frame decoded source digests and evidence
 diagnostics, with no output folder.
 
 ~~~sh
-node tools/export-motion-witness.mjs --spec track.json --out NEW-directory
-node tools/export-motion-witness.mjs --spec track.json --verify EXISTING-directory
+node tools/export/export-motion-witness.mjs --spec track.json --out NEW-directory
+node tools/export/export-motion-witness.mjs --spec track.json --verify EXISTING-directory
 ~~~
 
 `motionWitness.plan` or supplied-source help checks the offline contract

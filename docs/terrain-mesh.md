@@ -25,7 +25,7 @@ All witness measurements are world XY/meters at distinct **off-lattice** positio
 For an actual OBJ file, the portable CLI writes one bounded local spec to a new explicit output file (no overwrite):
 
 ```sh
-node tools/export-terrain-mesh.mjs --spec terrain.json --out terrain.obj
+node tools/export/export-terrain-mesh.mjs --spec terrain.json --out terrain.obj
 ```
 
 Or combine the public MCP pages: decode each `base64` payload separately, append bytes in offset order, and stop at `next:null`. The included SHA-256 covers the **entire** OBJ, not a local header or paraphrased report. Each page requires the original usable plan from the same script. OBJ uses local metric Y-up coordinates `[worldX-originX, worldZ-originZ, -(worldY-originY)]` and includes the original world origin as a header comment and in the plan report. Texture coordinates are included for the authored grid; no texture is assigned.

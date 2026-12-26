@@ -134,7 +134,7 @@ test('actual GLB stages both carried roles continuously and holds untouched furn
 test('CLI round trips exact source, destination and native proxy file, and rejects substitution or overwrite',async()=>{
   const {layout,brief}=fixture(), dir=await mkdtemp(join(tmpdir(),'lift-stage-test-'));
   try{
-    const input=join(dir,'input.json'),out=join(dir,'output'),cli=files('export-lift-stage.mjs');
+    const input=join(dir,'input.json'),out=join(dir,'output'),cli=files('export/export-lift-stage.mjs');
     await writeFile(input,JSON.stringify({layout,brief}));
     const made=JSON.parse((await exec(process.execPath,[cli,'plan',input,out])).stdout);
     assert.equal(made.state,'exported-virtual-transfer');

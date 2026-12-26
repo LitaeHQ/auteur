@@ -46,8 +46,8 @@ after a held-out failure.
 ## Local turnover and reopening
 
 ```sh
-node tools/export-lens-turnover.mjs --spec LENS.json --out NEW-directory
-node tools/export-lens-turnover.mjs --spec LENS.json --verify EXISTING-directory
+node tools/export/export-lens-turnover.mjs --spec LENS.json --out NEW-directory
+node tools/export/export-lens-turnover.mjs --spec LENS.json --verify EXISTING-directory
 ```
 
 The report and every output are reproducible from the separately pinned originals.

@@ -11,7 +11,7 @@ import {api,install} from '../../mcp/lang/modules/scenic_loft.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.scenicLoft;
 const exec=promisify(execFile), sha=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-scenic-loft.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-scenic-loft.mjs',import.meta.url));
 const rect=(x,y)=>[[-x,-y],[x,-y],[x,y],[-x,y]];
 const g=(id,fromMm,toMm,minUvMm,maxUvMm,expect)=>({id,fromMm,toMm,minUvMm,maxUvMm,expect});
 function brief(){

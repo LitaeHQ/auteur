@@ -11,7 +11,7 @@ import {api,install} from '../../mcp/lang/modules/mosaic_cast.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.mosaicCast;
 const exec=promisify(execFile), digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-mosaic-cast.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-mosaic-cast.mjs',import.meta.url));
 const scalar=a=>Number(a.num)/Number(a.den);
 const near=(a,b,tol)=>assert.ok(Math.abs(a-b)<tol,[a,b,tol]);
 const dot=(a,b)=>a.reduce((s,x,k)=>s+x*b[k],0);

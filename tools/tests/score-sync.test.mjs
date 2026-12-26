@@ -8,12 +8,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/score_sync.mjs';
 import { install as makeEdit } from '../../mcp/lang/modules/edit_time.mjs';
-import { exportScoreMidi } from '../export-score-midi.mjs';
+import { exportScoreMidi } from '../export/export-score-midi.mjs';
 
 const fps={num:24000,den:1001};
 const globals=makeEdit({GtaError:Error}).globals;
 const tools=install({GtaError:Error,globals}).globals.scoreSync;
-const cli=fileURLToPath(new URL('../export-score-midi.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-score-midi.mjs',import.meta.url));
 const spec=()=>({format:'auteur.score-sync/1',title:'Night arrival',fps,
   anchors:[{id:'start',frame:0,tick:0},{id:'cut',frame:48,tick:3840},{id:'end',frame:120,tick:7680}],
   checks:[{id:'door',frame:84,tick:5760,toleranceUs:1}],

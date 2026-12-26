@@ -68,7 +68,7 @@ frames above. Opaque RGB/RGBA 8-bit PNG with fixed SDR encoding only.
 ```
 
 ```sh
-node tools/export-stage-matchmove.mjs --spec inputs.json --out NEW_review --frame 237
+node tools/export/export-stage-matchmove.mjs --spec inputs.json --out NEW_review --frame 237
 ```
 
 The optional frame argument selects the diagnostic pair; omit it to inspect

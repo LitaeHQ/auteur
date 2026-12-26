@@ -8,7 +8,7 @@ import {install} from '../mcp/lang/modules/edition_impact.mjs';
 import {witnessDigest} from '../mcp/lang/modules/take_witness.mjs';
 import {decodeReviewJSON} from './read-review-bag.mjs';
 import {checkEditionGuard} from './check-edition-guard.mjs';
-import {buildScreeningWindow} from './export-screening-window.mjs';
+import {buildScreeningWindow} from './export/export-screening-window.mjs';
 
 const tool=install({GtaError:Error});
 const sha=b=>createHash('sha256').update(b).digest('hex');

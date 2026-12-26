@@ -159,13 +159,13 @@ test('real CLI saves native Camera Editorial input and placeholder OTIO source o
   try{
     const input=join(dir,'input.json'),out=join(dir,'editorial'),otio=join(dir,'test.otio');
     await writeFile(input,JSON.stringify(q));
-    const cli=files('export-set-editorial.mjs');
+    const cli=files('export/export-set-editorial.mjs');
     const p=JSON.parse((await exec(process.execPath,[cli,'plan',input,out])).stdout);
     assert.ok(p.files.includes('repaired.master.camera.json'));assert.ok(!p.files.some(k=>k.includes('.portrait.')));
     const x=JSON.parse((await exec(process.execPath,[cli,'check',input,out])).stdout);
     assert.equal(x.state,'checked');assert.equal(x.filesChecked,13);
     const f=join(out,'repaired.master.turnover.json');
-    await exec(process.execPath,[files('export-edit-otio.mjs'),'--spec',f,'--out',otio]);
+    await exec(process.execPath,[files('export/export-edit-otio.mjs'),'--spec',f,'--out',otio]);
     const timeline=JSON.parse(await readFile(otio,'utf8'));
     const clip=timeline.tracks.children[0].children[0];
     assert.equal(clip.media_references.DEFAULT_MEDIA.OTIO_SCHEMA,'MissingReference.1');

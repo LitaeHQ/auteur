@@ -56,7 +56,7 @@ async function fixture(dir,{ntsc=false,encoded=false,irregular=false}={}){
 }
 function cli(d,input,mode='--out',out='deliver'){
   const config=join(d,'review.json');writeFileSync(config,JSON.stringify(input));
-  return spawnSync(process.execPath,['tools/export-witnessed-cut.mjs','--spec',config,mode,join(d,out)],{encoding:'utf8',timeout:85000,maxBuffer:8<<20});
+  return spawnSync(process.execPath,['tools/export/export-witnessed-cut.mjs','--spec',config,mode,join(d,out)],{encoding:'utf8',timeout:85000,maxBuffer:8<<20});
 }
 function decode(path,stream){
   const o=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-i',path,'-map',stream==='video'?'0:v:0':'0:a:0',

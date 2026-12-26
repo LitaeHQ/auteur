@@ -26,7 +26,7 @@ function exec(k,a,input,enc=null){
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function cli(d,name,x,f,n){
-  const p=join(d,name+'-spec.json'),path=join(d,n);writeFileSync(p,JSON.stringify(x));
+  const p=join(d,name.replace('/','-')+'-spec.json'),path=join(d,n);writeFileSync(p,JSON.stringify(x));
   return {path,r:exec(process.execPath,['tools/'+name+'.mjs','--spec',p,f,path],undefined,'utf8')};
 }
 function fixture(d){
@@ -72,7 +72,7 @@ test('real retake and original folders selectively replace exposed audio or chan
   assert.equal(JSON.parse(ok(ed.r)).state,'verified-scoped-edition');
   q.editionProof.sha256=sha(readFileSync(ed.path));
   for(const w of q.windows){
-    const p=cli(d,'export-screening-window',{format:'auteur.screening-window/1',archive:binding.baseline,rate:'24/1',globalStartFrame,frames:N,
+    const p=cli(d,'export/export-screening-window',{format:'auteur.screening-window/1',archive:binding.baseline,rate:'24/1',globalStartFrame,frames:N,
       from:w.from,to:w.to,audio:w.audio??'omit',captions:'omit'},'--out',w.priorFolder);
     assert.equal(JSON.parse(ok(p.r)).state,'verified-local-screening-copy');
     w.priorProofSha256=sha(readFileSync(join(p.path,'local-proof.json')));

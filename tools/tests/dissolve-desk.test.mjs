@@ -150,7 +150,7 @@ function movie(f){
 }
 test('independent movie decode and editorial linked clip assembly reproduce every native preview image',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-dissolve-test-'));
-  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export-dissolve-desk.mjs','--spec',spec,'--out',out,'--frame','886'],{encoding:'utf8'});
+  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export/export-dissolve-desk.mjs','--spec',spec,'--out',out,'--frame','886'],{encoding:'utf8'});
   try{
     const good=disk(home),out=join(home,'editable'),r=invoke(good.spec,out);
     assert.equal(r.status,0,r.stderr);

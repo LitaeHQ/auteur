@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/photometry.mjs';
-import { exportPhotometryIes } from '../export-photometry-ies.mjs';
+import { exportPhotometryIes } from '../export/export-photometry-ies.mjs';
 
-const cli=fileURLToPath(new URL('../export-photometry-ies.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-photometry-ies.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.photometry;
 const rad=Math.PI/180,near=(a,b,t)=>assert.ok(Math.abs(a-b)<t,a+' != '+b);
 function s() {

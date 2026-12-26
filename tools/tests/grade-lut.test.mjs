@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { install as makeGrade } from '../../mcp/lang/modules/colour_grade.mjs';
-import { exportGradeLut as bake } from '../export-sdr-lut.mjs';
+import { exportGradeLut as bake } from '../export/export-sdr-lut.mjs';
 
 const cfg={GtaError:Error};
 const bank=[[.2,.2,.2],[.4,.15,.1],[.15,.42,.18],[.11,.22,.52],[.42,.51,.39],[.31,.2,.36],[.12,.33,.41],[.30,.37,.45]];
@@ -123,7 +123,7 @@ test('both grade and LUT receipts are authentic; export never reads mutated head
 test('real CLI writes exactly once; FFmpeg reads asymmetric and out-of-support pixels with both interpolation modes',t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-grade-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../export-sdr-lut.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../export/export-sdr-lut.mjs',import.meta.url));
   const specPath=join(dir,'grade.json'),dest=join(dir,'look.cube'),guard=join(dir,'guard.cube');
   const go=(s,out=dest)=>{
     writeFileSync(specPath,JSON.stringify(s));

@@ -15,7 +15,7 @@ export const api=[
     example:sample+'return splineRibbon.ring(splineRibbon.plan(s),4);'},
   {name:'splineRibbon.page',sig:'splineRibbon.page(original,{offset=0,length=4608}?)',tags,
     returns:'{state,offset,next,total,sha256,base64,executed:false,visualConfirmed:null}',
-    summary:'Page exact edited UV OBJ bytes. Use tools/export-spline-ribbon.mjs for the entire mesh plus a detached ring trace.',
+    summary:'Page exact edited UV OBJ bytes. Use tools/export/export-spline-ribbon.mjs for the entire mesh plus a detached ring trace.',
     example:sample+'return splineRibbon.page(splineRibbon.plan(s),{length:128});'},
   {name:'splineRibbon.check',sig:'splineRibbon.check(spec,manifest)',tags,
     returns:'{state,reason?,mesh?,manifest?,executed:false,visualConfirmed:null}',

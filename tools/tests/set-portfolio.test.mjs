@@ -236,7 +236,7 @@ test('local variant artifact export shows the exact unaffected bytes after remea
     const b=fixture(),p=f.plan(b), patch=update(p,b);
     const brief=join(root,'brief.json'),updatePath=join(root,'update.json'),A=join(root,'before'),B=join(root,'after');
     await writeFile(brief,JSON.stringify(b));await writeFile(updatePath,JSON.stringify(patch));
-    const cli=fileURLToPath(new URL('../export-set-portfolio.mjs',import.meta.url));
+    const cli=fileURLToPath(new URL('../export/export-set-portfolio.mjs',import.meta.url));
     await exec(process.execPath,[cli,brief,A]);
     const q=await exec(process.execPath,[cli,brief,B,updatePath]);
     const info=JSON.parse(q.stdout);

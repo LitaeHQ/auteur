@@ -8,7 +8,7 @@ import { python as pythonCommand } from '../python.mjs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { install as makeTurnover } from '../../mcp/lang/modules/turnover.mjs';
-import { exportEditorialOtio as exportEdit } from '../export-edit-otio.mjs';
+import { exportEditorialOtio as exportEdit } from '../export/export-edit-otio.mjs';
 
 const move=(id,source,frameA,frameB,n,more={})=>({id,source,outputFrames:n,pins:[
   {at:0,frame:frameA},{at:n,frame:frameB}
@@ -173,7 +173,7 @@ print(json.dumps({
 test('real CLI reports then writes once; official OTIO reader confirms mixed clocks, locations and tracks',t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-editorial-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../export-edit-otio.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../export/export-edit-otio.mjs',import.meta.url));
   const spec=join(dir,'spec.json'),out=join(dir,'assembly.otio');
   const go=(...more)=>spawnSync(process.execPath,[cli,'--spec',spec,...more],{encoding:'utf8'});
   writeFileSync(spec,JSON.stringify(scenario()));

@@ -26,7 +26,7 @@ A passing gradeDailies.handoff returns an auteur.grade-dailies-handoff/1 packet.
 
 The existing exporter writes the exact portable cube, using the packet's cube.recipe as PROVED-GRADE.json:
 
-    node tools/export-sdr-lut.mjs --spec PROVED-GRADE.json --out LOOK.cube
+    node tools/export/export-sdr-lut.mjs --spec PROVED-GRADE.json --out LOOK.cube
 
 Compare its SHA-256 with the packet. A .cube alone specifies color math, not the apply rectangle or the protected masks. Preserve the separate masking instruction in any actual editor. A different interpolation implementation, monitor or HDR transform likewise needs independent proof.
 

@@ -138,7 +138,7 @@ or any guarantee about an unmodeled scene.
 - Save `cameraEditorial.handoff(p)` as the portable
   `auteur.camera-editorial/1` manifest. Save **its `turnover` field**
   as a standalone JSON and run the existing
-  `node tools/export-edit-otio.mjs --spec turnover.json --out draft.otio`
+  `node tools/export/export-edit-otio.mjs --spec turnover.json --out draft.otio`
   to create an editable **MissingReference** draft. Native source and
   edit clocks match, all source ranges are declared, and APNGs are
   never passed off as actual picture media. Supply real linked media

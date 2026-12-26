@@ -186,7 +186,7 @@ function movie(f,traces=false){
 }
 test('real lossless native multi-angle file exactly reassembles from the editable linked source pictures',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-witnessed-angle-test-'));
-  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export-coverage-desk.mjs','--spec',spec,'--out',out,'--frame','905'],{encoding:'utf8'});
+  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export/export-coverage-desk.mjs','--spec',spec,'--out',out,'--frame','905'],{encoding:'utf8'});
   try{
     const good=disk(home),out=join(home,'editable'),r=invoke(good.path,out);
     assert.equal(r.status,0,r.stderr);

@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/grade_dailies.mjs';
 import {encodeSdrProofRgb,decodeSdrProofPicture} from '../../mcp/lang/modules/caption_desk.mjs';
-import {exportGradeLut} from '../export-sdr-lut.mjs';
+import {exportGradeLut} from '../export/export-sdr-lut.mjs';
 
 const w=140,h=108,sha=b=>createHash('sha256').update(b).digest('hex');
 const apply=[6,8,134,91],safe=[111,12,126,37],proof=[12,39,100,86];

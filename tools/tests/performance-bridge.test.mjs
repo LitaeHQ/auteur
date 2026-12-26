@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {crc32,inflateSync} from 'node:zlib';
 import {install,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
-import {preparePerformanceArtifacts} from '../export-performance-bridge.mjs';
+import {preparePerformanceArtifacts} from '../export/export-performance-bridge.mjs';
 const a=install({GtaError:Error,s:{images:[]}}),P=a.globals.performanceBridge;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
 const ax=(i,d)=>{const a=d*Math.PI/360,q=[0,0,0,Math.cos(a)];q[i]=Math.sin(a);return q;};
@@ -164,7 +164,7 @@ test('CLI writes a new indexed frame sequence and hash manifest, refuses overwri
   try{
     const input=join(dir,'spec.json'),out=join(dir,'pkg'),handoff=join(dir,'camera.json');
     writeFileSync(input,JSON.stringify(spec()));writeFileSync(handoff,JSON.stringify(bindSpec()));
-    const args=['tools/export-performance-bridge.mjs','--spec',input,'--out',out,'--camera-handoff',handoff];
+    const args=['tools/export/export-performance-bridge.mjs','--spec',input,'--out',out,'--camera-handoff',handoff];
     const r=spawnSync(process.execPath,args,{encoding:'utf8'});assert.equal(r.status,0,r.stderr);
     const m=JSON.parse(readFileSync(join(out,'manifest.json'),'utf8'));
     for(const f of m.files)assert.equal(sha(readFileSync(join(out,f.path))),f.sha256);

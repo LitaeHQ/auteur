@@ -169,7 +169,7 @@ test('portable exporter writes an editable SVG once and refuses to overwrite',as
   try{
     const input=join(root,'brief.json'), out=join(root,'proxy.svg');
     await writeFile(input,JSON.stringify(fold()));
-    const cli=fileURLToPath(new URL('../export-surface-inlay.mjs',import.meta.url));
+    const cli=fileURLToPath(new URL('../export/export-surface-inlay.mjs',import.meta.url));
     const a=await exec(process.execPath,[cli,input,out]);
     const q=JSON.parse(a.stdout);assert.equal(q.state,'exported');assert.equal(q.phase,'unfold');
     const before=await readFile(out,'utf8');

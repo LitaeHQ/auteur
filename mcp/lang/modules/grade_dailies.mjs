@@ -310,7 +310,7 @@ export function install({GtaError,E,s}){
     const {b}=v;
     const body={format:packet,state:v.summary.state,viewport:[b.w,b.h],interpolation:b.cfg.sampling,
       cube:{sha256:v.cubeSha256,bytes:v.cubeBytes,recipe:v.recipe,
-        localCommand:['node','tools/export-sdr-lut.mjs','--spec','PROVED-GRADE.json','--out','LOOK.cube']},
+        localCommand:['node','tools/export/export-sdr-lut.mjs','--spec','PROVED-GRADE.json','--out','LOOK.cube']},
       shotScope:{authorization:'apply rectangle minus supplied protected candidate rectangles; cube alone carries no spatial mask',
         source:'explicit paired source and reference plates; do not relabel as a camera or track match'},
       thresholds:b.policy,calibration:v.gradeReport.calibration,trainingEvidence:v.chart.traces,

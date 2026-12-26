@@ -75,8 +75,8 @@ expanding the entire report. **scenicStrike.handoff(plan)** contains each leaf
 receipt and both directions, the assignments, the parked SetLayout and exact
 editable proxy source. Recheck with **scenicStrike.check(layout,brief,handoff)**.
 
-    node tools/export-scenic-strike.mjs plan INPUT.json new-review-folder
-    node tools/export-scenic-strike.mjs check INPUT.json new-review-folder
+    node tools/export/export-scenic-strike.mjs plan INPUT.json new-review-folder
+    node tools/export/export-scenic-strike.mjs check INPUT.json new-review-folder
 
 INPUT.json holds **{layout,brief}**. The output folder contains
 **handoff.json**, **destination.layout.json**, and

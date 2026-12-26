@@ -160,7 +160,7 @@ test('headless Blender independently samples handoff holds, scheduled lift/settl
 test('CLI round trips native whole scene proxy and chained receipt, refuses changed destination and overwrite',async()=>{
   const f=fixture(),dir=await mkdtemp(join(tmpdir(),'scenic-strike-test-'));
   try{
-    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export-scenic-strike.mjs');
+    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export/export-scenic-strike.mjs');
     await writeFile(file,JSON.stringify(f));
     await exec(process.execPath,[cli,'plan',file,out]);
     const r=JSON.parse((await exec(process.execPath,[cli,'check',file,out])).stdout);

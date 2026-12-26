@@ -96,7 +96,7 @@ test('public local CLI emits real v2 float32 EXR bytes once, refuses stale proof
   const path=join(dir,'brief.json'),dest=join(dir,'good'),badpath=join(dir,'wrong.json');
   writeFileSync(path,JSON.stringify(assemble()));writeFileSync(badpath,JSON.stringify(assemble('wrong')));
   const art=generateMatteLedger(assemble()).artifact;
-  const cli=(p,d,sha)=>spawnSync(process.execPath,['tools/export-matte-ledger.mjs','--spec',p,'--out',d,...(sha?['--expect',sha]:[])],{encoding:'utf8'});
+  const cli=(p,d,sha)=>spawnSync(process.execPath,['tools/export/export-matte-ledger.mjs','--spec',p,'--out',d,...(sha?['--expect',sha]:[])],{encoding:'utf8'});
   const ok=cli(path,dest,art.sha256);
   assert.equal(ok.status,0,ok.stderr);assert.equal(JSON.parse(ok.stdout).sha256,art.sha256);
   assert.equal(sha(readFileSync(join(dest,art.assets[0].filename))),art.assets[0].sha256);

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/proxy_glb.mjs';
-import { exportProxyGlb } from '../export-proxy-glb.mjs';
+import { exportProxyGlb } from '../export/export-proxy-glb.mjs';
 
 const cfg={GtaError:Error};
 const {proxyGlb:model}=install(cfg).globals;
@@ -18,7 +18,7 @@ const scene={format:'auteur.proxy-scene/1',name:'Studio blocking proxy',
   {id:'witness',asset:'crate',interpolation:'STEP',keys:[{atS:0,pos:[3,-1,0]},{atS:.5,pos:[4,-1,0]}]}],
   cameras:[{id:'shot',fov:48,aspect:2,near:.1,far:300,keys:[{atS:0,pos:[0,-6,2],target:[0,0,2]},
     {atS:1,pos:[2,-8,3],target:[2,-4,4]}]}]};
-const cli=fileURLToPath(new URL('../export-proxy-glb.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-proxy-glb.mjs',import.meta.url));
 const approx=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,a+' vs '+b);
 const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const minus=(a,b)=>a.map((x,i)=>x-b[i]);

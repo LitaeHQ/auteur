@@ -169,7 +169,7 @@ test('headless Blender independently ray-tests real curved editable OBJ and find
 test('real CLI keeps the exact mesh and proof, rejects substituted bytes and refuses existing output folder',async()=>{
   const f=fixture(),dir=await mkdtemp(join(tmpdir(),'scenic-canopy-test-'));
   try{
-    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export-scenic-canopy.mjs');
+    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export/export-scenic-canopy.mjs');
     await writeFile(file,JSON.stringify(f));
     await exec(process.execPath,[cli,'plan',file,out]);
     const r=JSON.parse((await exec(process.execPath,[cli,'check',file,out])).stdout);

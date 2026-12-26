@@ -11,7 +11,7 @@ import {api,install} from '../../mcp/lang/modules/mesh_closure.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.meshClosure;
 const exec=promisify(execFile), digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-mesh-closure.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-mesh-closure.mjs',import.meta.url));
 const welds=[{keep:7,merge:[13]}];
 function native({control=false,baffle=null,twist=false}={}){
   const ring=[[0,0],[3,0],[3,1],[1.2,1],[1.2,2],[0,2]];

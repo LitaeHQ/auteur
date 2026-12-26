@@ -17,7 +17,7 @@ export const api=[{
   returns:'{state,offset,next,total,sha256,base64,executed:false,visualConfirmed:null}',
   required:['state','offset','next','total','sha256','base64','executed'],
   tags,
-  summary:'Read bounded exact OBJ bytes in order from an original certified plan. Concatenate decoded pages and verify the included SHA-256, or use tools/export-terrain-mesh.mjs with the same spec.',
+  summary:'Read bounded exact OBJ bytes in order from an original certified plan. Concatenate decoded pages and verify the included SHA-256, or use tools/export/export-terrain-mesh.mjs with the same spec.',
   example:'const p=terrainMesh.plan(spec);return terrainMesh.page(p,{offset:0,length:1024})',
 }];
 

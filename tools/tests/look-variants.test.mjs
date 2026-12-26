@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/look_variants.mjs';
-import { exportLookVariants } from '../export-look-variants.mjs';
-import { exportProxyGlb } from '../export-proxy-glb.mjs';
+import { exportLookVariants } from '../export/export-look-variants.mjs';
+import { exportProxyGlb } from '../export/export-proxy-glb.mjs';
 
-const cli=fileURLToPath(new URL('../export-look-variants.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-look-variants.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.lookVariants;
 const V='KHR_materials_variants',near=(a,b,t=1e-7)=>assert.ok(Math.abs(a-b)<t,a+' != '+b);
 const sha=b=>createHash('sha256').update(b).digest('hex');

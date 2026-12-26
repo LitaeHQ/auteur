@@ -9,7 +9,7 @@ const example=base+'const p=lookVariants.plan({format:"auteur.look-variants/1",s
 export const api=[
   {name:'lookVariants.plan',tags,sig:'lookVariants.plan({format,scene,profiles,variants,protect?})',
     returns:'{state:"planned",variants,materials,protected,geometrySha256,visualVerified:null,executed:false}',
-    summary:'Offline. Bind explicit sRGB/PBR, transmission, volume, clearcoat or emission looks to named proxy instances, never their shared mesh siblings. Export selectable KHR_materials_variants or a flattened chosen GLB via tools/export-look-variants.mjs. Keep original geometry and animation bytes. No live palette or appearance confirmation. See docs/look-variants.md.',
+    summary:'Offline. Bind explicit sRGB/PBR, transmission, volume, clearcoat or emission looks to named proxy instances, never their shared mesh siblings. Export selectable KHR_materials_variants or a flattened chosen GLB via tools/export/export-look-variants.mjs. Keep original geometry and animation bytes. No live palette or appearance confirmation. See docs/look-variants.md.',
     example:example+'return p;'},
   {name:'lookVariants.inspect',tags,sig:'lookVariants.inspect(originalPlan,variantId)',
     returns:'{state:"modeled",variantId,affected,untouched,visualVerified:null,executed:false}',

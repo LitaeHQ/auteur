@@ -148,7 +148,7 @@ print('AUTEUR_RESULT '+json.dumps(dict(frames=poses,cameraForward=direction,came
 test('CLI reuses the established GLB encoder; actual headless Blender imports supports, holds and reverse animation',{timeout:45000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-set-proxy-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../export-set-proxy.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../export/export-set-proxy.mjs',import.meta.url));
   const spec=join(dir,'set-brief.json'),dest=join(dir,'reset.glb'),py=join(dir,'inspect.py');
   writeFileSync(spec,JSON.stringify({layout:q,options:opts}));
   const go=()=>spawnSync(process.execPath,[cli,'--spec',spec,'--out',dest],{encoding:'utf8'});

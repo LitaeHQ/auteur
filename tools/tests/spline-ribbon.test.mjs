@@ -11,7 +11,7 @@ import {api,install} from '../../mcp/lang/modules/spline_ribbon.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.splineRibbon, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-spline-ribbon.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-spline-ribbon.mjs',import.meta.url));
 const norm=a=>Math.hypot(...a),minus=(a,b)=>a.map((x,k)=>x-b[k]),dot=(a,b)=>a.reduce((s,n,i)=>s+n*b[i],0);
 const near=(a,b,t)=>assert.ok(Math.abs(a-b)<t,[a,b,t]);
 const boxDistance=(p,b)=>Math.hypot(...p.map((x,i)=>Math.max(b.min[i]-x,x-b.max[i],0)));

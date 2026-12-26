@@ -174,7 +174,7 @@ test('headless Blender composes grandchild local motion and a real TurnStage rig
 test('portable CLI regenerates exactly selected endpoint and hierarchical proxy and rejects a replaced file',async()=>{
   const f=fixture(),dir=await mkdtemp(join(tmpdir(),'turn-stage-test-'));
   try{
-    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export-turn-stage.mjs');
+    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export/export-turn-stage.mjs');
     await writeFile(file,JSON.stringify(f));
     await exec(process.execPath,[cli,'plan',file,out]);
     const r=JSON.parse((await exec(process.execPath,[cli,'check',file,out])).stdout);

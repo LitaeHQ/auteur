@@ -63,7 +63,7 @@ returns the interpolated candela in up to 32 directions.
 Save the original `spec` as JSON (not a previously returned report):
 
 ```sh
-node tools/export-photometry-ies.mjs --spec fixture.json --out rehearsal-key.ies
+node tools/export/export-photometry-ies.mjs --spec fixture.json --out rehearsal-key.ies
 ```
 
 The writer emits an IESNA:LM-63-2002-compatible Type C data file with

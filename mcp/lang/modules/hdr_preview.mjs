@@ -11,7 +11,7 @@ export const api=[
     example:ex+'return p;'},
   {name:'hdrPreview.swatches',tags,sig:'hdrPreview.swatches(originalPlan,[[r16,g16,b16],...])',
     returns:'{state:"modeled",rows:[{sourceCode16,inputNits,outputNits,outputCode16,chromaScale,abovePeak}],executed:false,displayVerified:null}',
-    summary:'Offline. Model 1–32 full-range 16-bit PQ RGB swatches as tagged-reference sRGB codes, showing luminance and explicit gamut compression. To convert a local tagged PNG still, use tools/export-hdr-preview.mjs. No image bytes or display controls.',
+    summary:'Offline. Model 1–32 full-range 16-bit PQ RGB swatches as tagged-reference sRGB codes, showing luminance and explicit gamut compression. To convert a local tagged PNG still, use tools/export/export-hdr-preview.mjs. No image bytes or display controls.',
     example:ex+'return hdrPreview.swatches(p,[[0,0,0],[38055,38055,38055],[49271,49271,49271]]);'},
 ];
 

@@ -5,7 +5,7 @@ import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {prepareSetTransferBundle,verifySetTransferBundle} from '../export-set-performance.mjs';
+import {prepareSetTransferBundle,verifySetTransferBundle} from '../export/export-set-performance.mjs';
 import {performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
 const ax=d=>[0,0,Math.sin(d*Math.PI/360),Math.cos(d*Math.PI/360)],axis=[0,0,1],
   point=([x,y,z])=>[3-y,2+x,z+.1];
@@ -27,7 +27,7 @@ function spec(){
     contacts:[{id:'palm_seat',joint:'hand',socket:'handle',positionM:.013,localDirection:[1,0,0],angleDeg:2},
       {id:'heel_hold',joint:'heel',socket:'heel',positionM:.006}]};
 }
-const cli='tools/export-set-performance.mjs';
+const cli='tools/export/export-set-performance.mjs';
 const read=p=>JSON.parse(readFileSync(p,'utf8'));
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function run(args){return spawnSync(process.execPath,[cli,...args],{encoding:'utf8'});}

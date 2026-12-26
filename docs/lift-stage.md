@@ -65,8 +65,8 @@ mistaking an authoring reservation for a placed visual asset.
 
 ## Transfer & verify
 
-    node tools/export-lift-stage.mjs plan INPUT.json new-review-folder
-    node tools/export-lift-stage.mjs check INPUT.json new-review-folder
+    node tools/export/export-lift-stage.mjs plan INPUT.json new-review-folder
+    node tools/export/export-lift-stage.mjs check INPUT.json new-review-folder
 
 INPUT.json holds **{layout,brief}**. The fresh output folder contains
 **handoff.json**, **destination.layout.json**, and **virtual-transfer.glb**.

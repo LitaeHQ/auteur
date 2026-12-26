@@ -29,7 +29,7 @@ function exec(k,a,input,enc=null){
   if(r.error)throw r.error;return r;
 }
 function cli(name,d,s,which,out){
-  const p=join(d,name+'.json'),n=join(d,out);
+  const p=join(d,name.replace('/','-')+'.json'),n=join(d,out);
   writeFileSync(p,JSON.stringify(s));return {p:n,r:exec(process.execPath,['tools/'+name+'.mjs','--spec',p,which,n],undefined,'utf8')};
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
@@ -79,7 +79,7 @@ test('replays a two-run supplied decode into exact edit/audio; refuses drift, st
   const pcm=Buffer.alloc(66000*4);
   for(let i=0;i<pcm.length/4;i++){pcm.writeInt16LE((i*71)%17117-8558,4*i);pcm.writeInt16LE((i*129)%19003-9501,4*i+2);}
   const wav=encodeStereoPCM16(pcm,48000);writeFileSync(join(d,q.sound.file),wav);q.sound.sha256=sha(wav);
-  const a=cli('export-cadence-review',d,q,'--out','review'),r=JSON.parse(ok(a.r));
+  const a=cli('export/export-cadence-review',d,q,'--out','review'),r=JSON.parse(ok(a.r));
   assert.equal(r.state,'verified-recovered-native-review');assert.equal(r.gameVerified,null);assert.equal(r.approval,null);
   assert.deepEqual(r.tracks,{pictureFrames:28,stereoSamples:56056});assert.deepEqual(r.wavWindow,[3791,59847]);
   assert.deepEqual(r.nativeRows.map(k=>[k.reviewFrame,k.frame,k.sha256RGB]),v.slice(2,30).map((b,i)=>[i,i+2,sha(b)]));
@@ -88,15 +88,15 @@ test('replays a two-run supplied decode into exact edit/audio; refuses drift, st
   writeFileSync(op,bag.open('review.mov').bytes);
   assert.deepEqual(decoded(op,'v'),Buffer.concat(v.slice(2,30)));
   assert.deepEqual(decoded(op,'a'),pcm.subarray(4*3791,4*59847));
-  const read=cli('export-cadence-review',d,q,'--verify','review');assert.deepEqual(JSON.parse(ok(read.r)),r);
-  const stale=cli('export-cadence-review',d,{...q,pulldownProofSha256:'c'.repeat(64)},'--out','refused');
+  const read=cli('export/export-cadence-review',d,q,'--verify','review');assert.deepEqual(JSON.parse(ok(read.r)),r);
+  const stale=cli('export/export-cadence-review',d,{...q,pulldownProofSha256:'c'.repeat(64)},'--out','refused');
   assert.notEqual(stale.r.status,0);assert.match(stale.r.stderr,/trusted exact receipt/);assert.ok(!existsSync(stale.p));
   const bad={...q,pulldown:{...q.pulldown,source:{...q.pulldown.source,file:'drift.mov',sha256:movie(d,v,'drift.mov',true)}}};
-  const refuse=cli('export-cadence-review',d,bad,'--out','late-phase-refused');
+  const refuse=cli('export/export-cadence-review',d,bad,'--out','late-phase-refused');
   assert.equal(refuse.r.status,2,refuse.r.stderr+refuse.r.stdout);assert.equal(JSON.parse(refuse.r.stdout).cadence.reason,'fixed-phase-failed-on-held-out-source');assert.ok(!existsSync(refuse.p));
   const forged=structuredClone(r);forged.nativeRows[0].consumed[0].sample++;
   writeFileSync(join(a.p,'cadence-review.json'),JSON.stringify(forged,null,2)+'\n');
-  const mismatch=cli('export-cadence-review',d,q,'--verify','review');assert.equal(mismatch.r.status,1);assert.match(mismatch.r.stderr,/stored cadence receipts differ/);
+  const mismatch=cli('export/export-cadence-review',d,q,'--verify','review');assert.equal(mismatch.r.status,1);assert.match(mismatch.r.stderr,/stored cadence receipts differ/);
 });
 test('plain supplied-language help distinguishes archival source ranges from native capture through public disconnected MCP',{timeout:30000},async t=>{
   const n='offline-cadence-review-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);

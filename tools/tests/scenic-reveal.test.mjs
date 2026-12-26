@@ -168,7 +168,7 @@ test('headless Blender independently ray-tests actual closed reveal and finds hi
 test('real CLI keeps the exact watertight mesh and proof, rejects substituted bytes and refuses existing output folder',async()=>{
   const f=fixture(),dir=await mkdtemp(join(tmpdir(),'scenic-reveal-test-'));
   try{
-    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export-scenic-reveal.mjs');
+    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export/export-scenic-reveal.mjs');
     await writeFile(file,JSON.stringify(f));
     await exec(process.execPath,[cli,'plan',file,out]);
     const r=JSON.parse((await exec(process.execPath,[cli,'check',file,out])).stdout);

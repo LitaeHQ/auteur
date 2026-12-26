@@ -15,7 +15,7 @@ export const api=[
     example:sample+'const p=meshClosure.plan(obj,options);return {state:p.state,topology:p.topology,manifest:p.manifest};'},
   {name:'meshClosure.page',sig:'meshClosure.page(original,{offset=0,length=4608}?)',tags,
     returns:'{state,offset,next,total,sha256,base64,executed:false,visualConfirmed:null}',
-    summary:'Page exact repaired native OBJ bytes. Use tools/export-mesh-closure.mjs for complete local source and retained artifact comparison.',
+    summary:'Page exact repaired native OBJ bytes. Use tools/export/export-mesh-closure.mjs for complete local source and retained artifact comparison.',
     example:sample+'return meshClosure.page(meshClosure.plan(obj,options),{length:96});'},
   {name:'meshClosure.check',sig:'meshClosure.check(obj,options,manifest)',tags,
     returns:'{state,reason?,topology?,sourceFaces?,manifest?,executed:false,visualConfirmed:null}',

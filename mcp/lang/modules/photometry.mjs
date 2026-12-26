@@ -7,7 +7,7 @@ const ex='const p=photometry.profile({format:"auteur.photometry/1",title:"Rehear
 export const api=[
   {name:'photometry.profile',tags,sig:'photometry.profile({format,title,verticalDeg,horizontalDeg,candelaCd,checks,expectedFlux?,openingM?,inputWatts?})',
     returns:'{state:"modeled"|"blocked",totalLumens,downwardLumens,checks,reason?,executed:false,fixtureVerified:null}',
-    summary:'Offline. Validate a full Type C angular candela web with held-out intermediate angles; analytically integrate modeled total/downward lumens and optionally gate on a supplied lumen measurement. Export a real IES distribution via tools/export-photometry-ies.mjs. No luminaire measurement, certification, or render/live control. See docs/photometry.md.',
+    summary:'Offline. Validate a full Type C angular candela web with held-out intermediate angles; analytically integrate modeled total/downward lumens and optionally gate on a supplied lumen measurement. Export a real IES distribution via tools/export/export-photometry-ies.mjs. No luminaire measurement, certification, or render/live control. See docs/photometry.md.',
     example:ex+'return p;'},
   {name:'photometry.intensity',tags,sig:'photometry.intensity(originalProfile,[[verticalDeg,horizontalDeg],...])',
     returns:'{state:"modeled",rows:[{verticalDeg,horizontalDeg,candelaCd}],executed:false,fixtureVerified:null}',
