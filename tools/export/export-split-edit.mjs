@@ -8,9 +8,9 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createSplitEdit} from '../../mcp/lang/modules/split_edit.mjs';
 import {encodeNativeRgbMov} from '../lib/native-rgb-mov.mjs';
-import {probeVideo} from '../conform-edit-picture.mjs';
-import {decodeStereoPCM16} from '../mux-proxy-preview.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
+import {probeVideo} from '../post/conform-edit-picture.mjs';
+import {decodeStereoPCM16} from '../post/mux-proxy-preview.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
 
 const sum=a=>createHash('sha256').update(a).digest('hex'),pack=x=>JSON.stringify(x,null,2)+'\n';
 const usage='Usage: node tools/export/export-split-edit.mjs --spec inputs.json --out NEW_DIR [--frame EDIT_FRAME]';

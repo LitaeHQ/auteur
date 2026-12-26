@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { buildReviewPress } from '../review-press.mjs';
-import { packDeliveryBag } from '../pack-delivery-bag.mjs';
-import { readReviewBag,sha } from '../read-review-bag.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
+import { buildReviewPress } from '../post/review-press.mjs';
+import { packDeliveryBag } from '../post/pack-delivery-bag.mjs';
+import { readReviewBag,sha } from '../post/read-review-bag.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
 
-const cli=fileURLToPath(new URL('../reopen-review-bag.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/reopen-review-bag.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o)+'\n');
 const pix=(n,v,w,h)=>Buffer.from(Array.from({length:3*w*h},(_,i)=>(i+13*n+v)%251));
 const W=144,H=112,fps=24,rate='24/1',sourceFrames=16;

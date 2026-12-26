@@ -6,11 +6,11 @@ import {dirname,join,relative,resolve,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {install} from '../../mcp/lang/modules/witnessed_cut.mjs';
 import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
-import {witnessTake} from '../witness-take.mjs';
-import {buildReviewPress} from '../review-press.mjs';
-import {reopenReviewDesk} from '../reopen-review-bag.mjs';
-import {readReviewBag,decodeReviewJSON} from '../read-review-bag.mjs';
-import {decodeStereoPCM16} from '../mux-proxy-preview.mjs';
+import {witnessTake} from '../post/witness-take.mjs';
+import {buildReviewPress} from '../post/review-press.mjs';
+import {reopenReviewDesk} from '../post/reopen-review-bag.mjs';
+import {readReviewBag,decodeReviewJSON} from '../post/read-review-bag.mjs';
+import {decodeStereoPCM16} from '../post/mux-proxy-preview.mjs';
 
 const need=(v,why)=>{if(!v)throw Error('witnessed cut: '+why);};
 const sha=b=>createHash('sha256').update(b).digest('hex');

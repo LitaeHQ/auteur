@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { api } from '../../mcp/lang/modules/frame_trace.mjs';
-import { movColor } from '../review-press.mjs';
+import { movColor } from '../post/review-press.mjs';
 
 const ready=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0)&&
   spawnSync('python',['-c','import ctypes.util; import PIL; assert ctypes.util.find_library("zbar") and ctypes.util.find_library("qrencode")']).status===0;
@@ -40,7 +40,7 @@ function fixture(root){
     clock:{rate,dropFrame:true},origin:'00:00:59;25',frames:F,raster:[w,h],transfer:'srgb',source:{file:source.file,sha256:source.sha256}}};
 }
 function cli(args){
-  const q=spawnSync(process.execPath,['tools/frame-trace.mjs',...args],{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
+  const q=spawnSync(process.execPath,['tools/post/frame-trace.mjs',...args],{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
   if(q.error)throw q.error;return q;
 }
 function invoke(dir,s,mode,out){

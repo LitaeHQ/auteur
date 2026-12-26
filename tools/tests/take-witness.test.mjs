@@ -41,7 +41,7 @@ function movie(dir,name,alter={}){
 }
 function run(d,p,...args){
   const path=join(d,'witness.json');writeFileSync(path,JSON.stringify(p));
-  return spawnSync(process.execPath,['tools/witness-take.mjs','--spec',path,...args],{encoding:'utf8',timeout:45000,maxBuffer:4<<20});
+  return spawnSync(process.execPath,['tools/post/witness-take.mjs','--spec',path,...args],{encoding:'utf8',timeout:45000,maxBuffer:4<<20});
 }
 test('closed input binds source bytes, exact sampled windows, independent references and signed prior witness',()=>{
   const {globals:{takeWitness:tool},local}=install({GtaError:Error});

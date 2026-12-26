@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { api } from '../../mcp/lang/modules/privacy_cut.mjs';
-import { movColor } from '../review-press.mjs';
+import { movColor } from '../post/review-press.mjs';
 
 const ready=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0);
 const w=110,h=70,N=18,n=w*h,size=n*3,rate='24000/1001';
@@ -65,7 +65,7 @@ function fixture(root,variant){
 }
 function cli(dir,s,out,mode='--out'){
   const p=join(dir,'spec.json');writeFileSync(p,JSON.stringify(s));
-  const q=spawnSync(process.execPath,['tools/privacy-cut.mjs','--spec',p,mode,out],{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
+  const q=spawnSync(process.execPath,['tools/post/privacy-cut.mjs','--spec',p,mode,out],{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
   if(q.error)throw q.error;return q;
 }
 function reopen(p){return run('ffmpeg',[...headers,'-i',p,'-map','0:v:0','-fps_mode','passthrough',

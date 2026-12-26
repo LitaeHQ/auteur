@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {createSplitEdit} from '../../mcp/lang/modules/split_edit.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
 import {cameraFixture} from './split-edit-fixture.mjs';
 
 const make=()=>{const s={images:[]};return {s,...createSplitEdit({GtaError:Error,s})};};

@@ -38,7 +38,7 @@ The tool does **not** copy a noisy picture, pull noise through edges, alter expo
 ```
 
 ```sh
-node tools/grain-continuity.mjs --spec grain.json --out fresh-grain-directory
+node tools/post/grain-continuity.mjs --spec grain.json --out fresh-grain-directory
 ```
 
 ## What earns the deliverable

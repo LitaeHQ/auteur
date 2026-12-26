@@ -80,7 +80,7 @@ Put one supported-rate, mono, signed PCM16 `bell.wav` next to
 ```
 
 ```sh
-node tools/render-room-reflections.mjs --spec room.json --out counter-echo.wav
+node tools/post/render-room-reflections.mjs --spec room.json --out counter-echo.wav
 ```
 
 Use `"impulse":0.5` **instead of** `"sourceFile"` to render only a test

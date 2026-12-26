@@ -13,7 +13,7 @@ const cfg={GtaError:Error};
 const engine=install(cfg),{takeAlign:a}=engine.globals;
 const width=48,height=40,dx=2,dy=3;
 const target=[17,14,32,28],control=[8,10,14,16],effect=[20,18,26,22];
-const cli=fileURLToPath(new URL('../compare-take-stills.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/compare-take-stills.mjs',import.meta.url));
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const inside=(r,x,y)=>x>=r[0]&&x<r[2]&&y>=r[1]&&y<r[3];
 function spec(refs=[[3,3],[40,4],[40,33],[5,34],[17,8],[35,22]],map=([x,y])=>[x+dx,y+dy]) {

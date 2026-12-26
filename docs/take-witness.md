@@ -38,9 +38,9 @@ end is exclusive. Up to 136 selected frames in a bounded source up to 75 s.
 success for any evidence. With Node, FFprobe and FFmpeg already installed:
 
 ```sh
-node tools/witness-take.mjs --spec witness.json
-node tools/witness-take.mjs --spec witness.json --out NEW-proof.json
-node tools/witness-take.mjs --spec witness.json --verify NEW-proof.json
+node tools/post/witness-take.mjs --spec witness.json
+node tools/post/witness-take.mjs --spec witness.json --out NEW-proof.json
+node tools/post/witness-take.mjs --spec witness.json --verify NEW-proof.json
 ```
 
 The local command verifies source bytes, reads strictly increasing native

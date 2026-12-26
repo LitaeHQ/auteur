@@ -1,6 +1,6 @@
 # Recut sound when the picture timing changes
 
-Use `tools/conform-edit-audio.mjs` to turn stereo **source** mixes into
+Use `tools/post/conform-edit-audio.mjs` to turn stereo **source** mixes into
 one stereo WAV that follows an [edit-time plan](edit-time.md). A bell
 in a wide shot can now slow down with that shot, stop during a freeze,
 and give way to a different take at an off-grid cut. This is varispeed:
@@ -38,7 +38,7 @@ frames and the second needs 6,000 at 24 kHz.
 ```
 
 ```sh
-node tools/conform-edit-audio.mjs --spec edit-audio.json --out cut.wav
+node tools/post/conform-edit-audio.mjs --spec edit-audio.json --out cut.wav
 ```
 
 The bell's original frame 4 (sample 4,000) maps to frame 8 (sample
@@ -51,7 +51,7 @@ the original [animatic](animatic.md) with your own source boxes and views.
 Save its first, animated PNG attachment as `cut.png`, then run:
 
 ```sh
-node tools/mux-proxy-preview.mjs --video cut.png --audio cut.wav --out draft.mov
+node tools/post/mux-proxy-preview.mjs --video cut.png --audio cut.wav --out draft.mov
 ```
 
 ## Source coverage and clock

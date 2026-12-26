@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { buildReviewPress } from '../review-press.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
-import { sha } from '../read-review-bag.mjs';
+import { buildReviewPress } from '../post/review-press.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 import { install } from '../../mcp/lang/modules/reel_stitch.mjs';
 
-const cli=fileURLToPath(new URL('../reel-stitch.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/reel-stitch.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o)+'\n');
 const W=128,H=100,N=106,fps=24000/1001,rate='24000/1001';
 function exec(args,opts={}){

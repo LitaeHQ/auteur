@@ -36,7 +36,7 @@ Save `renderSpec` as JSON next to the named input WAVs and follow the
 [offline renderer guide](render-foley.md):
 
 ```sh
-node tools/render-foley.mjs --spec my-footsteps.json --out offline-footsteps.wav
+node tools/post/render-foley.mjs --spec my-footsteps.json --out offline-footsteps.wav
 ```
 
 ## Keep the timing and spatial positions honest

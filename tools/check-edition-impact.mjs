@@ -6,7 +6,7 @@ import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {install} from '../mcp/lang/modules/edition_impact.mjs';
 import {witnessDigest} from '../mcp/lang/modules/take_witness.mjs';
-import {decodeReviewJSON} from './read-review-bag.mjs';
+import {decodeReviewJSON} from './post/read-review-bag.mjs';
 import {checkEditionGuard} from './check-edition-guard.mjs';
 import {buildScreeningWindow} from './export/export-screening-window.mjs';
 

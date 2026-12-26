@@ -44,8 +44,8 @@ Source and witness paths resolve inside the manifest's local directory. If you h
 ```sh
 ffmpeg -framerate 24000/1001 -start_number 0 -i 'mask-%05d.png' -map 0:v:0 -an -sn -dn \
   -c:v png -pix_fmt rgb24 -threads:v 1 -video_track_timescale 24000 local/private-masks.mov
-node tools/privacy-cut.mjs --spec privacy.json --out fresh-redacted-review
-node tools/privacy-cut.mjs --spec privacy.json --verify received.mov
+node tools/post/privacy-cut.mjs --spec privacy.json --out fresh-redacted-review
+node tools/post/privacy-cut.mjs --spec privacy.json --verify received.mov
 ```
 
 Use public MCP `privacyCut.plan` to validate bounds and see the requested redaction spans. That plan reads no pixels and does not certify anything about privacy. Use the local exporter for the actual media check.

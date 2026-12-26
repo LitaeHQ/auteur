@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { install,matteBits } from '../../mcp/lang/modules/proxy_matte.mjs';
-import { createFloat32Scanlines } from '../float32-openexr.mjs';
+import { createFloat32Scanlines } from '../post/float32-openexr.mjs';
 
 const layer='CryptoObject',metaKey='cryptomatte/'+matteBits(layer).toString(16).padStart(8,'0').slice(0,7)+'/';
 const check=(ok,msg)=>{if(!ok)throw new Error('export proxy matte: '+msg);};

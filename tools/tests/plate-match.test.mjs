@@ -11,7 +11,7 @@ import {plateMatchPlan} from '../../mcp/lang/modules/plate_match.mjs';
 import {exportEditorialOtio} from '../../mcp/lang/modules/turnover.mjs';
 import {makePlates,sourcePoints} from './plate-match-fixture.mjs';
 
-const root=resolve(fileURLToPath(new URL('../..',import.meta.url))),cli=join(root,'tools/match-action-plates.mjs');
+const root=resolve(fileURLToPath(new URL('../..',import.meta.url))),cli=join(root,'tools/post/match-action-plates.mjs');
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const read=(d,name)=>JSON.parse(readFileSync(join(d,name),'utf8'));
 const temp=fn=>{

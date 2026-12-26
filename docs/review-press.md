@@ -9,7 +9,7 @@ Review Press takes an offline authored edit and **actual local picture and stere
 3. Run **on the computer with the supplied local media** (Node and FFmpeg/FFprobe required):
 
 ~~~sh
-node tools/review-press.mjs --spec review.json --out night-station-review.tar
+node tools/post/review-press.mjs --spec review.json --out night-station-review.tar
 ~~~
 
 Example `sources` field (replace the digest placeholders with the actual 64 lowercase hex characters):

@@ -75,7 +75,7 @@ The receipts don't carry a session label; the two snapshots add a reported
 identity check, not a cryptographic cross-receipt binding.
 
 ```powershell
-node tools/audit-palette-evidence.mjs $sha evidence.json before.jpg applied.jpg restored.jpg
+node tools/post/audit-palette-evidence.mjs $sha evidence.json before.jpg applied.jpg restored.jpg
 ```
 
 Omit all three image arguments if reporting a blocker before the scene test.

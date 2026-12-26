@@ -159,7 +159,7 @@ test('real export/check CLI on disk, no overwrite, original-brief replay and rej
     const check=JSON.parse((await exec(process.execPath,[cli,'check',input,output])).stdout);
     assert.equal(check.state,'checked');assert.equal(check.artifactsChecked,14);
     await assert.rejects(exec(process.execPath,[cli,'plan',input,output]),x=>x.code===2&&x.stderr.includes('already exists'));
-    const accepted=await exec(process.execPath,[files('archive-first-take.mjs'),'--spec',join(output,'amber.east.take.json')]);
+    const accepted=await exec(process.execPath,[files('post/archive-first-take.mjs'),'--spec',join(output,'amber.east.take.json')]);
     assert.equal(JSON.parse(accepted.stdout).state,'sampled-proxy-review-draft');
     await writeFile(join(output,'amber.east.proxy.png'),Buffer.from('not the emitted PNG'));
     await assert.rejects(exec(process.execPath,[cli,'check',input,output]),x=>x.code===2&&x.stderr.includes('artifact does not match replay'));

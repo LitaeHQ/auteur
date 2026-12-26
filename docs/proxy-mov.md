@@ -1,6 +1,6 @@
 # Put the proxy edit and Foley draft into one playable file
 
-Use `tools/mux-proxy-preview.mjs` to package the original animated PNG
+Use `tools/post/mux-proxy-preview.mjs` to package the original animated PNG
 from [`animatic.render`](animatic.md) and stereo WAV from the
 [offline Foley renderer](render-foley.md) into one local QuickTime MOV.
 This is useful for reviewing when an authored effect lands against a
@@ -16,7 +16,7 @@ static contact strip. The PNG must retain the encoded frame durations
 and offline-proxy label. Then run:
 
 ```sh
-node tools/mux-proxy-preview.mjs --video animatic.png --audio foley.wav --out draft.mov
+node tools/post/mux-proxy-preview.mjs --video animatic.png --audio foley.wav --out draft.mov
 ```
 
 By default the beginning of the WAV is the beginning of the proxy
@@ -30,7 +30,7 @@ For example, at 48 kHz, source sample frame 24,000 starts half a second
 into the WAV:
 
 ```sh
-node tools/mux-proxy-preview.mjs --video animatic.png --audio full_mix.wav \
+node tools/post/mux-proxy-preview.mjs --video animatic.png --audio full_mix.wav \
   --audio-start-frame 24000 --out draft.mov
 ```
 

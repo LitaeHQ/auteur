@@ -133,7 +133,7 @@ test('closed-box overlap areas agree with independent axis-aligned rectangle cal
 
 test('CLI makes an SVG and refuses an overwrite even with a valid second brief',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'auteur-stageprint-test-'));
-  const cli=fileURLToPath(new URL('../stage-print.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../post/stage-print.mjs',import.meta.url));
   const run=promisify(execFile),input=join(dir,'input.json'),output=join(dir,'sheet.svg');
   try {
     await writeFile(input,JSON.stringify({layout:s,options:opts}));

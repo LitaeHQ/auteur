@@ -1,14 +1,14 @@
 # Measure and level a short stereo programme
 
-Use `tools/master-program-wav.mjs` to check a local 48 kHz stereo
+Use `tools/post/master-program-wav.mjs` to check a local 48 kHz stereo
 signed PCM16 WAV and, if possible, deliver a gain-only copy that meets
 your chosen loudness target and peak ceiling. It does not silently
 compress, limit, normalize after clipping, resample, or change the
 source.
 
 ```sh
-node tools/master-program-wav.mjs --measure mix.wav
-node tools/master-program-wav.mjs --master mix.wav --out delivery.wav \
+node tools/post/master-program-wav.mjs --measure mix.wav
+node tools/post/master-program-wav.mjs --master mix.wav --out delivery.wav \
   --target-lufs -23 --ceiling-dbtp -1
 ```
 

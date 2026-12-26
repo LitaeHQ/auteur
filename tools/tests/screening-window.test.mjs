@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/screening_window.mjs';
-import {buildReviewPress} from '../review-press.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
+import {buildReviewPress} from '../post/review-press.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
 
 const tool=install({GtaError:Error});
 const sha=x=>createHash('sha256').update(x).digest('hex');

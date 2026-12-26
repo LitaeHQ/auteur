@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { sha } from '../read-review-bag.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 
-const cli=fileURLToPath(new URL('../stereo-finish.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/stereo-finish.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const W=160,H=96,N=16,rate='24000/1001';
 const chart=[

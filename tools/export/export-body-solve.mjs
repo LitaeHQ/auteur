@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {chartOf,install} from '../../mcp/lang/modules/body_solve.mjs';
 import {install as makeWitness} from '../../mcp/lang/modules/motion_witness.mjs';
 import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
-import {decodeReviewJSON} from '../read-review-bag.mjs';
+import {decodeReviewJSON} from '../post/read-review-bag.mjs';
 import {reconstructMotionWitness} from './export-motion-witness.mjs';
 
 const tool=install({GtaError:Error}),motion=makeWitness({GtaError:Error});

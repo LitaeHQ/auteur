@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/cadence_review.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
-import {readReviewBag} from '../read-review-bag.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
+import {readReviewBag} from '../post/read-review-bag.mjs';
 
 const engine=install({GtaError:Error}), native=engine.globals.cadenceReview;
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -74,7 +74,7 @@ test('replays a two-run supplied decode into exact edit/audio; refuses drift, st
   const d=mkdtempSync(join(tmpdir(),'auteur-cadence-review-case-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const q=spec(),v=frames();q.pulldown.source.sha256=movie(d,v,'archive.mov');
   for(const a of q.pulldown.witnesses)a.sha256RGB=sha(v[a.frame]);
-  const p=cli('pulldown-desk',d,q.pulldown,'--out','cadence');
+  const p=cli('post/pulldown-desk',d,q.pulldown,'--out','cadence');
   ok(p.r);q.pulldownProofSha256=sha(readFileSync(join(p.p,'pulldown-proof.json')));
   const pcm=Buffer.alloc(66000*4);
   for(let i=0;i<pcm.length/4;i++){pcm.writeInt16LE((i*71)%17117-8558,4*i);pcm.writeInt16LE((i*129)%19003-9501,4*i+2);}

@@ -1,6 +1,6 @@
 # Prepare a ramp or hold as a local picture file
 
-Use `tools/conform-edit-picture.mjs` to make the video file required by
+Use `tools/post/conform-edit-picture.mjs` to make the video file required by
 an [editorial turnover](editorial-turnover.md). It reads an authored
 [edit-time spec](edit-time.md) and one local source, then writes a silent
 MOV at the exact requested output frame rate. Native-speed cuts should
@@ -31,7 +31,7 @@ the example needs at least 12 available source frames. Create the
 ```
 
 ```sh
-node tools/conform-edit-picture.mjs --spec picture-conform.json --out prepared/reveal.mov
+node tools/post/conform-edit-picture.mjs --spec picture-conform.json --out prepared/reveal.mov
 ```
 
 Change `segment` to `hold` and write a separate `prepared/hold.mov` for

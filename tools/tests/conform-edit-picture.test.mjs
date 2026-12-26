@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { exportEditorialOtio as turnover } from '../../mcp/lang/modules/turnover.mjs';
-import { planPictureConform } from '../conform-edit-picture.mjs';
+import { planPictureConform } from '../post/conform-edit-picture.mjs';
 
 const WIDTH=16,HEIGHT=16,SIZE=WIDTH*HEIGHT*3;
-const path=fileURLToPath(new URL('../conform-edit-picture.mjs',import.meta.url));
+const path=fileURLToPath(new URL('../post/conform-edit-picture.mjs',import.meta.url));
 function spec() {
   const sources={src:{fps:24,frames:40}};
   return {format:'auteur.picture-conform/1',frameRate:'24000/1001',segment:'slip',

@@ -7,9 +7,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { install as makeEdit } from '../../mcp/lang/modules/edit_time.mjs';
-import { encodeStereoPCM16, renderFoley } from '../render-foley.mjs';
-import { decodeProxyAPNG, decodeStereoPCM16, muxProxyPreview } from '../mux-proxy-preview.mjs';
-import { conformEditAudio as conform } from '../conform-edit-audio.mjs';
+import { encodeStereoPCM16, renderFoley } from '../post/render-foley.mjs';
+import { decodeProxyAPNG, decodeStereoPCM16, muxProxyPreview } from '../post/mux-proxy-preview.mjs';
+import { conformEditAudio as conform } from '../post/conform-edit-audio.mjs';
 
 const rate=24000;
 const asset={file:'wide.wav'};
@@ -163,7 +163,7 @@ function foley() {
 test('CLI + disconnected MCP: Foley → cropped two-source conform → off-grid animatic MOV',{timeout:30000},async t=>{
   const root=mkdtempSync(join(tmpdir(),'auteur-conform-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../conform-edit-audio.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../post/conform-edit-audio.mjs',import.meta.url));
   const file=join(root,'edit.json'),out=join(root,'draft.wav'),movPath=join(root,'preview.mov');
   const go=()=>spawnSync(process.execPath,[cli,'--spec',file,'--out',out],{encoding:'utf8'});
   const s=spec([move('open',0,12,16),{id:'hold',source:'wide',outputFrames:3,holdFrame:12},move('last',0,12,12,'detail')]);

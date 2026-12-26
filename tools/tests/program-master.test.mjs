@@ -10,7 +10,7 @@ import { install } from '../../mcp/lang/modules/program_master.mjs';
 
 const host=()=>install({GtaError:Error});
 const fs=48000;
-const cli=fileURLToPath(new URL('../master-program-wav.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/master-program-wav.mjs',import.meta.url));
 function monoSine(i,f=997) {return Math.sin(2*Math.PI*f*i/fs);}
 function fixture(sec,f) {
   const n=Math.floor(sec*fs),x=Buffer.alloc(44+4*n);

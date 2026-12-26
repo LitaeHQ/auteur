@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { install as makeGait } from '../../mcp/lang/modules/gait_design.mjs';
 import { install } from '../../mcp/lang/modules/foot_foley.mjs';
-import { renderFoley } from '../render-foley.mjs';
+import { renderFoley } from '../post/render-foley.mjs';
 
 const cfg={GtaError:Error};
 const globals=makeGait(cfg).globals;

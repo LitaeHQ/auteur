@@ -15,7 +15,7 @@ export const api=[
     example:profileExample+'return timecodeIngest.label(cfg,[1799,1800,17982,2589408]);'},
   {name:'timecodeIngest.plan',tags,sig:'timecodeIngest.plan({format,title,clock,origin,frames,clips,minSharedFrames?})',
     returns:'{state:"planned"|"blocked",angles,commonSpan,origin,exclusiveEnd,externalSyncVerified:null,executed:false}',
-    summary:'Offline. Lay native clip ranges on parallel angle tracks using supplied start labels and explicit day epochs. Preserve relative gaps, handles and shared overlap without inventing subframes or camera sync. CLI tools/ingest-timecode.mjs verifies MOV timecode metadata and actual contiguous PTS before emitting an editable OTIO stack.',
+    summary:'Offline. Lay native clip ranges on parallel angle tracks using supplied start labels and explicit day epochs. Preserve relative gaps, handles and shared overlap without inventing subframes or camera sync. CLI tools/post/ingest-timecode.mjs verifies MOV timecode metadata and actual contiguous PTS before emitting an editable OTIO stack.',
     example:alignExample+'return p;'},
   {name:'timecodeIngest.framesAt',tags,sig:'timecodeIngest.framesAt(originalPlan,[editFrame,...])',
     returns:'{state:"mapped",rows:[{editFrame,code,day,angles}],externalSyncVerified:null,executed:false}',

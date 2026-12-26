@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { api } from '../../mcp/lang/modules/picture_alternates.mjs';
-import { movColor } from '../review-press.mjs';
+import { movColor } from '../post/review-press.mjs';
 
 const ready=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0);
 const w=120,h=68,F=18,sz=w*h*3,rate='24000/1001';
@@ -60,7 +60,7 @@ function fixture(dir,variant){
 }
 function invoke(dir,s,flags){
   const spec=join(dir,'spec.json');writeFileSync(spec,JSON.stringify(s));
-  return exec(process.execPath,['tools/picture-alternates.mjs','--spec',spec,...flags]);
+  return exec(process.execPath,['tools/post/picture-alternates.mjs','--spec',spec,...flags]);
 }
 function readRGB(p,track,one=false){
   return cmd('ffmpeg',[...headers,'-i',p,...(track===null?[]:['-map','0:v:'+track]),

@@ -9,9 +9,9 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {inflateSync,crc32} from 'node:zlib';
 import {install,firstTakeArchiveDraft} from '../../mcp/lang/modules/first_take.mjs';
-import {archiveFirstTake} from '../archive-first-take.mjs';
+import {archiveFirstTake} from '../post/archive-first-take.mjs';
 
-const cli=fileURLToPath(new URL('../archive-first-take.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/archive-first-take.mjs',import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function authored(){
   return {
@@ -214,7 +214,7 @@ test('actionable authoring diagnostics name the missing or unrecognized field wi
   assert.deepEqual(schema.fields.find(x=>x.path==='spec').required,['format','title','scene','clock','views','initial','repairs','checks']);
   assert.ok(schema.fields.some(x=>x.path==='scene.boxes.<role>'&&x.required.includes('min')));
   assert.ok(schema.fields.some(x=>x.path==='checks[]'&&x.required.includes('minVisiblePermille')));
-  assert.ok(schema.archive.command.includes('tools/archive-first-take.mjs'));
+  assert.ok(schema.archive.command.includes('tools/post/archive-first-take.mjs'));
   const unknown=authored();unknown.actors={};
   assert.throws(()=>p.rehearse(unknown),/first-take spec has unknown field: actors; accepted fields:.*scene.*firstTake\.schema\(\)/);
   const missing=authored();delete missing.clock.den;
@@ -226,7 +226,7 @@ test('actionable authoring diagnostics name the missing or unrecognized field wi
   const a=p.rehearse(authored(),{attach:false});
   assert.equal(p.archivePlan(a).state,'blocked');assert.equal(p.archivePlan(a).command,undefined);
   const fixed=p.repair(a,'clear',{attach:false}),archive=p.archivePlan(fixed);
-  assert.deepEqual(archive.command,['node','tools/archive-first-take.mjs','--spec','SPEC.json','--choose','clear','--expect',fixed.attempt.attemptSha256,'--out','REVIEW.tar']);
+  assert.deepEqual(archive.command,['node','tools/post/archive-first-take.mjs','--spec','SPEC.json','--choose','clear','--expect',fixed.attempt.attemptSha256,'--out','REVIEW.tar']);
   assert.ok(archive.members.includes('initial-proxy.png')&&archive.members.includes('selected-proxy.png'));
   assert.equal(archive.promoted,false);assert.equal(archive.humanReview,null);
   assert.throws(()=>p.archivePlan({...fixed}),/original first-take result/);
@@ -249,7 +249,7 @@ test('fresh plain-language offline direction reaches public schema and executabl
     const t=tools.content.find(x=>x.type==='text').text;
     assert.equal(Boolean(tools.isError),false,t);assert.equal(tools._meta.requests,0,t);
     const data=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(data.route,[['firstTake.rehearse','offline']]);assert.ok(data.archive.includes('tools/archive-first-take.mjs'));
+    assert.deepEqual(data.route,[['firstTake.rehearse','offline']]);assert.ok(data.archive.includes('tools/post/archive-first-take.mjs'));
     assert.ok(data.methods.includes('firstTake.archivePlan'));assert.ok(data.required.includes('checks'));
     const live=await call('help',{goal:'Film the first take in Story Mode and move the camera around the van'});
     const l=live.content.find(x=>x.type==='text').text;

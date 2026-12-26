@@ -22,7 +22,7 @@ function exec(c,args){
 function cli(dir,s,out,mode='--out'){
   const p=join(dir,'spec.json');
   writeFileSync(p,JSON.stringify(s));
-  const result=exec(process.execPath,['tools/caption-transmission.mjs','--spec',p,mode,out]);
+  const result=exec(process.execPath,['tools/post/caption-transmission.mjs','--spec',p,mode,out]);
   return result;
 }
 function frame(code){

@@ -30,7 +30,7 @@ container timecode tag to agree. A tag alone does not count.
 ```
 
 ```sh
-node tools/ingest-timecode.mjs --spec angles.json --out matched.otio
+node tools/post/ingest-timecode.mjs --spec angles.json --out matched.otio
 ```
 
 The output is written beside the specification to preserve local media

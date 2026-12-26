@@ -141,7 +141,7 @@ test('the offline audit accepts real verifyOne receipt shape, exact check names 
 
 test('CLI validates actual explicit file bytes, strips private session information, and returns a hold code',async()=>{
   const folder=await mkdtemp(join(tmpdir(),'auteur-palette-audit-'));
-  const cli=fileURLToPath(new URL('../audit-palette-evidence.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../post/audit-palette-evidence.mjs',import.meta.url));
   const run=promisify(execFile),f=fixture(),packet=join(folder,'bundle.json');
   try{
     await writeFile(packet,JSON.stringify(f.input));

@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join,dirname } from 'node:path';
 import { existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { buildReviewPress } from '../review-press.mjs';
-import { buildReelStitch } from '../reel-stitch.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
-import { sha } from '../read-review-bag.mjs';
+import { buildReviewPress } from '../post/review-press.mjs';
+import { buildReelStitch } from '../post/reel-stitch.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 
-const cli=fileURLToPath(new URL('../release-ladder.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/release-ladder.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const W=128,H=128,N=33,fps=24,rate='24/1';
 function exec(args,opts={}){

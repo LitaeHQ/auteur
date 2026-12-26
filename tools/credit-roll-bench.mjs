@@ -6,9 +6,9 @@ import { fileURLToPath,pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { install as makeRoll,eligibleText } from '../mcp/lang/modules/credit_roll_bench.mjs';
-import { videoShape,sourceCheck } from './reopen-review-bag.mjs';
-import { movColor } from './review-press.mjs';
-import { decodeReviewJSON,sha } from './read-review-bag.mjs';
+import { videoShape,sourceCheck } from './post/reopen-review-bag.mjs';
+import { movColor } from './post/review-press.mjs';
+import { decodeReviewJSON,sha } from './post/read-review-bag.mjs';
 
 const need=(x,msg)=>{if(!x)throw new Error('Credit Roll Bench: '+msg);};
 class Rejection extends Error{constructor(reason,details){super(reason);this.details=details;}}

@@ -6,8 +6,8 @@ import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/review_seal.mjs';
-import {buildReviewPress} from '../review-press.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
+import {buildReviewPress} from '../post/review-press.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
 
 const tool=install({GtaError:Error});
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -22,7 +22,7 @@ function exec(k,a,input,enc=null){
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function put(d,name,q){const f=join(d,name);writeFileSync(f,JSON.stringify(q,null,2)+'\n');return f;}
-function cli(d,x,args){return exec(process.execPath,['tools/review-seal.mjs','--spec',put(d,'input.json',x),...args],undefined,'utf8');}
+function cli(d,x,args){return exec(process.execPath,['tools/post/review-seal.mjs','--spec',put(d,'input.json',x),...args],undefined,'utf8');}
 function createArchive(d){
   const w=48,H=32,N=8,b=Buffer.alloc(w*H*3*N);
   for(let i=0;i<b.length;i++)b[i]=(i*71+(i>>10)*51)%237;

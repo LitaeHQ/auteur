@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
-import {createFloat32Scanlines} from '../../../tools/float32-openexr.mjs';
+import {createFloat32Scanlines} from '../../../tools/post/float32-openexr.mjs';
 
 const tags=['Cryptomatte','object ID','coverage masks','OpenEXR','multirank','offline'];
 export const api=[

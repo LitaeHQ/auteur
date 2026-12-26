@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/binaural_preview.mjs';
-import { renderBinauralPreview } from '../render-binaural-preview.mjs';
+import { renderBinauralPreview } from '../post/render-binaural-preview.mjs';
 
-const cli=fileURLToPath(new URL('../render-binaural-preview.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/render-binaural-preview.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.binauralPreview;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' != '+y);
 function scene(){

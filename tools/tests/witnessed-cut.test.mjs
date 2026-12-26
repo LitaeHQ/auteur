@@ -6,9 +6,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/witnessed_cut.mjs';
-import {witnessTake} from '../witness-take.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
-import {readReviewBag} from '../read-review-bag.mjs';
+import {witnessTake} from '../post/witness-take.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
+import {readReviewBag} from '../post/read-review-bag.mjs';
 const W=112,H=64,N=30,R=[235,145,37],hash=b=>createHash('sha256').update(b).digest('hex');
 const can=cmd=>spawnSync(cmd,['-version'],{timeout:5000}).status===0;
 function makeReview(file,sha256,profile,time){

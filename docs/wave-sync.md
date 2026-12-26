@@ -47,7 +47,7 @@ different actor reading the same words.
 ```
 
 ```sh
-node tools/conform-wave-sync.mjs --spec sync.json --out synced.wav
+node tools/post/conform-wave-sync.mjs --spec sync.json --out synced.wav
 ```
 
 A positive reported offset means **read a later take sample at reference zero**.

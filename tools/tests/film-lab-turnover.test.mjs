@@ -43,7 +43,7 @@ function fixture(root,repeat=false){
 }
 function cli(dir,s,out,mode='--out'){
   const p=join(dir,'spec.json');writeFileSync(p,JSON.stringify(s));
-  return call(process.execPath,['tools/film-lab-turnover.mjs','--spec',p,mode,out]);
+  return call(process.execPath,['tools/post/film-lab-turnover.mjs','--spec',p,mode,out]);
 }
 const report=out=>JSON.parse(readFileSync(join(out,'film-lab-proof.json'),'utf8'));
 function realDPX(p){

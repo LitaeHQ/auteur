@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
-import { sha } from '../read-review-bag.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 
-const cli=fileURLToPath(new URL('../adr-bridge.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/adr-bridge.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const hz=48000,frames=72,total=frames*2000;
 function command(binary,args,opts={}){

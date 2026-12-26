@@ -9,9 +9,9 @@ import {pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 import {install} from '../mcp/lang/modules/edition_guard.mjs';
 import {witnessDigest} from '../mcp/lang/modules/take_witness.mjs';
-import {readReviewBag,decodeReviewJSON,maxArchive} from './read-review-bag.mjs';
-import {reopenReviewDesk} from './reopen-review-bag.mjs';
-import {decodeStereoPCM16} from './mux-proxy-preview.mjs';
+import {readReviewBag,decodeReviewJSON,maxArchive} from './post/read-review-bag.mjs';
+import {reopenReviewDesk} from './post/reopen-review-bag.mjs';
+import {decodeStereoPCM16} from './post/mux-proxy-preview.mjs';
 
 const tool=install({GtaError:Error});
 const sha=b=>createHash('sha256').update(b).digest('hex');

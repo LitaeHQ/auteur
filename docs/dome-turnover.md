@@ -48,7 +48,7 @@ This is not a capture tool, a camera or parallax solve, tone mapping, or a metho
 ```
 
 ```sh
-node tools/dome-turnover.mjs --spec dome.json --out fresh-probe-directory
+node tools/post/dome-turnover.mjs --spec dome.json --out fresh-probe-directory
 ```
 
 Use public MCP `domeTurnover.plan(manifest)` first if you need to check input bounds and orientation conventions. It has no file access and makes no media verification claim. The local command writes a fresh result only after all gates pass.

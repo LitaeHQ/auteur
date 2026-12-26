@@ -38,7 +38,7 @@ Call `surroundStage.plan` in Auteur MCP to check a routing plan without opening 
 The actual stereo fold uses L = FL + 0.7071 × (FC + SL), R = FR + 0.7071 × (FC + SR), then the declared `foldGainDb` (default -6 dB). `checks` are independent observation windows, not optimization targets. Each names expected channels, a minimum share of actual decoded channel energy, and optional `minActiveDb` so silence can't win. `minFoldDb` compares the actual folded energy with the incoherent sum predicted by the contributing decoded 5.1 channels. `minMonoDb` checks the combined stereo against a mono compatibility reference. Add these checks where the dialogue/effect needs to survive a fold; intentionally out-of-phase effects may otherwise be valid. A destructive fold fails even if the 5.1 channel routing matches.
 
 ~~~sh
-node tools/surround-stage.mjs --spec surround.json --out verified-surround
+node tools/post/surround-stage.mjs --spec surround.json --out verified-surround
 ~~~
 
 Node, FFprobe, and FFmpeg are required. The local exporter independently reopens both WAVE layouts, decodes all actual PCM, checks the exact fold against the decoded 5.1 channels, and then applies the declared energy and phase requirements to the actual signals. Peaks exceeding the digital sample ceiling or a failed witness leave no output folder.

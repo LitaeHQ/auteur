@@ -10,8 +10,8 @@ import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
 import {encodeSdrProofRgba} from '../../mcp/lang/modules/caption_desk.mjs';
 import {decodeSuppliedRGB,opaqueRGBA} from '../../mcp/lang/supplied-raster.mjs';
 import {markerComponents} from '../../mcp/lang/marker-components.mjs';
-import {createFloat32Scanlines} from '../float32-openexr.mjs';
-import {decodeReviewJSON} from '../read-review-bag.mjs';
+import {createFloat32Scanlines} from '../post/float32-openexr.mjs';
+import {decodeReviewJSON} from '../post/read-review-bag.mjs';
 
 const tool=install({GtaError:Error}),lens=makeLens({GtaError:Error}),warp=lens.globals.lensWarp;
 const sha=b=>createHash('sha256').update(b).digest('hex'),bytes=x=>Buffer.from(JSON.stringify(x,null,2)+'\n');

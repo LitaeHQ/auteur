@@ -9,9 +9,9 @@ import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {install} from '../../mcp/lang/modules/cadence_review.mjs';
 import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
-import {restorePulldown} from '../pulldown-desk.mjs';
-import {witnessTake} from '../witness-take.mjs';
-import {decodeReviewJSON} from '../read-review-bag.mjs';
+import {restorePulldown} from '../post/pulldown-desk.mjs';
+import {witnessTake} from '../post/witness-take.mjs';
+import {decodeReviewJSON} from '../post/read-review-bag.mjs';
 
 const tool=install({GtaError:Error});
 const sha=b=>createHash('sha256').update(b).digest('hex');

@@ -62,7 +62,7 @@ const run=(id,cycles=4,learnCycles=2)=>({id,cycles,learnCycles});
 function runCLI(dir,s,folder){
   const spec=join(dir,folder+'.json'),out=join(dir,folder);
   writeFileSync(spec,JSON.stringify(s));
-  const q=spawnSync(process.execPath,['tools/pulldown-desk.mjs','--spec',spec,'--out',out],
+  const q=spawnSync(process.execPath,['tools/post/pulldown-desk.mjs','--spec',spec,'--out',out],
     {encoding:'utf8',timeout:85000,maxBuffer:4<<20});
   if(q.error)throw q.error;
   return {q,out};

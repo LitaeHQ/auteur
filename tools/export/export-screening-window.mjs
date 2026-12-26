@@ -9,10 +9,10 @@ import {pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/screening_window.mjs';
 import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
-import {verifyAudio,movColor} from '../review-press.mjs';
-import {videoShape,frameHashes,reopenReviewDesk,decodeShownPacket} from '../reopen-review-bag.mjs';
-import {readReviewBag,decodeReviewJSON,maxArchive} from '../read-review-bag.mjs';
-import {decodeStereoPCM16} from '../mux-proxy-preview.mjs';
+import {verifyAudio,movColor} from '../post/review-press.mjs';
+import {videoShape,frameHashes,reopenReviewDesk,decodeShownPacket} from '../post/reopen-review-bag.mjs';
+import {readReviewBag,decodeReviewJSON,maxArchive} from '../post/read-review-bag.mjs';
+import {decodeStereoPCM16} from '../post/mux-proxy-preview.mjs';
 
 const tool=install({GtaError:Error});
 const sha=b=>createHash('sha256').update(b).digest('hex');

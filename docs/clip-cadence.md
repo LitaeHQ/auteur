@@ -47,7 +47,7 @@ without an FPS overlay, edit, or changing effects.
 ```
 
 ```sh
-node tools/audit-clip-cadence.mjs --in short-capture.mkv --spec audit.json --out receipt.json
+node tools/post/audit-clip-cadence.mjs --in short-capture.mkv --spec audit.json --out receipt.json
 ```
 
 Use `{"num":60000,"den":1001}` for an exact 59.94-Hz

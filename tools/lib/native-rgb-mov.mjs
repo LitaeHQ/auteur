@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {probeVideo} from '../conform-edit-picture.mjs';
+import {probeVideo} from '../post/conform-edit-picture.mjs';
 const sum=b=>createHash('sha256').update(b).digest('hex');
 function bounded(p){
   const n=statSync(p);

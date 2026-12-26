@@ -66,7 +66,7 @@ positions and independent files:
 ```
 
 ```sh
-node tools/restore-moving-clean.mjs --spec job.json --out NEW_review_folder
+node tools/post/restore-moving-clean.mjs --spec job.json --out NEW_review_folder
 ```
 
 Paths are explicit, bounded regular files under the specification directory;

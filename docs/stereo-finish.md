@@ -15,7 +15,7 @@ It complements `stereoRig` (an authored camera model) and `stereoPlate` (dense d
 Call `stereoFinish.plan` in Auteur MCP to check a candidate specification without reading media. Save the original plan input as `pair.json`, with the local video files relative to it:
 
 ~~~sh
-node tools/stereo-finish.mjs --spec pair.json --out verified-stereo
+node tools/post/stereo-finish.mjs --spec pair.json --out verified-stereo
 ~~~
 
 Both clips must fit the bounded preview scope: up to six seconds and 192 frames, eye raster 64–480 pixels wide by 48–270 high; this first tool is for small stereo editorial previews, not a feature-length 4K master. Node, FFprobe, and FFmpeg are required.

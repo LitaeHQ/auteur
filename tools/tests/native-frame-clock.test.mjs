@@ -8,13 +8,13 @@ import { mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/edit_time.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
 
 const fps=24000/1001,rate='24000/1001',frames=90,preset=(rate=fps,length=frames)=>({fps,
   sources:{native:{fps:rate,frames:240}},
   segments:[{id:'steady',source:'native',outputFrames:frames,pins:[{at:0,frame:4},{at:frames,frame:4+length}]}]});
 const hash=x=>createHash('sha256').update(x).digest('hex');
-const cli=fileURLToPath(new URL('../review-press.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/review-press.mjs',import.meta.url));
 function command(bin,args,options={}){
   const r=spawnSync(bin,args,{timeout:35000,maxBuffer:8<<20,...options});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;

@@ -8,11 +8,11 @@ import { spawnSync } from 'node:child_process';
 import { python } from '../python.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/delivery_bag.mjs';
-import { packDeliveryBag } from '../pack-delivery-bag.mjs';
+import { packDeliveryBag } from '../post/pack-delivery-bag.mjs';
 import { exportEditorialOtio } from '../export/export-edit-otio.mjs';
-import { renderBinauralPreview } from '../render-binaural-preview.mjs';
+import { renderBinauralPreview } from '../post/render-binaural-preview.mjs';
 
-const cli=fileURLToPath(new URL('../pack-delivery-bag.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/pack-delivery-bag.mjs',import.meta.url));
 const h=install({GtaError:Error}).globals.deliveryBag,sha=b=>createHash('sha256').update(b).digest('hex');
 const encode=x=>Buffer.from(JSON.stringify(x));
 function dry(){

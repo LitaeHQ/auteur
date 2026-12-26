@@ -16,9 +16,9 @@ Save this as `slate.json`:
 ```
 
 ```sh
-node tools/av-slate.mjs --make --spec slate.json --out clean.mov
-node tools/av-slate.mjs --audit clean.mov
-node tools/av-slate.mjs --audit roundtrip.mov --tolerance-ms 2
+node tools/post/av-slate.mjs --make --spec slate.json --out clean.mov
+node tools/post/av-slate.mjs --audit clean.mov
+node tools/post/av-slate.mjs --audit roundtrip.mov --tolerance-ms 2
 ```
 
 The first command creates emitted picture frames containing four

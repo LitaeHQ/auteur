@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { install } from '../../mcp/lang/modules/review_press.mjs';
-import { packDeliveryBag } from '../pack-delivery-bag.mjs';
-import { reopenReviewDesk } from '../reopen-review-bag.mjs';
+import { packDeliveryBag } from '../post/pack-delivery-bag.mjs';
+import { reopenReviewDesk } from '../post/reopen-review-bag.mjs';
 
-const cli=fileURLToPath(new URL('../review-press.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/review-press.mjs',import.meta.url));
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const renderRate='30000/1001',sourceRate='24000/1001',W=64,H=40;
 const tempo=(q)=>q.split('/').map(Number).reduce((a,b)=>a/b);

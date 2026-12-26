@@ -85,7 +85,7 @@ function fixture(root,variant,targetSaturated=false){
 function cli(dir,s,name){
   const j=join(dir,name+'.json'),out=join(dir,name);
   writeFileSync(j,JSON.stringify(s));
-  const q=spawnSync(process.execPath,['tools/grain-continuity.mjs','--spec',j,'--out',out],
+  const q=spawnSync(process.execPath,['tools/post/grain-continuity.mjs','--spec',j,'--out',out],
     {encoding:'utf8',timeout:85000,maxBuffer:4<<20});
   if(q.error)throw q.error;return {q,out};
 }

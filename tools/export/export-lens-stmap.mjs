@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/lens_warp.mjs';
-import { createFloat32Scanlines } from '../float32-openexr.mjs';
+import { createFloat32Scanlines } from '../post/float32-openexr.mjs';
 
 const must=(ok,why)=>{if(!ok)throw new Error('lens STMap: '+why);};
 const format='auteur.lens-stmap/1';

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { install as makeFoley } from '../../mcp/lang/modules/foley.mjs';
-import { parseMonoPCM16,renderFoley } from '../render-foley.mjs';
+import { parseMonoPCM16,renderFoley } from '../post/render-foley.mjs';
 
 const rate=24000;
 const point=pos=>[{atMs:0,pos}];
@@ -104,7 +104,7 @@ test('bad WAV format, silent/cutoff slices and escaping asset declarations produ
 
 test('CLI makes a real exclusive local WAV and refuses to replace it',()=>{
   const dir=mkdtempSync(join(tmpdir(),'foley-render-')), config=join(dir,'spec.json'), wav=join(dir,'draft.wav');
-  const cli=fileURLToPath(new URL('../render-foley.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../post/render-foley.mjs',import.meta.url));
   try {
     writeFileSync(config,JSON.stringify(defaultSpec));
     writeFileSync(join(dir,'tap.wav'),source(3000));

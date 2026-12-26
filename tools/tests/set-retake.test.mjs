@@ -170,7 +170,7 @@ test('CLI hands another editor six ordinary inputs that work in original public 
     const c=JSON.parse(await readFile(join(out,'card.json'),'utf8'));
     const a=await readFile(join(review,'blue.east.proxy.png'));
     assert.equal(sha(a),c.proofs.blue.pngSha256);
-    const archive=await exec(process.execPath,[files('archive-first-take.mjs'),'--spec',join(out,'first-take.json')]);
+    const archive=await exec(process.execPath,[files('post/archive-first-take.mjs'),'--spec',join(out,'first-take.json')]);
     assert.equal(JSON.parse(archive.stdout).state,'sampled-proxy-review-draft');
     await assert.rejects(exec(process.execPath,[cli,'plan',input,out,'clear']),/already exists/);
     await writeFile(join(out,'first-take.json'),'{}');

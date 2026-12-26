@@ -1,6 +1,6 @@
 # Render an audible Foley draft without opening the game
 
-Use `tools/render-foley.mjs` to mix your own short sounds into a real
+Use `tools/post/render-foley.mjs` to mix your own short sounds into a real
 stereo PCM WAV. It applies the moving listener/emitter geometry,
 attenuation, fades, stereo pan and selected trims from
 [`foley.plan`](foley.md). It does not record, play, or modify any game
@@ -28,7 +28,7 @@ Put a mono PCM16 `tap.wav` next to this `cue-mix.json`:
 From the repository checkout:
 
 ```sh
-node tools/render-foley.mjs --spec cue-mix.json --out offline-preview.wav
+node tools/post/render-foley.mjs --spec cue-mix.json --out offline-preview.wav
 ```
 
 The example puts the selected 260 ms of `tap.wav` into a moving stereo

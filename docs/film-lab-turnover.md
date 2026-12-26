@@ -37,8 +37,8 @@ Program/sample example:
 ```
 
 ```sh
-node tools/film-lab-turnover.mjs --spec film-lab.json --out fresh-lab-directory
-node tools/film-lab-turnover.mjs --spec film-lab.json --verify received-lab-directory
+node tools/post/film-lab-turnover.mjs --spec film-lab.json --out fresh-lab-directory
+node tools/post/film-lab-turnover.mjs --spec film-lab.json --verify received-lab-directory
 ```
 
 Public MCP `filmLab.plan` only checks the manifest, separates visible/handle spans and shows how the media will be numbered. It doesn't read pictures. The local exporter writes a fresh directory only after all image evidence passes. The received-package check needs the original pinned inputs and approved manifest and makes no edit or publishing action. It rejects unexpectedly added files, symlinks or header metadata, missing frames, altered timing, different picture codes, an edit/receipt change or imprecise input without rewriting or repairing anyone's file.

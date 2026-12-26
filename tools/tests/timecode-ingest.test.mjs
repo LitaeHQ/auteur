@@ -8,9 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { python } from '../python.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/timecode_ingest.mjs';
-import { ingestTimecode } from '../ingest-timecode.mjs';
+import { ingestTimecode } from '../post/ingest-timecode.mjs';
 
-const cli=fileURLToPath(new URL('../ingest-timecode.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/ingest-timecode.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.timecodeIngest;
 const epoch=2589408;
 const clock={rate:'30000/1001',dropFrame:true};

@@ -193,7 +193,7 @@ function assets(root,neg=null){
 }
 test('local-file workflow emits checked asset hashes, blocks rebaking contradicted pixels, and never overwrites',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-moving-clean-test-'));
-  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/restore-moving-clean.mjs','--spec',spec,'--out',out],{encoding:'utf8'});
+  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/post/restore-moving-clean.mjs','--spec',spec,'--out',out],{encoding:'utf8'});
   try{
     const one=assets(home),out=join(home,'good'),run=invoke(one.spec,out);
     assert.equal(run.status,0,run.stderr);

@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/clip_cadence.mjs';
-import { auditClipCadence } from '../audit-clip-cadence.mjs';
+import { auditClipCadence } from '../post/audit-clip-cadence.mjs';
 
-const cli=fileURLToPath(new URL('../audit-clip-cadence.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/audit-clip-cadence.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.clipCadence;
 const format='auteur.clip-cadence/1',near=(a,b,n)=>assert.ok(Math.abs(a-b)<n,a+' != '+b);
 const trace=(i,code,control=20)=>({pts:i*1001,luma:Array(16).fill(code),control:Array(16).fill(control)});

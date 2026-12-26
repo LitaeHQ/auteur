@@ -7,7 +7,7 @@ Use Reel Stitch when several short chapters already have real Review Press deliv
 3. Build the programme in a **new** directory:
 
 ~~~sh
-node tools/reel-stitch.mjs --spec programme.json --out verified-programme
+node tools/post/reel-stitch.mjs --spec programme.json --out verified-programme
 ~~~
 
 Example plan (substitute your actual lowercase SHA-256 values and package keys):

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/room_sound.mjs';
-import { renderRoomReflections } from '../render-room-reflections.mjs';
+import { renderRoomReflections } from '../post/render-room-reflections.mjs';
 
 const {roomSound:model}=install({GtaError:Error}).globals;
 const scene={listener:{pos:[0,0,1.2],forward:[0,1,0]},emitter:[0,4,1.2],dryDb:0,wetDb:0,
@@ -125,7 +125,7 @@ test('does not insert a dry signal, silently clip or hide the missing source',()
 test('CLI makes an exclusive stereo WAV from an actual mono sound without touching input',t=>{
   const root=mkdtempSync(join(tmpdir(),'auteur-room-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../render-room-reflections.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../post/render-room-reflections.mjs',import.meta.url));
   const spec=join(root,'room.json'),dest=join(root,'rehearsal.wav'),src=join(root,'bell.wav');
   const first=mono([0,13000,-4000,8000]),{impulse,...base}=core;
   writeFileSync(src,first);

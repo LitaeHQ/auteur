@@ -34,7 +34,7 @@ encoding. Put them next to `comparison.json`:
 ```
 
 ```sh
-node tools/compare-take-stills.mjs --spec comparison.json --out delta.png
+node tools/post/compare-take-stills.mjs --spec comparison.json --out delta.png
 ```
 
 That fixture describes a two-pixel rightward and one-pixel downward

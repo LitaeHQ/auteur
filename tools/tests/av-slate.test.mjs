@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/av_slate.mjs';
 
 const {avSlate}=install({GtaError:Error}).globals;
-const cli=fileURLToPath(new URL('../av-slate.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/av-slate.mjs',import.meta.url));
 function fixture(t) {
   const d=mkdtempSync(join(tmpdir(),'auteur-av-check-'));
   t.after(()=>rmSync(d,{recursive:true,force:true}));

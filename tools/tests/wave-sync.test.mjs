@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/wave_sync.mjs';
-import { conformWaveSync } from '../conform-wave-sync.mjs';
+import { conformWaveSync } from '../post/conform-wave-sync.mjs';
 
-const cli=fileURLToPath(new URL('../conform-wave-sync.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/conform-wave-sync.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.waveSync;
 const near=(a,b,t)=>assert.ok(Math.abs(a-b)<t,a+' != '+b);
 const rate=48000;

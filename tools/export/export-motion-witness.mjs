@@ -9,7 +9,7 @@ import {axesFromRotation} from '../../mcp/lang/modules/spatial.mjs';
 import {witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
 import {markerComponents} from '../../mcp/lang/marker-components.mjs';
 import {decodeSuppliedRGB} from '../../mcp/lang/supplied-raster.mjs';
-import {decodeReviewJSON} from '../read-review-bag.mjs';
+import {decodeReviewJSON} from '../post/read-review-bag.mjs';
 
 const tool=install({GtaError:Error}),solve=makeLandmarks({GtaError:Error}).globals.landmarks.triangulate;
 const sha=b=>createHash('sha256').update(b).digest('hex');

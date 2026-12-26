@@ -31,9 +31,9 @@ This is picture-only interchange. It does not choose the best edit, solve camera
 ```
 
 ```sh
-node tools/picture-alternates.mjs --spec alternate-spec.json --out fresh-alternate-directory
-node tools/picture-alternates.mjs --spec alternate-spec.json --verify received.mov
-node tools/picture-alternates.mjs --spec alternate-spec.json \
+node tools/post/picture-alternates.mjs --spec alternate-spec.json --out fresh-alternate-directory
+node tools/post/picture-alternates.mjs --spec alternate-spec.json --verify received.mov
+node tools/post/picture-alternates.mjs --spec alternate-spec.json \
   --from received.mov --extract detail --out fresh-selected-directory
 ```
 

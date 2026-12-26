@@ -58,14 +58,14 @@ const cards = [
   { id:'review-motion', method:'takeWitness.plan', methods:[],
     needs:['original-video','fixed-reference-regions'],
     should:(q,h)=>((movie.test(q)||h('original-video'))&&visualIntent.test(q)&&(h('original-video')||goalIntro.test(q)||q.endsWith('?'))),
-    local:'node tools/witness-take.mjs --spec WITNESS.json --out NEW-proof.json',
+    local:'node tools/post/witness-take.mjs --spec WITNESS.json --out NEW-proof.json',
     result:'One supplied clip: sampled target movement or presence, exact decoded RGB digests and presentation timestamps.',
     limit:'No camera control, physical target identity, scene clearance or world cleanup claim. Controls and event windows must be authored.' },
   { id:'match-independent-action', method:'plateMatch.plan', methods:[],
     needs:['marker-plates','planar-control-map'],
     should:(q,h)=>/\b(?:match|align|join|sync|agree|edit|cut)\w*\b/.test(q)&&/\b(?:action|phase|motion|move\w*|direction|markers?|plates?)\b/.test(q)&&
       (h('marker-plates')||/\b(?:two|separate|independent|different|another|across)\b/.test(q)&&/\b(?:takes?|views?|clips?|angles?|plates?|cameras?)\b/.test(q)),
-    local:'node tools/match-action-plates.mjs --spec PLATES.json --name NEW-NAME',
+    local:'node tools/post/match-action-plates.mjs --spec PLATES.json --name NEW-NAME',
     result:'Separately calibrate the two views, distinguish shown previous frame from matched phase, and preserve native reference trims.',
     limit:'Fixed-view marked planar rehearsals only; picture-only draft, not global clip synchronization, 3D solve, gameplay or release.' },
   { id:'finish-witnessed-cut', method:'witnessedCut.plan', methods:[],
@@ -92,13 +92,13 @@ const cards = [
     should:(q,h)=>/\b(?:fram\w*|occlu\w*|hide\w*|hid\w*|block\w*|silhouette|view|look|visibility|camera|shot|prop)\b/.test(q)&&
       /\b(?:rehears\w*|first (?:look|take)|draft|mockup|proxy|preview|supplied scene|authored scene|camera alternatives)\b/.test(q)&&
       (h('authored-scene')||/\b(?:proxy|mockup|modeled|modelled|authored|scene boxes|virtual set)\b/.test(q)),
-    local:'node tools/archive-first-take.mjs --spec TAKE.json --choose APPROVED-VIEW --expect ATTEMPT_SHA256 --out NEW-review.tar',
+    local:'node tools/post/archive-first-take.mjs --spec TAKE.json --choose APPROVED-VIEW --expect ATTEMPT_SHA256 --out NEW-review.tar',
     result:'Diagnose a named target/control failure and use only offered corrections before sealing a sampled proxy review.',
     limit:'Synthetic image/scene only. This is not a recorded game frame, lens-focus proof, verified gameplay or a release.' },
   { id:'verify-review-attestations', method:'reviewSeal.plan', methods:[],
     needs:['review-archive','trusted-review-policy','detached-review-statements'],
     should:requestsReviewSeal,
-    local:'node tools/review-seal.mjs --spec CASE.json --out NEW-result.json',
+    local:'node tools/post/review-seal.mjs --spec CASE.json --out NEW-result.json',
     result:'Reopen the exact review and verify the separately trusted policy, roles, dates and detached case/edition-bound attestations.',
     limit:'No private key access, human identity claim, publishing, key provisioning or live-world evidence.' },
   { id:'verified-viewing-impact', method:'editionImpact.plan', methods:[],
@@ -138,7 +138,7 @@ const cards = [
     needs:['review-archive','archive-acceptance'],
     should:q=>!requestsReviewSeal(q)&&!requestsScreening(q)&&!requestsEditionImpact(q)&&/\b(?:reopen|accept|inspect|verify|audit|read|open|receive|recipient|hand ?off|check|test)\w*\b/.test(q)&&
       /\b(?:bag|archive|review package|review bundle|review tar|recipient handoff)\b/.test(q),
-    local:'node tools/reopen-review-bag.mjs --spec ACCEPTANCE.json --in REVIEW.tar',
+    local:'node tools/post/reopen-review-bag.mjs --spec ACCEPTANCE.json --in REVIEW.tar',
     result:'Reopen the independently pinned local review archive, validate linked original media and checked acceptance boundaries.',
     limit:'No supplied byte is opened by help. No bypass through whichever file happens to be nearest; no promotion or approval.' },
 ];
