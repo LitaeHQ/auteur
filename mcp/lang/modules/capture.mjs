@@ -290,7 +290,9 @@ const cameraKnown = c => c.status === 'verified' && typeof c.exists === 'boolean
 const sameSide = (a, b) => a === b || (Math.abs(a - b) === 1 && b > 500);
 
 function describeStill(r, opts, camera, requestedMs, receivedMs, before) {
-  const { width, height, sourceWidth, sourceHeight, overlay, hdr, frame, window: w } = r;
+  const { width, height, sourceWidth, sourceHeight, overlay, hdr, frame, bars } = r;
+  // Black bars around the picture were cut away: what the window shows of the game is that much smaller.
+  const w = bars && r.window ? { ...r.window, width: r.window.width - bars.left - bars.right, height: r.window.height - bars.top - bars.bottom, bars } : r.window;
   const { clockMs, index, ageMs } = frame || {};
   const issues = [];
   const timed = Number.isFinite(clockMs) && Number.isFinite(ageMs) && ageMs >= 0;
@@ -660,7 +662,7 @@ export function install(ctx, cap = captureHelper) {
           }, { timeoutMs: 10000 }, hdr ? 'game' : frames);
           img = { data: r.data, mimeType: r.mimeType, note: summary(r) };
           info = { via: 'helper', source: r.source || 'window', width: r.width, height: r.height, sourceWidth: r.sourceWidth, sourceHeight: r.sourceHeight, ms: r.ms, bytes: r.bytes,
-            overlay: r.overlay, window: r.window, frame: r.frame, hdr: r.hdr, warm: r.warm,
+            overlay: r.overlay, window: r.window, frame: r.frame, hdr: r.hdr, warm: r.warm, ...(r.bars ? { bars: r.bars } : {}),
             ...(r.black ? { black: true } : {}), ...(r.notes ? { notes: r.notes } : {}), ...(r.freshNote ? { freshNote: r.freshNote } : {}), ...(r.border ? { border: r.border } : {}) };
         } catch (e) { if (hdr) throw new GtaError(`No HDR picture: ${e.message}`); fallbackBecause = e.message; }
         // Still nothing (the game's frames could not be shared): one frame through a file, as ViceHook saves it. A game that

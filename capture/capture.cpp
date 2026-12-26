@@ -131,6 +131,7 @@ struct Composed {
     Image img;
     Raw raw;  // only its metadata is kept (px is released)
     int srcW = 0, srcH = 0;
+    RECT bars{};              // what was cut away of black bars around the game's picture, in the frame's pixels
     bool toneMapped = false;  // the frame was HDR
     float white = 0, mapped = 0;  // nits: SDR white, and what became the brightest of the picture
     Nits nits;
@@ -139,6 +140,33 @@ struct Composed {
     bool hudDrawnHere = false;  // game.hud text this helper drew into the picture, because ViceHook hides its own
     std::vector<std::string> overlayDetail, notes;
 };
+
+// The game draws 16:9. In a window of another shape it puts its picture in the middle, with black bars above and below or at the
+// sides: those are not the picture, and a place on the screen that is worked out from the camera would be off by them. Only bars
+// that are black are cut away; a panel drawn over a corner of one does not count.
+static bool barsAround(const Raw& raw, int cx, int cy, int cw, int ch, int& bx, int& by) {
+    bx = by = 0;
+    const double shape = 16.0 / 9.0, is = double(cw) / ch;
+    if (std::abs(is / shape - 1) < 0.01) return false;
+    if (is < shape) by = (ch - int(std::lround(cw / shape))) / 2;
+    else bx = (cw - int(std::lround(ch * shape))) / 2;
+    if (bx < 2 && by < 2) return false;
+    int seen = 0, black = 0;
+    const auto look = [&](int x, int y) {
+        const uint8_t* row = raw.px.data() + size_t(cy + y) * raw.stride;
+        bool dark = true;
+        if (raw.half) { const auto* v = reinterpret_cast<const uint16_t*>(row) + size_t(cx + x) * 4; for (int i = 0; i < 3; ++i) dark &= (v[i] & 0x8000) || v[i] < 0x1C00; }  // under 0.004
+        else if (raw.pq) { const uint32_t v = reinterpret_cast<const uint32_t*>(row)[cx + x]; for (int i = 0; i < 3; ++i) dark &= (v >> (10 * i) & 1023) < 64; }
+        else { const uint8_t* v = row + size_t(cx + x) * 4; dark = v[0] <= 3 && v[1] <= 3 && v[2] <= 3; }
+        ++seen, black += dark;
+    };
+    // Up to a pixel before the edge, which is mixed with the picture when the frame was read halved.
+    for (int i = 0; i < 64; ++i) for (int k = 0; k < 6; ++k) {
+        if (by) { const int x = (cw - 1) * i / 63, y = (by - 2) * k / 5; look(x, y); look(x, ch - 1 - y); }
+        else { const int y = (ch - 1) * i / 63, x = (bx - 2) * k / 5; look(x, y); look(cw - 1 - x, y); }
+    }
+    return black >= seen * 85 / 100;
+}
 
 static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts& o, const Display& disp, Composed& out, std::string& why) {
     // The output size is worked out from the frame's full size first, so the GPU can be asked to halve the frame
@@ -170,6 +198,19 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
         fcw = std::min<int>(cr.right, raw.fullW - fx);
         fch = std::min<int>(cr.bottom, raw.fullH - fy);
         if (fcw <= 0 || fch <= 0) fx = fy = 0, fcw = raw.fullW, fch = raw.fullH;
+    }
+    if (o.clientOnly) {
+        int bx = 0, by = 0;
+        // In a halved frame only the pixels that are wholly inside: one on the edge is mixed with the window's border.
+        const int l = raw.level, up = (1 << l) - 1, x0 = (fx + up) >> l, y0 = (fy + up) >> l;
+        const int w0 = std::min((fx + fcw) >> l, raw.w) - x0, h0 = std::min((fy + fch) >> l, raw.h) - y0;
+        if (w0 > 8 && h0 > 8 && barsAround(raw, x0, y0, w0, h0, bx, by)) {
+            // From the full size, not from the halved one: to the pixel.
+            const int w = by ? fcw : int(std::lround(fch * 16.0 / 9.0)), h = by ? int(std::lround(fcw * 9.0 / 16.0)) : fch;
+            const int left = (fcw - w) / 2, top = (fch - h) / 2;
+            out.bars = {left, top, fcw - w - left, fch - h - top};
+            fx += left, fy += top, fcw = w, fch = h;
+        }
     }
     out.srcW = fcw;
     out.srcH = fch;
@@ -339,6 +380,11 @@ static void addCommon(JOut& o, const Prepared& p, const Composed& c, const std::
     if (extra) h.raw("kept", *extra);
     o.raw("hdr", h.done());
     o.add("sourceWidth", c.srcW).add("sourceHeight", c.srcH).add("warm", p.wasWarm).add("source", p.t.tap ? "game" : "window");
+    if (c.bars.left || c.bars.top || c.bars.right || c.bars.bottom) {
+        JOut b;
+        b.add("left", int(c.bars.left)).add("top", int(c.bars.top)).add("right", int(c.bars.right)).add("bottom", int(c.bars.bottom));
+        o.raw("bars", b.done());
+    }
     if (!p.wasWarm) o.add("warmupMs", round1(p.warmupMs));
     if (!p.cap->borderNote.empty() && p.cap->borderNote != "no border") o.add("border", p.cap->borderNote);
     std::vector<std::string> notes = c.notes;

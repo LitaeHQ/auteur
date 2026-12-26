@@ -1,7 +1,7 @@
 // auteur-testwin: a stand-in for the game's window, for capture\test.mjs. It paints a moving pattern 60 times a
 // second, can play a quiet tone (so process loopback has something to hear) and can show a layered, click-through,
 // topmost window over itself the way ViceHook shows its overlay. It reads commands on stdin: min, restore,
-// resize W H, overlay on|off, quit; and prints "ready pid=... hwnd=... overlay=..." once it is up.
+// resize W H, bars on|off (black above and below a 16:9 picture, as the game draws in a window of another shape), overlay on|off, quit; and prints "ready pid=... hwnd=... overlay=..." once it is up.
 //
 // Fixed marks for the checks: a blue block in the client area's top-left corner (rows run top-down in the
 // picture), a green block in its bottom-left corner, a white bar that moves left to right once a second, and in the
@@ -18,7 +18,7 @@
 #include <vector>
 
 static HWND g_main, g_overlay;
-static bool g_overlayOn = false;
+static bool g_overlayOn = false, g_bars = false;
 static ULONGLONG g_t0;
 static std::vector<char> g_wav;
 
@@ -67,6 +67,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             else if (*cmd == "restore") ShowWindow(h, SW_RESTORE);
             else if (*cmd == "overlay on") { g_overlayOn = true; paintOverlay(); }
             else if (*cmd == "overlay off") { g_overlayOn = false; paintOverlay(); }
+            else if (*cmd == "bars on") g_bars = true;
+            else if (*cmd == "bars off") g_bars = false;
             else if (sscanf(cmd->c_str(), "resize %d %d", &a, &b) == 2) {
                 RECT r{0, 0, a, b};
                 AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
@@ -100,11 +102,17 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             DeleteObject(blue);
             DeleteObject(green);
             DeleteObject(white);
+            if (g_bars) {
+                const int bar_h = (ht - w * 9 / 16) / 2;
+                RECT over{0, 0, w, bar_h}, under{0, ht - bar_h, w, ht};
+                FillRect(mem, &over, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+                FillRect(mem, &under, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            }
             wchar_t text[64];
             swprintf(text, 64, L"t = %.2f s", t);
             SetBkMode(mem, TRANSPARENT);
             SetTextColor(mem, RGB(255, 255, 0));
-            TextOutW(mem, 100, 10, text, int(wcslen(text)));
+            if (!g_bars) TextOutW(mem, 100, 10, text, int(wcslen(text)));
             BitBlt(dc, 0, 0, w, ht, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old);
             DeleteObject(bmp);
