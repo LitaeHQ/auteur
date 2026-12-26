@@ -71,7 +71,7 @@ const round = (x, d = 3) => Number.isFinite(x) ? Number(x.toFixed(d)) : x;
 
 // ---- the database ----------------------------------------------------------------------------
 const RANK = { 'verified-high': 0, 'verified-medium': 0, 'verified-descriptive': 0, 'verified-deny': 1, corroborated: 1, 'inferred-high': 2,
-  'inferred-medium': 3, guide: 3, 'guide-order-conflict': 4, unnamed: 9 };
+  'inferred-medium': 3, guide: 3, 'inferred-descriptive': 3, 'guide-order-conflict': 4, unnamed: 9 };
 
 export class Natives {
   checkLayout(read, sizes) { return layout(read, sizes); }
@@ -108,6 +108,7 @@ export class Natives {
         this.build = gameBuild;
         this.dbBuild = db.build && db.build.pe_timestamp;
         this.#names();
+        this.#hostNames();
         return true;
       } catch { /* try the next */ }
     }
@@ -160,6 +161,27 @@ export class Natives {
       if (key === n.name.toUpperCase()) continue;
       (n.also ??= []).includes(name) || n.also.push(name);
       if (!this.byName.get(key)) this.byName.set(key, n);
+    }
+  }
+
+  // The names ViceHook gave natives that had none (native-names.json beside its database, since 0.33), with a line on what
+  // each does. They are read from the game's code, mostly not tried. One without a name takes it. One that has a name keeps
+  // it, so that what was written with it still works, and is found by this one too; `was` marks a name ViceHook found wrong.
+  #hostNames() {
+    let given;
+    try { given = JSON.parse(fs.readFileSync(path.join(path.dirname(this.file), 'native-names.json'), 'utf8')); } catch { return; }
+    if (!Array.isArray(given?.names) || String(given.build?.pe_timestamp) !== String(this.dbBuild)) return;
+    const byId = new Map(this.list.map(n => [BigInt(n.id), n]));
+    for (const x of given.names) {
+      const n = byId.get(BigInt(x.id)), key = String(x.name).toUpperCase();
+      if (!n || n.name.toUpperCase() === key) continue;
+      if (this.byName.get(key) && this.byName.get(key) !== n) continue;  // another native has it
+      if (x.about && !n.desc) n.desc = x.about;
+      if (x.was) n.note = `ViceHook found the name ${x.was} wrong and calls it ${x.name}.${x.about ? ' ' + x.about : ''}`;
+      const other = n.conf === 'unnamed' ? n.name : x.name;
+      if (n.conf === 'unnamed') { n.name = x.name; n.conf = x.confidence || 'inferred-descriptive'; }
+      if (!(n.also ??= []).includes(other)) n.also.push(other);
+      this.byName.set(key, n);
     }
   }
 

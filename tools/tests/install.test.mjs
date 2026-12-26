@@ -28,7 +28,7 @@ function site(t, { asi = 'addon of this release', cap = 'capture helper of this 
   fs.copyFileSync(SYNC, path.join(rel, 'tools', 'sync.ps1'));
   const files = {};
   for (const [name, text] of [['Auteur.asi', asi], ['auteur-capture.exe', cap]]) files[name] = sha(put(path.join(rel, 'prebuilt', name), text));
-  put(path.join(rel, 'prebuilt', 'manifest.json'), JSON.stringify({ version: '1.0.0', vicehookSdk: 'v0.32.0', files }));
+  put(path.join(rel, 'prebuilt', 'manifest.json'), JSON.stringify({ version: '1.0.0', vicehookSdk: 'v0.35.0', files }));
   put(path.join(mods, 'ViceHook.dll'), 'ViceHook'); put(path.join(mods, 'Other.asi'), 'somebody else\'s mod');
   return { base, rel, game, mods, addon: path.join(mods, 'Auteur.asi'), local: path.join(rel, 'auteur.local.json'), helper: path.join(rel, 'capture', 'build', 'auteur-capture.exe'), empty: path.join(base, 'no programs') };
 }
@@ -62,7 +62,7 @@ const each = (name, fn) => cases.push([name, fn]);
 each('a release installs without a compiler and says why it did not build', async (t, shell) => {
   const s = site(t), r = await sync(shell, s);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /Using the prebuilt addon of Auteur 1\.0\.0 \(ViceHook SDK v0\.32\.0\): no Visual C\+\+ on this machine/);
+  assert.match(r.out, /Using the prebuilt addon of Auteur 1\.0\.0 \(ViceHook SDK v0\.35\.0\): no Visual C\+\+ on this machine/);
   assert.match(r.out, /Installed Auteur\.asi\./);
   assert.equal(fs.readFileSync(s.addon, 'utf8'), 'addon of this release');
   assert.equal(fs.readFileSync(s.helper, 'utf8'), 'capture helper of this release');

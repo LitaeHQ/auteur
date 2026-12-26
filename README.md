@@ -120,7 +120,7 @@ it here, and other rights are reserved. Third-party material keeps its own terms
 
 ## Credits
 
-Auteur runs on ViceHook by 0x000NULL and is built against its SDK v0.32.0.
+Auteur runs on ViceHook by 0x000NULL and is built against its SDK v0.35.0.
 See [third-party credits](THIRD_PARTY_NOTICES.md) for engine adapters, NativeDB and data sources.
 
 Auteur is an unofficial project. It is not affiliated with, endorsed by, or sponsored by Rockstar Games or Take-Two Interactive.
