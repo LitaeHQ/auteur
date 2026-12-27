@@ -64,7 +64,8 @@ function scene() {
       default: throw Error('unexpected operation ' + name);
     }
   };
-  const { spatial } = spatialInstall({ globals, GtaError: Error }).globals;
+  const readScale = async (name, { entity }) => { assert.equal(name, 'bounds.get'); if (entity.reads === undefined) throw Error('no such read'); return { scale: entity.reads }; };
+  const { spatial } = spatialInstall({ globals, GtaError: Error, op: readScale, handleOf: async e => e }).globals;
   globals.spatial = spatial;
   const { cam } = timelineInstall({ Entity, globals, op }).into;
   return { prop, car, spatial, cam, io };
@@ -100,6 +101,15 @@ test('a scaled screen region and both centre probes use the new pivot-relative c
   assert.equal(r.distanceM, 4.25);
   assert.deepEqual(io.probes, [[0,4.25,0], [0,4.25,0], [0,9,0], [0,9,0]]);
   assert.equal(io.batches, 3);
+});
+
+test('a prop that was made smaller is looked for as it is drawn, and a given scale goes before the one read', async () => {
+  const { prop, car, spatial } = scene(); prop.reads = [0.25, 0.25]; car.reads = [3, 3];
+  const [r, given, vehicle] = await spatial.inShot([prop, { entity: prop, scale: 0.5 }, car]);
+  assert.deepEqual([r.scale, r.scaleSource, r.screenBox], [0.25, 'read', [0.375,0.375,0.625,0.625]]);
+  assert.deepEqual([given.scale, given.scaleSource], [0.5, 'supplied']);
+  assert.equal(vehicle.scale, undefined);
+  for (const same of [[1, 1], [2, 1], [0, 0], undefined]) { prop.reads = same; assert.equal((await spatial.inShot([prop]))[0].scale, undefined); }
 });
 
 test('scaled descriptors and measured assembly parts fit tightly and remain estimates, while unknown writes fit both sizes', async () => {

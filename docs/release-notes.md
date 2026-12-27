@@ -1,13 +1,13 @@
 # Release notes
 
-## Next release, as of December 24, 2026
+## Next release, as of December 27, 2026
 
 Not released yet. This is what changed since the [developer preview](#developer-preview-december-2026) below, for game build
-`1794606036` with ViceHook 0.32.0. "Shown" means that a check read the effect back from the running game or measured it in a
+`1794606036` with ViceHook 0.35.0. "Shown" means that a check read the effect back from the running game or measured it in a
 picture or a recording. Many calls can do more than their check tries: then the line says what was tried. "Once", "simulator",
 "offline" and "not shown yet" mean exactly that. [Status and limits](status.md) has the measurements.
 
-The last full run of all checks in the game passed 449 of 460. The other eleven passed when they were repeated.
+The last full run of all checks in the game passed 446 of 460. Three of the others found faults, repaired since; the rest passed when repeated.
 [Status](status.md#how-to-read-the-tables) says what they were.
 
 ### Install
@@ -51,12 +51,19 @@ The last full run of all checks in the game passed 449 of 460. The other eleven 
 - **Who shoots whom.** `ped.shoot` says how many shots were fired, whether they hit and what health it cost. `world.sides` makes two groups
   hate, ignore or like each other: those that hate fought, the others did not in ten seconds (once).
 
-### ViceHook 0.32
+### Tequila and ViceHook 0.35
 
-- **Built and tested against ViceHook 0.32.0,** the newest release on December 25. Until the day before it was 0.29.2.
+- **Runs under Tequila's native engine,** which adds to the game's program in memory. Auteur checks that the game's own part is unchanged.
+  Textures and shapes are swapped there as well.
+- **Built and tested against ViceHook 0.35.0.**
 - **Auteur says when ViceHook has set it aside.** From 0.32 on ViceHook starts the game without a plugin that ended it before. Every call then
   says so, and how to turn Auteur on again (tested without the game).
 - **`vehicle.handling({ brakeBias })`:** how much of the braking the front wheels do.
+
+### Repaired
+
+- **A held weather stays held** when `game.weather` sets another one without `freeze`. It was let go.
+- **An enlarged or shrunk prop is looked for at the size it is drawn** by `spatial.inShot` and `spatial.inPicture`.
 
 ### Vehicles
 

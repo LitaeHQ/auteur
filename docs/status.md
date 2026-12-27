@@ -17,9 +17,18 @@ the release notes. On your own machine `node tools\check\verify.mjs` and the `ca
 | **Offline** | Only tests without any game have run it. |
 | **Not shown yet** | It is written, and no check of it has passed in the game. |
 
-The last full run of all checks in the game was on December 25, with ViceHook 0.32.0: 460 checks, 449 passed and 11 failed, no crash. All
-eleven passed when they were repeated in a game started anew, with nothing changed. So every check has a pass, and there was no single run
-in which all of them passed.
+The last full run of all checks in the game was on December 26 and 27, the first under Tequila's native engine, with ViceHook 0.35.0: 460
+checks in two games side by side, 446 passed and 14 failed, no crash. When they were repeated:
+
+- Ten passed with nothing changed. One more, about what the police remember, failed again and then passed three times in a row.
+- Three found something, and pass since it was repaired. Setting a weather let a held one go, and an impossible `freeze` was refused only
+  after the weather had changed. `spatial.inShot` and `spatial.inPicture` took an enlarged prop at the size of its model (two checks).
+
+So every check has a pass, and there was no single run in which all of them passed. Test games run without ray reconstruction, which makes a
+change of color take seconds to show in a picture.
+
+The run before it was on December 25, with ViceHook 0.32.0 under Vodka: 460 checks, 449 passed and 11 failed, no crash. All
+eleven passed when they were repeated in a game started anew, with nothing changed.
 
 - Seven were about sound: one of the two test games had lost its sound device while it ran.
 - Four passed on the second try: a picture in which something moved behind a prop, a camera that had not come to rest, an arm that had not
@@ -41,7 +50,7 @@ older code, passed 440 and 438 of 447 on December 24 and 293 of 298 on December 
 | `game.routes`, `scripts.search`, `source`, `callers` | Game, Dec 24, once, and offline | They read the decompiled scripts on your machine. They never run the native they name. |
 | `scripts.call` on engine methods, `hooks.methods` | Game, Dec 23 | 24,941 calls of 63 methods were counted in one window and matched the scripts' source. The hook was gone afterwards. Methods of a scene did what their names say, once on December 24: paused it stood still, at a fifth of the rate it ran slower. |
 | `ext.define`: calls of your own that stay | Game, Dec 23 | A call was saved after its check ran. A later script, and a second server, found and used it. |
-| `game.build()`: which parts work on this build | Game, Dec 24 | All 30 parts are on. Of 107 routines compared with their description, 103 are the same and the other four are the ones Auteur hooks itself. |
+| `game.build()`: which parts work on this build | Game, Dec 26 | All 31 parts are on, under Tequila's native engine. Of 109 routines compared with their description, 106 are the same and the other three are ones Auteur hooks itself. |
 | A second game build | Offline | **None has been tried.** On this exe with its addresses withheld the tool found 153 of 153, and on 42 altered copies 96.3%, none wrong ([a new build](new-build.md)). |
 | Script threads, type reflection, native hooks, reading memory | Game, Dec 24, once | A watch recorded the one native asked for and no other, and nothing more once stopped. A trace held what was done while it ran. Threads, types and a piece of the game's code were found again where they are. Writing memory (`mem.write`) is in no check. |
 | Rules: when this happens, do that (`game.when`, `cond.*`) | Game, Dec 24, once | Set off by an injury, by two stars and not by one, by one button and one key and not by another, and silent once stopped. The one for stars (`cond.wanted`) never went off before that day. |

@@ -96,10 +96,12 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
   const weather = async (name, { transitionS = 0, freeze } = {}) => {
     if (name === undefined) return { ...(await readWeather()), state: 'verified' };
     if (typeof transitionS !== 'number' || !(transitionS >= 0 && transitionS <= 600)) throw new GtaError('transitionS: seconds from 0 to 600.');
+    const asked = freeze === undefined ? undefined : onOff(freeze, 'game.weather: freeze', GtaError);  // refused before anything changes
     const w = await resolveWeather(name), was = transitionS > 0 ? (await readWeather()).hash : null;
+    // Left out, it stays as it is. Setting a weather lets a held one go (measured on December 27), so what stood is read first and set again.
+    const stood = asked === undefined && globals.world?.field ? await globals.world.field('weather.frozen').then(r => !!r.value, () => false) : false;
+    const hold = asked ?? (stood || undefined);
     await setWeather(w.hash, transitionS);
-    // Left out, it stays as it is; true and false are both set and read from the game's weather state.
-    const hold = freeze === undefined ? undefined : onOff(freeze, 'game.weather: freeze', GtaError);
     if (hold !== undefined) await call1('_SET_WEATHER_TYPE_FROZEN', hold);
     await sleep(150);
     const now = await readWeather();
