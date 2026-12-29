@@ -127,6 +127,7 @@ Rules that go with them:
   happens once, beside the call. Say the unit, the axis order and the frame of reference in the reference entry.
 - Set `AUTEUR_SLOT` to build and test beside other work: `addon\build.bat` then writes `addon\build-<slot>`,
   `tools\sim\build.bat` writes `build\sim-<slot>`, and the simulator session uses its own pipe.
+- A build compiles only what changed, by content, and shares objects between worktrees (`tools/build-cpp.mjs`, needs Node.js).
 
 ## Commits and pull requests
 

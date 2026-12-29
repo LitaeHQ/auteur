@@ -1,6 +1,7 @@
 // A sound output of the game's own, for a computer without one: tools/tests/native/ownoutput.cpp, a stand-in game and
 // Windows' own XAudio2 around the addon's real sound files. Nothing can be heard: Windows' outputs play no part in it.
 // Skipped without Visual Studio's compiler, or without the MinHook of a ViceHook build (build/vicehook-*).
+import { SOUND_PART } from '../build-cpp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -66,7 +67,7 @@ test('without an output in Windows', { skip, concurrency: 2 }, async t => {
 });
 
 test('the hash of the sound part covers every file of it', () => {
-  const bat = fs.readFileSync(path.join(ROOT, 'addon/build.bat'), 'utf8'), listed = [...(/\$t=\(@\(([^)]*)\)/.exec(bat)?.[1] || '').matchAll(/'src\\([^']+)'/g)].map(m => m[1].replaceAll('\\', '/')).sort();
+  const listed = SOUND_PART.map(f => f.replace('src/', '')).sort();
   // What the copy is made of: its three sources and what those include, without what only the addon's side of them uses.
   const addonOnly = ['engine/builds/build.h', 'engine/engine.h', 'runtime/runtime.h'], parts = new Set(['engine/ownoutput.cpp', 'engine/ownoutput_objects.cpp', 'engine/soundtap.cpp']);
   for (const f of parts) for (const [, inc] of fs.readFileSync(path.join(SRC, f), 'utf8').matchAll(/^#include "([^"]+)"/gm)) {

@@ -39,6 +39,11 @@ node capture\test.mjs                     # stills, overlay, bursts, sheets, a c
 
 `capture\test.mjs` captures only windows it starts itself and writes `capture\build\test-result.json`.
 
+Both builds need Node.js too: `tools/build-cpp.mjs` decides what is compiled. It goes by the content of a source, the headers it
+includes, the options and the compiler, not by dates, so a build with nothing new ends in a fraction of a second. Finished
+objects are kept in `auteur-objects` in the temp folder for all checkouts on the computer (two weeks, at most 2 GB): a new
+worktree copies them. `AUTEUR_FULL=1` compiles everything, as `tools\pack-release.ps1` does; `AUTEUR_OBJECTS` names another folder, or `0` for none.
+
 ## Without the game
 
 The simulator (`tools/sim/`) is a stand-in `ViceHook.dll` that loads the real `Auteur.asi`. The knowledge checks

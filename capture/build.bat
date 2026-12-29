@@ -3,6 +3,13 @@ rem Builds capture\build\auteur-capture.exe (the capture helper mcp\capture.mjs 
 rem window for capture\test.mjs) with MSVC and the Windows SDK's C++/WinRT headers. Static CRT, no other libraries.
 setlocal
 cd /d "%~dp0"
+where node >nul 2>&1 || (echo Node.js was not found: the build needs it, as Auteur itself does. & exit /b 1)
+set "OUT=build"
+rem Another folder, so a new helper can be tried while the built one is in use.
+if defined AUTEUR_CAPTURE_OUT set "OUT=%AUTEUR_CAPTURE_OUT%"
+if not exist "%OUT%" mkdir "%OUT%"
+rem What is compiled, with which options, and what need not be: ..\tools\build-cpp.mjs. AUTEUR_FULL=1 compiles everything.
+node ..\tools\build-cpp.mjs capture --current && (echo Built capture\%OUT%\auteur-capture.exe: nothing it is made of has changed since & exit /b 0)
 where cl >nul 2>&1 && goto have_cl
 set "VCVARS="
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -15,19 +22,6 @@ if not defined VCVARS (echo Visual Studio's C++ compiler was not found. & exit /
 call "%VCVARS%" >nul
 where cl >nul 2>&1 || (echo cl.exe is still not available. & exit /b 1)
 :have_cl
-
-set "OUT=build"
-rem Another folder, so a new helper can be tried while the built one is in use.
-if defined AUTEUR_CAPTURE_OUT set "OUT=%AUTEUR_CAPTURE_OUT%"
-if not exist "%OUT%" mkdir "%OUT%"
-cl /nologo /std:c++20 /O2 /EHsc /MT /utf-8 /W3 /MP /permissive- /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"%OUT%\\" ^
-  capture.cpp grab.cpp tap.cpp hudtext.cpp soundtap.cpp media.cpp common.cpp ^
-  /Fe:"%OUT%\auteur-capture.exe" /link /NOLOGO /SUBSYSTEM:CONSOLE ^
-  d3d11.lib dxgi.lib d2d1.lib dwrite.lib dwmapi.lib user32.lib gdi32.lib ole32.lib oleaut32.lib windowscodecs.lib runtimeobject.lib ^
-  mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib mmdevapi.lib propsys.lib winmm.lib
-if errorlevel 1 exit /b 1
-cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"%OUT%\\" testwin.cpp ^
-  /Fe:"%OUT%\auteur-testwin.exe" /link /NOLOGO /SUBSYSTEM:CONSOLE user32.lib gdi32.lib winmm.lib
-if errorlevel 1 exit /b 1
+node ..\tools\build-cpp.mjs capture || exit /b 1
 echo Built capture\%OUT%\auteur-capture.exe
 exit /b 0
