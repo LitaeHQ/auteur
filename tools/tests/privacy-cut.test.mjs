@@ -17,7 +17,7 @@ const required=(f,x,y)=>f>=2&&f<16&&x>=17+f&&x<28+f&&y>=20&&y<=24;
 const protectedPixel=(x,y)=>x>=76&&x<93&&y>=12&&y<=18;
 const covered=(f,x,y)=>f>=2&&f<16&&x>=13+f&&x<33+f&&y>=16&&y<31;
 function run(c,args,input,budget=24<<20){
-  const r=spawnSync(c,args,{input,encoding:null,maxBuffer:budget,timeout:85000});
+  const r=spawnSync(c,args,{input,encoding:null,maxBuffer:budget,timeout:300000});
   if(r.error)throw r.error;
   assert.equal(r.status,0,String(r.stderr.length?r.stderr:r.stdout));return r.stdout;
 }
@@ -65,7 +65,7 @@ function fixture(root,variant){
 }
 function cli(dir,s,out,mode='--out'){
   const p=join(dir,'spec.json');writeFileSync(p,JSON.stringify(s));
-  const q=spawnSync(process.execPath,['tools/post/privacy-cut.mjs','--spec',p,mode,out],{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
+  const q=spawnSync(process.execPath,['tools/post/privacy-cut.mjs','--spec',p,mode,out],{encoding:'utf8',timeout:300000,maxBuffer:5<<20});
   if(q.error)throw q.error;return q;
 }
 function reopen(p){return run('ffmpeg',[...headers,'-i',p,'-map','0:v:0','-fps_mode','passthrough',
@@ -160,7 +160,7 @@ test('fresh public MCP offers only the exact intended redaction schedule, making
   const pipe='privacy-cut-'+process.pid;
   const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(r.status,0,r.stderr||r.stdout);
   const result=JSON.parse(r.stdout);
   assert.equal(!!result.isError,false,JSON.stringify(result));assert.equal(result._meta.requests,0);

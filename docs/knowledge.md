@@ -10,7 +10,8 @@ on your machine by `node mcp\knowledge\build.mjs` and the tools, into folders gi
 | Names for every native, parameter names, descriptions | ViceHook's NativeDB (ScriptHook VI, CC BY 4.0), then [ragetools/vi-natives](https://github.com/ragetools/vi-natives) for the ones it leaves unnamed | `mcp/knowledge/raw/vi-natives` |
 | Articles | [gta.wiki](https://gta.wiki) (CC BY-NC-SA 3.0) | `mcp/knowledge/raw/wiki`, `data/wiki.sqlite` |
 | Interiors (rooms, portals, doors), where each interior stands, the archetype of every model (box, extensions, lights), the shaders of 42,000 models | Your own copy of the game, read with vicerpf by `node mcp\knowledge\build.mjs --assets` (`tools/data/extract-assets.mjs`) | `mcp/knowledge/raw/game` |
-| The game's scripts, decompiled; animation clip names; the outfits of every ped kit (`node tools/data/ped-kits.mjs`) | Your own copy of the game, with OpenRage and vicerpf (downloaded to `tools/ext/`) | `mcp/knowledge/data/scripts-<build>/`, `clips-<build>.*`, `peds-catalogue-<build>.tsv` |
+| The game's scripts, decompiled; the outfits of every ped kit (`node tools/data/ped-kits.mjs`) | Your own copy of the game, with OpenRage and vicerpf (downloaded to `tools/ext/`) | `mcp/knowledge/data/scripts-<build>/`, `peds-catalogue-<build>.tsv` |
+| Every animation clip dictionary with its clips (`anim.clips`) | Your own copy of the game, read with vicerpf by `node tools/data/index-clips.mjs` | `mcp/knowledge/data/clips-<build>.json` |
 | Venues (`world.venue`): their activities with hours, their people and crowds | Your own copy of the game, read with vicerpf by `node tools\data\extract-venues.mjs` | `mcp/knowledge/data/venues.json` |
 | Parameter names, units, common values, call sites and struct layouts of natives | The decompiled scripts above, the natives databases and, when there is a local clone, the argument names in [Kerosene](https://github.com/ACDevkit/Kerosene)'s source; `node tools\data\mine-natives.mjs` | `mcp/knowledge/data/native-meta-<build>.json` |
 | Names of vehicle mod slots, parts, kits and presets | A local clone of Kerosene (MIT) in `build/kerosene`, copied by `node mcp\knowledge\garage_names.mjs` (also on the garage's first use) | `mcp/knowledge/data/garage-names.txt` |
@@ -51,8 +52,37 @@ The outfits come from `data/peds-catalogue-<build>.tsv`: one row per outfit of e
 with kits and drawables always by key. `node tools/data/ped-kits.mjs` makes the file; with `--check` it reads the game again
 and compares. On 1.0.2.1 all 33,644 rows of 2,715 kits came out the same (OpenRage 0.2.0).
 
-Rebuild after new game files, in this order: `node tools/data/ped-kits.mjs`, `node tools/data/extract-assets.mjs catalogue`, `node mcp/knowledge/ped_traits.mjs`
+What each ready-made Look of a model consists of is `data/looks-<build>.json`, made from that file and `kitped_definitions.zmt`
+by `node tools/data/look-parts.mjs` ([how](look-parts.md)).
+
+Rebuild after new game files, in this order: `node tools/data/ped-kits.mjs`, `node tools/data/extract-assets.mjs catalogue`, `node tools/data/look-parts.mjs`, `node mcp/knowledge/ped_traits.mjs`
 (with `--scenes` to read the scene and mission files again, which takes the extractor), `node mcp/knowledge/build.mjs --facts`.
+
+## Animation clips
+
+`node tools/data/index-clips.mjs` reads every `.zcd` file in every archive under the game folder: `anim.rpf`, but also the
+story pack, the other packs and `levels.rpf`. On 1.0.2.1 that is 479,287 clips in 62,384 dictionaries, the same number
+`openrage-cli rpf9 catalogue clips` finds. It unpacks about 11 GB, one archive at a time, and removes it again, which takes
+5 to 10 minutes. A `mega_` file packs the clips of many dictionaries as `<dictionary>/<clip>`. The game knows those under
+their own names, so the catalogue lists them so: with 2,249 that stand in no file of their own it has 64,633 dictionaries.
+The cutscenes' `.zad` files hold frames that clips point to, and no clips of their own.
+
+`anim.clips(words)` and `find(words, { kind: "clip" })` search it with the game closed. Of each clip they say:
+
+| Field | Where it comes from |
+|---|---|
+| `duration` | The clip's own record, in seconds. |
+| `kind`, `moves` | The skeleton its animation is for: a person, a face, an animal, a camera, or an object with its model (`ib_cellphone`). A cutscene clip has its animation in another file, so only its name can tell, and often there is no `kind`. |
+| `loops` | Its name (`base`, `idle`, `loop`), because the files hold no such mark. Of 28 such clips whose poses were compared, 27 end as they began. A clip without `loops` can still be one that does. |
+| `layer` | `upper body`, `arms` or `head` when the animation has no legs, `additive` or `upper body` when a name says so. Most clips for the upper body move every bone, and then nothing tells. |
+| `with` | Clips of the same dictionary and length whose names differ only in who they are for (`..._ped_00`, `..._ped_01`). |
+
+A list of names from elsewhere has 7,812 dictionaries that no file of this build holds, most of them vehicle, locomotion and combat sets.
+Asked for one, `anim.clips` says "named, but not in this build" and gives the call that asks the running game:
+`anim.dictionary(name, "status")`, whose `value.exists` is the game's own answer.
+
+`node tools/check/check-clips.mjs` asks a running game whether it has every dictionary listed and none of the absent ones, and
+plays a random sample to compare the lengths.
 
 ## What the running game teaches
 
@@ -199,5 +229,10 @@ passed by pointer (`mcp/knowledge/native_meta.mjs` says how each is weighed and 
 `native.find` and the warnings of `native.call` read that file; it is optional, and without it they say only what the
 databases and the audited signatures hold. `--check` asserts facts known from the game and that a second run writes
 the same file.
+
+`native.find` splits names into words (`mcp/word_search.mjs`) and also knows everyday ones (`mcp/native_words.mjs`): an exact name
+comes first, then natives that fit every word, then those that fit a part, with the words they lack in `missing`.
+`tools/tests/plain-words.mjs` holds the plain queries both searches must answer; the everyday words for clothes are in
+`mcp/knowledge/clothing_classes.mjs`.
 
 `data/vocab-cache.json` keeps the words help() reads goals with, rebuilt when facts.json or the field table change.

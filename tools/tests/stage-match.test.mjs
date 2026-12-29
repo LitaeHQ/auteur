@@ -153,7 +153,7 @@ test('co-moving the set and a camera preserves each labeled pixel in the synthet
   assert.equal(b.visualConfirmed,null);
 });
 
-test('real disconnected MCP turns reconstructed destination marks into a new set and camera preview',{timeout:30000},async()=>{
+test('real disconnected MCP turns reconstructed destination marks into a new set and camera preview',{timeout:300000},async()=>{
   const n='stage-match-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

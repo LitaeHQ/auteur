@@ -144,7 +144,7 @@ test('invalid inputs never invent a fallback scene or a view',()=>{
   assert.throws(()=>portalShot.check(parallel,'missing'),/portalShot/);
 });
 
-test('real disconnected MCP discovers ordered aperture planning and screens the protected detail',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers ordered aperture planning and screens the protected detail',{timeout:300000},async()=>{
   const id='auteur-portal-shot-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

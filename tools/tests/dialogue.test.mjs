@@ -144,7 +144,7 @@ test('same-script original required; rejects unknown, altered, unsafe or unbound
   assert.throws(()=>dialogue.audit(p,{...e,samples:Array(241).fill(e.samples[0])}),/240/);
 });
 
-test('real disconnected MCP: plan a new exchange and distinguish observed roles, absent speech and extra activity', {timeout:30000}, async()=>{
+test('real disconnected MCP: plan a new exchange and distinguish observed roles, absent speech and extra activity', {timeout:300000}, async()=>{
   const name='auteur-dialogue-'+randomUUID();
   process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

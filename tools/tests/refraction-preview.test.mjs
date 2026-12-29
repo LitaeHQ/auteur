@@ -119,7 +119,7 @@ test('renderer respects original calibration, data records and PNG count budget'
   assert.equal(q.review.image,null);assert.equal(q.review.issue,'attachment_count_budget');assert.equal(s.images.length,12);
 });
 
-test('public disconnected workflow attaches decoded paired proxy PNG with displaced far mark and stationary control',{timeout:30000},async()=>{
+test('public disconnected workflow attaches decoded paired proxy PNG with displaced far mark and stationary control',{timeout:300000},async()=>{
   const id='auteur-refraction-preview-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

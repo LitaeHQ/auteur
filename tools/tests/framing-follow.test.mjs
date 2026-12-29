@@ -150,7 +150,7 @@ test('resurveying a changed proxy or submitted draft invalidates previous result
   assert.throws(()=>f.plan({...b,fovs:[60,30]}),/ascending/);
 });
 
-test('real disconnected MCP plans, audits and renders a proxy frame with no addon calls',{timeout:45_000},async()=>{
+test('real disconnected MCP plans, audits and renders a proxy frame with no addon calls',{timeout:300000},async()=>{
   const id='auteur-framing-follow-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

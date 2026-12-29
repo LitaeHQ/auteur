@@ -265,7 +265,7 @@ export function install(ctx) {
   }
 
   // Makes the carrier out of sight until the game has read the picture, then hands it to work, which binds what it holds.
-  async function withCarrier(carrier, work) {
+  async function withCarrier(carrier, work, { plain = false } = {}) {
     const p = await me.pos();
     const tmp = await globals.spawn.model(carrier.model, { at: [p[0], p[1], p[2] - 12] });
     try {
@@ -273,13 +273,13 @@ export function install(ctx) {
       const t0 = Date.now();
       let reads = 0, sizeNow = 0, still = 0;
       while (Date.now() - t0 < 12000) {
-        const mine = (await loaded()).find(t => t.key === carrier.key);
-        const tex = (await tmp.materials({ params: false })).shaders.flatMap(s => s.textures || []).find(t => isBase(t));
+        const [all, look] = await Promise.all([loaded(), tmp.materials({ params: false })]), mine = all.find(t => t.key === carrier.key);
+        const tex = look.shaders.flatMap(s => s.textures || []).find(t => isBase(t));
         const width = tex?.width ?? tex?.dims?.[0] ?? 0;
         still = mine && mine.reads === reads && width === sizeNow && tex?.bound && reads > 0 ? still + 1 : 0;
         reads = mine?.reads ?? 0; sizeNow = width;
         if (still >= 2) break;
-        await sleep(150);
+        await sleep(plain ? 30 : 150);  // one colour is the same at every size: a sharper copy that comes later changes nothing
       }
       if (!reads) return { state: 'failed', reason: `the game did not read the picture for ${carrier.model}: it still has that prop's own texture in memory (try again, another carrier is taken)`, reads };
       return { ...await work(tmp), reads };
@@ -290,7 +290,7 @@ export function install(ctx) {
   ctx.flatColour = async (colour, work) => {
     const spec = readPicture(colour, {}, GtaError), pool = POOL['512x512'].map(c => ({ ...c, size: '512x512', uv: [0, 0, 1, 1], aspect: 1 }));
     for (let tries = 0; ; tries++) {
-      const carrier = await load(spec, pool, 'carriers of 512x512'), r = await withCarrier(carrier, work);
+      const carrier = await load(spec, pool, 'carriers of 512x512'), r = await withCarrier(carrier, work, { plain: true });
       if (r.reads) return r;
       fs.writeFileSync(tagFile(carrier.key), 'not shown');
       if (tries) throw new GtaError(r.reason);
@@ -411,7 +411,7 @@ try {
   // Flat on it: from the middle of the picture into the wall it is a few centimetres, and the wall is the one built here.
   const n = [-Math.sin(r.headingDeg * Math.PI / 180), Math.cos(r.headingDeg * Math.PI / 180)], back = await world.raycast([r.at[0] + n[0] * 0.5, r.at[1] + n[1] * 0.5, r.at[2]], [r.at[0] - n[0] * 0.5, r.at[1] - n[1] * 0.5, r.at[2]], { flags: 'map,objects', ignore: r.entity });
   // Seen square on from three metres, under a cloudy noon sky, in the box of the picture itself and not of the wall round it.
-  await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); await cam.set({ pos: [r.at[0] + n[0] * 3, r.at[1] + n[1] * 3, r.at[2]], target: r.at, fov: 50 }); await sleep(1000);
+  await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); await cam.steady({ timeout: 10 }); await cam.set({ pos: [r.at[0] + n[0] * 3, r.at[1] + n[1] * 3, r.at[2]], target: r.at, fov: 50 }); await sleep(1000);
   const box = (await spatial.inShot([r.entity], { occlusion: false }))[0].screenBox, pic = await shot({ format: 'png', maxWidth: 960, overlay: false, fresh: true, save: dir + '/check-wall-' + stamp + '.png' }), seen = vision.colourIn(pic, box, '#8E24AA').fraction;
   await r.entity.delete(); await sleep(300); const without = vision.colourIn(await shot({ format: 'png', maxWidth: 960, overlay: false, fresh: true, attach: false, save: dir + '/check-wall-' + stamp + '-gone.png' }), box, '#8E24AA').fraction;
   log(refused, { ...r, entity: r.entity.handle }, 'wall', wall.handle, 'heading of the wall', await wall.heading(), 'gap', back.hit && +(back.distanceM - 0.5).toFixed(3), 'purple in its box', seen, 'and with the picture gone', without);

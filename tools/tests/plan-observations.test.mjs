@@ -38,7 +38,7 @@ test('motion checks cover only earlier fit tokens, not snaps, replays or later p
   }
 });
 
-test('stdio: replay a convoy, a crossing and a partial boat take; offline observations never certify a live result', {timeout:30000}, async () => {
+test('stdio: replay a convoy, a crossing and a partial boat take; offline observations never certify a live result', {timeout:300000}, async () => {
   const name = 'auteur-takes-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');

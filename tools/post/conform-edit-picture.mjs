@@ -57,7 +57,7 @@ export function planPictureConform(input) {
   return {clip,file,sourceFrame0,outputClock,fileIndices};
 }
 function readJson(cmd,args,label) {
-  const r=spawnSync(cmd,args,{encoding:'utf8',timeout:30000,maxBuffer:2*1024*1024,windowsHide:true});
+  const r=spawnSync(cmd,args,{encoding:'utf8',timeout:300000,maxBuffer:2*1024*1024,windowsHide:true});
   check(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,800));
   try {return JSON.parse(r.stdout);}
   catch {throw new Error('conform picture: '+label+' returned invalid JSON');}
@@ -75,7 +75,10 @@ function parseTimestamp(x,label) {
 export function probeVideo(path,rate,exactFrames=null,details=false,decodedFrameLimit=maxFrames) {
   check(int(decodedFrameLimit,1,576),'invalid bounded frame probe limit');
   const args=['-v','error',...sourceCmd,'-select_streams','v','-of','json'];
-  const header=readJson('ffprobe',[...args,'-show_streams',path],'video header probe');
+  // The header and the clock of its frames in one look: starting ffprobe is nearly all it costs. It reads one frame more
+  // than is allowed at most, so a film that is too long is refused by its header and not decoded to its end.
+  const entries='frame=best_effort_timestamp,width,height,pix_fmt,sample_aspect_ratio,interlaced_frame,color_transfer,color_primaries,color_space,color_range';
+  const header=readJson('ffprobe',[...args,'-show_streams','-show_frames','-show_entries',entries,'-read_intervals','%+#'+(decodedFrameLimit+1),path],'video header and frame clock probe');
   check(header.streams?.length===1,'require exactly one video track');
   const v=header.streams[0],n=Number(v.nb_frames);
   check(v.disposition?.attached_pic!==1&&int(v.width,2,1920)&&int(v.height,2,1080)&&
@@ -87,8 +90,7 @@ export function probeVideo(path,rate,exactFrames=null,details=false,decodedFrame
   check(v.field_order===undefined||v.field_order==='unknown'||v.field_order==='progressive','interlaced media is not supported');
   const avg=ratio(v.avg_frame_rate,'source frame rate'),tb=ratio(v.time_base,'video time base');
   check(atRate(avg.value,rate),'source file frame rate does not match the declared clock');
-  const entries='frame=best_effort_timestamp,width,height,pix_fmt,sample_aspect_ratio,interlaced_frame,color_transfer,color_primaries,color_space,color_range';
-  const {frames}=readJson('ffprobe',[...args,'-show_frames','-show_entries',entries,path],'decoded frame clock probe');
+  const {frames}=header;
   check(Array.isArray(frames)&&frames.length===n,'video frame count differs from header');
   const start=parseTimestamp(frames[0].best_effort_timestamp,'first frame time');
   for(const [i,f] of frames.entries()) {
@@ -107,7 +109,7 @@ export function probeVideo(path,rate,exactFrames=null,details=false,decodedFrame
 }
 
 function child(cmd,args,stdio) {
-  const process=spawn(cmd,args,{stdio,windowsHide:true,timeout:90000,killSignal:'SIGKILL'});
+  const process=spawn(cmd,args,{stdio,windowsHide:true,timeout:300000,killSignal:'SIGKILL'});
   let text='',error=null;
   process.on('error',e=>{error=e;});
   process.stderr.setEncoding('utf8');

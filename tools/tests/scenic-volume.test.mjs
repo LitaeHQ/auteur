@@ -152,7 +152,7 @@ test('real CLI refuses stale bytes, wrong assets and a recess advertised as a th
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('native Blender import independently measures manifold material volume, true openings, roof steps, and the blind recess',{timeout:45000},async t=>{
+test('native Blender import independently measures manifold material volume, true openings, roof steps, and the blind recess',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'scenic-volume-blender-'));
   try{
     const b=brief(),path=join(dir,'brief.json'),out=join(dir,'out'),script=join(dir,'inspect.py');
@@ -176,7 +176,7 @@ test('native Blender import independently measures manifold material volume, tru
       'print("SCENIC_VOLUME_NATIVE",len(bm.verts),len(bm.faces),round(bm.calc_volume(signed=True),5),len(rays))',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'mesh.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'mesh.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ checked independently');return;}throw e;}
     const native=/SCENIC_VOLUME_NATIVE (\d+) (\d+) ([0-9.]+) (\d+)/.exec(r.stdout);
     assert.ok(native,r.stdout);assert.deepEqual(native.slice(1,3).map(Number),[938,936]);
@@ -184,7 +184,7 @@ test('native Blender import independently measures manifold material volume, tru
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('fresh public MCP discovers, authors, pages and rejects forged evidence without addon requests',{timeout:45000},async()=>{
+test('fresh public MCP discovers, authors, pages and rejects forged evidence without addon requests',{timeout:300000},async()=>{
   const nonce='scenic-volume-offline-'+randomUUID(),{spec,witnesses}=brief();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

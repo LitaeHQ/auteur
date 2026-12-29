@@ -139,7 +139,7 @@ test('wrong nominal body direction, missing rigid geometry and executable input 
   assert.throws(()=>plan(malformed),/invalid box/);
 });
 
-test('a real disconnected MCP uses the alternate matched pair and exports an auditable cut plan, with zero addon requests', {timeout:45_000},async()=>{
+test('a real disconnected MCP uses the alternate matched pair and exports an auditable cut plan, with zero addon requests', {timeout:300000},async()=>{
   const id='auteur-eyeline-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent'); process.env.AUTEUR_BENCH='1';

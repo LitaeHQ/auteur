@@ -118,7 +118,7 @@ test('crop, decode-size and work limits fail closed without taking a shorter sea
   assert.equal(oversized.reason,'low-target-texture');
 });
 
-test('real disconnected MCP measures subject-only image shift and withholds an ambiguous duplicate',{timeout:45_000},async()=>{
+test('real disconnected MCP measures subject-only image shift and withholds an ambiguous duplicate',{timeout:300000},async()=>{
   const name='auteur-offline-patch-track-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

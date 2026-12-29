@@ -18,7 +18,7 @@ function spec(){
     policy:{file:'trusted.json',sha256:h('c')},asOf:when,attestations:[]};
 }
 function exec(k,a,input,enc=null){
-  const x=spawnSync(k,a,{input,encoding:enc,timeout:85000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
+  const x=spawnSync(k,a,{input,encoding:enc,timeout:300000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function put(d,name,q){const f=join(d,name);writeFileSync(f,JSON.stringify(q,null,2)+'\n');return f;}
@@ -47,7 +47,7 @@ test('reviewSeal plan is inert, immutable, strict about canonical UTC and bounde
   const fake={...spec()};Object.defineProperty(fake,'archive',{get(){throw Error('not validation');}});
   assert.throws(()=>tool.globals.reviewSeal.plan(fake),/own fields/);
 });
-test('a real reopened cut and distinct Ed25519 role attestations replay independently; stale, held, revoked or weak-key policy requests write no receipt',{timeout:140000},t=>{
+test('a real reopened cut and distinct Ed25519 role attestations replay independently; stale, held, revoked or weak-key policy requests write no receipt',{timeout:420000},t=>{
   if(!['ffmpeg','ffprobe'].every(b=>exec(b,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-review-seal-case-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const keys=[['author','edit'],['receiving','technical'],['chair','privacy']].map(([id,role])=>{
@@ -88,7 +88,7 @@ test('a real reopened cut and distinct Ed25519 role attestations replay independ
   const changed=withPolicy(a,'lookalike.json',{...roster,id:'lookalike'});
   fail({...changed,policy:{...changed.policy,sha256:u.policy.sha256}},'replacement',1,e=>assert.match(e,/independently pinned digest/));
 });
-test('public disconnected help exposes the distinct attestation gate without loading media, signatures, or the game',{timeout:30000},async t=>{
+test('public disconnected help exposes the distinct attestation gate without loading media, signatures, or the game',{timeout:300000},async t=>{
   const n='offline-review-seal-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
   const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());

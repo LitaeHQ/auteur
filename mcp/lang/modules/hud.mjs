@@ -9,8 +9,12 @@ export const api = [
     example: 'const a = await hud.ask(["Get in", "Walk away"], { seconds: 15 }); if (a.index === 0) await hud.subtitle("Buckle up."); return a' },
   { name: 'hud.label', sig: 'hud.label(name)  |  hud.label(name, text)  |  hud.label(name, null)', returns: '{ label, text, before?, state }', changes: 'text label', tags: ['rename', 'game text', 'translate', 'change text', 'label', 'string'],
     summary: 'The text the game shows for one of its labels (a name such as "CT_CONTACTS", or its hash); with text the game shows yours instead everywhere it uses that label, null gives its own back.', example: 'return await hud.label("CT_CONTACTS")' },
+  { name: 'hud.visible', sig: 'hud.visible(false, { stay = false } = {})  |  hud.visible(true)  |  hud.visible()', returns: '{ visible, state, reason? }', changes: 'screen',
+    tags: ['hide the hud', 'hud off', 'no hud', 'clean screen', 'hide the minimap', 'hide the small map', 'hide the radar', 'hide the stars', 'turn off the interface', 'screenshot without hud', 'show the hud again'],
+    summary: 'Take the game\'s own signs off the screen (small map, wanted stars, mission texts), or show them again. They come back by themselves when the script ends, however it ends; with stay: true they stay away until hud.visible(true), or until the plugins are loaded again or the game ends. Without a value it says whether this call hides them; the game may have none on the screen by itself. film.shoot and film.take do this for their pictures by themselves.',
+    example: 'await hud.visible(false); const r = await shot(); await hud.visible(true); return r' },
 ];
-export function install({ op, req, GtaError }) {
+export function install({ op, req, GtaError, s: session }) {
   const show = kind => async (text, { seconds = { objective: 8, subtitle: 4, hint: 6, tip: 5, toast: 5 }[kind], title } = {}) => {
     if (typeof text !== 'string' || !text.trim()) throw new GtaError(`hud.${kind}(text): a text to show.`);
     const r = await op('hud.show', { kind, text, seconds, ...(title ? { title } : {}) });
@@ -20,6 +24,11 @@ export function install({ op, req, GtaError }) {
   return { globals: { hud: {
     objective: show('objective'), subtitle: show('subtitle'), hint: show('hint'), tip: show('tip'), toast: show('toast'),
     async clear(shown) { if (!shown?.kind) throw new GtaError('hud.clear(shown): what hud.objective, hint, subtitle, tip or toast gave back.'); return await op('hud.clear', { kind: shown.kind, shown: shown.id }); },
+    async visible(on, { stay = false } = {}) {
+      if (on !== undefined && typeof on !== 'boolean') throw new GtaError('hud.visible(on): true shows the game\'s own signs, false hides them; without a value it only says.');
+      if (on === false && !stay && !session.hudEnds) { session.hudEnds = true; (session.onEnd ??= []).push(() => req('hud.visible', { visible: true, mine: true }, { timeout: 4000 })); }
+      return await op('hud.visible', { ...(on === undefined ? {} : { visible: on }), ...(stay ? { stay: true } : {}) });
+    },
     async ask(choices, { seconds = 20 } = {}) {
       const r = await req('hud.ask', { choices: [].concat(choices).map(String), ms: seconds * 1000 }, { timeout: seconds * 1000 + 5000 });
       if (r.state !== 'verified' && r.state !== 'timed_out') throw new GtaError(`hud.ask: ${r.reason || r.state}`);

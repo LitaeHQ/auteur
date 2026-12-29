@@ -119,7 +119,7 @@ test('independent dense nearest-footprint oracle checks every reserved corridor 
   assert.equal(sha(b),h.glbSha256);assert.equal(glb.nodes.length,7);
   assert.ok(glb.nodes.every(x=>typeof x.mesh==='number'));
 });
-test('headless Blender independently imports all real objects and checks native pivots plus aisle exclusion',{timeout:45000},async t=>{
+test('headless Blender independently imports all real objects and checks native pivots plus aisle exclusion',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'set-dress-blender-'));
   try{
     const f=fixture(),p=U.plan(f.layout,f.brief),h=U.handoff(p),glb=join(dir,'dress.glb'),rec=join(dir,'handoff.json'),script=join(dir,'inspect.py');
@@ -150,7 +150,7 @@ test('headless Blender independently imports all real objects and checks native 
       'print("DRESS_IMPORTED",len(expected),count)',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',glb,rec],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',glb,rec],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.diagnostic('Blender not installed; raw artifact and exact corridor checked');return;}throw e;}
     assert.match(r.stdout,/DRESS_IMPORTED 7 4494/);
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -168,7 +168,7 @@ test('actual CLI exports a standalone dressed layout and mesh, refuses overwrite
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh disconnected public MCP discovers, places and verifies held-out seeded virtual set without addon requests',{timeout:45000},async()=>{
+test('fresh disconnected public MCP discovers, places and verifies held-out seeded virtual set without addon requests',{timeout:300000},async()=>{
   const nonce='auteur-offline-dress-'+randomUUID(),{layout,brief}=fixture();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

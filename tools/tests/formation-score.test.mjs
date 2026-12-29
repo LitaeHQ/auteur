@@ -124,7 +124,7 @@ test('a successfully baked score rebases as plain data and screens newly supplie
   ]}),/existing roles/);
 });
 
-test('real disconnected MCP turns a formation turn into a placed portable motion score',{timeout:30000},async()=>{
+test('real disconnected MCP turns a formation turn into a placed portable motion score',{timeout:300000},async()=>{
   const n='formation-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

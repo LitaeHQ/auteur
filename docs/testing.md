@@ -10,7 +10,7 @@ From the repository root, an ordinary Node installation can run these without an
 or an agent account:
 
 ```sh
-node --test tools/tests/*.test.mjs tools/bench/review.test.mjs
+node tools/test.mjs
 node tools/bench/blind.mjs --dry
 node tools/acceptance/car-from-buildings.mjs --dry
 node tools/check/check-journey.mjs
@@ -18,6 +18,15 @@ node tools/check/check-journey.mjs
 
 These check the language registry, deterministic behavior and benchmark evidence rules. Mocked
 readback and syntax checks do not prove a feature behaves the same in ViceHook or in an actual shot.
+
+`node tools/test.mjs palette set-` runs only the files whose name holds one of these words. The files of a run share
+what each would otherwise load or build again: a server, the built C++ helpers, a console, the indexes of the knowledge.
+`--own-servers` shares nothing: use it when a test passes in one way and fails in the other. For a new test:
+
+- A program of a test gets at most 3 GB of memory. Compare pictures, sound and long lists with `sameData`
+  (`tools/lib/same-data.mjs`), which names the first difference; `assert.deepEqual` writes all of them out.
+- Build a C++ helper with `buildOnce` (`tools/lib/build-once.mjs`): it is built again when its content changes.
+- Wait for the thing itself, with a limit of minutes. A limit of seconds fails on a busy computer.
 
 ## Always possible
 
@@ -38,9 +47,12 @@ read `mcp/knowledge/data/facts.json`, a local file: run `node mcp\knowledge\buil
 ```powershell
 cmd /c tools\sim\build.bat                 # after addon\build.bat: it takes the addon that was built last
 node tools\check\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
+node tools\check\check-errors.mjs                # about 120 typical wrong scripts, and every everyday call with wrong values: each works, or its error has a call that runs
+node tools\check\check-errors.mjs --texts        # every error text in the source; --game: the few that only the game can show
 node tools\check\verify.mjs --sim               # the language checks (core and every module's), stress tests, coverage of the reference
 node tools\check\verify.mjs --sim --only garage,timeline   # only checks whose name holds one of these words
 node tools\check\verify-capabilities.mjs --sim  # capabilities, leases, rollback, a second simulated build
+node tools\check\verify-unknown-build.mjs      # a build Auteur does not know: what goes off, what still works, what is said
 node tools\check\verify-regressions.mjs --sim   # regression checks for failures seen in real use
 node mcp\knowledge\eval.mjs               # offline catalog, goal and recipe checks
 node tools\replay.mjs                     # every recipe, from two starts
@@ -78,13 +90,16 @@ or a soft timeout. Check the returned outcome before reuse.
 
 The [benchmark protocol](../tools/bench/README.md) describes the agent interface and what the grader observes.
 
-Four more programs need no game:
+These programs need no game:
 
 ```powershell
 node tools\data\coverage.mjs                    # which calls a check or test has really made, from the records of earlier runs
 node tools\data\audit-setters.mjs --check       # every option that changes something has a class, a row and a passing run
 node tools\data\audit-setters.mjs --list        # the classes and rows alone, without the runs
 node tools\check\check-discovery.mjs             # does help name the right call for requests in ordinary words
+node tools\check\check-plain-goals.mjs           # how often the expected call comes first, over every area; a third of the goals is held back
+node tools\check\check-player-asks.mjs          # 300 requests the way players type them, half held back, and 518 written later; --why "..." shows how one is read
+node tools\check\check-lookups.mjs --round 4 --first  # does help's first answer to a request name the calls; without --first it asks fresh agents (about 1 minute, costs tokens)
 node tools\check\check-release.mjs <zip> --vicehook <ViceHook.dll>   # installs a packed release the way a newcomer does
 ```
 
@@ -158,7 +173,8 @@ saves are read, never written, and `stop` closes only what this script started.
 | `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
 | `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, ray tracing: coarse, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
 
-Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution` and `-FrameRate` change one start.
+Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start.
+A second checkout uses lanes that are prepared already with `AUTEUR_LANES=<that checkout>\.local\lanes`; never start one lane from two checkouts.
 
 ```powershell
 pwsh tools\game.ps1 start -Wait                              # lane 1, look: every tool finds it as it is
@@ -184,10 +200,59 @@ With ray reconstruction in `look`, as it was then:
 | one `look` | 21 to 24 s | 40, its limit | 29 to 31% | 18.5 GB |
 | one `look`, two `state` | 22 and 42 s for the `state` ones | `look` 27, `state` 30 | 78% | 18.4 + 14.8 + 14.6 GB; 8 GB of memory left |
 
-So two at once is the working number beside somebody who uses the computer. With `LARP_RAY_TRACING=off` the native engine ends
-while it starts (eight of eight starts), so both profiles have ray tracing on. Ray reconstruction is off in both: with it a
+So two at once is the working number beside somebody who uses the computer. Both profiles have ray tracing on. Under 0.7.1 the native
+engine ended while it started without it (eight of eight starts). Under 0.8.1 it starts (one of one), and `state` at 30 fps, beside one
+other game, took as much either way: 14.2 GB private without and 14.4 GB with, 2.5 and 2.6 processor cores. Eight picture checks passed
+without it, but at night the shadows of lamps are missing. Ray reconstruction is off in both: with it a
 new color on a thing that stands still showed for more than three seconds as a mix with the old one (a white car painted red: red 97 of
 255 after half a second, 161 after 1.5 s, 215 after 3.5 s), without it the first picture was right. Evidence before that date comes from games under Vodka.
+
+## Every check in one run
+
+```powershell
+node tools\check\suite.mjs run                  # begins a run over two test games, or goes on with the one that was stopped
+node tools\check\suite.mjs run --new            # begins a new one for the code as it is now
+node tools\check\suite.mjs run --only garage,film --times 5   # some checks, five times each: how a chancy one is looked into
+node tools\check\suite.mjs status               # how far it is
+node tools\check\suite.mjs report               # what did not pass and why, what was left behind, where the time went
+```
+
+It starts its own test games (lanes 2 and 3; `AUTEUR_SUITE_LANES`), one in `look` for the checks that take a picture and one in `state`
+for the rest, and works in turns of 12 minutes (`--minutes`). Where games are shared, `AUTEUR_SUITE_GAME` holds the command that gets one,
+with `{profile}` and `{minutes}` in it. It may be stopped at any moment and goes on where it was. It checks a copy of the code made when it
+began, so files can be edited meanwhile; only a newly built addon ends it. Results, logs and the report are in `build/suite/<run>/`.
+
+- **One light, one place.** The run holds sunny weather at noon, no traffic, no stars and no saves, and puts the player on a level street corner.
+  A check says `place: "track"` or `profile: "look"` when its text does not show what it needs.
+- **What a check leaves is a result.** The world is read before and after each check: the player's place, health and stars, weather and its hold,
+  the hour, the camera, a tint, things made, jobs and effects left running. What differs is named, counted as `leak`, and put back, so that it cannot decide a later check.
+- **Nothing is tried again.** Only a check whose game was closed from outside gets a second turn, and the report names it.
+
+The run of December 29 took 50 minutes for 581 checks in two games: 554 passed at once, 24 did not, 3 do not apply on this computer
+([what became of the 24](status.md)).
+
+A finished run with nothing left out writes the record that `verify.mjs` and the coverage read. `verify.mjs --only` stays the short way to one check
+in a game that runs already.
+
+## A check that does not depend on luck
+
+A check that passes on the second try has a cause, and it is one of three. The call answers before the game has done the thing: repair the call.
+The check looks too early or in a restless place: change the check. The game is simply so: ask for the effect, not for the moment. Trying again until
+it passes repairs none of them, and hides the first. The rules, each from a check that failed by chance:
+
+1. **Wait for what has to be true, not for a time.** `until(async () => ...)`, a `settle`, `cam.steady()`. A fixed wait is right only to show that something does
+   *not* happen, or lasts; then the check says so: `waits: "nobody may get in for nine seconds"`.
+2. **Read in one request what belongs together.** A part and the car under it, read one after the other while the car dropped onto its wheels, were 0.67 m apart.
+3. **`await cam.steady()` before a picture that is compared**, after another hour, weather, place or camera. From night to noon the light settles for nine seconds, for one hour or other clouds five.
+4. **Hold still what is measured.** Somebody who only stands moves an arm by up to a metre now and then. `anim.play(ped, dict, clip, { rate: 0, durationMs })` stops that, and a pose still works on top.
+5. **Take a fresh subject for each question.** Somebody who was drunk a moment ago falls; a car may come with a door in another color, a person with a hat.
+6. **Name the thing, not the chance of meeting it.** The script that calls most is there in the next window as well; the one with two calls is not.
+7. **Leave the world as it was**, in a `finally`, the hour, the weather and the player's place too. ``code: tidy(`...`)`` (`mcp/lang/check_tidy.mjs`) does it for what a check made and where the player stood.
+8. **Ask nothing that depends on what ran before.** A hook, a loaded library, a memory of a person: put in or read by the check itself, or allowed for by name.
+9. **Take pictures that are compared with `fresh: true`.** Without it `shot` gives the newest frame there is, and on a busy computer that can be from before the change. A guard that takes the second picture the same way gets the same frame and agrees with it: 79 of 79 pairs did.
+
+`node tools\lib\check-luck.mjs` finds the first and the third in the text of the checks. `tools/tests/check-luck.test.mjs` refuses a new check that has them. Those that
+had them already are listed in `tools/lib/check-luck-known.json`; the list can only become shorter (`--lower` after a repair).
 
 ## Against the running game
 
@@ -197,6 +262,7 @@ node tools\check\verify.mjs --all               # also moves the player and spaw
 node tools\check\verify.mjs --all --only world3d,garage   # the game checks of some modules
 node tools\check\verify.mjs --all --only "pilot a"        # boat and helicopter waypoint checks
 node tools\check\verify.mjs --all --only animation:,routes:  # clip search, playback, interruption, cast and engine discovery
+node tools\check\check-adapt.mjs                # as after an update of the game: the built-in description is withheld, game.adapt() makes one, every part is checked on it
 node tools\check\verify-live.mjs                # capability probes and reversible live tests, with a report file
 node tools\check\check-help.mjs                 # what help shows against what running its query returns
 node tools\check\check-examples.mjs             # runs the documented example of every core call in the game, about 15 minutes; an expression picks some: check-examples.mjs "^law", --part 1/8 a part. One that says less than it asked for needs its reason in tools\check\examples-may.json
@@ -210,6 +276,8 @@ Some things cannot be shown by one script, because they are about losing a clien
 |---|---|
 | `node tools\check\check-pause.mjs 5 menu` | Work of one client goes on after a pause of 5 seconds that another one made. `0` is the control, `dialog` puts a page up. |
 | `node tools\check\check-pause-shared.mjs` | One client cannot end another's hold on the saves or change its choice about dialogs. |
+| `node tools\check\check-camera-held.mjs` | A camera call names the client that has the camera, and works again once it is free. Also with `--sim`. |
+| `node tools\check\check-sim-truth.mjs` | How far [the simulator](simulator.md) answers like the game, against the game's recorded answers. Needs no game. |
 | `node tools\check\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |
 | `node tools\check\check-stopped-starts.mjs` | A script that ends while its shot is just starting leaves nothing behind. Also with `--sim`. |
 | `node tools\check\check-unseen.mjs` | Somebody hidden for a picture is visible again when the client dies. Also with `--sim`. |
@@ -217,6 +285,8 @@ Some things cannot be shown by one script, because they are about losing a clien
 | `node tools\acceptance\materials-reload.mjs` | Coloured things are deleted while the addon is loaded again, and nothing new is drawn with their materials. |
 | `node tools\acceptance\person-look-after-close.mjs` | Somebody keeps the colour they were given after the client that gave it is gone. |
 | `node tools\bench\judge-compare.mjs --set <truth.json>` | How often `vision.judge` is right, on recorded takes whose truth is written down. Needs no game. |
+| `node tools\bench\judge\record.mjs --part tune\|test\|fresh`, then `node tools\bench\judge\score.mjs --part tune\|test\|fresh` | How often `vision.check` is right: 78 scenes and 66 newer ones (`fresh`), each made right and made wrong in a believable way. The first builds them in a test game, the second judges the recordings without one. `--repair` builds the wrong ones again and runs the repairs. Limits are set on `tune` only; `test` and `fresh` have each been counted once and repaired after, so the next count needs new scenes. |
+| `node tools\bench\judge\count.mjs write`, `build`, `record`, `look`, `score`, `repair`, `after` | The same count on scenes nobody who works on `vision.check` has seen. Fresh agents write the requests with their truth, build the scenes and answer the question about the picture; none of them knows what the others know. Only `record` and `repair` need a test game. A scene that did not come about is counted apart. `--dir` keeps a set by itself. Writing, building and the questions have been tried; a whole count has not been run with it yet. |
 | `node tools\check\check-story.mjs` | Starts, fails, leaves and passes missions. **Only with a save that may be thrown away.** |
 
 [Status and limits](status.md) says which of these have passed.

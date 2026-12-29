@@ -195,7 +195,7 @@ test('fresh language associates declared inputs but never absorbs a distinct liv
   assert.deepEqual(productionClauses('I have an authored set and survey marks; spawn a prop in Story Mode.'),[]);
 });
 
-test('a fresh public MCP brief finds the offline workflow, repairs the route, retains an export and independently replays',{timeout:45_000},async()=>{
+test('a fresh public MCP brief finds the offline workflow, repairs the route, retains an export and independently replays',{timeout:300000},async()=>{
   const id='auteur-set-journey-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

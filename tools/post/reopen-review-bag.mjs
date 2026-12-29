@@ -21,7 +21,7 @@ const bufJSON=x=>Buffer.from(JSON.stringify(x,null,2)+'\n');
 const mov=['-protocol_whitelist','file,pipe','-f','mov','-enable_drefs','0','-use_absolute_path','0'];
 const headers=['-hide_banner','-v','error','-nostdin'];
 function proc(cmd,args,label){
-  const r=spawnSync(cmd,args,{windowsHide:true,timeout:60000,maxBuffer:4*1024*1024});
+  const r=spawnSync(cmd,args,{windowsHide:true,timeout:300000,maxBuffer:4*1024*1024});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,480));
   return r.stdout;
 }

@@ -31,15 +31,27 @@ export function movingPixels(pictures, threshold = 20, radius = 2) {
 
 export function widen(mask, w, h, radius) {
   if (!radius) return mask;
-  const across = new Uint8Array(w * h), out = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0, run = 0; x < w + radius; x++) {
-    if (x < w && mask[y * w + x]) run = 2 * radius + 1;
-    if (run > 0) { if (x - radius >= 0) across[y * w + x - radius] = 1; run--; }
+  const across = new Uint8Array(w * h), out = new Uint8Array(w * h), rows = [];
+  const filled = y => { for (let k = y * w, end = k + w; k < end; k++) if (mask[k]) return true; return false; };  // most rows are empty
+  for (let y = 0; y < h; y++) if (filled(y)) {
+    rows.push(y);
+    for (let x = 0, run = 0; x < w + radius; x++) {
+      if (x < w && mask[y * w + x]) run = 2 * radius + 1;
+      if (run > 0) { if (x - radius >= 0) across[y * w + x - radius] = 1; run--; }
+    }
   }
-  for (let x = 0; x < w; x++) for (let y = 0, run = 0; y < h + radius; y++) {
-    if (y < h && across[y * w + x]) run = 2 * radius + 1;
-    if (run > 0) { if (y - radius >= 0) out[(y - radius) * w + x] = 1; run--; }
-  }
+  if (!rows.length) return out;
+  // Row by row, as the pixels lie in memory: a picture is some ten times slower to read down its columns.
+  // Down, what was seen at most a radius above; then up, the same from below.
+  const seen = new Int32Array(w).fill(-1e9), is = new Set(rows), from = Math.max(0, rows[0] - radius), to = Math.min(h - 1, rows.at(-1) + radius);
+  const pass = (y, way) => {
+    const row = y * w;
+    if (is.has(y)) for (let x = 0; x < w; x++) if (across[row + x]) seen[x] = y;
+    for (let x = 0; x < w; x++) if ((y - seen[x]) * way <= radius) out[row + x] = 1;
+  };
+  for (let y = from; y <= to; y++) pass(y, 1);
+  seen.fill(1e9);
+  for (let y = to; y >= from; y--) pass(y, -1);
   return out;
 }
 
@@ -48,7 +60,8 @@ export function widen(mask, w, h, radius) {
 function onlyLight(a, i, b, j) {
   const sa = a.px[i] + a.px[i + 1] + a.px[i + 2], sb = b.px[j] + b.px[j + 1] + b.px[j + 2], k = sa / Math.max(1, sb);
   if (k < 0.72 || k > 1.38) return false;
-  return Math.hypot(a.px[i] / sa - b.px[j] / sb, a.px[i + 1] / sa - b.px[j + 1] / sb, a.px[i + 2] / sa - b.px[j + 2] / sb) < 0.03;
+  const x = a.px[i] / sa - b.px[j] / sb, y = a.px[i + 1] / sa - b.px[j + 1] / sb, z = a.px[i + 2] / sa - b.px[j + 2] / sb;
+  return Math.sqrt(x * x + y * y + z * z) < 0.03;
 }
 
 export function insidePolygon(poly, x, y) {
@@ -67,21 +80,42 @@ export function polygonMask(poly, w, h, by = 0) {
   const pts = poly.map(([x, y]) => [x * w, y * h]);
   const x0 = Math.max(0, Math.floor(Math.min(...pts.map(p => p[0])))), x1 = Math.min(w, Math.ceil(Math.max(...pts.map(p => p[0]))));
   const y0 = Math.max(0, Math.floor(Math.min(...pts.map(p => p[1])))), y1 = Math.min(h, Math.ceil(Math.max(...pts.map(p => p[1]))));
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (insidePolygon(pts, x + 0.5, y + 0.5)) out[y * w + x] = 1;
+  // As insidePolygon, a row at a time: where its edges cross the middle of the row is the same for every pixel of it.
+  for (let y = y0; y < y1; y++) {
+    const at = [];
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j], Y = y + 0.5;
+      if ((yi > Y) !== (yj > Y)) at.push((xj - xi) * (Y - yi) / (yj - yi) + xi);
+    }
+    at.sort((a, b) => a - b);
+    for (let x = x0, n = 0; x < x1; x++) { while (n < at.length && at[n] <= x + 0.5) n++; if ((at.length - n) & 1) out[y * w + x] = 1; }
+  }
   return widen(out, w, h, Math.round(by * w));
+}
+
+// The pixels within a distance of lines: a body drawn round its bones. Each line: [x0, y0, x1, y1, radius] in pixels.
+export function capsuleMask(lines, w, h) {
+  const out = new Uint8Array(w * h);
+  for (const [x0, y0, x1, y1, r] of lines) {
+    const dx = x1 - x0, dy = y1 - y0, n = dx * dx + dy * dy || 1e-9;
+    for (let y = Math.max(0, Math.floor(Math.min(y0, y1) - r)); y <= Math.min(h - 1, Math.ceil(Math.max(y0, y1) + r)); y++) for (let x = Math.max(0, Math.floor(Math.min(x0, x1) - r)); x <= Math.min(w - 1, Math.ceil(Math.max(x0, x1) + r)); x++) {
+      const u = Math.min(1, Math.max(0, ((x - x0) * dx + (y - y0) * dy) / n)); if ((x - x0 - u * dx) ** 2 + (y - y0 - u * dy) ** 2 <= r * r) out[y * w + x] = 1;
+    }
+  }
+  return out;
 }
 
 // The pixels a thing was drawn on: what changes between the picture with it and the one without it. within limits the
 // search to where it can be; still says which pixels change by themselves.
-export function drawnMask(shown, hidden, { within = null, still = null, threshold = 18 } = {}) {
+export function drawnMask(shown, hidden, { within = null, still = null, body = null, threshold = 18 } = {}) {
   const w = shown.width, h = shown.height, mask = new Uint8Array(w * h), unsure = new Uint8Array(w * h);
   let count = 0, light = 0, lost = 0;
-  for (let k = 0; k < w * h; k++) {
+  const A = shown.px, B = hidden.px, ca = shown.channels, cb = hidden.channels;
+  for (let k = 0, i = 0, j = 0; k < w * h; k++, i += ca, j += cb) {
     if (within && !within[k]) continue;
-    const i = k * shown.channels, j = k * hidden.channels;
-    const d = Math.max(Math.abs(shown.px[i] - hidden.px[j]), Math.abs(shown.px[i + 1] - hidden.px[j + 1]), Math.abs(shown.px[i + 2] - hidden.px[j + 2]));
-    if (d < threshold) continue;
-    if (still && still[k]) { lost++; unsure[k] = 1; continue; }
+    // Most of a picture did not change.
+    if (Math.abs(A[i] - B[j]) < threshold && Math.abs(A[i + 1] - B[j + 1]) < threshold && Math.abs(A[i + 2] - B[j + 2]) < threshold) continue;
+    if (still && still[k] && !(body && body[k])) { lost++; unsure[k] = 1; continue; }
     if (onlyLight(hidden, j, shown, i)) { light++; continue; }
     mask[k] = 1; count++;
   }
@@ -110,6 +144,17 @@ export function patch(mask, w, h, [u, v], radius) {
     all++; if (mask[y * w + x]) on++;
   }
   return all ? on / all : null;
+}
+
+// How much a thing differs from what is right beside it: at its left and right edge in every row, the colour just inside
+// against the colour just outside. The middle one of all rows, and the upper quarter, in steps of 255.
+export function outline(d, mask, w, h) {
+  const all = [], mean3 = (y, a, b) => { const c = [0, 0, 0]; let n = 0; for (let x = a; x <= b; x++) if (x >= 0 && x < w) { const i = (y * w + x) * d.channels; for (let k = 0; k < 3; k++) c[k] += d.px[i + k]; n++; } return n ? c.map(v => v / n) : null; };
+  for (let y = 0; y < h; y++) {
+    let lo = -1, hi = -1; for (let x = 0; x < w; x++) if (mask[y * w + x]) { if (lo < 0) lo = x; hi = x; } if (hi - lo < 6) continue;
+    for (const [a, b] of [[mean3(y, lo + 1, lo + 4), lo > 6 ? mean3(y, lo - 6, lo - 3) : null], [mean3(y, hi - 4, hi - 1), hi < w - 7 ? mean3(y, hi + 3, hi + 6) : null]]) if (a && b) all.push(Math.max(...a.map((v, k) => Math.abs(v - b[k]))));
+  }
+  all.sort((a, b) => a - b); return all.length < 12 ? null : { median: all[all.length >> 1], upper: all[Math.floor(all.length * 0.75)] };
 }
 
 export const COLOUR_NAMES = ['black', 'white', 'grey', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'brown'];
@@ -208,12 +253,22 @@ export function flickers(frames, mask = null, threshold = 28, skip = null) {
       if (mask && !mask[k] || no && no[k]) continue;
       n++;
       const i = k * a.channels, j = k * b.channels, m = k * c.channels; let there = 0, home = 0;
+      const A = a.px, B = b.px;  // most of a picture did not change: that is told first, for it is most of the time
+      if (Math.abs(B[j] - A[i]) < threshold && Math.abs(B[j + 1] - A[i + 1]) < threshold && Math.abs(B[j + 2] - A[i + 2]) < threshold) continue;
       for (let q = 0; q < 3; q++) { there = Math.max(there, Math.min(Math.abs(b.px[j + q] - a.px[i + q]), Math.abs(b.px[j + q] - c.px[m + q]))); home = Math.max(home, Math.abs(c.px[m + q] - a.px[i + q])); }
       if (there >= threshold && home < threshold / 2) back++;
     }
     out.push({ i: f, share: n ? back / n : 0 });
   }
   return out;
+}
+
+// How far the colours are from one tint for each brightness, of 255: a picture without colour gives next to nothing, also
+// when it is toned warm like an old print.
+export function manyColoured(d, step = 5) {
+  const N = 16, n = new Float64Array(N), a = new Float64Array(N), b = new Float64Array(N), list = [];
+  for (let k = 0; k < d.width * d.height; k += step) { const i = k * d.channels, r = d.px[i], g = d.px[i + 1], c = d.px[i + 2], q = Math.min(N - 1, Math.floor((r + g + c) / 48)); n[q]++; a[q] += r - g; b[q] += g - c; list.push([q, r - g, g - c]); }
+  let s = 0; for (const [q, x, y] of list) s += Math.abs(x - a[q] / n[q]) + Math.abs(y - b[q] / n[q]); return s / Math.max(1, list.length);
 }
 
 // Pictures side by side, with rectangles drawn on them, as a PNG: the frames an agent should look at itself.

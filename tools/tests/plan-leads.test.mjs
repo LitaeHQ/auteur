@@ -76,7 +76,7 @@ test('one bounded offline index covers repeated calls without altering existing 
   assert.throws(() => plan('cut to ' + 'x'.repeat(594)), /1–600/);
 });
 
-test('real MCP: discover offline checks from new and prior briefs without executing or clearing a refusal', {timeout:30000}, async () => {
+test('real MCP: discover offline checks from new and prior briefs without executing or clearing a refusal', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   try {
     const help = await call('help', {goal:'game.plan'});

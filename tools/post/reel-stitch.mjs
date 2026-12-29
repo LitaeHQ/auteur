@@ -24,7 +24,7 @@ const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
 const near=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x-y)<1e-8;
 
 function exec(c,args,label){
-  const r=spawnSync(c,args,{timeout:85000,maxBuffer:4<<20,windowsHide:true});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:4<<20,windowsHide:true});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function writeInside(root,rel,b){

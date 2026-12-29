@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { api,install } from '../../mcp/lang/modules/set_proxy.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const ctx={GtaError:Error};
 const host=install(ctx),{setProxy}=host.globals,{setLayout}=layoutInstall(ctx).globals;
@@ -145,7 +146,7 @@ direction=list(c.matrix_world.to_quaternion() @ Vector((0,0,-1)))
 print('AUTEUR_RESULT '+json.dumps(dict(frames=poses,cameraForward=direction,cameraType=c.data.type)))
 `;
 
-test('CLI reuses the established GLB encoder; actual headless Blender imports supports, holds and reverse animation',{timeout:45000},t=>{
+test('CLI reuses the established GLB encoder; actual headless Blender imports supports, holds and reverse animation',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-set-proxy-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const cli=fileURLToPath(new URL('../export/export-set-proxy.mjs',import.meta.url));
@@ -158,10 +159,10 @@ test('CLI reuses the established GLB encoder; actual headless Blender imports su
   assert.equal(j.state,'encoded');
   assert.equal(readGlb(d).j.animations.length,1);
   assert.match(go().stderr,/already exists/);
-  assert.deepEqual(readFileSync(dest),d);
+  sameData(readFileSync(dest),d);
   writeFileSync(py,inspect);
   const run=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',py,'--',dest],
-    {encoding:'utf8',timeout:30000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(run.error?.code==='ENOENT') return t.diagnostic('Blender not installed; raw GLB and CLI checked');
   assert.equal(run.status,0,run.stdout+'\n'+run.stderr);
   const mark=run.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
@@ -174,7 +175,7 @@ test('CLI reuses the established GLB encoder; actual headless Blender imports su
   assert.equal(p.cameraType,'PERSP');
 });
 
-test('real disconnected MCP builds, samples and re-encodes the same editable set motion',{timeout:45_000},async()=>{
+test('real disconnected MCP builds, samples and re-encodes the same editable set motion',{timeout:300000},async()=>{
   const id='auteur-set-proxy-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

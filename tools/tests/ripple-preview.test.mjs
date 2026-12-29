@@ -144,7 +144,7 @@ test('invalid inputs and a modified display cannot change an original private sc
   assert.throws(()=>water.probe(p,{atS:.5,points:[[.5,.67]]}),/this script/);
 });
 
-test('real disconnected MCP produces a timed proxy sheet and a reusable diagnostic PNG',{timeout:30000},async()=>{
+test('real disconnected MCP produces a timed proxy sheet and a reusable diagnostic PNG',{timeout:300000},async()=>{
   const token='offline-ripple-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

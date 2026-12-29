@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { buildOnce } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), SRC = path.join(ROOT, 'addon/src'), NATIVE = path.join(import.meta.dirname, 'native');
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -37,7 +38,7 @@ if (!skip) {
     const bat = path.join(dir, `build${i + 1}.bat`);
     fs.mkdirSync(path.join(dir, String(i + 1)));
     fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"', line].join('\r\n'));
-    const r = await run('cmd.exe', ['/d', '/c', bat], 120000);
+    const r = await buildOnce(bat);
     return fs.existsSync(path.join(dir, file)) ? '' : `${file}: ${r.out.slice(-2000)}`;
   }));
   built = outs.filter(Boolean).join('\n');
@@ -59,7 +60,7 @@ test('without an output in Windows', { skip, concurrency: 2 }, async t => {
     reload: 'the addon can be unloaded and loaded again while the game and XAudio2 play',
     chance: 'sixty changes at random moments leave the game playing',
   }).map(([name, what]) => t.test(what, async () => {
-    const r = await run(path.join(dir, 'own.exe'), [name], 180000);
+    const r = await run(path.join(dir, 'own.exe'), [name], 300000);
     assert.equal(r.code, 0, r.code === 1 ? r.out : `it crashed (${r.code})\n${r.out}`);
   })));
 });

@@ -16,7 +16,7 @@ const cap=48*1024*1024;
 const prefix='auteur-av-slate-';
 
 function exec(binary,args,m=2*1024*1024) {
-  const x=spawnSync(binary,args,{maxBuffer:m,timeout:30000,windowsHide:true});
+  const x=spawnSync(binary,args,{maxBuffer:m,timeout:300000,windowsHide:true});
   check(!x.error&&x.status===0,binary+' failed: '+String(x.error??x.stderr??'').trim().slice(0,600));
   return x.stdout;
 }

@@ -1,11 +1,12 @@
 // Auteur MCP - the pipe to the game: one JSON request per line, one JSON response per line (see addon/src/auteur.cpp).
 import net from 'node:net';
 import { configuredModsDir, setAside } from './gamefiles.mjs';
+import { gameAnswered } from './setup.mjs';
 
 export const PIPE = process.env.AUTEUR_PIPE || '\\\\.\\pipe\\auteur';
 
 // A person can leave the pause menu open all evening: a wait ends then, and says why.
-const MAX_PAUSE_MS = 10 * 60000;
+const MAX_PAUSE_MS = Number(process.env.AUTEUR_MAX_PAUSE_MS) || 10 * 60000;  // longer for what stays in the game (mcp/resident/)
 
 // Lifecycle and waiting ops always travel on their own line so cancellation and parking order stay exact.
 const NO_COALESCE = new Set(['hello', 'cancel', 'wait', 'until', 'reload']);
@@ -17,6 +18,9 @@ function processAlive(pid) {
 }
 
 export class GameError extends Error {}
+// No game to talk to. Whoever shows this to an agent adds how the user starts it (closedNow() in gamefiles.mjs): only what
+// is shown counts as told, and most scripts that find no game never needed one.
+export class GameClosedError extends GameError { constructor(message, first = false) { super(message); this.closed = true; this.first = first; } }
 // The pipe closed while a request was on its way. Nobody knows whether the game acted on it: that is a third
 // outcome beside "answered" and "refused", and callers must not report it as either.
 export class GameLostError extends GameError {
@@ -104,8 +108,9 @@ export class Bridge {
         this.#attach(sock);
         this.absent = false;
         // AUTEUR_CLIENT names this process to the game: what it creates is recorded under that name (spawn.recent({ client })).
-        this.hello = await this.request('hello', process.env.AUTEUR_CLIENT ? { client: String(process.env.AUTEUR_CLIENT) } : {}, { timeout: 5000, noConnect: true });
+        this.hello = await this.request('hello', process.env.AUTEUR_CLIENT ? { client: String(process.env.AUTEUR_CLIENT), ...(process.env.AUTEUR_STAYS !== undefined && { stays: process.env.AUTEUR_STAYS }) } : {}, { timeout: 5000, noConnect: true });
         const h = this.hello || {};
+        gameAnswered();
         this.last = { pid: h.pid, instance: h.instance, mods_dir: h.mods_dir, game_build: h.game_build, at: Date.now() };
         return;
       } catch (e) {
@@ -132,15 +137,14 @@ export class Bridge {
       if (processAlive(this.last.pid)) {
         throw new GameError(`The game still runs (process ${this.last.pid}), but Auteur is not in it any more: it answered until ${since} UTC and its pipe is closed now. The addon was taken out or is being loaded again, or the game is just closing. If it does not come back within a few seconds, tools\\sync.ps1 installs it again.`);
       }
-      throw new GameError(`The game is gone: process ${this.last.pid} answered until ${since} UTC and its pipe is closed now (it quit or crashed, or it is restarting). Nothing can be asked of it until it runs again; status tells what its journal says it was doing.`);
+      throw new GameClosedError(`The game is gone: process ${this.last.pid} answered until ${since} UTC and its pipe is closed now (it quit or crashed, or it is restarting). Nothing can be asked of it until it runs again; status tells what its journal says it was doing.`);
     }
     const aside = setAside(configuredModsDir() || {});
     if (aside && last?.code === 'ENOENT') {
-      throw new GameError(`Can't reach the game. ViceHook has set Auteur aside after ${{ crash: 'a crash', script: 'faults in its script', search: 'its search for a faulty mod' }[aside.kind] ?? 'faults'}${aside.time ? ' (' + aside.time + ')' : ''}, so the game starts without it. To turn it on again, type "mods on Auteur.asi" in ViceHook's console, or choose it on ViceMenu's Mods page, and start the game again. A newer Auteur.asi is loaded by itself.`);
+      throw new GameClosedError(`Can't reach the game. ViceHook has set Auteur aside after ${{ crash: 'a crash', script: 'faults in its script', search: 'its search for a faulty mod' }[aside.kind] ?? 'faults'}${aside.time ? ' (' + aside.time + ')' : ''}, so the game starts without it. To turn it on again, type "mods on Auteur.asi" in ViceHook's console, or choose it on ViceMenu's Mods page, and start the game again. A newer Auteur.asi is loaded by itself.`);
     }
-    const why = last && last.code === 'ENOENT'
-      ? 'the game is not running, or Auteur.asi is not in its mods folder'
-      : (last && last.message) || 'unknown error';
+    if (last?.code === 'ENOENT') throw new GameClosedError("Can't reach the game (the game is not running, or Auteur.asi is not in its mods folder; tools\\sync.ps1 installs it).", true);
+    const why = (last && last.message) || 'unknown error';
     throw new GameError(`Can't reach the game (${why}). Start GTA VI with the engine addon Auteur.asi installed (tools\\sync.ps1 installs it), wait until you are in the game, then try again.`);
   }
 

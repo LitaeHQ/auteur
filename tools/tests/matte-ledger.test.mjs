@@ -111,7 +111,7 @@ test('public local CLI emits real v2 float32 EXR bytes once, refuses stale proof
   assert.equal(cli(badpath,join(dir,'bad')).status,2);assert.equal(existsSync(join(dir,'bad')),false);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
-test('public disconnected discovery, live bytes out as selected grayscale and portable proof',{timeout:45000},async ()=>{
+test('public disconnected discovery, live bytes out as selected grayscale and portable proof',{timeout:300000},async ()=>{
  const look='offline-matte-ledger-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

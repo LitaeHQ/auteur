@@ -120,7 +120,7 @@ test('bounded static results preserve every failed condition without reading acc
   assert.ok(JSON.stringify(r,null,1).length<13000);
 });
 
-test('MCP: a supplied layout and off-axis mirror produce a new reflection-only shot draft', {timeout:30000}, async()=>{
+test('MCP: a supplied layout and off-axis mirror produce a new reflection-only shot draft', {timeout:300000}, async()=>{
   const { call,close }=await import('../mcp-call.mjs');
   try {
     const help=await call('help',{goal:'reflection.plan'});

@@ -19,7 +19,7 @@ const encodeJSON=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const sorted=o=>o&&typeof o==='object'?(Array.isArray(o)?o.map(sorted):Object.fromEntries(Object.keys(o).sort().map(k=>[k,sorted(o[k])]))):o;
 const eq=(a,b)=>JSON.stringify(sorted(a))===JSON.stringify(sorted(b));
 function cmd(c,args,label,budget=2<<20){
-  const r=spawnSync(c,args,{timeout:85000,maxBuffer:budget,windowsHide:true});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:budget,windowsHide:true});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function bytes(p,max,which){

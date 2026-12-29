@@ -4,6 +4,7 @@
 // listed as NOT SHOWN, unless tools/check/examples-may.json gives the reason why it can't say more. Needs the game
 // (tools/game.ps1 start -Wait), changes what is around the player, and takes about a quarter of an hour for all.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { API } from '../../mcp/lang/api.mjs';
 import { isCore } from '../../mcp/lang/areas.mjs';
@@ -15,6 +16,8 @@ const AFTER = { 'me.switchTo': r => (r.value?.switched && r.value.character ? `a
 // failed, refused or unsupported is listed as NOT SHOWN and counts against the run.
 const MAY = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'examples-may.json'), 'utf8'));
 
+// The examples save setups and notes: never among the user's own.
+process.env.AUTEUR_SETUP = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-examples-'));
 const root = path.join(import.meta.dirname, '..', '..'), argv = process.argv.slice(2), at = argv.indexOf('--part');
 const [part, of] = at < 0 ? [1, 1] : argv.splice(at, 2)[1].split('/').map(Number);
 if (!(part >= 1 && part <= of)) { console.error('--part 1/8'); process.exit(2); }

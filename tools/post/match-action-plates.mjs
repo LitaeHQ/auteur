@@ -70,7 +70,7 @@ function loadTake(root,r,label,P){
   const bytes=v.frames*w*h*3;
   const r0=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-threads','1',...srcOpts,'-noautorotate',
     '-i',path,'-map','0:v:0','-an','-sn','-dn','-fps_mode','passthrough',
-    '-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{timeout:40000,maxBuffer:bytes+8192,windowsHide:true});
+    '-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{timeout:300000,maxBuffer:bytes+8192,windowsHide:true});
   need(!r0.error&&r0.status===0&&r0.stdout.length===bytes,
     label+' raw count, clock or decoder mismatch: '+String(r0.error??r0.stderr??'').trim().slice(0,320));
   need(hashFile(path)===mediaHash,label+' source changed while measuring');

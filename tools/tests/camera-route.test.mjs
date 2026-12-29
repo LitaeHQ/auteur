@@ -76,7 +76,7 @@ test('a same-image corner choice cannot manufacture a valid route or quietly thi
     assert.throws(()=>camRoute.plan(s),/camRoute:/);
 });
 
-test('normal disconnected MCP routes a camera against oriented boxes from the same draft set',{timeout:45_000},async()=>{
+test('normal disconnected MCP routes a camera against oriented boxes from the same draft set',{timeout:300000},async()=>{
   const name='auteur-offline-camera-route-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

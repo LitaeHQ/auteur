@@ -24,6 +24,7 @@
 
 #include "main.h"
 #include "sim_ids.h"
+#include "sim_data.h"
 #include "stage_motion_profile.h"
 #include "engine/engine.h"
 #include "engine/builds/b1794606036.h"
@@ -100,7 +101,8 @@ uint64_t g_nextBlipId = 500;
 constexpr uint64_t kPlayer = 1;
 bool g_stageMotionFixture = false;
 int g_hours = 12, g_minutes = 0;
-double g_clockAcc = 0;
+double g_clockAcc = 0, g_timeScale = 1, g_gameMs = 0;
+bool g_clockHeld = false;
 uint64_t g_frame = 0, g_draws = 0;
 std::unordered_set<std::string> g_loadedAnimDicts;
 
@@ -224,6 +226,7 @@ Ent& make(int kind, uint64_t model, float x, float y, float z, float heading = 0
     e.model = model;
     e.x = x; e.y = y; e.z = z; e.heading = heading;
     e.visible = initiallyVisible;
+    e.ext["madeMs"] = double(GetTickCount64());
     e.health = e.maxHealth = kind == 2 ? 1000 : 200;
     if (kind == 1) {
         if (model == modelKey("cs_mandy") || model == modelKey("a_f_y_genpop_01") || model == modelKey("player_story000_00"))
@@ -273,12 +276,13 @@ uint32_t simJoaat(const char* s) {
     h += h << 3; h ^= h >> 11; h += h << 15;
     return h;
 }
-std::vector<SimZone> g_zones = {{-2337.4f, -763.5f, 150.0f, 700.0}};
-std::vector<SimInterior> g_interiors = {
+std::vector<SimZone> g_zones = {{-2337.4f, -763.5f, 150.0f, getenv("AUTEUR_SIM_MAP") ? 0.0 : 700.0}};
+std::vector<SimInterior> g_interiors = getenv("AUTEUR_SIM_MAP") ? std::vector<SimInterior>{} : std::vector<SimInterior>{
     {7001, -2337.4f, -763.5f, 60.0f, 40.0f, 8.0f, 29.5f, -2337.4f, -763.5f, 10.1f, simJoaat("int_ter_2_gfa_bespoke")},
     {7002, -1860.3f, -1001.5f, 15.0f, 15.0f, 3.0f, 12.0f, -1861.1f, -1011.8f, 4.6f, simJoaat("ap14_lok_1_gfa")},
 };
-const std::vector<SimSite> g_sites = {
+// With the real map (truth/a_map.inc) there are none of them.
+const std::vector<SimSite> g_sites = getenv("AUTEUR_SIM_MAP") ? std::vector<SimSite>{} : std::vector<SimSite>{
     {-2337.4f, -763.5f, 60.0f, 40.0f, true, 0, NAN, {{31.0f, 1, 0, kMatConcrete}, {10.1f, 2, 7001, kMatTile}, {5.0f, 0, 0, kMatAsphalt}}},
     {-1860.3f, -1001.5f, 15.0f, 15.0f, true, -1, NAN, {{12.5f, 1, 0, kMatConcrete}, {4.7f, 2, 7002, kMatTile}}},
     {3500.0f, 3500.0f, 10.0f, 10.0f, false, -1, NAN, {{20.0f, 4, 0, kMatWood}}},
@@ -311,21 +315,30 @@ void simStreamTick(float px, float py) {
         }
     }
 }
+struct SimLayer { SimSurface s; bool loaded; int zone; };
+namespace truth {  // a_known.inc, a_people.inc, a_map.inc
+bool landAt(float x, float y, float& z); double now(); bool inScenario(const Ent& e);
+bool mapOn(); int mapInteriorAt(float x, float y, float z); bool mapInteriorReady(int id); void mapLayers(float x, float y, std::vector<SimLayer>& out);
+int mapSpots(float x, float y, float z, float radius, uint64_t* a, uint64_t* b, uint32_t* type, float* px, float* py, float* pz, float* head, int most);
+}
 SimInterior* simInteriorById(int id) {
     for (SimInterior& i : g_interiors) if (i.id == id) return &i;
     return nullptr;
 }
 int simInteriorAt(float x, float y, float z) {
+    if (truth::mapOn()) return truth::mapInteriorAt(x, y, z);
     for (const SimInterior& i : g_interiors)
         if (std::fabs(x - i.cx) <= i.hx && std::fabs(y - i.cy) <= i.hy && z >= i.zLo && z <= i.zHi) return i.id;
     return 0;
 }
 bool simInteriorReady(int id) {
+    if (truth::mapOn()) return truth::mapInteriorReady(id);
     const SimInterior* i = simInteriorById(id);
     return i && i->pinnedMs >= 0 && simNowMs() - i->pinnedMs >= i->readyAfterMs;
 }
 // Every surface over (x, y), top first, and whether each has collision now.
-struct SimLayer { SimSurface s; bool loaded; int zone; };
+// The floor of the open sea is only there round the player; the water is always.
+bool simSeaLoaded(float x, float y) { const Ent& me = g_world[kPlayer]; return std::hypot(me.x - x, me.y - y) < 250; }
 std::vector<SimLayer> simLayersAt(float x, float y, float* waterOut = nullptr) {
     std::vector<SimLayer> out;
     bool ownGround = false;
@@ -337,14 +350,21 @@ std::vector<SimLayer> simLayersAt(float x, float y, float* waterOut = nullptr) {
         for (const SimSurface& s : site.surfaces)
             out.push_back({s, simZoneLoaded(site.zone) && (s.interior == 0 || simInteriorReady(s.interior)), site.zone});
     }
-    if (!ownGround) out.push_back({{5.0f, 0, 0, kMatAsphalt}, true, -1});
+    if (!ownGround) {
+        float z = 5;
+        if (truth::landAt(x, y, z)) out.push_back({{z, 0, 0, kMatAsphalt}, true, -1});
+        else { out.push_back({{-8.0f, 3, 0, kMatSand}, simSeaLoaded(x, y), -1}); if (waterOut && std::isnan(*waterOut)) *waterOut = 0.3f; }
+    }
+    truth::mapLayers(x, y, out);
     std::sort(out.begin(), out.end(), [](const SimLayer& a, const SimLayer& b) { return a.s.z > b.s.z; });
     return out;
 }
 bool simCollisionLoadedAt(float x, float y) {
     for (const SimSite& site : g_sites)
         if (site.covers(x, y) && !simZoneLoaded(site.zone)) return false;
-    return true;
+    float z = 5;
+    for (const SimSite& site : g_sites) if (site.covers(x, y) && site.ownGround) return true;
+    return truth::landAt(x, y, z) || simSeaLoaded(x, y);
 }
 // The highest surface with collision at or below fromZ (skipDeck: a deck that has given way for this ped).
 bool simSupportBelow(float x, float y, float fromZ, float& zOut, int* kindOut = nullptr, bool skipDeck = false) {
@@ -369,6 +389,7 @@ bool simGroundAt(float x, float y, float& zOut, int& waterOut) {
         if (!std::isnan(water) && water > l.s.z) { zOut = water; waterOut = 1; }
         return true;
     }
+    if (!layers.empty() && !std::isnan(water) && water > layers[0].s.z) { zOut = water; waterOut = 1; return true; }
     return false;
 }
 
@@ -383,11 +404,24 @@ void logText(const std::string& s) {
     fflush(g_log);
 }
 
+// What a script asked that only the game can answer: a line in doubts.txt, read by truth/unmodelled.mjs. A thing that is
+// asked again and again is written three times a second, so that whoever reads the file knows which script it was.
+namespace truth {
+void cannot(const std::string& what) {
+    static std::map<std::string, double> had;
+    double& at = had[what];
+    if (at && simNowMs() - at < 300) return;
+    at = simNowMs();
+    if (FILE* f = _wfsopen((g_dir + L"doubts.txt").c_str(), L"a", _SH_DENYNO)) { fprintf(f, "%s\n", what.c_str()); fclose(f); }
+}
+}  // namespace truth
+
 // ---- fibers ----------------------------------------------------------------------------------------------
 void* g_mainFiber = nullptr;
 void* g_scriptFiber = nullptr;
 void (*g_scriptMain)() = nullptr;
 ULONGLONG g_wake = 0;
+int g_nowWorker = -1;  // which of the scripts beside the first has its turn (truth/ops.h)
 void CALLBACK scriptThunk(void*) {
     g_scriptMain();
     for (;;) SwitchToFiber(g_mainFiber);
@@ -403,6 +437,7 @@ int sa_metaped_list(uint64_t a, uint64_t b, ks::SimMetaComponent* out, int maxOu
     if (!e || e->kind != 1) return -1;
     if (genderOut) *genderOut = e->gender;
     if (hasBaseOut) *hasBaseOut = e->hasBase ? 1 : 0;
+    truth::cannot("looks");
     const int n = std::min(maxOut, int(e->components.size()));
     for (int i = 0; i < n; ++i) out[i] = e->components[size_t(i)];
     return n;
@@ -485,6 +520,7 @@ int sa_metaped_strip(uint64_t a, uint64_t b, const uint32_t* cats, int nCats, in
 int sa_looks_list(uint64_t a, uint64_t b, uint32_t* idsOut, int maxOut, uint32_t* filedOut) {
     Ent* e = findPair(a, b);
     if (!e || e->kind != 1) return -1;
+    truth::cannot("looks");
     if (filedOut) *filedOut = e->activeLook;
     const int n = std::min(maxOut, int(e->looks.size()));
     for (int i = 0; i < n; ++i) idsOut[i] = e->looks[size_t(i)];
@@ -555,6 +591,7 @@ int sa_vmods_fit(uint64_t a, uint64_t b, uint32_t item, int add) {
 int sa_vmods_presets(uint64_t a, uint64_t b, uint32_t* out, int maxOut) {
     Ent* e = findPair(a, b);
     if (!e || e->kind != 2) return -1;
+    truth::cannot("parts");
     static const uint32_t kPresets[3] = {0x90000001u, 0x90000002u, 0x90000003u};
     const int n = std::min(maxOut, 3);
     for (int i = 0; i < n; ++i) out[i] = kPresets[i];
@@ -623,6 +660,7 @@ int sa_script_threads(int* idsOut, char namesOut[][64], int maxOut) {
 
 int sa_scenario_points(float x, float y, float z, float radius, uint64_t* aOut, uint64_t* bOut, uint32_t* typeOut,
                        float* pxOut, float* pyOut, float* pzOut, float* headOut, int maxOut) {
+    if (truth::mapOn()) return truth::mapSpots(x, y, z, radius, aOut, bOut, typeOut, pxOut, pyOut, pzOut, headOut, maxOut);
     struct Pt { uint64_t id; uint32_t type; float x, y, z, h; };
     const Pt pts[] = {
         {9001, 0x2F4E8A11u, -3091.0f, -404.0f, 5.1f, 90.0f},
@@ -748,6 +786,14 @@ struct SimFrameReg { SimFrameReg(void (*fn)(double)) { simExtFrames().push_back(
     static void simFrame_##NAME(double dt)
 #include "sim_ext.h"
 
+std::unordered_set<uint64_t> g_unmodelled;  // natives that were called and that nothing here acts out
+void writeUnmodelled() {
+    FILE* f = _wfopen((g_dir + L"unmodelled.txt").c_str(), L"w");
+    if (!f) return;
+    for (uint64_t id : g_unmodelled) fprintf(f, "%llu\n", static_cast<unsigned long long>(id));
+    fclose(f);
+}
+
 void runNative() {
     const uint64_t* a = g_args;
     uint64_t* r = g_ret;
@@ -831,17 +877,18 @@ void runNative() {
         if (e) e->ragdoll = a[2] != 0;
         break;
     case nat::kTaskStartScenarioInPlaceHash:
-        if (e) { e->activeScenario = uint32_t(a[2]); e->playingScenario = true; e->standingStill = false; }
+        if (e) { e->activeScenario = uint32_t(a[2]); e->playingScenario = true; e->standingStill = false; e->ext["scenarioAt"] = truth::now() + 900; }
         break;
     case nat::kTaskStartScenarioAtPosition:
-        if (e) { e->activeScenario = uint32_t(a[2]); e->playingScenario = true; e->standingStill = false; }
+        if (e) { e->activeScenario = uint32_t(a[2]); e->playingScenario = true; e->standingStill = false; e->ext["scenarioAt"] = truth::now() + 900; }
         break;
     case nat::kIsPedActiveInScenario:
     case nat::kPedHasUseScenarioTask:
-        r[0] = e && e->playingScenario ? 1 : 0;
+        r[0] = e && truth::inScenario(*e) ? 1 : 0;
         break;
     case nat::kGetScenarioPointTypePedIsUsing:
-        r[0] = e && e->playingScenario ? uint64_t(e->activeScenario) : 0;
+        if (e && e->ext.count("ambient")) truth::cannot("crowd");  // what somebody of the street is busy with
+        r[0] = e && truth::inScenario(*e) ? uint64_t(e->activeScenario) : 0;
         break;
     case nat::kTaskUseScenarioPoint:
         if (e) { e->playingScenario = true; e->activeScenario = 0x2F4E8A11u; }
@@ -857,7 +904,7 @@ void runNative() {
     }
     case nat::kBlipSetAttachedEntity: {
         auto it = g_blips.find(a[0]);
-        Ent* target = find(a + 2);
+        Ent* target = find(a + 1);
         if (it != g_blips.end() && target) it->second.entity = target->id;
         break;
     }
@@ -984,6 +1031,7 @@ void runNative() {
             getVec(a + 2, e->x, e->y, e->z);
             float gz = 5.0f;
             e->inAir = !simSupportBelow(e->x, e->y, e->z + 0.5f, gz) || (e->z - gz > 2.5f);
+            if (e->kind == 1 && !e->inAir && truth::standsAt(*e) < 0.9f && e->z - gz < 1.2f) e->z = gz + truth::standsAt(*e);  // a dog put down at a person's height stands at once
             e->ext.erase("deckMs");
             e->ext.erase("deckGone");
             for (auto& [id, p] : g_world) if (p.inVeh == e->id) { p.x = e->x; p.y = e->y; p.z = e->z; p.inAir = e->inAir; }
@@ -1002,6 +1050,7 @@ void runNative() {
     case N_DELETE_ENTITY: {
         auto* ref = reinterpret_cast<uint64_t*>(a[0]);
         if (ref && find(ref) && ref[0] != kPlayer) {
+            if (find(ref)->kind < 3 && find(ref)->ext.count("ambient")) truth::cannot("crowd");
             const uint64_t id = ref[0];
             for (auto& [pid, p] : g_world) {
                 if (p.inVeh == id) { p.inVeh = 0; p.seat = -2; }
@@ -1076,13 +1125,15 @@ void runNative() {
     case nat::kSetVehicleDoorsLocked: if (e) e->doorLock = int(a[2]); break;
     case N_GET_CLOSEST_VEHICLE: { volatile int* bad = nullptr; *bad = 1; break; }  // faults, as it did in the game
     case N_ACTIVATE_AUDIO_SLOWMO_MODE: if (int32_t(a[0]) == 666) ExitProcess(9); break;  // "the game dies inside a native"
-    default: break;  // everything else: accepted, answers zero
+    default: g_unmodelled.insert(g_id); truth::cannot("native " + std::to_string(g_id)); break;  // everything else: accepted, answers zero (named in unmodelled.txt)
     }
 }
 
 void physics(double dt) {
+    dt = std::min(dt, 0.1) * g_timeScale;  // after a stall the world goes on from where it was
+    g_gameMs += dt * 1000;
     for (auto fn : simExtFrames()) fn(dt);
-    g_clockAcc += dt;
+    if (!g_clockHeld) g_clockAcc += dt;
     if (g_clockAcc >= 2) { g_clockAcc = 0; if (++g_minutes >= 60) { g_minutes = 0; g_hours = (g_hours + 1) % 24; } }
     if (g_world.count(kPlayer)) simStreamTick(g_world[kPlayer].x, g_world[kPlayer].y);
     for (auto& [id, e] : g_world) {
@@ -1094,10 +1145,10 @@ void physics(double dt) {
         // falls onto it when it is higher; with none under it, it falls through the world. A deck holds a ped for
         // 0.2 s and then lets it through. Anything else only falls where there is no collision at all.
         if (!e.frozen && e.inVeh == 0 && e.kind == 1 && !e.attachedTo) {
-            const float feet = e.z - 1.0f;
+            const float feet = e.z - truth::standsAt(e);
             float gz = 0; int kind = 0;
             const bool gone = e.ext.count("deckGone") != 0;
-            // Anything under its middle holds it: a ped whose feet sit a little in the ground stays where it is.
+            // Anything under its middle holds it.
             bool support = simSupportBelow(e.x, e.y, e.z + 0.5f, gz, &kind, gone);
             if (support && kind == 4 && feet - gz < 0.1f && (e.ext["deckMs"] += dt * 1000.0) > 200.0) {
                 e.ext["deckGone"] = 1;
@@ -1106,9 +1157,12 @@ void physics(double dt) {
             if (!support) {
                 e.z -= float(25.0 * dt);
                 e.inAir = true;
+            } else if (feet < gz - 0.02f) {  // uphill, or let go of in the floor: it comes up onto it
+                e.z += std::min(gz - feet, float(5.0 * dt));
+                e.inAir = false;
             } else if (feet > gz + 0.02f) {
                 e.z -= std::min(feet - gz, float(15.0 * dt));
-                e.inAir = e.z - 1.0f - gz > 0.3f;
+                e.inAir = e.z - truth::standsAt(e) - gz > 0.3f;
             } else {
                 e.inAir = false;
             }
@@ -1121,26 +1175,7 @@ void physics(double dt) {
                 e.inAir = false;
             }
         }
-        if (e.kind == 2 && !e.frozen && e.health > 0) {
-            if (e.hasDest) {
-                const float dx = e.destX - e.x, dy = e.destY - e.y, d = std::hypot(dx, dy);
-                if (d < 6) { e.hasDest = false; e.speed = 0; }
-                else e.heading = std::atan2(-dx, dy) * 180.0f / 3.14159265f;
-            }
-            if (e.speed != 0) {
-                const float rad = e.heading * 3.14159265f / 180.0f;
-                e.x += -std::sin(rad) * e.speed * float(dt);
-                e.y += std::cos(rad) * e.speed * float(dt);
-                if (!e.hasDest && !e.wander) e.speed *= 0.995f;
-            }
-            for (auto& [pid, p] : g_world) if (p.inVeh == e.id) { p.x = e.x; p.y = e.y; p.z = e.z; }
-        }
-        if (e.attachedTo && g_world.count(e.attachedTo)) {
-            const Ent& host = g_world[e.attachedTo];
-            e.x = host.x + e.attachOx;
-            e.y = host.y + e.attachOy;
-            e.z = host.z + e.attachOz;
-        }
+        // Vehicles, and what is fastened to something: tools/sim/truth/b_vehicles.inc.
     }
 }
 
@@ -1149,10 +1184,14 @@ void physics(double dt) {
 // ---- what ViceHook.dll exports ---------------------------------------------------------------------------
 extern "C" __declspec(dllexport) const ks::SimAdapterV1* auteurSimAdapter() { return &g_simAdapter; }
 
+#include "truth/hook.h"
+#include "truth/ops.h"
+
 VH_API void scriptRegister(HMODULE, void (*main)()) { g_scriptMain = main; }
 VH_API void scriptUnregister(HMODULE) {}
 VH_API void scriptWait(DWORD ms) {
-    g_wake = GetTickCount64() + ms;
+    if (g_nowWorker >= 0) workerWaits(GetTickCount64() + ms);
+    else g_wake = GetTickCount64() + ms;
     SwitchToFiber(g_mainFiber);
 }
 VH_API void nativeInit(uint64_t id) { g_id = id; g_argc = 0; }
@@ -1172,8 +1211,11 @@ VH_API int createTexture(const char*) { return -1; }
 VH_API void drawImage(int, float, float, float, float, float) {}
 VH_API void showNotification(const char* utf8) { logText(std::string("notification: ") + (utf8 ? utf8 : "")); }
 static BOOL spawnAny(int kind, uint64_t key, Vector3 pos, float heading, Entity* out) {
+    if (!truth::isModel(key)) return FALSE;  // the game has none of that name
     // Reproduce real GTA VI async-ped quirk: spawnPed creates an initially invisible ped until SET_ENTITY_VISIBLE(e, TRUE)
     Ent& e = make(kind, key, pos.x, pos.y, pos.z, heading, kind != 1);
+    truth::arrives(e);
+    if (float gz = 0; kind == 1 && truth::standsAt(e) < 0.9f && simSupportBelow(e.x, e.y, e.z + 0.5f, gz) && e.z - gz < 1.2f) e.z = gz + truth::standsAt(e);
     if (out) { out->a = e.id; out->b = tagOf(kind); }
     return TRUE;
 }
@@ -1182,12 +1224,13 @@ VH_API BOOL spawnVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out)
 VH_API BOOL spawnPed(uint64_t key, Vector3 pos, float heading, Ped* out) { return spawnAny(1, key, pos, heading, out); }
 // AUTEUR_SIM_BUILD: a made-up timestamp, to see what Auteur does on a build nobody described (tools/check/verify-unknown-build.mjs).
 VH_API uint32_t getGameVersion() { const char* made = getenv("AUTEUR_SIM_BUILD"); return made ? uint32_t(strtoul(made, nullptr, 10)) : getenv("AUTEUR_SIM_ALT_BUILD") ? 2 : 1; }
-VH_API BOOL gameInView() { return FALSE; }  // the simulator has no window
+VH_API BOOL gameInView() { truth::cannot("drawn"); return FALSE; }  // the simulator has no window
 VH_API uint32_t getHookVersion() { return 0x000304; }
 VH_API void logLine(const char* utf8) { logText(utf8 ? utf8 : ""); }
 VH_API void* getGameBase() { return GetModuleHandleW(nullptr); }
 extern "C" __declspec(dllexport) uint64_t simDraws() { return g_draws; }
 // The free places in the store for what is drawn (engine/drawn.h): it runs empty around [2400, 2400] and fills up again elsewhere.
+extern "C" __declspec(dllexport) void auteurSimCannot(const char* what) { truth::cannot(what); }
 extern "C" __declspec(dllexport) int auteurSimDrawnRoom() {
     static int room = 22000;
     const Ent& me = g_world[kPlayer];
@@ -1204,18 +1247,29 @@ static int runSim(int seconds, bool stageMotionFixture) {
     g_dir = g_dir.substr(0, g_dir.find_last_of(L"\\/") + 1);
     DeleteFileW((g_dir + L"sim.stop").c_str());
     DeleteFileW((g_dir + L"ViceHook.log").c_str());
+    DeleteFileW((g_dir + L"doubts.txt").c_str());
 
     Ent me;
-    me.id = kPlayer; me.kind = 1; me.model = modelKey("player_story000_00"); me.x = -3093.2f; me.y = -406.4f; me.z = 5.1f; me.health = 130; me.maxHealth = 130; me.gender = 1;
+    me.id = kPlayer; me.kind = 1; me.model = modelKey("player_story000_00"); me.x = -3093.2f; me.y = -406.4f; me.z = 6.0f; me.health = 130; me.maxHealth = 130; me.gender = 1;
+    // With the real map the script starts at a street corner of it, where the checks in the game start too.
+    const bool map = !g_stageMotionFixture && truth::mapOn();
+    if (map) { me.x = -2548; me.y = -3208.3f; me.heading = 265.3f / 180 * 3.14159265f; simSupportBelow(me.x, me.y, 20, me.z); me.z += 1; }
     populateDefaultPedData(me);
     g_world[kPlayer] = me;
     const char* traffic[] = {"emerus", "zorrusso", "rancher", "boxville", "nimbus", "rhino", "bison", "granger"};
     for (int i = 0; !g_stageMotionFixture && i < 26; ++i) {
-        Ent& v = make(2, modelKey(traffic[i % 8]), me.x + float((i * 37) % 200 - 100), me.y + float((i * 53) % 200 - 100), 5, float(i) * 0.7f);
+        Ent& v = make(2, modelKey(traffic[i % 8]), me.x + float((i * 37) % 200 - 100), me.y + float((i * 53) % 200 - 100), 5.5f, float(i) * 0.7f);  // radians, as the game's
+        if (map) {  // on the roads round about
+            const truth::RoadSpot s = truth::roadBy(me.x + float((i * 37) % 200 - 100), me.y + float((i * 53) % 200 - 100));
+            v.x = s.x; v.y = s.y; v.z = s.z + 0.5f; v.heading = s.heading + (i % 4 < 2 ? 0 : 3.14159265f);
+            v.model = modelKey(i % 2 ? "bison" : "granger");
+            if (i >= 6 || std::hypot(v.x - me.x, v.y - me.y) < 25) { g_world.erase(v.id); continue; }
+        }
         v.seats = 2 + (i % 3) * 2;
         if (i % 2) { Ent& d = make(1, modelKey("a_m_y_genpop_01"), v.x, v.y, v.z); d.inVeh = v.id; d.seat = -1; v.wander = true; v.speed = 6 + float(i % 5); }
     }
-    for (int i = 0; !g_stageMotionFixture && i < 22; ++i) make(1, modelKey(i % 2 ? "a_f_y_genpop_01" : "a_m_m_genpop_02"), me.x + float((i * 29) % 160 - 80), me.y + float((i * 41) % 160 - 80), 5);
+    for (int i = 0; !g_stageMotionFixture && !map && i < 22; ++i) make(1, modelKey(i % 2 ? "a_f_y_genpop_01" : "a_m_m_genpop_02"), me.x + float((i * 29) % 160 - 80), me.y + float((i * 41) % 160 - 80), 5);
+    if (map) for (auto& [id, p] : g_world) if (float g = 0; id != kPlayer && p.kind == 1 && !p.inVeh && simSupportBelow(p.x, p.y, me.z + 8, g)) p.z = g + 1;
 
     HMODULE addon = LoadLibraryW((g_dir + L"Auteur.asi").c_str());
     if (!addon) { printf("Auteur.asi could not be loaded (%lu)\n", GetLastError()); return 2; }
@@ -1233,10 +1287,13 @@ static int runSim(int seconds, bool stageMotionFixture) {
         physics(double(now - last) / 1000.0);
         last = now;
         ++g_frame;
+        raiseEvents();
         if (now >= g_wake) SwitchToFiber(g_scriptFiber);
+        turnWorkers();
         if ((g_frame & 63) == 0 && GetFileAttributesW((g_dir + L"sim.stop").c_str()) != INVALID_FILE_ATTRIBUTES) break;
         Sleep(8);
     }
+    writeUnmodelled();
     return 0;
 }
 

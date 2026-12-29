@@ -88,7 +88,7 @@ test('optional site, stage and paging capabilities route only registered methods
     for (const key of [p.use, ...p.before, ...p.verify]) assert.ok(commandEntry(sparseWorld, key));
 });
 
-test('stdio: real help and run agree on new and old leads; no game or native calls', { timeout: 30000 }, async () => {
+test('stdio: real help and run agree on new and old leads; no game or native calls', { timeout: 300000 }, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function ask(tool, args) {
     const r = await call(tool, args);

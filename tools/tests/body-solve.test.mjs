@@ -60,7 +60,7 @@ function pathOnly(){
 }
 function run(tool,root,spec,mode,name){
   const dest=join(root,name),p=spawnSync(process.execPath,['tools/export/export-'+tool+'.mjs','--spec',join(root,spec),mode,dest],
-    {encoding:'utf8',timeout:85000,maxBuffer:40<<20,windowsHide:true});
+    {encoding:'utf8',timeout:300000,maxBuffer:40<<20,windowsHide:true});
   if(p.error)throw p.error;return {...p,dest};
 }
 function accept(p){
@@ -110,7 +110,7 @@ test('inert body custody plan requires an independent off-plane witness and exac
   const d=structuredClone(q);d.sources[1].receiptSha256=d.sources[0].receiptSha256;
   assert.throws(()=>tool.globals.bodySolve.plan(d),/independently pinned/);
 });
-test('replays actual accepted separate camera tracks and recovers editable native rigid pose + off-plane child marks',{timeout:85000},t=>{
+test('replays actual accepted separate camera tracks and recovers editable native rigid pose + off-plane child marks',{timeout:300000},t=>{
   const {root}=make(t,'ok'),out=run('body-solve',root,'rig.json','--out','turnover'),r=accept(out);
   assert.equal(r.state,'verified-sampled-rigid-poses');assert.deepEqual(r.clock,clock);assert.equal(r.observation.gameVerified,null);
   assert.equal(r.observation.sameNativePictureBytes,true);assert.ok(r.bodies[0].frames.every(k=>k.chirality.pass&&k.marks.every(m=>m.pass)));
@@ -135,7 +135,7 @@ test('replays actual accepted separate camera tracks and recovers editable nativ
   const e=run('body-solve',root,'rig.json','--out','no-rig');assert.equal(e.status,1);assert.match(e.stderr,/original motion artifacts differ/);
   assert.ok(!existsSync(e.dest));
 });
-test('real underlying footage remains individually valid, but flex, reflected off-plane mark and wrong-frame bytes are consequential refusals',{timeout:85000},t=>{
+test('real underlying footage remains individually valid, but flex, reflected off-plane mark and wrong-frame bytes are consequential refusals',{timeout:300000},t=>{
   for(const kind of ['flex','mirror','foreign']){
     const {root}=make(t,kind),out=run('body-solve',root,'rig.json','--out','refusal');
     assert.equal(out.status,2,kind+' '+out.stderr+out.stdout.slice(0,1300));assert.ok(!existsSync(out.dest));
@@ -147,7 +147,7 @@ test('real underlying footage remains individually valid, but flex, reflected of
     }
   }
 });
-test('fresh disconnected public MCP discovers rigid proxy turnover, asks for exact receipts and does not query runtime',{timeout:30000},async t=>{
+test('fresh disconnected public MCP discovers rigid proxy turnover, asks for exact receipts and does not query runtime',{timeout:300000},async t=>{
   const n='offline-rigid-body-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
   const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());

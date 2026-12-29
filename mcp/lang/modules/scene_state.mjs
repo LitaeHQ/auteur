@@ -8,6 +8,7 @@
 // CLEAR_OVERRIDE_WEATHER and CLEAR_WEATHER_TYPE_PERSIST undo a mission's hold on the weather.
 import { onOff } from '../onoff.mjs';
 import { joaat } from '../../natives.mjs';
+import { sceneBook } from '../scene_book.mjs';
 
 // The base weathers, for when the knowledge base is not there; the full list (168, with the game's "am_*" variants)
 // comes from facts ("weather" kind).
@@ -28,15 +29,39 @@ export function sameWeather(asked, shown) {
 
 export const api = [
   {
+    name: 'scene.keep',
+    sig: 'await scene.keep(name, { around } = {})  |  scene.back(name, { added = "remove" } = {})',
+    returns: '{ scene, people, vehicles, things, jobs, effects, camera, replaced, ms, state, notRead? }  |  { scene, same?, asItself?, madeAnew?, removed?, addedStays?, world?, left?, cannot?, before, ms, state, reason? }',
+    tags: ['try again', 'another take', 'retry', 'reset the scene', 'put the scene back', 'as it was', 'save the scene', 'checkpoint', 'start over', 'rewind', 'undo everything', 'scene state', 'same again', 'after a restart', 'back to before', 'save this scene'],
+    required: ['state'], changes: 'back: everything in the scene',
+    summary:
+      'Keeps the whole scene under a name, and puts exactly it back, as often as wanted: await scene.keep("before the crash"), try something, await scene.back("before the crash"), try again. ' +
+      'The scene is everything Auteur made or a script named, the player and the car they sit in, the camera, clock and weather, wanted level, speed of time, the look of the picture, running jobs, lasting effects, a timeline of this session, and the values in state. around: metres; also the passers-by and cars within that distance. ' +
+      'People come back with place, clothes, mood, condition, walk, seat, weapons and rounds, health, settings, side and what they did (a clip goes on from the same moment); vehicles with place, speed, paint, parts, damage, doors, windows, lights, engine, dirt, handling; things with place, size, materials and what they hang on. ' +
+      'back touches only what differs, so a small change is quick. asItself: changed and put right, the same handle. madeAnew: gone (deleted, or the game was restarted) and made again, an equal one with the same name but a new handle: use entity("name"). removed: made since then (added: "keep" leaves it; what another client made always stays). ' +
+      'left: what is not as it was, and why; state is verified only when everything was read back as it was. cannot: what no call can put back (the dents a car had when it was kept, once it was repaired or made anew). Just before it changes anything, back keeps what stands then as "before the last back", so scene.back("before the last back") undoes it. ' +
+      'It is a file: it works in a later session and after a restart of the game. Not put back: dents, blood and marks on the ground, how far they were in a task without a clip (they start it again), traffic and passers-by unless around was given.',
+    example: 'await scene.keep("before the crash"); const [car] = await world.find({ kind: "vehicle", limit: 1 }); if (car) await car.push({ forward: 20 }); await sleep(3000); const r = await scene.back("before the crash"); return [r.state, r.asItself, r.left]',
+  },
+  {
+    name: 'scene.changes',
+    sig: 'await scene.changes(name)  |  scene.kept()  |  scene.forget(name)',
+    returns: '{ scene, same, changed?: { who: what }, added?, world?, cannot?, ms, state }  |  [{ scene, keptAt, people, vehicles, things, thisSession }]  |  { forgotten, left, state }',
+    tags: ['what changed', 'difference', 'compare the scene', 'is it still the same', 'kept scenes', 'saved scenes', 'list scenes', 'forget a scene', 'delete a kept scene'],
+    required: ['state'],
+    summary: 'changes: what is different now from the scene kept under that name, without touching anything: who moved, changed clothes, was damaged or is gone, what was added, and what of clock, weather, camera, jobs and the rest. kept: the scenes there are, newest first. forget: drops one; nothing in the world changes.',
+    example: 'await scene.keep("start"); await game.setClock(3, 0); const c = await scene.changes("start"); await scene.back("start"); return [c.world, await scene.kept()]',
+  },
+  {
     name: 'game.weather',
     sig: 'await game.weather() | await game.weather(name, { transitionS = 0, freeze? })',
-    returns: '{ name, hash, next, nextHash, transitioning, state } (reading) | { name, hash, asked, transitionS, shown, next, state: "verified" | "dispatched" | "partial", note? } (setting)',
+    returns: '{ name, hash, next, nextHash, transitioning, frozen?, state } (reading) | { name, hash, asked, transitionS, shown, next, frozen, state: "verified" | "dispatched" | "partial", holds?, note? } (setting)',
     tags: ['weather', 'set weather', 'storm', 'thunder', 'rain', 'fog', 'sunny', 'clear sky', 'hurricane', 'sandstorm', 'change the weather', 'what weather'],
     summary:
       'Reads the weather the game shows (GET_PREV_WEATHER_TYPE_HASH_NAME) and the one it is moving to (GET_NEXT_...), by name; or sets it by name: one of the 168 weather types in facts ("weather" kind; base ones: ' + BASE.join(', ') + ', and "am_*" variants), case-insensitive. ' +
       'The game shows its own seasonal variant of a base weather (THUNDER shows as AM_THUNDER_STORM, SUNNY as AM_SUNNY or AM_SUNNY_W): the answer names what is shown and counts the variant as done; reading gives the variant\'s name, which can be set back exactly. ' +
       'transitionS: 0 changes it at once, more blends over that many seconds ("dispatched": the game names the new weather only when the blend is over; ask game.weather() then). The change is read back a few frames later: "verified" when the game shows it (or moves to it), "partial" with a note when not. ' +
-      'The game\'s own weather cycle and missions may change it again later; freeze: true also calls _SET_WEATHER_TYPE_FROZEN(true) (unproven on this build: its name is a third-party guide name). game.snapshot() / game.restore() put the weather back.',
+      'The game\'s own weather cycle and missions may change it again later; freeze: true holds it, but not for certain: in the game the hold sometimes ended by itself 30 seconds later, and the weather changed (seen December 29, cause unknown). For longer than that, read game.weather().frozen on the way and set it again when it is false. game.snapshot() / game.restore() put the weather back.',
     example: 'const was = await game.weather(); const now = await game.weather("THUNDER"); await sleep(3000); await game.weather(was.name); return { was: was.name, set: now.state, shown: now.shown };',
   },
   {
@@ -60,7 +85,8 @@ export const api = [
   },
 ];
 
-export function install({ call1, calls, me, sleep, globals, GtaError }) {
+export function install(ctx) {
+  const { call1, calls, me, sleep, globals, GtaError } = ctx;
   let names = null;  // hash -> NAME
   const weatherNames = async () => {
     if (names) return names;
@@ -94,7 +120,7 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
   };
 
   const weather = async (name, { transitionS = 0, freeze } = {}) => {
-    if (name === undefined) return { ...(await readWeather()), state: 'verified' };
+    if (name === undefined) { const [now, frozen] = await Promise.all([readWeather(), weatherHeld()]); return { ...now, ...(frozen === undefined ? {} : { frozen }), state: 'verified' }; }
     if (typeof transitionS !== 'number' || !(transitionS >= 0 && transitionS <= 600)) throw new GtaError('transitionS: seconds from 0 to 600.');
     const asked = freeze === undefined ? undefined : onOff(freeze, 'game.weather: freeze', GtaError);  // refused before anything changes
     const w = await resolveWeather(name), was = transitionS > 0 ? (await readWeather()).hash : null;
@@ -103,17 +129,22 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
     const hold = asked ?? (stood || undefined);
     await setWeather(w.hash, transitionS);
     if (hold !== undefined) await call1('_SET_WEATHER_TYPE_FROZEN', hold);
-    await sleep(150);
-    const now = await readWeather();
-    const frozen = !globals.world?.field ? undefined : await globals.world.field('weather.frozen').then(r => !!r.value, () => undefined), kept = hold === undefined || frozen === undefined || frozen === hold;
-    const shownName = transitionS > 0 ? now.next : now.name;
-    const ok = sameWeather(w.name, shownName) || (transitionS > 0 && sameWeather(w.name, now.name));
+    // Read until the game names it twice in a row; for 150 ms at least before it is said not to.
+    let now, frozen, kept, shownName, ok;
+    for (let t0 = Date.now(), good = 0; good < 2 && (good || Date.now() - t0 < 200);) {
+      [now, frozen] = await Promise.all([readWeather(), globals.world?.field ? globals.world.field('weather.frozen').then(r => !!r.value, () => undefined) : undefined]);
+      kept = hold === undefined || frozen === undefined || frozen === hold;
+      shownName = transitionS > 0 ? now.next : now.name;
+      ok = sameWeather(w.name, shownName) || (transitionS > 0 && sameWeather(w.name, now.name));
+      good = ok && kept ? good + 1 : 0;
+    }
     // A blend cannot be seen under way: the game goes on naming the old weather, and names the new one when it is over
     // (measured with 4 and 5 seconds). Until then nothing can be verified, and nothing is wrong either.
     const blending = !ok && transitionS > 0 && now.hash === was;
     return {
       name: w.name, hash: w.hash, asked: name, transitionS, shown: now.name, shownHash: now.hash, next: now.next, frozen: frozen ?? !!hold,
       state: ok && kept ? 'verified' : blending && kept ? 'dispatched' : 'partial', ...(kept ? {} : { reason: `the weather reads ${frozen ? 'still held' : 'not held'}` }),
+      ...(asked && kept && frozen ? { holds: 'now; it can end by itself after 30 s: game.weather().frozen says whether it still does' } : {}),
       ...(ok && shownName !== w.name ? { note: `the game shows its own variant ${shownName} of ${w.name} (game.weather() reads that name back)` } : {}),
       ...(ok ? {} : blending ? { note: `blending over ${transitionS} s: the game names the new weather when that is over, so ask game.weather() then` } : { note: `the game shows ${now.name}${now.transitioning ? ' moving to ' + now.next : ''}, not ${w.name}: a mission or the weather cycle may hold it` }),
     };
@@ -134,6 +165,7 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
     }
   };
 
+  const weatherHeld = async () => !globals.world?.field ? undefined : await globals.world.field('weather.frozen').then(r => !!r.value, () => undefined);
   const snapshot = async ({ nearbyM = NEARBY_M } = {}) => {
     const pos = await me.pos();
     const [clock, w, heading, health, veh, wanted] = [
@@ -142,7 +174,7 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
     return {
       takenAtMs: Date.now(),
       clock,
-      weather: { name: w.name, hash: w.hash, next: w.next, nextHash: w.nextHash },
+      weather: { name: w.name, hash: w.hash, next: w.next, nextHash: w.nextHash, held: await weatherHeld() },
       player: { pos, heading, health, inVehicle: !!veh },
       wanted,
       nearby: nearbyM > 0 ? await nearby(nearbyM, pos) : null,
@@ -177,8 +209,11 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
     if (want('weather') && snap.weather) await step('weather', async () => {
       await call1('_SET_WEATHER_TYPE_FROZEN', false).catch(() => {});
       await setWeather(snap.weather.hash, 0);
+      // One that was held is held again: let go, the game's own cycle had another weather up within the minute.
+      if (snap.weather.held) await call1('_SET_WEATHER_TYPE_FROZEN', true);
       await sleep(150);
-      const now = await readWeather();
+      const now = await readWeather(), held = await weatherHeld();
+      if (snap.weather.held && held === false) return { ok: false, now: now.name, why: 'it was held, and the game let it go again' };
       return { ok: now.hash === snap.weather.hash, now: now.name, said: `weather ${snap.weather.name}`, why: `the game shows ${now.name}, not ${snap.weather.name}` };
     });
     if (want('player')) await step('player', async () => {
@@ -220,10 +255,39 @@ export function install({ call1, calls, me, sleep, globals, GtaError }) {
     return { restored, failed, cannot, checks, state: failed.length ? 'partial' : 'verified' };
   };
 
-  return { into: { game: { weather, snapshot, restore } } };
+  const { keep, back, changes, kept, forget } = sceneBook(ctx, { read: readWeather, set: setWeather });
+  return { into: { game: { weather, snapshot, restore }, scene: { keep, back, changes, kept, forget } } };
 }
 
 export const checks = [
+  {
+    name: 'scene.keep and scene.back: moved, killed, deleted and added things are as they were, and again',
+    in: ['sim', 'game'],
+    changes: true,
+    code: `
+      const NAME = 'check: scene back', BEFORE = 'before the last back', had = (await scene.kept()).some(k => k.scene === BEFORE), p = await me.pos(), at = (x, y) => [p[0] + x, p[1] + y, p[2]];
+      const [a, b] = await Promise.all([spawn.ped('a_m_x_aa_daywear_casual_mixed_mid_00', { at: at(2, 4), hold: true }), spawn.ped('a_f_x_aa_daywear_casual_mixed_mid_00', { at: at(4, 4), hold: true })]);
+      const [box, car] = await Promise.all([spawn.model('prop_am_con_crate_01a', { at: at(-3, 4) }), spawn.vehicle('emerus', { inside: false, at: at(-7, 8) })]);
+      let extra = null;
+      try {
+        await Promise.all([a.name('check-a'), b.name('check-b'), box.name('check-box'), car.name('check-car'), box.freeze(true)]); await sleep(1500);
+        const kept = await scene.keep(NAME), was = await Promise.all([a, box, car].map(e => e.pos())), clock = await game.clock();
+        const tries = [];
+        for (let i = 0; i < 2; i++) {
+          await (await entity('check-a')).setHealth(0); await (await entity('check-b')).delete(); await (await entity('check-box')).setPos(at(-3, 9)); await (await entity('check-car')).setPos(at(-12, 8), { exact: true });
+          extra = await spawn.model('prop_am_con_crate_01a', { at: at(6, 6) }); await game.setClock((clock.hours + 5) % 24, 10);
+          const diff = await scene.changes(NAME), r = await scene.back(NAME), now = await Promise.all(['check-a', 'check-box', 'check-car'].map(async n => await (await entity(n)).pos()));
+          const off = now.map((q, k) => Math.hypot(...q.map((v, j) => v - was[k][j]))), h = await game.clock();
+          tries.push({ diff: Object.keys(diff.changed ?? {}).sort().join(), state: r.state, left: r.left, anew: r.madeAnew, removed: r.removed?.length, off, health: await (await entity('check-a')).health(), minutes: Math.abs(h.hours * 60 + h.minutes - clock.hours * 60 - clock.minutes), extra: await extra.exists(), ms: r.ms });
+        }
+        const again = await scene.back(NAME); log({ kept, tries, again });
+        return kept.people >= 2 && again.ok !== false && tries.every(t => /check-a.*check-b.*check-box.*check-car/.test(t.diff) && t.anew?.includes('check-b') && t.removed >= 1 && !t.extra && t.health > 0 && t.off[0] < 0.4 && t.off[1] < 0.05 && t.off[2] < 0.2 && (t.minutes < 4 || t.minutes > 1436)
+          && !Object.keys(t.left ?? {}).some(k => /^check-/.test(k)));
+      } finally {
+        await scene.forget(NAME).catch(() => {}); if (!had) await scene.forget(BEFORE).catch(() => {});
+        for (const n of ['check-a', 'check-b', 'check-box', 'check-car']) await entity(n).then(e => e.delete({ force: true })).catch(() => {}); if (extra) await extra.delete().catch(() => {});
+      }`,
+  },
   {
     name: 'scene state: weather by name, snapshot and restore',
     in: ['sim', 'game'],

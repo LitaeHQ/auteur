@@ -47,16 +47,18 @@ export async function coverage(root, entries, where) {
     }
   }
   // One entry for several calls is shown when each of them was made; a call that was only part of a group shows no entry by itself.
+  // "story.pass / leave / fail" is one entry for several calls: it is shown when each of them is, wherever that was.
+  const partsOf = name => { const [first, ...more] = name.split(' / '), root = first.slice(0, first.lastIndexOf('.') + 1); return [first, ...more.map(m => root + m)]; };
   const shown = name => {
     if (entries[name] && !entries[name].part) return true;
-    const [first, ...more] = name.split(' / '), root = first.slice(0, first.lastIndexOf('.') + 1);
-    return more.length > 0 && [first, ...more.map(m => root + m)].every(n => entries[n]);
+    const all = partsOf(name);
+    return all.length > 1 && all.every(n => entries[n]);
   };
   // Calls a session makes for itself (ext.<its own>) are no part of what is owed.
   const owed = API.filter(a => !a.dynamic), uncovered = owed.filter(a => !shown(a.name)).map(a => a.name);
   // The planners that never touch a game are shown by their offline tests. That is said apart, never as evidence from a game.
   const { made, stale } = offlineCalls(root);
-  const inTests = n => made.has(n);
+  const inTests = n => made.has(n) || partsOf(n).every(p => made.has(p));
   const missing = uncovered.filter(n => !inGame.has(n) && !inTests(n)), old = missing.filter(n => stale.has(n));
   const core = missing.filter(isCore), rest = missing.filter(n => !isCore(n));
   const text = [`Coverage ${owed.length - uncovered.length} / ${owed.length} called by a passing check here`,

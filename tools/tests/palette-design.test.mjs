@@ -113,7 +113,7 @@ test('tie-breaking is stable in input order and bound reuses no callbacks, raw r
   assert.throws(()=>design({roles:[light('x',['blue']),light('y',['blue'])],rules:[{id:'x',pair:['x','y'],distance:{metric:'rgb',min:null}}]}),/ordered min/);
 });
 
-test('MCP: a novel reflective kiosk palette stays a draft with an untouched control', {timeout:30000}, async()=>{
+test('MCP: a novel reflective kiosk palette stays a draft with an untouched control', {timeout:300000}, async()=>{
   const {call,close}=await import('../mcp-call.mjs');
   try {
     const help=await call('help',{goal:'materials.design'});

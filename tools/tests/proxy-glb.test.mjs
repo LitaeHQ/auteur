@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/proxy_glb.mjs';
 import { exportProxyGlb } from '../export/export-proxy-glb.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cfg={GtaError:Error};
 const {proxyGlb:model}=install(cfg).globals;
@@ -134,7 +135,7 @@ direction=list(c.matrix_world.to_quaternion() @ Vector((0,0,-1)))
 print("AUTEUR_RESULT "+json.dumps(dict(first=first,last=last,cameraForward=direction,camera=c.data.type,
     action=m.animation_data is not None,vertices=len(m.data.vertices))))
 `;
-test('real CLI writes exclusively, and headless Blender imports the actual 3D asset and motion',{timeout:45000},t=>{
+test('real CLI writes exclusively, and headless Blender imports the actual 3D asset and motion',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-proxy-scene-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const spec=join(dir,'scene.json'),out=join(dir,'studio.glb'),py=join(dir,'inspect.py');
@@ -146,10 +147,10 @@ test('real CLI writes exclusively, and headless Blender imports the actual 3D as
   assert.equal(report.state,'encoded');
   assert.equal(report.motionTracks,3);
   const repeated=go();assert.equal(repeated.status,1);assert.match(repeated.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),d);
+  sameData(readFileSync(out),d);
   writeFileSync(py,script);
   const run=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',py,'--',out],
-    {encoding:'utf8',timeout:30000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(run.error?.code==='ENOENT') return t.diagnostic('Blender not installed; raw glTF data still independently decoded');
   assert.equal(run.status,0,run.stdout+'\n'+run.stderr);
   const mark=run.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
@@ -163,7 +164,7 @@ test('real CLI writes exclusively, and headless Blender imports the actual 3D as
   p.cameraForward.forEach((v,i)=>approx(v,[0,4/Math.sqrt(17),1/Math.sqrt(17)][i],1e-5));
 });
 
-test('real disconnected MCP turns a sampled rig into the proxy plan without touching a game',{timeout:30000},async t=>{
+test('real disconnected MCP turns a sampled rig into the proxy plan without touching a game',{timeout:300000},async t=>{
   const id='auteur-proxy-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

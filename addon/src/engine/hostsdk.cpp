@@ -6,6 +6,7 @@
 // quietly. ViceHook undoes what a plugin changed when it is unloaded; what a client asked to hold (saves, pedals,
 // prompts, sounds that follow someone) is also let go when that client leaves.
 #include "engine/pause.h"
+#include "engine/pose.h"
 #include "ownoutput.h"
 #include "engine/store_swap.h"
 #include "engine/story_lock.h"
@@ -57,7 +58,7 @@ bool guard(F&& f, std::string& err) {
 
 // Is this export there, and does it work in this game?
 bool works(const char* name, std::string& why) {
-    if (!lookup(name)) { why = std::string("this ViceHook has no ") + name + " (0.29.2 or newer has it)"; return false; }
+    if (!lookup(name)) { why = simAdapter() ? std::string("the simulator does not act this out (") + name + "): only the game can show it" : std::string("this ViceHook has no ") + name + " (0.29.2 or newer has it)"; return false; }
     // Asking after sound opens Windows' output, once for as long as the game runs: not while there is none (opSoundPlay).
     if (!simAdapter() && std::string(name).rfind("audio", 0) == 0 && outputNow(false).from == "none") return true;
     if (auto feature = VH(getHookFeature)) {
@@ -481,7 +482,8 @@ int tagOf(const Json* v) {
     if (v->isStr() && v->s.size() > 2 && v->s[0] == '0' && (v->s[1] == 'x' || v->s[1] == 'X') && parseCell(v->s, cell)) return int(cell);
     return v->isStr() && !v->s.empty() ? boneTag(v->s) : 0;
 }
-// { entity, bones: [{ bone, rot?: [x,y,z] deg, move?: [x,y,z] m, scale?: n | [x,y,z] }] }
+// { entity, bones: [{ bone, rot?: [x,y,z] deg, move?: [x,y,z] m, scale?: n | [x,y,z] }], early?: true }
+// ViceHook puts a bone on; pose.cpp takes it over where it can, so that beard, hair and shadow follow. early: false leaves it.
 Json opBonesSet(const Json& req, int, uint64_t, std::string& err) {
     NEED(pedBoneRotationSet, "engine.pose")
     Ent e;
@@ -492,6 +494,7 @@ Json opBonesSet(const Json& req, int, uint64_t, std::string& err) {
     auto xf = VH(pedBoneTransformSet);
     Json refused = Json::array();
     int took = 0;
+    const bool late = !req.boolean("early", true);
     for (const Json& b : bones->a) {
         const int tag = tagOf(b.get("bone"));
         if (!tag) { err = "pose.bones: each entry names a bone (\"SKEL_HEAD\") or gives its tag"; return {}; }
@@ -507,16 +510,19 @@ Json opBonesSet(const Json& req, int, uint64_t, std::string& err) {
             else if (!parseReqVec3(b, "scale", s, err)) return {};
         }
         std::string fault;
+        const int parts = (hasRot ? pose::kRot : 0) | (hasMove || hasScale ? pose::kXform : 0), ours = parts & pose::early(e, tag);
+        ok = !ours || pose::good(ours, &r.x, &m.x, &s.x);
         guard([&] {
-            if (hasRot) ok = rot(vhEnt(e), tag, r.x, r.y, r.z);
-            if (ok && (hasMove || hasScale)) ok = xf && xf(vhEnt(e), tag, m.x, m.y, m.z, s.x, s.y, s.z);
+            if (ok && (parts & ~ours & pose::kRot)) ok = rot(vhEnt(e), tag, r.x, r.y, r.z);
+            if (ok && (parts & ~ours & pose::kXform)) ok = xf && xf(vhEnt(e), tag, m.x, m.y, m.z, s.x, s.y, s.z);
         }, fault);
-        if (ok && fault.empty()) ++took;
+        if (ok && fault.empty()) { ++took; pose::hold(e, tag, parts, &r.x, &m.x, &s.x, late); }
         else refused.push(b.get("bone")->isStr() ? *b.get("bone") : Json(tag));
     }
+    pose::held(e);
     const bool all = took == int(bones->a.size());
     return envelope(all ? "dispatched" : took ? "partial" : "failed", "engine.pose", ledgerIdOf(e), Json::object().set("set", took).set("refused", std::move(refused)), {}, {},
-                    all ? "" : "no such bone on this ped, a move over 1 m, a scale outside 0.1 to 4, or 64 bones posed already");
+                    all ? "" : "no such bone on this ped, a move over 1 m, a scale outside 0.1 to 4, or 512 bones posed already");
 }
 // ViceHook takes tag 0 for "all of that ped's bones", so a bone that is given and is none must not become 0.
 bool judgeBonesClear(const Json& req, std::string& err) {
@@ -534,10 +540,11 @@ Json opBonesClear(const Json& req, int, uint64_t, std::string& err) {
     if (tag && hasNative(kNatPedBoneIndex)) {
         uint64_t a[3] = {e.a, e.b, uint64_t(tag)};
         int64_t at = 0;
-        if (callInt(kNatPedBoneIndex, a, 3, &at) && int32_t(at) < 0) { err = "pose.clear: this ped has no bone " + req.get("bone")->dump().substr(0, 80) + " (SKEL_HEAD, SKEL_NECK_1, SKEL_SPINE3, SKEL_R_UPPERARM, SKEL_L_CALF...)"; return {}; }
+        if (callInt(kNatPedBoneIndex, a, 3, &at) && int32_t(at) < 0) { err = "pose.clear: this ped has no bone " + req.get("bone")->dump().substr(0, 80) + " (SKEL_HEAD, SKEL_NECK1, SKEL_SPINE3, SKEL_R_UPPERARM, SKEL_L_CALF...)"; return {}; }
     }
     auto r = VH(pedBoneRotationClear);
     auto x = VH(pedBoneTransformClear);
+    pose::drop(e, tag);
     if (!guard([&] { r(vhEnt(e), tag); if (x) x(vhEnt(e), tag); }, err)) return {};
     return envelope("dispatched", "engine.pose", ledgerIdOf(e), Json::object().set("bone", tag ? Json(tag) : Json("all")));
 }

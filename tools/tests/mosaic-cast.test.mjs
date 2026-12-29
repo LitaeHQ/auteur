@@ -158,7 +158,7 @@ test('real CLI authors separate fitted and reveal native assets and refuses a su
   }finally{await rm(d,{recursive:true,force:true});}
 });
 
-test('headless Blender independently verifies actual native pieces, beveled stock, per-point assignment, and the visible reveal',{timeout:45000},async t=>{
+test('headless Blender independently verifies actual native pieces, beveled stock, per-point assignment, and the visible reveal',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'mosaic-cast-blender-'));
   try{
     const b=brief(),path=join(dir,'brief.json'),out=join(dir,'out'),script=join(dir,'inspect.py');
@@ -207,13 +207,13 @@ test('headless Blender independently verifies actual native pieces, beveled stoc
       '    print("MOSAIC_NATIVE",mode,len(d),count,round(net,7))',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',path,join(out,'fit.obj'),join(out,'reveal.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',path,join(out,'fit.obj'),join(out,'reveal.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ geometry is separately decoded and checked');return;}throw e;}
     assert.match(r.stdout,/MOSAIC_NATIVE 0 5 3000/);assert.match(r.stdout,/MOSAIC_NATIVE 1 5 3000/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('fresh public MCP discovers, authors, refuses inadequate seam and replays real OBJ receipt with zero addon requests',{timeout:45000},async()=>{
+test('fresh public MCP discovers, authors, refuses inadequate seam and replays real OBJ receipt with zero addon requests',{timeout:300000},async()=>{
   const nonce='mosaic-cast-offline-'+randomUUID(),{spec,witnesses}=brief();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

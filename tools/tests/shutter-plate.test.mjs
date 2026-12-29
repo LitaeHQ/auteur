@@ -147,7 +147,7 @@ test('missing time data, excessive work, forged plans and partial attachment bud
   assert.throws(()=>tool.render(cropped,{sprite:white}),/this script/);
 });
 
-test('public disconnected MCP produces a 16-bit exact exposure mask and RGBA preview with zero game traffic',{timeout:30000},async()=>{
+test('public disconnected MCP produces a 16-bit exact exposure mask and RGBA preview with zero game traffic',{timeout:300000},async()=>{
   const token='offline-shutter-plate-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

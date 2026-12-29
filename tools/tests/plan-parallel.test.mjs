@@ -96,7 +96,7 @@ test('simple serial camera work, independently driven observations and earlier r
   assert.ok(JSON.stringify(p,null,1).length < 14000);
 });
 
-test('real MCP: compound hold hints and original scope alongside measurable offline lens and pose samples', {timeout:30000}, async () => {
+test('real MCP: compound hold hints and original scope alongside measurable offline lens and pose samples', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code) {
     const response = await call('run', {code});

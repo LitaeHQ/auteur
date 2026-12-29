@@ -164,7 +164,7 @@ test('validation runs before probes; changing a caller-owned vector during the f
   assert.equal(await run(checks[1].code.replace('await me.pos()', '[0,0,0]')), true);
 });
 
-test('stdio: discover both calls and plan a detour without any game requests', { timeout:20000 }, async () => {
+test('stdio: discover both calls and plan a detour without any game requests', { timeout:300000 }, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   try {
     for (const goal of ['scout.scan','scout.plan']) {

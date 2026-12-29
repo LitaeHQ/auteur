@@ -16,7 +16,7 @@ function clock(v) {
   const [num,den]=v.split('/').map(Number);return {num,den};
 }
 function command(cmd,args,maxBuffer) {
-  const x=spawnSync(cmd,args,{timeout:35000,maxBuffer,windowsHide:true});
+  const x=spawnSync(cmd,args,{timeout:300000,maxBuffer,windowsHide:true});
   if(x.error?.code==='ENOENT')throw new Error('audit cadence: requires local '+cmd+' on PATH');
   check(x.status===0&&!x.error,cmd+' did not complete successfully'+(x.error?' ('+x.error.code+')':''));
   return x;

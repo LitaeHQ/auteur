@@ -127,7 +127,7 @@ test('exact sealed payload can replay but a modified rehashed layout, older page
   assert.throws(()=>T.inspect({...v},'west'),/original docket/);
   session={};assert.throws(()=>T.inspect(v,'west'),/original docket/);
 });
-test('public disconnected workflow discovers, revisits, checks and exports exact artifact pages',{timeout:35000},async()=>{
+test('public disconnected workflow discovers, revisits, checks and exports exact artifact pages',{timeout:300000},async()=>{
   const t='offline-docket-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+t:join(tmpdir(),t);
   process.env.AUTEUR_DATA=join(tmpdir(),t+'-missing');

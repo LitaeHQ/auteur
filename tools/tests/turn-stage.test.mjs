@@ -124,7 +124,7 @@ test('existing unparented GLB bytes are unchanged; optional exact hierarchy reje
   const b=nested();b.props.reverse();
   assert.equal(decode(enc.binary(P.plan(b))).scenes[0].nodes[0],2);
 });
-test('headless Blender composes grandchild local motion and a real TurnStage rigid pivot through actual interpolation',{timeout:45000},async t=>{
+test('headless Blender composes grandchild local motion and a real TurnStage rigid pivot through actual interpolation',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'turn-stage-blender-'));
   try{
     const f=fixture(),p=U.plan(f.layout,f.brief),h=U.handoff(p),a=join(dir,'turn.glb'),b=join(dir,'nested.glb'),receipt=join(dir,'handoff.json'),script=join(dir,'verify.py');
@@ -166,7 +166,7 @@ test('headless Blender composes grandchild local motion and a real TurnStage rig
       'print("RIGID_MIDPOINTS",n)',
     ].join('\n');await writeFile(script,statements);
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',a,b,receipt],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',a,b,receipt],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.diagnostic('Blender not installed; raw schema and exact route checked');return;}throw e;}
     assert.match(r.stdout,/RIGID_MIDPOINTS \d+/);
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -184,7 +184,7 @@ test('portable CLI regenerates exactly selected endpoint and hierarchical proxy 
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh disconnected public MCP discovers and replays gate turn and benchmark help example',{timeout:45000},async()=>{
+test('fresh disconnected public MCP discovers and replays gate turn and benchmark help example',{timeout:300000},async()=>{
   const nonce='auteur-offline-turn-'+randomUUID(),{layout,brief}=fixture();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

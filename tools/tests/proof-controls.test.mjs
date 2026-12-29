@@ -26,6 +26,9 @@ function world(off) {
     async setHeading(v) { if (on('setHeading')) this.h = v; return said(); }
     async setPos(p) { if (on('setPos')) this.at = [p[0], p[1], p[2] ?? this.at[2]]; return said(); }
     async engine(v = true) { if (on('engine')) this.run = v; return said({ running: v }); }
+    async vehicle() { return this.car ?? null; }
+    async distance(p) { return Math.hypot(...this.at.map((v, i) => v - p[i])); }
+    async teleport(p) { this.at = [...p]; return said(); }
     async put(who) { if (on('put')) who.car = this; return said(); }
     async leave() { if (on('leave')) this.car = null; return said(); }
     async heal() { if (on('heal')) this.hp = 200; return said(); }
@@ -54,7 +57,7 @@ function world(off) {
   const g = {
     me, native, vision, shot, sleep, log: () => {}, Date: { now: () => now },
     until: async (is, { timeout = 5000, every = 100, soft } = {}) => { for (const end = now + timeout; ;) { const v = await is(); if (v) return v; if (now > end) { if (soft) return null; throw Error('until: too late'); } await sleep(every); } },
-    spawn: { vehicle: async (m, o = {}) => new Thing('car', m, o.at ?? [5, 5, 10]), ped: async (m, o = {}) => Object.assign(new Thing('ped', m, o.at ?? [3, 3, 10]), { still: !!o.hold }), model: async (m, o) => new Thing('object', m, o.at) },
+    spawn: { recent: async () => all.filter(e => e !== me && !e.gone), vehicle: async (m, o = {}) => new Thing('car', m, o.at ?? [5, 5, 10]), ped: async (m, o = {}) => Object.assign(new Thing('ped', m, o.at ?? [3, 3, 10]), { still: !!o.hold }), model: async (m, o) => new Thing('object', m, o.at) },
     world: { bullet: async (from, to, { damage }) => { if (!to.safe) to.hp -= damage; } },
     game: { clock: async () => ({ hours: Math.floor(S.minute / 60), minutes: S.minute % 60 }), setClock: async (h, m) => { if (on('setClock')) S.minute = h * 60 + m; return said(); }, weather: async w => { const was = S.weather; if (w) S.weather = w; return { name: was }; } },
     story: { snapshot: async () => ({ active: S.flowNodes }), flow: async (line = '') => { if (/^node/.test(line)) { if (on('flow')) throw Error('story.flow: node 0xBAD is not active'); return { output: header(), state: 'dispatched' }; }
@@ -63,7 +66,7 @@ function world(off) {
     mesh: { load: async (s, o) => { const model = S.free.shift(); if (on('mesh.load')) S.shapes.push({ model, vertices: off.has('shapes come out at half their size') ? s.vertices.map(v => v.map(n => n / 2)) : s.vertices, colour: rgb(o.picture), listed: true }); return { model, sizeM: [2, 1, 1.5], state: 'dispatched' }; }, list: async () => ({ shapes: S.shapes.filter(s => s.listed) }), free: async m => { if (on('mesh.free')) for (const s of S.shapes) if (s.model === m) s.listed = false; return { removed: 1 }; } },
     materials: { restoreAll: async () => { if (on('restoreAll')) for (const e of all) e.paint = null; return said({ count: 0 }); } },
     capture: { status: async () => ({ outDir: 'nowhere' }) }, spatial: { inShot: async list => list.map(e => ({ screenBox: project(corners(e)) })) },
-    cam: { set: async o => { S.cam = o; }, status: async () => ({ value: { leaseHeld: !!S.lease, leaseOwner: S.lease ?? '' } }), release: async () => { if (on('release')) S.lease = null; }, acquire: async ({ owner }) => { if (off.has('acquire')) return said(); if (off.has('acquire lets everybody in')) { S.lease = owner; return said(); } if (S.lease && S.lease !== owner) return { ok: false, state: 'refused' }; S.lease = owner; return said(); } },
+cam: { steady: async () => said(), set: async o => { S.cam = o; }, status: async () => ({ value: { leaseHeld: !!S.lease, leaseOwner: S.lease ?? '' } }), release: async () => { if (on('release')) S.lease = null; }, acquire: async ({ owner }) => { if (off.has('acquire')) return said(); if (off.has('acquire lets everybody in')) { S.lease = owner; return said(); } if (S.lease && S.lease !== owner) return { ok: false, state: 'refused' }; S.lease = owner; return said(); } },
     metaped: { components: async e => ({ value: { components: e.on.map(item => ({ item })) } }), equip: async (e, i) => { if (on('equip') && !e.on.includes(i)) e.on.push(i); return said(); }, restore: async e => { if (on('restore')) { e.stay = false; e.on = ['0xa', '0xb', '0xc', '0xd', '0xe']; } return said(); },
       policy: async (e, o) => { if ('lockHair' in o && on('refusal')) throw Error('metaped.policy: lockHair never did anything'); if (on('policy')) for (const q of off.has('policy is for everybody') ? all : [e]) q.stay = o.stayUndressed; return said({ value: o }); } },
     group: async list => { let last = null; const G = { name: 'g' + handles++, freeze: async v => { if (on('freeze')) for (const e of list) e.still = v; const r = said({ on: v }); if (on('report')) last = S.last = r; else last ??= r; return r; }, report: () => ({ group: G.name, count: list.length, last: off.has('report mixes groups') ? S.last : last }), delete: async () => said() }; return G; },

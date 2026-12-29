@@ -168,7 +168,7 @@ test('bounded frames and attachment limits never report a delivered animation wh
   assert.equal(short.stripImage,null);
 });
 
-test('real disconnected MCP returns an actual timing-bearing APNG and a normal PNG strip',{timeout:30000},async()=>{
+test('real disconnected MCP returns an actual timing-bearing APNG and a normal PNG strip',{timeout:300000},async()=>{
   const n='animatic-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

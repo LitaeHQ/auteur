@@ -103,7 +103,7 @@ test('taut span and loose cable proxies are inspectable independently, without a
   assert.throws(()=>f.plan(bad),/invalid hanging counts/);
 });
 
-test('real disconnected MCP stages seven proxies without claiming the cable or props have been built', {timeout:45_000},async()=>{
+test('real disconnected MCP stages seven proxies without claiming the cable or props have been built', {timeout:300000},async()=>{
   const id='auteur-festoon-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

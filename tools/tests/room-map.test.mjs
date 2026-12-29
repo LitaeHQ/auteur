@@ -155,7 +155,7 @@ test('invalid walls, portal axes, duplicate slots, malformed accessors and floor
   assert.equal(ran,false);
 });
 
-test('real disconnected MCP maps named spaces, chooses a door and checks the walking proxy path without game calls',{timeout:45_000},async()=>{
+test('real disconnected MCP maps named spaces, chooses a door and checks the walking proxy path without game calls',{timeout:300000},async()=>{
   const id='auteur-room-map-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

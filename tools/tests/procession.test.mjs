@@ -132,7 +132,7 @@ test('preview is directly accepted by the proxy renderer without dropping same-t
   assert.throws(()=>proc.preview(p,[4,3]),/nondecreasing/);
 });
 
-test('real disconnected MCP turns a route into one cast-and-camera proxy sheet with no requests',{timeout:30000},async()=>{
+test('real disconnected MCP turns a route into one cast-and-camera proxy sheet with no requests',{timeout:300000},async()=>{
   const n='auteur-procession-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

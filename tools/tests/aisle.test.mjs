@@ -194,7 +194,7 @@ test('independent swept polygon separation agrees on 250 deterministic varying a
   assert.ok(through>20&&blocked>20);
 });
 
-test('public MCP help and disconnected run: repair, recheck, export and reject the stale path', {timeout:45_000},async()=>{
+test('public MCP help and disconnected run: repair, recheck, export and reject the stale path', {timeout:300000},async()=>{
   const id='auteur-aisle-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');

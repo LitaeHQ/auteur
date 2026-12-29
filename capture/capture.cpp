@@ -11,7 +11,8 @@
 // runs code in the game.
 // A capture stays warm after first use, so a still is a copy of the latest frame, not a new capture.
 //
-// Commands: ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe. Times are milliseconds
+// Commands: ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe,
+// filmStart, filmStatus, filmStop, filmVideo, filmCompare, filmJumps, filmPops, filmTints, filmBlend (film.inl). Times are milliseconds
 // of QueryPerformanceCounter (clockMs), the clock Node's process.hrtime also reads.
 #include "common.h"
 #include "grab.h"
@@ -168,7 +169,8 @@ static bool barsAround(const Raw& raw, int cx, int cy, int cw, int ch, int& bx, 
     return black >= seen * 85 / 100;
 }
 
-static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts& o, const Display& disp, Composed& out, std::string& why) {
+static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts& o, const Display& disp, Composed& out, std::string& why,
+                    Raw* given = nullptr) {  // given: a frame that was read already, whole
     // The output size is worked out from the frame's full size first, so the GPU can be asked to halve the frame
     // as often as it can without going below it.
     int fw0 = 0, fh0 = 0;
@@ -181,7 +183,8 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
         while ((fw0 >> (want + 1)) >= pw && (fh0 >> (want + 1)) >= ph && want < 4) ++want;
     }
     Raw raw;
-    if (!game.read(raw, why, want)) return false;
+    if (given) raw = std::move(*given);
+    else if (!game.read(raw, why, want)) return false;
     // The client area inside the frame (in the frame's full-size pixels).
     std::string note;
     const bool whole = game.isTap();  // the game's own frame has no borders to cut away
@@ -447,6 +450,8 @@ static void cmdFile(const JVal& q, JOut& o) {
     o.add("sourceWidth", full.w).add("sourceHeight", full.h).add("black", allBlack(img)).add("ms", round1(ms100ns(qpcNow100ns() - t0)));
 }
 
+#include "film.inl"
+
 static void cmdStill(const JVal& q, JOut& o) {
     const int64_t t0 = qpcNow100ns();
     Prepared p = prepare(q);
@@ -643,7 +648,7 @@ struct Clip {
     std::wstring path;
     std::string pathU8;
     int fps = 30, W = 0, H = 0;
-    int64_t maxMs = 60000;
+    int64_t maxMs = 60000, maxFrames = 0;
     uint64_t maxBytes = 0;
     bool overlay = true;
     std::shared_ptr<Cap> cap;
@@ -694,6 +699,7 @@ static void recordLoop(Clip* c) {
             k += skip;
             due = c->start + k * period;
         }
+        if (c->maxFrames && k >= c->maxFrames) { c->stopReason = "has all its frames"; break; }
         if (k * period >= c->maxMs * 10000) { c->stopReason = "reached its maximum duration"; break; }
         if (now >= nextCheck) {
             nextCheck = now + 10000000;
@@ -818,7 +824,9 @@ static void cmdClipStart(const JVal& q, JOut& o) {
         if (!noTap.empty()) o.add("soundTapWhy", noTap);
     } else c->audioNote = "not asked for (audio: false)";
     if (!c->mp4.open(c->path, c->W, c->H, c->fps, c->audioOn, why)) { c->audio.stop(); throw Fail{why}; }
-    c->start = qpcNow100ns();
+    // leadMs: it begins a moment from now, so that what it shows can be told to begin with it (startClockMs says when).
+    c->maxFrames = int64_t(std::clamp(q.num("frames", 0), 0.0, 200000.0));
+    c->start = qpcNow100ns() + int64_t(std::clamp(q.num("leadMs", 0), 0.0, 5000.0) * 10000);
     c->tl.start = c->start;
     c->audioReady = true;
     // A size cap is also a duration cap at the stream's bitrate (the real file size is checked each second too).
@@ -993,10 +1001,27 @@ static void handle(std::string line) {
             const bool ok = captureInit(why);
             o.add("version", kVersion).add("clockMs", round1(ms100ns(qpcNow100ns()))).add("graphicsCapture", ok).add("initSteps", g_initTimes);
             if (!ok) o.add("why", why);
-        } else if (cmd == "still") cmdStill(q, o);
+        } else if (cmd == "still") {
+            try { cmdStill(q, o); } catch (const Fail&) {
+                // The driver took the graphics device away: on a new one the same picture is there a moment later.
+                if (!dropLostCaps()) throw;
+                o = JOut{};
+                o.add("id", id).add("ok", true).add("cmd", cmd).add("newDevice", true);
+                cmdStill(q, o);
+            }
+        } else if (cmd == "dropDevice" && GetEnvironmentVariableW(L"AUTEUR_CAPTURE_TEST", nullptr, 0)) o.add("dropped", dropDevicesForTest());
         else if (cmd == "file") cmdFile(q, o);
         else if (cmd == "burst") cmdBurst(q, o);
         else if (cmd == "sheet") cmdSheet(q, o);
+        else if (cmd == "filmStart") cmdFilmStart(q, o);
+        else if (cmd == "filmStatus") cmdFilmStatus(q, o);
+        else if (cmd == "filmStop") cmdFilmStop(q, o);
+        else if (cmd == "filmVideo") cmdFilmVideo(q, o);
+        else if (cmd == "filmCompare") cmdFilmCompare(q, o);
+        else if (cmd == "filmJumps") cmdFilmJumps(q, o);
+        else if (cmd == "filmPops") cmdFilmPops(q, o);
+        else if (cmd == "filmTints") cmdFilmTints(q, o);
+        else if (cmd == "filmBlend") cmdFilmBlend(q, o);
         else if (cmd == "clipStart") cmdClipStart(q, o);
         else if (cmd == "clipStop") cmdClipStop(q, o);
         else if (cmd == "clipStatus") cmdClipStatus(q, o);
@@ -1005,7 +1030,7 @@ static void handle(std::string line) {
         else if (cmd == "track") cmdTrack(q, o);
         else if (cmd == "windows") cmdWindows(q, o);
         else if (cmd == "probe") cmdProbe(q, o);
-        else throw Fail{"unknown command \"" + cmd + "\" (ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe)"};
+        else throw Fail{"unknown command \"" + cmd + "\" (ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe, filmStart, filmStatus, filmStop, filmVideo, filmCompare, filmJumps, filmBlend)"};
         o.add("doneClockMs", round1(ms100ns(qpcNow100ns())));
         send(o.done());
     } catch (const Fail& f) {
@@ -1060,6 +1085,7 @@ int main() {
         g_clips.clear();
     }
     for (auto& c : left) { c->stopReason = "the helper was closed"; finishClip(*c); }
+    endFilms();
     closeAllCaps();
     timeEndPeriod(1);
     ExitProcess(0);

@@ -3,6 +3,7 @@
 // Every run is a fresh script: no variable survives it. What does survive is in the game (the ledger of the addon:
 // ids, names and tags, kept even across a reload of the plugins) and in `state` (values kept in the data folder
 // for as long as the same game process runs, shared by every client that uses that folder).
+import { awaitable } from '../awaitable.mjs';
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -112,9 +113,7 @@ export function install(ctx) {
     const h = typeof ref === 'object' && ref ? ref.handle || ref.vehicle || ref.ped || ref.entity || ref.id : ref;
     if (typeof h !== 'string' || !h.trim()) throw new GtaError(`entity(x) takes a handle ("0x..:0x.."), a ledger id ("veh:2") or a name, got ${JSON.stringify(ref)}.`);
     if (HANDLE.test(h.trim()) || h === 'player') {  // usable at once, and awaitable for its real type
-      const base = new Entity(h.trim());
-      base.then = (resolve, reject) => typed(h.trim()).then(resolve, reject);
-      return base;
+      return awaitable(new Entity(h.trim()), () => typed(h.trim()));
     }
     // An id or a name is looked up in the game: only awaiting it gives the entity.
     const lookup = async () => {
@@ -126,7 +125,7 @@ export function install(ctx) {
       if (v.model) e.label = ctx.files.modelName(v.model) || `model ${v.model}`;
       return e;
     };
-    return { handle: h, then: (resolve, reject) => lookup().then(resolve, reject) };
+    return awaitable({ handle: h }, lookup);
   };
 
   return {

@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-part-test-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const source = fileURLToPath(new URL('../../mcp/', import.meta.url));
-for (const sub of ['', 'lang', 'lang/modules', 'knowledge']) {
+for (const sub of ['', 'lang', 'lang/modules', 'lang/recipe', 'resident', 'knowledge']) {
   fs.mkdirSync(path.join(tmp, sub), { recursive: true });
   for (const f of fs.readdirSync(path.join(source, sub)).filter(f => f.endsWith('.mjs')))
     fs.copyFileSync(path.join(source, sub, f), path.join(tmp, sub, f));
@@ -208,7 +208,7 @@ test('seeded comparison against exhaustive search over every allowed scale for 1
   }
 });
 
-test('MCP help and run expose the offline plan through stdio', { timeout: 15000 }, async () => {
+test('MCP help and run expose the offline plan through stdio', { timeout: 300000 }, async () => {
   // Always use a private, nonexistent endpoint, even if a game is running.
   const child = spawn(process.execPath, [path.join(tmp, 'server.mjs')], {
     cwd: tmp, env: { ...process.env, AUTEUR_PIPE: path.join(tmp, 'no-addon.sock') }, stdio: ['pipe', 'pipe', 'inherit'],

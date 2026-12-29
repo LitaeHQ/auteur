@@ -30,26 +30,39 @@ bool readRanges(uint64_t store, std::vector<uint32_t>& list) {
 
 }  // namespace
 
-int drawnRoom() {
+int drawnRoom() { return drawnState().room; }
+
+void simCannot(const char* what) {
+    using Fn = void (*)(const char*);
+    static const Fn say = [] {
+        const HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
+        return vh ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(vh, "auteurSimCannot"))) : nullptr;
+    }();
+    if (say) say(what);
+}
+
+DrawnState drawnState() {
     // The simulator has no such store in memory: it says a number of its own.
     using SimFn = int (*)();
     static const SimFn sim = [] {
         const HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
         return vh ? reinterpret_cast<SimFn>(reinterpret_cast<void*>(GetProcAddress(vh, "auteurSimDrawnRoom"))) : nullptr;
     }();
-    if (sim) return sim();
-    if (!buildHas(GamePart::drawn_store)) return -1;
+    if (sim) { const int n = sim(); return {n, n, 1}; }
+    if (!buildHas(GamePart::drawn_store)) return {};
     uint64_t store = 0;
-    if (!readMem(gameBaseAddr() + adr::drawn_store, &store, 8) || !store) return -1;
+    if (!readMem(gameBaseAddr() + adr::drawn_store, &store, 8) || !store) return {};
     // Read twice: other threads of the game change it meanwhile, and only two readings that agree are one.
     static std::vector<uint32_t> once, twice;
-    if (!readRanges(store, once) || !readRanges(store, twice) || once != twice) return -1;
+    if (!readRanges(store, once) || !readRanges(store, twice) || once != twice) return {};
     uint64_t room = 0;
+    uint32_t largest = 0;
     for (size_t i = 0; i < once.size(); i += 2) {
-        if (once[i] > kPlaces || once[i + 1] > kPlaces - once[i]) return -1;
+        if (once[i] > kPlaces || once[i + 1] > kPlaces - once[i]) return {};
         room += once[i + 1];
+        largest = std::max(largest, once[i + 1]);
     }
-    return room <= kPlaces ? int(room) : -1;
+    return room <= kPlaces ? DrawnState{int(room), int(largest), int(once.size() / 2)} : DrawnState{};
 }
 
 }  // namespace ks

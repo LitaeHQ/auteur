@@ -19,7 +19,7 @@ const same=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const digest=x=>typeof x==='string'&&/^SHA256:[a-f0-9]{64}$/.test(x);
 function cmd(c,args,label,budget=2<<20){
-  const r=spawnSync(c,args,{timeout:85000,maxBuffer:budget,windowsHide:true});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:budget,windowsHide:true});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function bytes(p,max,which){

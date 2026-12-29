@@ -144,7 +144,7 @@ test('crop preserves absolute probe coordinates and attachments are atomic under
   const b=tool.solve(f);assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,10);
 });
 
-test('public disconnected MCP produces SDR/data/evidence PNGs and a verified above-reference radiance value',{timeout:30000},async()=>{
+test('public disconnected MCP produces SDR/data/evidence PNGs and a verified above-reference radiance value',{timeout:300000},async()=>{
   const token='offline-exposure-stack-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

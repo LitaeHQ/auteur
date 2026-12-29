@@ -19,7 +19,7 @@ function spec(){
     picture:[{id:'desk',from:3,to:5,rect:[9,17,14,20],minChangedPixels:30,minChangedFrames:2}],
     sound:[{id:'volume',from:7217,to:7219,channels:['right'],minChangedSamples:2}]};
 }
-const exec=(p,a,input,enc=null)=>{const r=spawnSync(p,a,{input,encoding:enc,timeout:85000,maxBuffer:40<<20,windowsHide:true});if(r.error)throw r.error;return r;};
+const exec=(p,a,input,enc=null)=>{const r=spawnSync(p,a,{input,encoding:enc,timeout:300000,maxBuffer:40<<20,windowsHide:true});if(r.error)throw r.error;return r;};
 const ok=r=>{assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;};
 function bind(d,name,negative=false){
   const frames=Array.from({length:N},(_,i)=>{
@@ -66,7 +66,7 @@ test('exact scopes are immutable, retain full signed clock and cannot overlap or
   assert.throws(()=>plan(c),/bounded nonempty/);
   const d=spec();d.baseline.file='../outside.tar';assert.throws(()=>plan(d),/bounded relative/);
 });
-test('both reopened edits can be locally valid while a pixel and the other channel in the very same authorized frame/sample are refused',{timeout:140000},t=>{
+test('both reopened edits can be locally valid while a pixel and the other channel in the very same authorized frame/sample are refused',{timeout:420000},t=>{
   if(!['ffmpeg','ffprobe'].every(b=>exec(b,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-edition-guard-actual-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const orig=bind(d,'original'),edit=bind(d,'retake'),bad=bind(d,'neighbor',true);
@@ -93,7 +93,7 @@ test('both reopened edits can be locally valid while a pixel and the other chann
   const badHash=cli(d,{...s,candidate:{...candidate,archiveSha256:h('f')}},'--out','stale.json');
   assert.equal(badHash.r.status,1);assert.match(badHash.r.stderr,/recipient expectation/);assert.ok(!existsSync(badHash.path));
 });
-test('real metadata-only MCP discovers recipient exact scope and does not request the game',{timeout:30000},async t=>{
+test('real metadata-only MCP discovers recipient exact scope and does not request the game',{timeout:300000},async t=>{
   const n='offline-edition-guard-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
   const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());

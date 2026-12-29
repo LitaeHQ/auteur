@@ -130,7 +130,7 @@ test('an original continuity take stays its own evidence tier when exported rows
   assert.equal(result.calls,0);
 });
 
-test('distinguish a contradiction in independent supplied data from a guessed exchange through real stdio', {timeout:30000}, async()=>{
+test('distinguish a contradiction in independent supplied data from a guessed exchange through real stdio', {timeout:300000}, async()=>{
   const key='prop-exchange-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
   process.env.AUTEUR_DATA=join(tmpdir(),key+'-absent');

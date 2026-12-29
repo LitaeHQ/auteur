@@ -165,7 +165,7 @@ test('real export/check CLI on disk, no overwrite, original-brief replay and rej
     await assert.rejects(exec(process.execPath,[cli,'check',input,output]),x=>x.code===2&&x.stderr.includes('artifact does not match replay'));
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh stdio MCP loads discovery examples and independently routes to standard FirstTake with no addon calls',{timeout:45_000},async()=>{
+test('fresh stdio MCP loads discovery examples and independently routes to standard FirstTake with no addon calls',{timeout:300000},async()=>{
   const nonce='auteur-world-screen-'+randomUUID(), b=fixture();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

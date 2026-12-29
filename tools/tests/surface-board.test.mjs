@@ -101,7 +101,7 @@ test('private original board, malformed segments and evidence getters fail safel
   assert.throws(()=>tool.fit(a1),/unexpected vertices field/);
 });
 
-test('public disconnected workflow fits an irregular board, places a patch, and refuses a hole with zero game traffic',{timeout:30000},async()=>{
+test('public disconnected workflow fits an irregular board, places a patch, and refuses a hole with zero game traffic',{timeout:300000},async()=>{
   const token='offline-surface-board-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

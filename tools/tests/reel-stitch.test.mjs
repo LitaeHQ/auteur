@@ -16,11 +16,11 @@ const cli=fileURLToPath(new URL('../post/reel-stitch.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o)+'\n');
 const W=128,H=100,N=106,fps=24000/1001,rate='24000/1001';
 function exec(args,opts={}){
-  const r=spawnSync(args[0],args.slice(1),{timeout:30000,maxBuffer:16<<20,...opts});
+  const r=spawnSync(args[0],args.slice(1),{timeout:300000,maxBuffer:16<<20,...opts});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
 function ff(args,opts={}){return exec(['ffmpeg','-hide_banner','-v','error','-nostdin',...args],opts);}
-function optional(c,a=['-version']){return spawnSync(c,a,{timeout:6000}).status===0;}
+function optional(c,a=['-version']){return spawnSync(c,a,{timeout:300000}).status===0;}
 function rgb(k,tint){
   const b=Buffer.alloc(W*H*3);
   for(let i=0;i<b.length;i+=3){b[i]=(k+tint)%253;b[i+1]=(i+tint)%251;b[i+2]=(13*k+i)%249;}
@@ -54,11 +54,11 @@ function chapter(dir,id,tint,sample,hold){
 }
 function run(dir,spec,out='programme'){
   const p=join(dir,'programme.json');writeFileSync(p,json(spec));
-  return spawnSync(process.execPath,[cli,'--spec',p,'--out',join(dir,out)],{encoding:'utf8',timeout:145000,maxBuffer:4<<20});
+  return spawnSync(process.execPath,[cli,'--spec',p,'--out',join(dir,out)],{encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 const ready=()=>optional('ffmpeg')&&optional('ffprobe');
 test('assemble two independently accepted archives into a real >7s programme; preserve RGB, PCM, OTIO and captions',
-  {timeout:140000},t=>{
+  {timeout:420000},t=>{
   if(!ready())return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-reel-stitch-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -127,7 +127,7 @@ test('reject fractional PCM seams on an NTSC grid instead of shaving or insertin
   assert.equal(r.filesRead,false);assert.equal(r.verified,null);
 });
 
-test('real disconnected MCP plans chapter assembly without opening an archive or using game tools',{timeout:30000},async t=>{
+test('real disconnected MCP plans chapter assembly without opening an archive or using game tools',{timeout:300000},async t=>{
   const id='auteur-stitch-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

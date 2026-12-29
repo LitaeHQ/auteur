@@ -23,7 +23,8 @@ struct ClearState {
     bool keepMine = false;
     std::vector<Ent> keep;
     std::vector<Ent> todo;
-    size_t at = 0, found = 0, asked = 0, skippedMine = 0, skippedKept = 0;
+    std::string staysOf;  // whose those of skippedStays are
+    size_t at = 0, found = 0, asked = 0, skippedMine = 0, skippedKept = 0, skippedStays = 0;
     int settle = 0;
     Ent player{}, playerVeh{};
     double startMs = 0;
@@ -99,8 +100,17 @@ Json opWorldClear(const Json& req, int connId, uint64_t connGen, std::string& er
             ledgerForEach([&](const LedgerView& v) { if (v.ent == e && v.alive && (v.owner == "auteur" || v.owner == "user")) mine = true; });
             if (mine) { ++st->skippedMine; continue; }
         }
+        // What stays in the game without an agent (a mission, a mod) is not swept away with the street.
+        std::string stays;
+        ledgerForEach([&](const LedgerView& v) { if (v.ent == e && v.alive) stays = runtimeStaysFor(v.client); });
+        if (!stays.empty()) {
+            ++st->skippedStays;
+            if (st->staysOf.find(stays) == std::string::npos) st->staysOf += (st->staysOf.empty() ? "" : ", ") + stays;
+            continue;
+        }
         st->todo.push_back(e);
     }
+    if (st->skippedStays) warnings.push_back(std::to_string(st->skippedStays) + " belong to " + st->staysOf + " and were left alone: that stays in the game without an agent. routines.stop(name) ends it and takes them away");
 
     AsyncOp op;
     op.op = "world.clear";
@@ -140,6 +150,8 @@ Json opWorldClear(const Json& req, int connId, uint64_t connGen, std::string& er
                          .set("kinds", Json::array().push(st->vehs ? "vehicles" : "").push(st->peds ? "peds" : "").push(st->objs ? "objects" : ""))
                          .set("keptMine", double(st->skippedMine))
                          .set("keptAsked", double(st->skippedKept))
+                         .set("keptStays", double(st->skippedStays))
+                         .set("staysOf", st->staysOf)
                          .set("elapsedMs", std::floor(nowMs() - st->startMs));
         if (remaining > 40) warnings.push_back("only the first 40 of the " + std::to_string(remaining) + " that stayed are listed");
         return finishOperation(self, envelope(remaining ? "partial" : "verified", "engine.clear", "world", std::move(value),

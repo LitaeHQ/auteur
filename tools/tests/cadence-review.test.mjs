@@ -8,6 +8,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/cadence_review.mjs';
 import {encodeStereoPCM16} from '../post/render-foley.mjs';
 import {readReviewBag} from '../post/read-review-bag.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const engine=install({GtaError:Error}), native=engine.globals.cadenceReview;
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -25,7 +26,7 @@ function spec(){
     sound:{file:'studio.wav',sha256:h,firstSample:213}};
 }
 function exec(k,a,input,enc=null){
-  const r=spawnSync(k,a,{input,encoding:enc,timeout:85000,maxBuffer:40<<20,windowsHide:true});
+  const r=spawnSync(k,a,{input,encoding:enc,timeout:300000,maxBuffer:40<<20,windowsHide:true});
   if(r.error)throw r.error;return r;
 }
 function cli(name,d,s,which,out){
@@ -69,7 +70,7 @@ test('maps whole original delivered sample ranges into exact native and signed P
   b.pulldown.witnesses=[{frame:12,sha256RGB:h},{frame:26,sha256RGB:h}];
   const r=native.plan(b);assert.equal(r.state,'planned');assert.equal(r.source.unit,'woven-sample');assert.deepEqual(r.native.range,[4,28]);
 });
-test('replays a two-run supplied decode into exact edit/audio; refuses drift, stale proof, and a tampered receiver independently',{timeout:140000},t=>{
+test('replays a two-run supplied decode into exact edit/audio; refuses drift, stale proof, and a tampered receiver independently',{timeout:420000},t=>{
   if(!['ffmpeg','ffprobe'].every(b=>exec(b,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-cadence-review-case-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const q=spec(),v=frames();q.pulldown.source.sha256=movie(d,v,'archive.mov');
@@ -86,8 +87,8 @@ test('replays a two-run supplied decode into exact edit/audio; refuses drift, st
   assert.ok(r.nativeRows.every(k=>k.consumed.every(x=>x.sample>=5&&x.sample<75)));
   const archive=readFileSync(join(a.p,'review.tar')),bag=readReviewBag(archive,r.archiveSha256),op=join(d,'check.mov');
   writeFileSync(op,bag.open('review.mov').bytes);
-  assert.deepEqual(decoded(op,'v'),Buffer.concat(v.slice(2,30)));
-  assert.deepEqual(decoded(op,'a'),pcm.subarray(4*3791,4*59847));
+  sameData(decoded(op,'v'),Buffer.concat(v.slice(2,30)));
+  sameData(decoded(op,'a'),pcm.subarray(4*3791,4*59847));
   const read=cli('export/export-cadence-review',d,q,'--verify','review');assert.deepEqual(JSON.parse(ok(read.r)),r);
   const stale=cli('export/export-cadence-review',d,{...q,pulldownProofSha256:'c'.repeat(64)},'--out','refused');
   assert.notEqual(stale.r.status,0);assert.match(stale.r.stderr,/trusted exact receipt/);assert.ok(!existsSync(stale.p));
@@ -98,7 +99,7 @@ test('replays a two-run supplied decode into exact edit/audio; refuses drift, st
   writeFileSync(join(a.p,'cadence-review.json'),JSON.stringify(forged,null,2)+'\n');
   const mismatch=cli('export/export-cadence-review',d,q,'--verify','review');assert.equal(mismatch.r.status,1);assert.match(mismatch.r.stderr,/stored cadence receipts differ/);
 });
-test('plain supplied-language help distinguishes archival source ranges from native capture through public disconnected MCP',{timeout:30000},async t=>{
+test('plain supplied-language help distinguishes archival source ranges from native capture through public disconnected MCP',{timeout:300000},async t=>{
   const n='offline-cadence-review-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
   const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());

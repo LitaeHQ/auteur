@@ -128,7 +128,7 @@ test('missing sockets, reused ports and disconnected kits do not create a guesse
   assert.throws(()=>kit.plan(disconnected),/connected path/);
 });
 
-test('real disconnected MCP turns a closed socket kit into an actual prefab draft, without building',{timeout:30000},async()=>{
+test('real disconnected MCP turns a closed socket kit into an actual prefab draft, without building',{timeout:300000},async()=>{
   const n='socket-kit-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

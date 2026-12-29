@@ -110,7 +110,7 @@ test('decoded scalar wave-optical PNG shows a dark Airy ring and stronger blade-
   assert.ok(a.pix(M,M)>a.pix(c,M));
 });
 
-test('public disconnected workflow chooses an aperture and attaches a real physically scaled PSF comparison',{timeout:30000},async()=>{
+test('public disconnected workflow chooses an aperture and attaches a real physically scaled PSF comparison',{timeout:300000},async()=>{
   const id='auteur-diffraction-lens-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

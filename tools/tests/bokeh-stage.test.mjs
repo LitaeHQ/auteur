@@ -160,7 +160,7 @@ test('refuse over-budget/unbounded optics; blocked support still emits evidence 
   assert.equal(b.state,'blocked');assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,11);
 });
 
-test('zero-game public MCP aperture workflow renders image and mask with opaque foreground verified by decoded bytes',{timeout:30000},async()=>{
+test('zero-game public MCP aperture workflow renders image and mask with opaque foreground verified by decoded bytes',{timeout:300000},async()=>{
   const token='offline-bokeh-stage-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

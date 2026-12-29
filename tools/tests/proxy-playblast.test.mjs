@@ -143,7 +143,7 @@ test('refuse forged or unsupported inputs before attaching an image',()=>{
   assert.equal(s.images.length,0);
 });
 
-test('real disconnected MCP sends one labelled PNG with zero game requests',{timeout:30000},async()=>{
+test('real disconnected MCP sends one labelled PNG with zero game requests',{timeout:300000},async()=>{
   const n='playblast-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

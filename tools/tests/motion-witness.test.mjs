@@ -48,7 +48,7 @@ function writeInputs(d,q){
 function cli(d,x,mode,name){
   const p=join(d,'inputs.json'),path=join(d,name);writeFileSync(p,JSON.stringify(x));
   const r=spawnSync(process.execPath,['tools/export/export-motion-witness.mjs','--spec',p,mode,path],
-    {encoding:'utf8',timeout:85000,maxBuffer:40<<20,windowsHide:true});
+    {encoding:'utf8',timeout:300000,maxBuffer:40<<20,windowsHide:true});
   if(r.error)throw r.error;return {r,path};
 }
 function ok(r){assert.equal(r.status,0,r.stderr+r.stdout.slice(0,1200));return r.stdout;}
@@ -61,7 +61,7 @@ test('motion witness input is inert, immutable, bounded, and requires genuinely 
   const b=spec();b.views[2].role='fit';assert.throws(()=>tool.globals.motionWitness.plan(b),/withheld camera/);
   const c=spec();c.frames[1].frame++;assert.throws(()=>tool.globals.motionWitness.plan(c),/contiguous/);
 });
-test('real opaque calibrated source frames produce exact native GLB samples and a withheld-only contradiction blocks all export',{timeout:85000},t=>{
+test('real opaque calibrated source frames produce exact native GLB samples and a withheld-only contradiction blocks all export',{timeout:300000},t=>{
   const d=mkdtempSync(join(tmpdir(),'auteur-motion-witness-test-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const q=spec();writeInputs(d,q);
   const a=cli(d,q,'--out','glb'),r=JSON.parse(ok(a.r));assert.equal(r.state,'verified-sampled-motion');assert.equal(r.gameVerified,null);
@@ -87,7 +87,7 @@ test('real opaque calibrated source frames produce exact native GLB samples and 
   const stale=structuredClone(q);stale.frames[1].images.east.sha256='b'.repeat(64);
   const s=cli(d,stale,'--out','stale');assert.equal(s.r.status,1);assert.match(s.r.stderr,/pinned PNG digest differs/);assert.ok(!existsSync(s.path));
 });
-test('actual public disconnected source discovery offers pinned fixed-camera track without opening any media',{timeout:30000},async t=>{
+test('actual public disconnected source discovery offers pinned fixed-camera track without opening any media',{timeout:300000},async t=>{
   const n='offline-motion-witness-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
   const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());

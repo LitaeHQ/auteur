@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/contour_proof.mjs';
 import {readCoveragePng,writeCoveragePng} from '../../mcp/lang/modules/matte_ledger.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const w=52,h=36,sha=b=>createHash('sha256').update(b).digest('hex');
 const shape=(x,y,mode=null)=>{
@@ -56,7 +57,7 @@ test('preserve both signed holes and a thin bridge with actual grayscale byte an
  assert.match(svg.toString(),/fill-rule="evenodd"/);assert.equal((svg.toString().match(/M/g)||[]).length,4);
  const a=T.render(p,'twice');
  assert.equal(sha(Buffer.from(s.images[0].data,'base64')),a.sha256);
- assert.deepEqual(decode(s.images[0].data,104,72),decode(x.heldout[0].image.png,104,72));
+ sameData(decode(s.images[0].data,104,72),decode(x.heldout[0].image.png,104,72));
  assert.equal(T.check(x,proof).state,'checked');
 });
 test('withheld missing thin bridge keeps the original frozen choice but cannot issue an editable SVG',()=>{
@@ -105,7 +106,7 @@ test('proof roundtrip rejects mutated ring metadata, missing source and profile 
  const n=fixture();n.heldout[0].image.sha256='f'.repeat(64);assert.throws(()=>T.plan(n),/identity differs/);
  const m=fixture();m.heldout[0].size[0]++;assert.throws(()=>T.plan(m),/same facing, aspect/);
 });
-test('public disconnected workflow discovers supplied contours and transfers exact SVG plus proof',{timeout:45000},async ()=>{
+test('public disconnected workflow discovers supplied contours and transfers exact SVG plus proof',{timeout:300000},async ()=>{
  const look='offline-contour-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

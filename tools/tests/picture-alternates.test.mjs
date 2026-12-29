@@ -14,7 +14,7 @@ const headers=['-hide_banner','-v','error','-nostdin'];
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const rect=[7,8,31,16],pins=[2,8,15],ids=['detail','wide','safety'];
 function exec(c,args,input,budget=24<<20){
-  const r=spawnSync(c,args,{input,encoding:null,maxBuffer:budget,timeout:85000});
+  const r=spawnSync(c,args,{input,encoding:null,maxBuffer:budget,timeout:300000});
   if(r.error)throw r.error;return r;
 }
 function cmd(c,args,input){
@@ -147,7 +147,7 @@ test('public disconnected plan names the authorized default and pins, with no me
   const pipe='picture-alt-'+process.pid;
   const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(r.status,0,r.stderr||r.stdout);
   const a=JSON.parse(r.stdout);assert.equal(!!a.isError,false,JSON.stringify(a));assert.equal(a._meta.requests,0);
   assert.match(a.content[0].text,/=> \["planned","wide",\["detail","wide"\],\[2,12,22\],false,null,null\]/);

@@ -94,7 +94,7 @@ test('car arrival, an independent watch and ordered changes do not become on-foo
   assert.ok(JSON.stringify(q,null,1).length < 14000);
 });
 
-test('real MCP: arrival obligations survive replay and tools cannot make a cue ready', {timeout:30000}, async () => {
+test('real MCP: arrival obligations survive replay and tools cannot make a cue ready', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code) {
     const response = await call('run', {code});

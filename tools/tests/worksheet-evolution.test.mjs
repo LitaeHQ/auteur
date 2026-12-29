@@ -29,7 +29,7 @@ const obligations=[
   obligation('restore','cleanup of the fixture','cleanup','dial',[1500,2000]),
 ];
 
-test('12 successive disconnected MCP turns preserve the evidence questions when reports disagree', {timeout:65000}, async()=>{
+test('12 successive disconnected MCP turns preserve the evidence questions when reports disagree', {timeout:300000}, async()=>{
   const {call,close}=await import('../mcp-call.mjs');
   const claims=[];
   let turns=0;

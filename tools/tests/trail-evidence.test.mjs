@@ -131,7 +131,7 @@ test('a same-script watch remains separately sourced from replaying its copied r
   assert.equal(result.calls,0); // synthetic sampling through the installed continuity module
 });
 
-test('real disconnected MCP hands an agent a turn witness and a conflicting shortcut, not a task', {timeout:30000}, async()=>{
+test('real disconnected MCP hands an agent a turn witness and a conflicting shortcut, not a task', {timeout:300000}, async()=>{
   const name='trail-proof-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

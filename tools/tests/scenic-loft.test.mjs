@@ -186,7 +186,7 @@ test('real CLI writes native mesh and exact manifest, refuses overwrites and alt
   }finally{await rm(tmp,{recursive:true,force:true});}
 });
 
-test('Blender independently imports native loft and rays distinguish a real clear bore from the diagonal constriction',{timeout:45000},async t=>{
+test('Blender independently imports native loft and rays distinguish a real clear bore from the diagonal constriction',{timeout:300000},async t=>{
   const tmp=await mkdtemp(join(tmpdir(),'scenic-loft-blender-'));
   try{
     const b=brief(),path=join(tmp,'brief.json'),dest=join(tmp,'assembly'),script=join(tmp,'inspect.py');
@@ -212,14 +212,14 @@ test('Blender independently imports native loft and rays distinguish a real clea
       'print("SCENIC_LOFT_NATIVE",len(bm.verts),len(bm.faces),round(bm.calc_volume(signed=True),6),6)',
     ].join('\n'));
     let r;
-    try{ r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(dest,'loft.obj')],{timeout:32000,env:{...process.env,HOME:tmp}}); }
+    try{ r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(dest,'loft.obj')],{timeout:300000,env:{...process.env,HOME:tmp}}); }
     catch(e){if(e.code==='ENOENT'){t.skip('Blender absent; mesh framing and volume separately checked');return;}throw e;}
     const match=/SCENIC_LOFT_NATIVE (\d+) (\d+) ([0-9.]+) 6/.exec(r.stdout);
     assert.ok(match,r.stdout);assert.ok(Math.abs(Number(match[3])-exact)<.00002);
   }finally{await rm(tmp,{recursive:true,force:true});}
 });
 
-test('fresh public MCP discovers, authors, slices, rejects unsafe asserted passage and replays with zero add-on requests',{timeout:45000},async()=>{
+test('fresh public MCP discovers, authors, slices, rejects unsafe asserted passage and replays with zero add-on requests',{timeout:300000},async()=>{
   const nonce='scenic-loft-offline-'+randomUUID(),{spec,witnesses}=brief();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

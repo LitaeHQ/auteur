@@ -31,8 +31,6 @@ const { API } = await import('../../mcp/lang/api.mjs');
 const { MODULES } = await import('../../mcp/lang/modules.mjs');
 const { isCore, areaOf, callsOf } = await import('../../mcp/lang/areas.mjs');
 const { optionKeys } = await import('../../mcp/lang/options.mjs');
-// --classes reads the decisions from another file: the test shows with it that a missing or false one is noticed.
-const { DECISIONS } = await import(arg('classes') ? pathToFileURL(path.resolve(arg('classes'))).href : './setter-classes.mjs');
 const bare = f => { while (inner.has(f)) f = inner.get(f); return f; };
 
 // ---- natives --------------------------------------------------------------------------------------------------
@@ -235,14 +233,19 @@ export function audit() {
   }
   return rows;
 }
-const rows = audit();
-if (arg('call')) { console.log(JSON.stringify(rows.filter(r => r.call === arg('call')), null, 1)); process.exit(0); }
-if (arg('json')) fs.writeFileSync(arg('json'), JSON.stringify(rows, null, 1));
+const audited = audit();
+if (arg('call')) { console.log(JSON.stringify(audited.filter(r => r.call === arg('call')), null, 1)); process.exit(0); }
+if (arg('json')) fs.writeFileSync(arg('json'), JSON.stringify(audited, null, 1));
 // ---- the decisions ---------------------------------------------------------------------------------------------
 const { PAIRS, MEASURED = [], EXCEPTIONS = [], READ_ELSEWHERE = {}, checkOf, unitsOf } = await import('../../mcp/lang/modules/setters.mjs');
 // The record of the runs. --record adds others (a lane's own, comma between them): of each check the latest run counts.
+const { CORE_CHECKS } = await import('../lib/core-checks.mjs');
 const proven = {};
 for (const f of [path.join(ROOT, 'mcp', 'data', 'verified-1794606036.json'), ...(arg('record') ? arg('record').split(',') : [])]) for (const [k, c] of Object.entries(JSON.parse(fs.readFileSync(f, 'utf8')).checks)) if (!proven[k] || c.at > proven[k].at) proven[k] = c;
+// Judges one set of decisions on the rows found above and gives the exit code. The rows are the same for every set, and take
+// nearly all of the time: --classes a,b,c judges several, which is how the test shows that a missing or false one is noticed.
+function judge(DECISIONS) {
+const rows = structuredClone(audited);
 const changing = rows.filter((r, i) => (r.setters.length || r.changes) && rows.findIndex(x => x.call === r.call) === i);
 for (const r of changing) r.options = [...new Set(rows.filter(x => x.call === r.call).flatMap(x => x.options))];
 const wrong = [], unit = (call, o) => (o === '$' ? call : `${call} ${o}`), byCall = new Map(changing.map(r => [r.call, r])), decided = new Map();
@@ -280,7 +283,6 @@ const noRow = settings.filter(u => !rowFor.has(u)), noPass = settings.filter(u =
 const stray = [...rowFor.keys()].filter(u => decided.get(u)?.kind !== 'G');
 
 // The check that shows an action: it ran in the game and passed, and its code names the call, and the option inside it.
-const { CORE_CHECKS } = await import('../lib/core-checks.mjs');
 const WRITTEN = [...CORE_CHECKS.map(c => ({ name: c.name, code: String(c.code ?? '') })), ...MODULES.flatMap(m => (m.checks || []).map(c => ({ name: `${m.name}: ${c.name}`, code: String(c.code ?? '') })))];
 const CHECKS = WRITTEN.filter(c => proven[c.name]?.ok && proven[c.name].where === 'game');
 const uses = new Map();
@@ -371,9 +373,18 @@ const file = path.join(ROOT, 'docs', 'readback.md'), old = fs.existsSync(file) ?
 console.log(`${changing.length} calls, ${units.length} units: ${count('G')} settings with a getter (${PAIRS.length} rows, ${again} by the same call), ${count('N')} without, ${count('A')} actions (${unshown.length} without a check), ${count('O')} one-way, ${count('R')} change nothing.`);
 const inList = [...wrong, ...unclassified.map(u => `no class: ${u}`), ...noRow.map(u => `a setting with a getter and no row: ${u}`), ...stray.map(u => `a row for what is not called a setting: ${u}`)];
 // --list looks at the list alone, without the runs and the page: tools/tests/setter-classes.test.mjs holds it to that.
-if (arg('list')) { if (inList.length) console.log(inList.join('\n')); process.exit(inList.length ? 1 : 0); }
+if (arg('list')) { if (inList.length) console.log(inList.join('\n')); return inList.length ? 1 : 0; }
 const faults = [...inList, ...noPass.map(u => `no passing check on record: ${u}`)];
 if (faults.length) console.log(faults.join('\n'));
-if (arg('check')) { if (old !== page) console.log('docs/readback.md is old: run node tools/data/audit-setters.mjs'); process.exit(old !== page || faults.length ? 1 : 0); }
+if (arg('check')) { if (old !== page) console.log('docs/readback.md is old: run node tools/data/audit-setters.mjs'); return old !== page || faults.length ? 1 : 0; }
 fs.writeFileSync(file, page);
-process.exit(0);
+return 0;
+}
+const sets = arg('classes') ? arg('classes').split(',').map(f => pathToFileURL(path.resolve(f)).href) : ['./setter-classes.mjs'];
+let worst = 0;
+for (const [i, from] of sets.entries()) {
+  const said = judge((await import(from)).DECISIONS);
+  if (sets.length > 1) console.log(`-- set ${i + 1}: ${said}`);
+  worst = Math.max(worst, said);
+}
+process.exit(worst);

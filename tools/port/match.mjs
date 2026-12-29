@@ -3,6 +3,7 @@
 // find() uses nothing but them. An address is taken only when what points at it agrees; anything else is reported.
 import { readFunction, makeReader, functionAt, textHash, mix } from './image.mjs';
 import { decode, ins } from './x86.mjs';
+import { follow, writes, stackUse } from './follow.mjs';
 
 const GRAM = 4, KEEP = 40, BITS = 24, SIZE = 1 << BITS;
 const LONGEST = 9000;       // instructions of a function that are compared
@@ -91,8 +92,7 @@ const knownOf = (img, r) => { const s = new Set(); for (let i = 0; i < r.n; ++i)
 const wordsOf = r => { const n = Math.min(r.n, LONGEST), w = new Uint16Array(n), v = new Uint16Array(n); for (let i = 0; i < n; ++i) { w[i] = short(r.word[i]); v[i] = short(r.value[i]); } return { w, v }; };
 
 // An instruction with its registers and its places on the stack; the distances to other places and the offsets of fields are
-// left out. A hook is written for the registers and the stack where it stands, so those have to be the same around it.
-// Fields that moved are the matter of the part's layout: it goes by the whole function.
+// left out. Fields that moved are the matter of the part's layout: it goes by the whole function.
 function exact(img, rva) {
     const { b } = img, p = img.off(rva);
     if (p < 0 || !decode(b, p)) return 0;
@@ -101,13 +101,33 @@ function exact(img, rva) {
     for (let i = 0; i < ins.len; ++i) h = mix(h, (ins.rip || !frame) && i >= ins.disp && i < ins.disp + ins.dispLen || ins.rel && i >= ins.imm ? 256 : b[p + i]);
     return short(h);
 }
-const BESIDE = 12;
+// What a jump written at a place relies on, and nothing else (needs.h, HOOK): the instructions there, the one that last set
+// each register the jump's own code reads, and how the stretch of the stack it uses was filled since the stack was last set up.
+const REGISTERS = ['rax', 'rcx', 'rdx', 'rbx', 'rsp', 'rbp', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15'];
+const PLAIN = { count: 1, registers: [], from: 0, to: 0 };
+function reliesOn(img, at, i, n, hook) {
+    const there = [], set = [], stack = [];
+    for (let k = i; k < Math.min(n, i + hook.count); ++k) there.push(exact(img, at[k]));
+    for (const name of hook.registers) {
+        const r = REGISTERS.indexOf(name);
+        let k = i - 1;
+        while (k >= 0 && !writes(img, at[k], r)) --k;
+        set.push([k, k < 0 ? 0 : exact(img, at[k])]);
+    }
+    if (hook.to) for (let k = i - 1; k >= 0; --k) {
+        const u = stackUse(img, at[k]);
+        if (u.sets) { stack.push(u.word); break; }
+        if (u.from >= hook.from && u.from < hook.to) stack.push(u.word);
+    }
+    return { there, set, stack };
+}
 
 // ---- Learning ----------------------------------------------------------------------------------
 // wanted: [{ id, kind: 'fn' | 'fn+6' | 'code' | 'data', rva }]
 // offsets: [{ id, value, from: [ids] }]: a field of what these functions return, read soon after they are called; '=id' for
 // a field of what the function itself works on; '@id' for a field the native of that number uses, in the functions it calls.
-export function learn(img, wanted, offsets = []) {
+// shapes: data whose part has no function of the list to judge its structures by: the code that works on it has to have the same numbers.
+export function learn(img, wanted, offsets = [], hooks = [], shapes = []) {
     const reader = makeReader(), { start, end } = img.functions;
     const grams = new Uint16Array(SIZE), constants = new Uint16Array(SIZE), texts = new Map();
     eachFunction(img, reader, (f, r) => {
@@ -151,18 +171,20 @@ export function learn(img, wanted, offsets = []) {
         const named = new Set(), from = new Set(tables.flatMap(([at]) => Array.from({ length: 64 }, (_, i) => at - i * 8)));
         eachFunction(img, reader, (f, r) => { for (let i = 0; i < r.n; ++i) if (from.has(r.target[i])) named.add(r.target[i]); });
         for (const [at, fn] of tables) for (let i = 0; i < 64; ++i) if (named.has(at - i * 8)) {
-            slots.push([nameOf(at - i * 8), i, nameOf(fn), nearSlots(img, at, reader)]);
+            slots.push([nameOf(at - i * 8), i, nameOf(fn), [-3, -2, -1, 1, 2, 3].map(d => { const o = img.pointerAt(at + d * 8), g = o ? functionAt(img, o) : -1; if (g < 0 || start[g] !== o) return null; nodeAt(o).keep = true; return nameOf(o); })]);
             nodeAt(fn).keep = true;
             next.add(at - i * 8);
             break;
         }
     };
     const nameOf = rva => { if (!ids.has(rva)) ids.set(rva, 'f' + (names.size + ids.size)); return ids.get(rva); };
-    for (const x of wanted) { ids.set(x.rva, x.id); names.set(x.id, x); }
+    const same = [];            // [id, id]: two names of one address
+    for (const x of wanted) { if (ids.has(x.rva)) same.push([x.id, ids.get(x.rva)]); else ids.set(x.rva, x.id); names.set(x.id, x); }
     for (const x of wanted) if (x.kind !== 'data') { if (!nodeAt(x.rva)) throw new Error(`${x.id}: no function at its address`); }
 
     // Who names each address: first the wanted ones, then once more the functions that point at them but are like others.
     let looking = new Set(wanted.map(x => x.rva)), looked = new Set();
+    const users = new Map();    // address -> how many functions name it
     // The instructions that use a field: [start of the function, which instruction].
     const uses = new Map(offsets.map(x => [x.id, []]));
     {
@@ -174,18 +196,26 @@ export function learn(img, wanted, offsets = []) {
         eachFunction(img, reader, (f, r) => { for (let i = 0; i < r.n; ++i) if (r.constant[i] && natives.has(r.constant[i])) { const id = natives.get(r.constant[i]); handlers.set(id, [...(handlers.get(id) ?? []), start[f]]); } });
         for (const x of offsets) for (const id of x.from) {
             if (id[0] === '@') { for (const u of usedBelow(img, handlers.get(id), x.value, reader)) uses.get(x.id).push(u); continue; }
+            if (id === 'live') continue;  // no code tells it: read in the running game
             const w = names.get(id.replace('=', ''));
-            if (!w) throw new Error(`${x.id}: ${id} is not in the list of addresses`);
+            if (!w) continue;  // not found in the build that is learned from
             if (id[0] === '=') { const n = nodeAt(w.rva); n.disp.forEach((d, i) => { if (d === x.value) uses.get(x.id).push([n.rva, i]); }); }
             else after.set(w.rva, [...(after.get(w.rva) ?? []), x]);
         }
-        eachFunction(img, reader, (f, r) => {
-            for (let i = 0; i < r.n; ++i) {
-                const list = after.get(r.target[i]);
-                if (!list) continue;
-                for (let j = i + 1; j < Math.min(r.n, i + 30); ++j) for (const x of list) if (r.disp[j] === x.value) uses.get(x.id).push([start[f], j]);
-            }
-        });
+        // Where a pointer such a function gave back, or was given itself, is read at the field's offset. The number alone says
+        // nothing: other structures have a field there too. A read that begins before the field and covers it counts when there
+        // is none of the field alone. A field known this way needs no other witness.
+        const sure = new Map(), over = new Map(), given = new Map([...after.keys()].map(rva => [rva, ids.get(rva)])), byName = new Map([...after].map(([rva, list]) => [ids.get(rva), list]));
+        const note = (list, f) => (p, name, d, size, plus) => {
+            if (plus) return;  // the instruction does not have the field's offset in it
+            for (const x of list(name) ?? []) if (x.value >= d && x.value < d + size) { const to = x.value === d ? sure : over; to.set(x.id, [...(to.get(x.id) ?? []), [f, p, x.value - d]]); }
+        };
+        for (let f = 0; f < start.length; ++f) follow(img, start[f], end[f], t => given.get(t), note(name => byName.get(name.replace(/>+$/, '')), start[f]));
+        for (const x of offsets) for (const id of x.from) if (id[0] === '=' && names.has(id.slice(1))) {
+            const n = nodeAt(names.get(id.slice(1)).rva);
+            follow(img, n.rva, end[n.f], () => null, note(name => name.startsWith('arg') ? [x] : null, n.rva), { args: true });
+        }
+        for (const { id } of offsets) if (sure.has(id) || over.has(id)) uses.set(id, (sure.get(id) ?? over.get(id)).map(([f, p, plus]) => [f, nodeAt(f).at.indexOf(p), plus]).filter(x => x[1] >= 0));
         const some = new Map([...uses].map(([id, list]) => {
             const at = [...new Set(list.map(x => x[0]))];
             return [id, at.filter((_, i) => i % Math.ceil(at.length / 60) === 0)];
@@ -210,6 +240,7 @@ export function learn(img, wanted, offsets = []) {
             if (seen) for (const t of seen) found.get(t).push([f, r.n]);
         });
         for (const r of looking) looked.add(r);
+        for (const [rva, from] of found) users.set(rva, from.length);
         const next = new Set(), alone = new Set();
         const pick = [];
         for (const [rva, from] of found) {
@@ -230,6 +261,7 @@ export function learn(img, wanted, offsets = []) {
     for (const x of wanted) if (x.kind !== 'data') nodeAt(x.rva).keep = true;
     measure(img, [...nodes.values()].filter(n => n.keep), reader);
 
+    const rvaOf = new Map([...ids].map(([rva, id]) => [id, rva])), wantedAt = id => rvaOf.get(id);
     const out = [];
     for (const n of nodes.values()) {
         if (!n.keep) continue;
@@ -238,14 +270,16 @@ export function learn(img, wanted, offsets = []) {
             const id = n.target[i] && ids.get(n.target[i]);
             if (id && !(n.target[i] >= start[n.f] && n.target[i] < end[n.f])) refs.push([i, id]);
         }
+        const about = [...new Set(refs.map(x => x[1]).filter(id => shapes.includes(id)))], numbers = about.length > 1 || about.length && users.get(rvaOf.get(about[0])) <= 30 ? about : [];
         const marks = [];
         for (const x of wanted) if (x.kind === 'code' && x.rva >= n.rva && x.rva < end[n.f]) {
             const i = n.at.indexOf(x.rva);
             if (i < 0) throw new Error(`${x.id}: no instruction begins at its address`);
-            marks.push([i, x.id, n.at.slice(Math.max(0, i - BESIDE), i + BESIDE + 1).map(a => exact(img, a))]);
+            const hook = hooks.find(h => h.id === x.id) ?? PLAIN, needs = reliesOn(img, n.at, i, n.w.length, hook);
+            marks.push([i, x.id, { ...hook, ...needs, lone: onlyPlace(img, n.at, n.w.length, needs.there) }]);
         }
         const fields = [];
-        for (const [id, list] of uses) for (const i of new Set(list.filter(x => x[0] === n.rva).map(x => x[1]))) fields.push([i, id]);
+        for (const [id, list] of uses) for (const [i, plus] of new Map(list.filter(x => x[0] === n.rva).map(x => [x[1], x[2] ?? 0]))) fields.push([i, id, plus]);
         // Every field that is read or written in a function of the list, or soon after one of them was called: whether the
         // structures still look the same is judged by these.
         const reads = [], own = names.get(ids.get(n.rva));
@@ -256,9 +290,23 @@ export function learn(img, wanted, offsets = []) {
         }
         // A hook's place in a function that is not of the list: the fields around it.
         if (!own) for (const [at, id] of marks) for (let i = Math.max(0, at - 30); i < Math.min(n.w.length, at + 30); ++i) if (n.disp[i] > 0 && n.disp[i] < 0x10000) reads.push([i, n.disp[i], id]);
-        out.push({ id: ids.get(n.rva) ?? 'w' + out.length, words: Array.from(n.w), values: Array.from(n.v), grams: n.grams, known: n.known, sole: n.sole, twin: Math.round(n.twin * 1000) / 1000, refs, marks, fields, reads });
+        out.push({ id: ids.get(n.rva) ?? 'w' + out.length, words: Array.from(n.w), values: Array.from(n.v), grams: n.grams, known: n.known, sole: n.sole, twin: Math.round(n.twin * 1000) / 1000, refs, marks, fields, reads, ...(numbers.length ? { numbers } : {}) });
     }
-    return { nodes: out, slots, beside, wanted: wanted.map(({ id, kind }) => ({ id, kind })), offsets: offsets.map(({ id }) => ({ id, uses: new Set(uses.get(id).map(x => x[0])).size })) };
+    // How alike the next best row of functions is at home: its twin.
+    {
+        const list = out.map(n => ({ ...n, w: n.words, v: n.values })), at = new Map(out.map((n, k) => [n.id, k])), kept = new Map();
+        const alike = (k, f) => {
+            const key = k * 2 ** 20 + f;
+            if (!kept.has(key)) { const { w, v } = wordsOf(readFunction(img, start[f], end[f], reader)); kept.set(key, compare(list[k], w, v, list[k].known.length ? knownOf(img, reader) : null).score); }
+            return kept.get(key);
+        };
+        const found = rowsLike(img, slots, at, candidates(img, list, reader), alike);
+        slots.forEach((slot, x) => {   // seen from this row, and from every other row that found this one
+            const me = wantedAt(slot[2]), twin = [found[x].find(c => c.rva !== me)?.score ?? 0, ...found.map((like, y) => wantedAt(slots[y][2]) === me ? 0 : like.find(c => c.rva === me)?.score ?? 0)];
+            slot.push(Math.round(Math.max(...twin) * 1000) / 1000);
+        });
+    }
+    return { nodes: out, slots, beside, same, wanted: wanted.map(({ id, kind }) => ({ id, kind })), offsets: offsets.map(({ id }) => ({ id, uses: new Set(uses.get(id).map(x => x[0])).size })) };
 }
 const sureOf = n => n.own - n.twin > 0.12 && n.w.length >= 10;
 const worth = n => (n.own - n.twin) * 2 + Math.min(n.w.length, 80) / 160 + (n.known.length ? 0.4 : 0) - (n.w.length > 700 ? 0.5 : 0);
@@ -282,18 +330,11 @@ function usedBelow(img, roots = [], value, reader) {
     return out;
 }
 
-// What the functions around a slot of a table look like: seven numbers, 0 where there is none.
-function nearSlots(img, at, reader) {
-    const { start, end } = img.functions, out = [];
-    for (let i = -3; i <= 3; ++i) {
-        const p = img.pointerAt(at + i * 8), f = p ? functionAt(img, p) : -1;
-        if (f < 0 || start[f] !== p) { out.push(0); continue; }
-        const { w } = wordsOf(readFunction(img, start[f], end[f], reader));
-        let h = 3;
-        for (const x of w) h = mix(h, x);
-        out.push(short(h) | 1);
-    }
-    return out;
+// Do these instructions stand once in the function?
+function onlyPlace(img, at, n, there) {
+    let seen = 0;
+    for (let i = 0; i + there.length <= n; ++i) if (there.every((h, k) => exact(img, at[i + k]) === h)) ++seen;
+    return seen === 1;
 }
 
 // How well each node is known in its own exe: its own score and the best of any other function.
@@ -349,6 +390,44 @@ function candidates(img, nodes, reader, most = 8, holders = new Map()) {
     }).sort((a, b) => b.score - a.score));
 }
 
+// A function in a table is told from its likes by the ones beside it. For each learned row of seven the rows of this exe most
+// like it, wherever they stand, best first: [{ p: where the middle one is kept, rva: the function, score }].
+const STEPS = [-3, -2, -1, 0, 1, 2, 3];
+function rowsLike(img, slots, byId, near, alike) {
+    const { start } = img.functions, wanted = new Set(), at = new Map();
+    const rows = slots.map(([, , id, round]) => [...round.slice(0, 3), id, ...round.slice(3)].map(x => x === null ? -1 : byId.get(x) ?? -1));
+    for (const row of rows) for (const k of row) if (k >= 0) for (const c of near[k]) if (c.score > 0.5) wanted.add(start[c.f]);
+    for (const [p, fn] of img.pointersTo(wanted)) at.set(fn, [...(at.get(fn) ?? []), p]);
+    return rows.map(row => {
+        const places = new Set(), like = [];
+        row.forEach((k, q) => { if (k >= 0) for (const c of near[k]) if (c.score > 0.5) for (const p of (at.get(start[c.f]) ?? []).slice(0, 40)) places.add(p - STEPS[q] * 8); });
+        for (const p of places) {
+            let sum = 0, n = 0;
+            row.forEach((k, q) => { if (k < 0) return; ++n; const to = img.pointerAt(p + STEPS[q] * 8), f = to ? functionAt(img, to) : -1; if (f >= 0 && start[f] === to) sum += alike(k, f); });
+            const rva = img.pointerAt(p), f = rva ? functionAt(img, rva) : -1;
+            if (n >= 4 && f >= 0 && start[f] === rva) like.push({ p, rva, score: sum / n });
+        }
+        return like.sort((a, b) => b.score - a.score);
+    });
+}
+// What the rows say: [{ id, rva, w }], also of the table itself when code names the place it would begin at. A row that has a
+// twin at home tells nothing, unless this one is more like it than that twin was.
+function rowsOfTables(img, slots, byId, near, alike) {
+    const out = [], begins = new Map();
+    rowsLike(img, slots, byId, near, alike).forEach((like, x) => {
+        const [table, i, id, , twin = 1] = slots[x], [a, next] = like, other = like.find(c => c.rva !== a.rva);
+        if (!a || a.score < 0.7 || a.score < twin + 0.05) return;
+        if (!other || a.score - other.score > 0.05) out.push({ id, rva: a.rva, w: 0.5 + a.score / 2 });
+        if (!next || a.score - next.score > 0.05) begins.set(a.p - i * 8, { id: table, w: 0.5 + a.score / 2 });
+    });
+    if (begins.size) {
+        const named = new Set();
+        eachFunction(img, makeReader(), (f, r) => { for (let i = 0; i < r.n; ++i) if (begins.has(r.target[i])) named.add(r.target[i]); });
+        for (const rva of named) out.push({ ...begins.get(rva), rva });
+    }
+    return out;
+}
+
 // The addresses in this exe: { id: { rva, how, by, state } } with state found | ambiguous | missing.
 export function find(img, prints) {
     const reader = makeReader(), { start, end } = img.functions, kinds = new Map(prints.wanted.map(x => [x.id, x.kind]));
@@ -363,7 +442,7 @@ export function find(img, prints) {
             const f = [...only][0], { w, v } = wordsOf(readFunction(img, start[f], end[f], reader)), c = compare(n, w, v, knownOf(img, reader));
             if (c.shape >= 0.45) { settled[k] = { f, ...c, lead: 1, how: 'its own code', sole: true }; return; }
         }
-        if (!a || a.score < 0.55 || a.shape < 0.6 || n.words.length < 8) return;
+        if (!a || a.score < 0.55 || a.shape < 0.6 || n.words.length < 8 || n.twin > 0.92) return;  // one that has a twin at home is told apart by its callers only
         const second = Math.max(b ? b.score : 0, 0), lead = a.score - second;
         // Better than anything else here by a clear lead (the shorter the function, the clearer), and better than the function's likes were at home.
         if (lead >= 0.07 + Math.max(0, 24 - n.words.length) / 24 * 0.2 && a.score >= Math.min(n.twin + 0.03, 0.97)) settled[k] = { ...a, lead, how: 'its own code' };
@@ -380,7 +459,13 @@ export function find(img, prints) {
     };
     claim();
 
-    const read = f => readFunction(img, start[f], end[f], reader);
+    const read = f => readFunction(img, start[f], end[f], reader), kept = new Map();
+    const alike = (n, f) => {
+        const key = n.id + ' ' + f;
+        if (!kept.has(key)) { const { w, v } = wordsOf(read(f)); kept.set(key, compare(n, w, v, n.known.length ? knownOf(img, reader) : null).score); }
+        return kept.get(key);
+    };
+    const rows = rowsOfTables(img, prints.slots ?? [], byId, near, (k, f) => alike(nodes[k], f));
     let votes;
     const vote = (id, rva, w, k) => {
         if (!votes.has(id)) votes.set(id, new Map());
@@ -415,6 +500,7 @@ export function find(img, prints) {
                 if (c.score > 0.75) vote(to, rva, c.score, -1);
             }
         }
+        for (const { id, rva, w } of rows) vote(id, rva, w, -1);
         // The tables of functions: a slot may have moved up or down in it, so the function has to look right too.
         for (const [table, i, id, round] of prints.slots ?? []) {
             const t = verdict(table), n = nodes[byId.get(id)];
@@ -424,8 +510,9 @@ export function find(img, prints) {
                 const at = i + d < 0 ? 0 : img.pointerAt(t.rva + (i + d) * 8), f = at ? functionAt(img, at) : -1;
                 if (f < 0 || start[f] !== at) continue;
                 const { w, v } = wordsOf(read(f)), c = compare(n, w, v, n.known.length ? knownOf(img, reader) : null);
-                const now = nearSlots(img, t.rva + (i + d) * 8, reader);
-                like.push({ at, d: Math.abs(d), score: c.score * 0.7 + 0.3 * now.filter((x, q) => x === round[q]).length / 7 });
+                // And so do the functions beside it.
+                const beside = round.map((to, q) => { if (!to) return null; const o = img.pointerAt(t.rva + (i + d + [-3, -2, -1, 1, 2, 3][q]) * 8), g = o ? functionAt(img, o) : -1; return g < 0 || start[g] !== o ? 0 : alike(nodes[byId.get(to)], g); }).filter(x => x !== null);
+                like.push({ at, d: Math.abs(d), score: c.score * 0.5 + 0.5 * (beside.length ? beside.reduce((a, b) => a + b, 0) / beside.length : 0) });
             }
             like.sort((a, b) => b.score - a.score || a.d - b.d);
             const [a, b] = like;
@@ -445,9 +532,11 @@ export function find(img, prints) {
         let changed = false;
         nodes.forEach((n, k) => {
             const v = verdict(n.id);
-            if (!v || !v.clear) return;
-            const f = functionAt(img, v.rva), s = settled[k];
+            if (!v) return;
+            const f = functionAt(img, v.rva), s = settled[k], best = near[k][0];
             if (f < 0 || start[f] !== v.rva) return;
+            // Two weak signs that know nothing of each other: all that point at it say so, and nothing in the exe is more like it.
+            if (!v.clear && !(v.share === 1 && v.w >= 0.4 && best?.f === f && best.score >= 0.6 && best.score > (near[k][1]?.score ?? 0))) return;
             if (s && s.f === f) return;
             if (s && s.score >= 0.8 && v.n < 3) return;
             const { w, v: values } = wordsOf(read(f)), c = compare(n, w, values, n.known.length ? knownOf(img, reader) : null);
@@ -461,31 +550,41 @@ export function find(img, prints) {
     count();
 
     const out = {}, fields = new Map(), layout = {};
+    const sureAt = id => { const v = verdict(id), k = byId.get(id), own = k === undefined || !settled[k] ? 0 : start[settled[k].f]; return v?.clear && (!own || own === v.rva) ? v.rva : own && settled[k].lead >= 0.12 ? own : 0; };
     nodes.forEach((n, k) => {
         const s = settled[k];
         if (!s) return;
         const r = read(s.f), m = Math.min(r.n, LONGEST);
-        for (const [i, id, near] of n.marks) {
-            const j = s.pairs[i], c = j < 0 ? 0 : around(s.pairs, i, m);
-            const from = Math.max(0, i - BESIDE), same = j >= 0 && near.every((h, q) => s.pairs[from + q] === j - i + from + q && exact(img, r.at[s.pairs[from + q]]) === h);
-            if (c >= 0.8 && !same) out[id] = { state: 'missing', why: `the code around it is not the same (it would be at 0x${r.at[j].toString(16)}): a hook there has to be written again` };
-            else if (c >= 0.8) out[id] = { state: 'found', rva: r.at[j], how: 'its place in a function that was found', by: 1 };
+        for (const [i, id, need] of n.marks) {
+            const j = s.pairs[i], at = Array.from(r.at.subarray(0, m)), now = j < 0 ? null : reliesOn(img, at, j, m, need);
+            const leads = j < 0 ? null : n.refs.find(x => x[0] === i)?.[1], goes = leads && sureAt(leads);
+            // It is the place when it leads where it did, or when nothing else in the function looks like it, and its surroundings agree.
+            const placed = j >= 0 && (goes ? goes === r.target[j] : around(s.pairs, i, m) >= (need.lone && onlyPlace(img, at, m, need.there) ? 0.5 : 0.8));
+            const works = placed && need.there.every((h, k) => now.there[k] === h) && need.set.every(([k, h], q) => now.set[q][1] === h && (k < 0 ? now.set[q][0] < 0 : s.pairs[k] === now.set[q][0]))
+                && now.stack.length === need.stack.length && need.stack.every((h, k) => now.stack[k] === h);
+            if (works) out[id] = { state: 'found', rva: r.at[j], how: goes ? 'its place in a function that was found, and where it leads' : 'its place in a function that was found', by: 1 };
+            else if (placed) out[id] = { state: 'missing', why: `what a hook there relies on is not the same (it would be at 0x${r.at[j].toString(16)}): the hook has to be written again` };
             else out[id] = { state: 'missing', why: 'the function was found, but this place in it is different' };
         }
         for (const [i, disp, id] of n.reads) {
-            const j = s.pairs[i];
-            if (j < 0 || around(s.pairs, i, m) < 0.5) continue;
-            const x = layout[id] ??= { same: 0, moved: 0 };
-            if (r.disp[j] === disp) ++x.same; else ++x.moved;
+            const j = s.pairs[i], c = j < 0 ? 0 : around(s.pairs, i, m);
+            if (c < 0.5) continue;
+            // Beside an instruction that was put in or taken out the wrong ones are laid together: another number there only leaves the matter open.
+            const x = layout[id] ??= { same: 0, moved: 0, open: new Set() };
+            if (r.disp[j] === disp) { ++x.same; x.open.delete(disp); (x.seen ??= new Set()).add(disp); } else if (c >= 0.75) ++x.moved;
         }
-        for (const [i, id] of n.fields) {
+        for (const id of n.numbers ?? []) {
+            const x = layout[id] ??= { same: 0, moved: 0, open: new Set() };
+            for (let i = 0; i < n.w.length; ++i) if (n.v[i]) { const j = s.pairs[i]; if (j < 0) continue; if (short(r.value[j]) !== n.v[i]) ++x.moved; else ++x.same; }
+        }
+        for (const [i, id, plus] of n.fields) {
             const j = s.pairs[i];
             if (j < 0 || r.disp[j] < 0) continue;
             const c = around(s.pairs, i, m);
             if (c < 0.5) continue;
             if (!fields.has(id)) fields.set(id, new Map());
             const v = fields.get(id);
-            v.set(r.disp[j], (v.get(r.disp[j]) ?? 0) + (c > 0.8 && s.shape > 0.92 ? 1 : 0.5));   // one use is enough only in a function that is hardly changed
+            v.set(r.disp[j] + plus, (v.get(r.disp[j] + plus) ?? 0) + (c > 0.8 && s.shape > 0.92 ? 1 : 0.5));   // one use is enough only in a function that is hardly changed
         }
     });
     for (const { id, kind } of prints.wanted) {
@@ -497,23 +596,38 @@ export function find(img, prints) {
             if (own && v && v.clear && v.rva !== own) out[id] = { state: 'ambiguous', why: 'its own code and what calls it do not agree', candidates: [own, v.rva] };
             else if (own && v && v.rva !== own) out[id] = { state: 'ambiguous', why: 'some of what calls it says otherwise', candidates: [own, v.rva] };
             else if (own && s.how === 'its own code' && (v || s.sole || s.score >= 0.7 && s.lead >= 0.12 && nodes[k].words.length >= 20)) out[id] = { state: 'found', rva: own, how: v?.rva === own ? 'its own code and what calls it' : 'its own code', by: 1 + (v?.rva === own ? v.n : 0), alike: s.shape };
-            else if (own && v?.rva === own && v.clear) out[id] = { state: 'found', rva: own, how: s.how === 'its own code' ? 'its own code and what calls it' : s.how, by: v.n, alike: s.shape };
+            else if (own && v?.rva === own && (v.clear || v.share === 1 && s.how === 'what calls it')) out[id] = { state: 'found', rva: own, how: s.how === 'its own code' ? 'its own code and what calls it' : s.how, by: v.n, alike: s.shape };
             else if (v || near[k]?.length) out[id] = { state: 'ambiguous', why: v ? 'what calls it does not agree' : 'more than one function looks like it', candidates: (v ? [v.rva, ...v.others] : near[k].slice(0, 4).map(c => start[c.f])).slice(0, 6) };
             else out[id] = { state: 'missing', why: 'nothing looks like it and nothing known calls it' };
         } else if (v?.clear) out[id] = { state: 'found', rva: v.rva, how: 'the code that uses it', by: v.n };
         else if (v) out[id] = { state: 'ambiguous', why: 'the code that uses it does not agree', candidates: [v.rva, ...v.others].slice(0, 6) };
         else out[id] = { state: 'missing', why: 'none of the code that uses it was found' };
     }
-    // One place cannot be two things.
-    const taken = new Map();
-    for (const [id, x] of Object.entries(out)) if (x.state === 'found') taken.set(x.rva, [...(taken.get(x.rva) ?? []), id]);
+    // One place cannot be two things, but for two names of one.
+    for (const [id, of] of prints.same ?? []) out[id] = { ...out[of] };
+    const taken = new Map(), other = new Set((prints.same ?? []).map(x => x[0]));
+    for (const [id, x] of Object.entries(out)) if (x.state === 'found' && !other.has(id)) taken.set(x.rva, [...(taken.get(x.rva) ?? []), id]);
     for (const list of taken.values()) if (list.length > 1) for (const id of list) out[id] = { state: 'ambiguous', why: `found where ${list.filter(x => x !== id).join(', ')} was found too`, candidates: [out[id].rva] };
+    // Data has no bytes of its own to compare: the instructions that name it are given with it, those of the functions hardly changed first.
+    const naming = new Map();
+    settled.forEach((s, k) => {
+        if (!s) return;
+        const r = read(s.f);
+        for (const [i, id] of nodes[k].refs) {
+            const j = s.pairs[i], x = kinds.get(id) === 'data' && j >= 0 ? out[id] : null;
+            if (x?.state === 'found' && r.target[j] === x.rva) { if (!naming.has(id)) naming.set(id, new Map()); naming.get(id).set(r.at[j], [s.shape, r.len[j]]); }
+        }
+    });
+    for (const [id, at] of naming) out[id].seen = [...at].sort((a, b) => b[1][0] - a[1][0] || a[0] - b[0]).slice(0, 3).map(([rva, [, len]]) => [rva, len]);
     const offsets = {};
-    for (const { id } of prints.offsets) {
+    for (const { id, uses } of prints.offsets) {
         const v = [...(fields.get(id) ?? [])].sort((a, b) => b[1] - a[1]), sum = v.reduce((s, x) => s + x[1], 0);
-        offsets[id] = !v.length ? { state: 'missing', why: 'no instruction that uses it was found' }
+        offsets[id] = !uses ? { state: 'missing', why: 'no code tells it: it is read in the running game' } : !v.length ? { state: 'missing', why: 'no instruction that uses it was found' }
             : v.length === 1 && v[0][1] >= 1 || v[0][1] / sum >= 0.8 && v[0][1] >= 4 ? { state: 'found', value: v[0][0], by: Math.round(v[0][1]) }
                 : { state: 'ambiguous', why: 'the instructions that use it do not agree', candidates: v.map(x => x[0]) };
     }
+    // An offset that is confirmed nowhere, because its functions are gone or too different there, may be one that moved.
+    for (const n of nodes) for (const [, disp, id] of n.reads) { const x = layout[id] ??= { same: 0, moved: 0, open: new Set() }; if (!x.seen?.has(disp)) x.open.add(disp); }
+    for (const id in layout) layout[id] = { same: layout[id].same, moved: layout[id].moved, seen: [...layout[id].seen ?? []], open: [...layout[id].open] };
     return { addresses: out, offsets, layout, known: settled.filter(Boolean).length, nodes: nodes.length };
 }

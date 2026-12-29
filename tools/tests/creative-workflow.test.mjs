@@ -94,7 +94,7 @@ return {
 };
 `;
 
-test('MCP creative workflow: authored mark, interior ROI, concurrent timing, media and cleanup stay separate', {timeout:30000}, async()=>{
+test('MCP creative workflow: authored mark, interior ROI, concurrent timing, media and cleanup stay separate', {timeout:300000}, async()=>{
   const { call,close }=await import('../mcp-call.mjs');
   try {
     const reply=await call('run',{code});

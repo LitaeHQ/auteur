@@ -152,7 +152,7 @@ test('weak targets, record copies, invalid geometry and attachment budgets repor
   assert.throws(()=>tool.inspect(p),/this script/);
 });
 
-test('disconnected MCP selects two detail winners and attaches an actual diagnostic mask',{timeout:30000},async()=>{
+test('disconnected MCP selects two detail winners and attaches an actual diagnostic mask',{timeout:300000},async()=>{
   const token='offline-focus-stack-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

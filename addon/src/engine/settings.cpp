@@ -424,6 +424,19 @@ Settings settingsOf(Ent e) {
 }  // namespace
 
 bool readPedSettings(Ent ped, PedSettings& o) {
+    if (simAdapter()) {
+        Json r;
+        std::string err;
+        char id[48];
+        snprintf(id, sizeof id, "0x%llX:0x%llX", static_cast<unsigned long long>(ped.a), static_cast<unsigned long long>(ped.b));
+        if (!simAnswers("settings.read", Json::object().set("entity", id), r, err) || !err.empty()) return false;
+        const Json* v = r.get("value");
+        if (!v || v->str("kind") != "ped") return false;
+        o.flags = o.ragdoll = o.mind = true;
+        o.keepTask = v->boolean("keepTask", false); o.ragdollFromPlayer = v->boolean("ragdollFromPlayerImpact", true); o.canRagdoll = v->boolean("canRagdoll", true);
+        o.blocking = uint32_t(v->num("ragdollBlocking", 0)); o.combatAbility = int(v->num("combatAbility", 0)); o.targetLoss = int(v->num("targetLoss", 0));
+        return true;
+    }
     const Settings s = settingsOf(ped);
     if (!s.ok) return false;
     o.flags = s.flags; o.ragdoll = s.ragdoll; o.mind = s.mind;

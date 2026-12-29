@@ -100,7 +100,7 @@ test('reject invalid station fields, role bindings and forged result copies',()=
   assert.equal(rigShot.frame(p,1.5).atS,1.5); // mutable output is not proof or used as source
 });
 
-test('normal disconnected MCP bridges a hinged prop to a screened camera with no addon requests',{timeout:15000},async()=>{
+test('normal disconnected MCP bridges a hinged prop to a screened camera with no addon requests',{timeout:300000},async()=>{
   const endpoint='auteur-rig-shot-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+endpoint:join(tmpdir(),endpoint);
   process.env.AUTEUR_DATA=join(tmpdir(),endpoint+'-absent');

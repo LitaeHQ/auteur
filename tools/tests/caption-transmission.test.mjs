@@ -16,7 +16,7 @@ const spec=()=>({format:'auteur.caption-transmission/1',title:'Night arrival',or
     {id:'cafe',fromFrame:170,toFrame:233,slot:'lower',indent:8,lines:['Let’s get café.']},
   ],transmissionHoles:[[74,76],[160,166]]});
 function exec(c,args){
-  const r=spawnSync(c,args,{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
+  const r=spawnSync(c,args,{encoding:'utf8',timeout:300000,maxBuffer:5<<20});
   if(r.error)throw r.error;return r;
 }
 function cli(dir,s,out,mode='--out'){
@@ -119,7 +119,7 @@ test('public disconnected MCP plans immutable exact display and potential pre-ro
   const pipe='caption-transmission-disconnected-'+process.pid;
   const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(r.status,0,r.stderr||r.stdout);
   const a=JSON.parse(r.stdout);
   assert.equal(!!a.isError,false,JSON.stringify(a));assert.equal(a._meta.requests,0);

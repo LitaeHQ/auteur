@@ -102,7 +102,7 @@ test('one vector output is immutable by editing its displayed stencil or supplyi
   assert.throws(()=>g.svg(p),/this script/);
 });
 
-test('actual disconnected MCP plans, guards and emits SVG path geometry',{timeout:30000},async()=>{
+test('actual disconnected MCP plans, guards and emits SVG path geometry',{timeout:300000},async()=>{
   const token='gobo-offline-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

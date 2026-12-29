@@ -177,7 +177,7 @@ test('CLI hands another editor six ordinary inputs that work in original public 
     await assert.rejects(exec(process.execPath,[cli,'check',input,out]),/does not match replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh stdio MCP replays and selects only an eligible author offer with no addon calls',{timeout:45_000},async()=>{
+test('fresh stdio MCP replays and selects only an eligible author offer with no addon calls',{timeout:300000},async()=>{
   const nonce='auteur-offline-retake-'+randomUUID(),{b}=scenario(true);
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

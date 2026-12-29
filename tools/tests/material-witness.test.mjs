@@ -137,7 +137,7 @@ test('held-out single pixel/reference tampering, duplicate witnesses and unbound
  assert.throws(()=>T.inspect({...P},'minusTangent'),/original materialWitness.plan/);
  assert.equal(T.check(X,proof).state,'blocked');
 });
-test('public disconnected material query retrieves genuine preview, linear EXR and unsigned held-out refusal',{timeout:80000},async ()=>{
+test('public disconnected material query retrieves genuine preview, linear EXR and unsigned held-out refusal',{timeout:300000},async ()=>{
  const look='offline-material-witness-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

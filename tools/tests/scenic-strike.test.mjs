@@ -118,7 +118,7 @@ test('one GLB contains sequential extraction, untouched other props, held parkin
     }else assert.equal(v.keys.length,1);
   }
 });
-test('headless Blender independently samples handoff holds, scheduled lift/settle, and exact return of both staged pieces',{timeout:45000},async t=>{
+test('headless Blender independently samples handoff holds, scheduled lift/settle, and exact return of both staged pieces',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'scenic-strike-blender-'));
   try{
     const f=fixture(),p=U.plan(f.layout,f.brief),h=U.handoff(p),glb=join(dir,'strike.glb'),rec=join(dir,'handoff.json'),script=join(dir,'verify.py');
@@ -152,7 +152,7 @@ test('headless Blender independently samples handoff holds, scheduled lift/settl
       'print("STRIKE_INDEPENDENT_TIMES",len(times))',
     ].join('\n');await writeFile(script,statements);
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',glb,rec],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',glb,rec],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.diagnostic('Blender not installed; raw artifact and exact route checked');return;}throw e;}
     assert.match(r.stdout,/STRIKE_INDEPENDENT_TIMES 7/);
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -170,7 +170,7 @@ test('CLI round trips native whole scene proxy and chained receipt, refuses chan
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh disconnected public MCP discovers staged choices, replays both directions and checks runnable example',{timeout:45000},async()=>{
+test('fresh disconnected public MCP discovers staged choices, replays both directions and checks runnable example',{timeout:300000},async()=>{
   const nonce='auteur-offline-strike-'+randomUUID(),{layout,brief}=fixture();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

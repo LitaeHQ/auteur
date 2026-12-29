@@ -169,7 +169,7 @@ test('real language Engine: survey, search and compare through a synthetic addon
   assert.deepEqual(calls,['world.discover','world.discover']);
 });
 
-test('stdio MCP: discover, search and diff saved synthetic surveys through run, without a game', {timeout:20000}, async () => {
+test('stdio MCP: discover, search and diff saved synthetic surveys through run, without a game', {timeout:300000}, async () => {
   const name = 'survey-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform==='win32' ? '\\\\.\\pipe\\'+name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

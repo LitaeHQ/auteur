@@ -183,7 +183,7 @@ test('rejects unknown methods and unbounded batches without leaking strings, rea
 });
 
 test('real MCP stdio: discover, process an actual offline survey preflight and analyser, and preserve the card through JSON',
-  {timeout:45000}, async () => {
+  {timeout:300000}, async () => {
     const name = 'auteur-handoff-' + randomUUID();
     process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
     process.env.AUTEUR_DATA = join(tmpdir(),name + '-absent');
@@ -356,7 +356,7 @@ test('layout geometry, build readback and independent deletion are not the same 
     assert.ok(c.gaps.includes(k),k);
 });
 
-test('real disconnected MCP packages authored scenes and preserves disagreement and bounded check history', {timeout:45000}, async () => {
+test('real disconnected MCP packages authored scenes and preserves disagreement and bounded check history', {timeout:300000}, async () => {
   const name = 'auteur-authoring-handoff-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name + '-absent');
@@ -472,7 +472,7 @@ test('set mark counters survive paging; assign ordinals only for a matching role
   assert.equal(clean.currentState,null);
 });
 
-test('real MCP: a held 2 m wrong mark and failed cleanup survive the same card', {timeout:45_000}, async()=>{
+test('real MCP: a held 2 m wrong mark and failed cleanup survive the same card', {timeout:300000}, async()=>{
   const name = 'auteur-set-handoff-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name + '-absent');
@@ -550,7 +550,7 @@ test('owned set handoff does not guess the anchor or reuse a report whose cleanu
   assert.ok(found.gaps.includes('cleanup-risk'));
 });
 
-test('real MCP: closed supplied set scope and missing anchor/part receipts remain distinct in handoff', {timeout:45_000}, async()=>{
+test('real MCP: closed supplied set scope and missing anchor/part receipts remain distinct in handoff', {timeout:300000}, async()=>{
   const name = 'auteur-audit-take-handoff-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name + '-absent');

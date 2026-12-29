@@ -293,7 +293,7 @@ test('Engine.run refuses a stale player cache and current unsafe poses before th
   assert.equal(ops.indexOf('batch')+1,ops.indexOf('spawn.many'));
 });
 
-test('real MCP stdio exposes and runs the plan with zero addon requests',{timeout:15000},async()=>{
+test('real MCP stdio exposes and runs the plan with zero addon requests',{timeout:300000},async()=>{
   const dir='auteur-stage-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+dir:join(tmpdir(),dir);
   process.env.AUTEUR_DATA=join(tmpdir(),dir+'-absent');

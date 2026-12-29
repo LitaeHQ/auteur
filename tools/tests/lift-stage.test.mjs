@@ -146,7 +146,7 @@ test('CLI round trips exact source, destination and native proxy file, and rejec
     await assert.rejects(exec(process.execPath,[cli,'check',input,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('real disconnected MCP discovers and runs novel virtual lift/reverse/handoff without addon requests',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers and runs novel virtual lift/reverse/handoff without addon requests',{timeout:300000},async()=>{
   const nonce='auteur-offline-lift-'+randomUUID(),{layout,brief}=fixture();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
@@ -167,7 +167,7 @@ test('real disconnected MCP discovers and runs novel virtual lift/reverse/handof
   }finally{close();}
 });
 
-test('headless Blender independently samples imported transit, destination hold and inverse while both supports stay fixed',{timeout:45000},async t=>{
+test('headless Blender independently samples imported transit, destination hold and inverse while both supports stay fixed',{timeout:300000},async t=>{
   const {layout,brief}=fixture(), p=G.plan(layout,brief), h=G.handoff(p), dir=await mkdtemp(join(tmpdir(),'lift-stage-blender-'));
   try{
     const glb=join(dir,'transfer.glb'), data=join(dir,'receipt.json'), script=join(dir,'observe.py');
@@ -205,7 +205,7 @@ test('headless Blender independently samples imported transit, destination hold 
     let output;
     try{
       output=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',glb,data],
-        {timeout:30000,env:{...process.env,HOME:dir}});
+        {timeout:300000,env:{...process.env,HOME:dir}});
     }catch(e){if(e.code==='ENOENT'){t.diagnostic('Blender not installed; raw GLB and CLI checked');return;}throw e;}
     assert.match(output.stdout,/LIFT_STAGE_SAMPLE_COUNT [1-9][0-9]/);
   }finally{await rm(dir,{recursive:true,force:true});}

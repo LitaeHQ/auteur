@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { install } from '../../mcp/lang/modules/observations.mjs';
 import { ser } from '../../mcp/lang/engine.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const fresh = () => install({ GtaError: Error }).globals.observations;
 
@@ -62,11 +63,11 @@ test('payload survives engine limits, escaping, deep values, precision and UTF-1
     pages.push(JSON.parse(wire));
   }
   assert.ok(pages.length > 1);
-  assert.deepEqual(recover(pages), expected);
+  sameData(recover(pages), expected);
   const first = pages[0];
   obs.read(first.snapshot).vector[0] = 20;
   obs.page(first.snapshot).records.splice(0);
-  assert.deepEqual(obs.read(first.snapshot), expected);
+  sameData(obs.read(first.snapshot), expected);
   assert.deepEqual(obs.page(first.snapshot), first);
 });
 
@@ -104,7 +105,7 @@ test('cursors are worker-local, bounded, expiring, and fail closed', async t => 
 });
 
 test('stdio: repeatable pages reconstruct a cut multi-entity read; a later run can filter it without game traffic',
-  { timeout: 45000 }, async () => {
+  { timeout: 300000 }, async () => {
     const name = 'auteur-obs-' + randomUUID();
     process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
     process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');

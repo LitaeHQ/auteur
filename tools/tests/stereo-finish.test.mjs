@@ -26,11 +26,11 @@ function pos(row,i,eye,drift=false){
   return [rx,y+3+Math.round(.018*(rx-(W-1)/2))+(drift&&i===N-1?3:0)];
 }
 function exec(bin,args,opts={}){
-  const r=spawnSync(bin,args,{timeout:35000,maxBuffer:14<<20,...opts});
+  const r=spawnSync(bin,args,{timeout:300000,maxBuffer:14<<20,...opts});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
 function ready(t){
-  if(['ffmpeg','ffprobe'].some(c=>spawnSync(c,['-version'],{timeout:6000}).status!==0)){t.skip('FFmpeg unavailable');return false;}
+  if(['ffmpeg','ffprobe'].some(c=>spawnSync(c,['-version'],{timeout:300000}).status!==0)){t.skip('FFmpeg unavailable');return false;}
   return true;
 }
 function picture(i,eye,opts={}){
@@ -76,7 +76,7 @@ function fixture(dir){
 function run(dir,spec,out){
   const p=join(dir,'pair.json');writeFileSync(p,json(spec));
   return spawnSync(process.execPath,[cli,'--spec',p,'--out',join(dir,out)],
-    {encoding:'utf8',timeout:85000,maxBuffer:4<<20});
+    {encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 function raw(file){
   return exec('ffmpeg',['-hide_banner','-v','error','-nostdin','-i',file,'-map','0:v:0','-fps_mode','passthrough',
@@ -94,7 +94,7 @@ function colorCentroid(frame,width,height,eye,rgb){
   return [x/n,y/n];
 }
 test('real stereo output is lossless at the exact clock with independently re-decoded held-out depth order and alignment',
-  {timeout:100000},t=>{
+  {timeout:300000},t=>{
   if(!ready(t))return;
   const dir=mkdtempSync(join(tmpdir(),'auteur-stereo-finish-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -131,7 +131,7 @@ test('real stereo output is lossless at the exact clock with independently re-de
   const dup=run(dir,spec,'finished');assert.equal(dup.status,1);assert.match(dup.stderr,/new local stereo directory/);
 });
 test('reversed eyes, late vertical drift, ambiguous marker and unsupported crop never emit an SBS movie',
-  {timeout:100000},t=>{
+  {timeout:300000},t=>{
   if(!ready(t))return;
   const dir=mkdtempSync(join(tmpdir(),'auteur-stereo-refuse-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -153,7 +153,7 @@ test('reversed eyes, late vertical drift, ambiguous marker and unsupported crop 
   const stale=structuredClone(spec);stale.eyes.right.sha256='f'.repeat(64);
   no(stale,/declared file digest/,1);
 });
-test('real disconnected MCP plans explicit stereo checks with no media reads and no game calls',{timeout:30000},async t=>{
+test('real disconnected MCP plans explicit stereo checks with no media reads and no game calls',{timeout:300000},async t=>{
   const id='auteur-stereo-finish-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

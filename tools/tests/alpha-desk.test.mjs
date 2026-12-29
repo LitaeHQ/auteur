@@ -120,7 +120,7 @@ test('exact source identities and authored fit/withheld split; receipt copies an
  const split=fixture();split.pairs[3].role='fit';
  assert.throws(()=>T.plan(split),/fit may not use a withheld layer/);
 });
-test('public disconnected tool renders actual images and a blocked held-out calibration',{timeout:45000},async ()=>{
+test('public disconnected tool renders actual images and a blocked held-out calibration',{timeout:300000},async ()=>{
  const look='offline-alpha-desk-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

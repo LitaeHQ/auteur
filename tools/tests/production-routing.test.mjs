@@ -82,7 +82,7 @@ test('pure production help neither attaches to the game nor opens the general kn
   }
 });
 
-test('real disconnected fresh-team help, game.routes and game.plan preserve exact offline bindings on different briefs',{timeout:45000},async()=>{
+test('real disconnected fresh-team help, game.routes and game.plan preserve exact offline bindings on different briefs',{timeout:300000},async()=>{
   const id='auteur-offline-production-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

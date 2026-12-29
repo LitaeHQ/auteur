@@ -36,7 +36,9 @@ should stop its own time limits in between (`mcp/bridge.mjs` does).
 `A-Z a-z 0-9 . _ : -`). The first name a connection gives is kept for the life of that connection and cannot be changed;
 `hello` answers with `client` (the connection's name, `""` for none) and `conn`. From then on every entity that connection
 creates is recorded in the ledger with that `client` (direct spawns, assembly parts, and what its jobs spawn later), and its
-jobs carry it in `job.list`. `ledger.list` takes `client` to list one connection's entities (`""` for the unnamed ones) and
+jobs carry it in `job.list`. A connection named `stay:...` belongs to what stays in the game ([resident.md](resident.md)); it sends `stays`, the
+name to show, and `hello` answers everybody with `stays` (those names) and `stay_rules`. What such a connection made is not deleted, stopped
+or replaced by another one unless `force` is given. `job.list` takes `mine` and `renew_ms`, which gives the asker's own jobs so much time from now. `ledger.list` takes `client` to list one connection's entities (`""` for the unnamed ones) and
 entity inspection reports it. The MCP server and the language host send the name in `AUTEUR_CLIENT` when it is set; in the
 language it is `game.status().client`, `spawn.recent({ client })` and `game.jobs()[i].client`. The benchmark harness uses it to
 tell an agent's work from its own ([bench](bench.md)).
@@ -80,7 +82,8 @@ job with `when`: a rule that listens only while somebody sits in a car, a push t
 ground. A job cannot start another job.
 
 `job.list` gives each job's `state`, `ticks`, `age_ms`, `left_ms`, and for one with `when` also `fires`, `times`,
-`when_fired` (the index of the condition), `when_value` (what was read) and `fired_ago_ms`. There is no other rule
+`when_fired` (the index of the condition), `when_value` (what was read) and `fired_ago_ms`. With `spec: true` it also gives
+`spec`: what `job.start` takes to start the same job again, with what is left of its time as `for_ms`. There is no other rule
 engine: the older `rule.*` operations are gone.
 
 ## Engine operations
@@ -247,9 +250,9 @@ only before the call. The simulator has no method invoker: a methods watch there
 | `camera.trace` | `action` (`start`, `read`, `stop`), `seconds` (at most 120), `watch`, `steps`, `slowMs` | A row for every frame: the camera as the game reads it back, whose it is, and what `steps` read. |
 | `camera.clearance` | `points` (at most 400), `radius`, `ignore` | The room round a path, by rays. |
 | `story.running`, `story.nodes`, `story.act` | `nodes`, `ids`; `action` (`pass`, `leave`, `retry`, `skip`), `confirm: true` | The mission that runs, from its own script; the story's nodes; an order to that mission. The order is taken back when its client leaves. |
-| `build.parts` | | Which build runs and, for 31 parts of the addon, whether each is on and why not. |
+| `build.parts` | | Which build runs and, for each part of the addon, whether each is on and why not. |
 | `person.read` | `entity`, `marks` | What the game says of a ped: drunk, wet, sweat, limp, cuffed, knocked out, and which of the named marks (blood, mud, wounds) are on it. |
-| `face.read`, `face.mood`, `face.play` | `entity`; `mood`; `clip`, `dict` | The ped's face component: the mood that stands, and whether a clip plays on the face. |
+| `face.read`, `face.mood`, `face.play` | `entity`; `mood`; `clip`, `dict`, `rank`, `stands` | The ped's face component: the mood that stands, and whether a clip plays on the face. |
 | `world.cover` | `at`, `threat`, `radius`, `max`, `ignore` | The places near a point where a crouching person is hidden from the threat, by rays through the world as it is. |
 
 ## Files beside ViceHook.dll
@@ -260,6 +263,7 @@ only before the call. The simulator has no method invoker: a methods watch there
 | `Auteur.now` | The marker, mapped into memory: the native this process is inside right now, and the operations running across frames. Its bytes outlive the process, so the next start (and the server, when the game hangs) can say where it stopped. A native the game died inside is added to the refusals. Two games started from one folder share the file: one that starts while the other is inside a native can add that native wrongly. |
 | `Auteur.refused` | The persisted refusal list. |
 | `Auteur.ledger` | What the entity ledger holds (what Auteur made, and what scripts named or tagged), so ids, names and tags survive a reload of the plugins. A file written by another game process is ignored: its handles mean nothing in this one. |
+| `Auteur.notes` | The last request of each kind that a client sent about each entity (`scene.notes`): what the game has no getter for, such as which clip or which colour. Written when the addon is unloaded, read once by the next one in the same game process, then deleted. |
 
 The server name `auteur`, the pipe name, the `AUTEUR_*` variables and the protocol number are what installed addons
 and MCP configurations depend on. Changing one is a protocol change.

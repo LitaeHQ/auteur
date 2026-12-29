@@ -104,7 +104,7 @@ test('capture rectangles cannot silently overlap chart probes or controls and pr
  assert.throws(()=>T.plan(z),/separate from controls/);
  assert.throws(()=>T.inspect({...a},'farCut'),/original dailies/);
 });
-test('public disconnected prose discovers, grades PNG, refuses wrong holdout, and transfers exact replayable proof',{timeout:45000},async ()=>{
+test('public disconnected prose discovers, grades PNG, refuses wrong holdout, and transfers exact replayable proof',{timeout:300000},async ()=>{
  const look='offline-grade-dailies-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

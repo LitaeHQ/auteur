@@ -269,18 +269,20 @@ export const checks = [
       up.flags.join() === "0,1,0" && up.filter === "0x35B1D869" && typeof up.cleanup === "function";` },
   // One check per rig, one per claim, each with its own numbers and its own control. The clip library is dropped first and
   // read as gone where nothing else holds it, so that every run also loads it.
-  ...[['male', 'const ped = await spawn.ped("cs_cal", { hold: true });'], ['female', 'const ped = await spawn.ped("cs_mandy", { hold: true });'], ['player', 'const ped = me;']].map(([rig, make]) => ({
+  ...[['male', 'cs_cal'], ['female', 'cs_mandy'], ['player', null]].map(([rig, who]) => ({
     name: `game: ${rig} rig: the upper layer leaves legs and pelvis alone, the arms layer the head too, and a filter the game does not know is caught`, in: ['game'], changes: true, code: `
     const pair = ["ambient@scenarios@stand@squats@male_a@average@stand_exit", "exit_front"];
-    ${make}
+    // Each layer on somebody of its own, all at the same time; the player is one person and does them in turn.
+    const [px, py, pz] = await me.pos(), cast = ${who ? `await Promise.all([-3, -1, 1, 3].map(d => spawn.ped("${who}", { hold: true, at: [px + d * 1.2, py + 5, pz], heading: 180 })))` : '[me]'}, ped = cast[0];
     try {
       const male = await ped.$.IS_PED_MALE(); await sleep(1000);
       await anim.dictionary(pair[0], "remove"); const fresh = (await anim.dictionary(pair[0], "status")).value.loaded === false;
       const got = {};
-      for (const [name, opts] of [["full", { layer: "full" }], ["upper", { layer: "upper" }], ["arms", { layer: "arms" }], ["unknown", { filter: "auteur_no_such_filter" }]]) {
+      const ask = async (ped, [name, opts]) => {
         const r = await anim.layer(ped, ...pair, { ...opts, confirm: true }), stop = await r.cleanup(); await sleep(600);
         got[name] = { state: r.state, confirmed: r.effect?.confirmed, m: r.effect?.measured, ref: r.effect?.reference, stopped: stop.playing === false, why: r.reason, times: r.effect?.measuredTimes ?? 1, orders: r.orders ?? 1 };
-      }
+      }, asks = [["full", { layer: "full" }], ["upper", { layer: "upper" }], ["arms", { layer: "arms" }], ["unknown", { filter: "auteur_no_such_filter" }]];
+      if (cast.length > 1) await Promise.all(asks.map((q, i) => ask(cast[i], q))); else for (const q of asks) await ask(ped, q);
       const line = p => p ? Object.values(p).join("/") : "none";
       log("${rig}", male ? "(male)" : "(female)", "library", fresh ? "freshly loaded" : "held by the game", "| metres arms/head/legs/pelvis: full", line(got.full.m), "| upper", line(got.upper.m), "of", line(got.upper.ref), "| arms", line(got.arms.m), "of", line(got.arms.ref), "| unknown filter", line(got.unknown.m), got.unknown.state, "| measured", Object.values(got).map(g => g.times).join("/"), "times, ordered", Object.values(got).map(g => g.orders).join("/"));
       const { full, upper, arms, unknown } = got;
@@ -291,7 +293,7 @@ export const checks = [
       await expect("control: with a filter the game does not know the legs move and the call says so", unknown.state === "failed" && unknown.confirmed === false && unknown.m.legs >= 0.08 && unknown.times === 3);
       await expect("every clip stopped when asked", Object.values(got).every(g => g.stopped));
       return true;
-    } finally { ${rig === 'player' ? '' : 'await ped.delete().catch(() => {});'} }` })),
+    } finally { ${who ? 'await Promise.all(cast.map(p => p.delete().catch(() => {})));' : ''} }` })),
   { name: 'game: an animal asked for a human clip on part of its body is never called done, and the same call on a person is', in: ['game'], changes: true, code: `
     const pair = ["ambient@scenarios@stand@squats@male_a@average@stand_exit", "exit_front"], made = [], got = {};
     try {

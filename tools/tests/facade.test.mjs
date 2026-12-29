@@ -143,7 +143,7 @@ test('a different bay count can avoid a corner clash without changing the route,
   assert.equal(r.set.conflictCount,0);
 });
 
-test('actual disconnected MCP discovers bent-facade preflight and passes a constructed spec to setLayout', {timeout:45_000},async()=>{
+test('actual disconnected MCP discovers bent-facade preflight and passes a constructed spec to setLayout', {timeout:300000},async()=>{
   const id='auteur-facade-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');

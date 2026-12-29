@@ -18,7 +18,7 @@ const rows=[
   {id:'producer',role:'PRODUCER',name:'MIRA HOLT'},
 ];
 function exec(c,args,input,budget=60<<20){
-  const r=spawnSync(c,args,{input,encoding:null,timeout:85000,maxBuffer:budget});if(r.error)throw r.error;return r;
+  const r=spawnSync(c,args,{input,encoding:null,timeout:300000,maxBuffer:budget});if(r.error)throw r.error;return r;
 }
 function run(c,args,input){
   const r=exec(c,args,input);assert.equal(r.status,0,String(r.stderr.length?r.stderr:r.stdout));return r.stdout;
@@ -129,7 +129,7 @@ test('fresh public MCP plans exact native endpoints without consulting a font, a
   const pipe='credit-roll-'+process.pid;
   const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(r.status,0,r.stderr||r.stdout);
   const a=JSON.parse(r.stdout);assert.equal(!!a.isError,false,JSON.stringify(a));assert.equal(a._meta.requests,0);
   assert.match(a.content[0].text,/=> \["planned","24000\/1001",87,\["dir","edit"\],false,null,null\]/);

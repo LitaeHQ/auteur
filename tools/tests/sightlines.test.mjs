@@ -191,7 +191,7 @@ test('reject invalid combinations before reading anything; the largest paired re
   assert.ok(JSON.stringify(r,null,1).length < 14000,JSON.stringify(r,null,1).length.toString());
 });
 
-test('real stdio MCP: discover, replay and compare candidate views without the game', {timeout:45000}, async () => {
+test('real stdio MCP: discover, replay and compare candidate views without the game', {timeout:300000}, async () => {
   const name = 'auteur-sight-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

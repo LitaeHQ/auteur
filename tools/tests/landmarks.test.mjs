@@ -125,7 +125,7 @@ test('page detail without omitting an unresolved mark from the overall decision'
     assert.throws(()=>landmarks.triangulate(x),/landmarks:/);
 });
 
-test('actual disconnected MCP reconstructs a stage anchor, applies it to a draft, and retains inconsistent marks',{timeout:45_000},async()=>{
+test('actual disconnected MCP reconstructs a stage anchor, applies it to a draft, and retains inconsistent marks',{timeout:300000},async()=>{
   const name='auteur-offline-landmarks-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

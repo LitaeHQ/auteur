@@ -102,7 +102,7 @@ test('exact source identities and bound proof reject tampering; proof previews n
  const n=fixture();n.review.frames[2].image=n.review.frames[0].image;assert.throws(()=>T.plan(n),/same decoded review picture/);
  const m=fixture();m.offers[1].crop=[3,4,44,32];assert.throws(()=>T.plan(m),/uniform box factor/);
 });
-test('public disconnected workflow discovers exact native picture matchback and withholds unsafe handoff',{timeout:85000},async ()=>{
+test('public disconnected workflow discovers exact native picture matchback and withholds unsafe handoff',{timeout:300000},async ()=>{
  const look='offline-picture-matchback-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

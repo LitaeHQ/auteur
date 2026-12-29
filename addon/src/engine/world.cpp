@@ -4,6 +4,7 @@
 // engine operation with surface verification, fall-through detection, rollback, and ground-Z caching.
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
+#include "engine/arrive.h"
 #include "engine/drawn.h"
 #include "engine/perception.h"
 #include "engine/pools.h"
@@ -147,7 +148,7 @@ float standHeight(Ent e) {
     float h = 0;
     const uint64_t a[3] = {e.a, e.b, 0};
     // Read while it stands: anything outside a body's range means it is in the air, lying down or in a seat.
-    if (kind == "ped" && !simAdapter() && callFloat(b1794606036::nat::kGetEntityHeightAboveGround, a, 3, &h) && h > 0.03f && h < 1.1f) return h;
+    if (kind == "ped" && callFloat(b1794606036::nat::kGetEntityHeightAboveGround, a, 3, &h) && h > 0.03f && h < 1.1f) return h;
     return groundLift(kind);
 }
 
@@ -253,10 +254,10 @@ Json opWorldDiscover(const Json& req, std::string& err) {
     if (nearbyOk) sources.push("nearby");
     else unavailable.push("nearby");
 
-    // Layer 4: Real World Entity Pools (default on in real game; opt-in via pools: true in sim so hop tests stay isolated).
+    // Layer 4: Real World Entity Pools (in the simulator too, but for hops: 0, by which a test sees one list alone).
     bool poolsUsed = false;
     Json poolStats;
-    const bool wantPools = req.boolean("pools", !simAdapter());
+    const bool wantPools = req.boolean("pools", !simAdapter() || hops > 0);
     if (wantPools) {
         std::vector<Ent> poolRefs;
         if (collectPoolEntities(wantPeds, wantVehs, wantObjs, origin, radius, limit, poolRefs, poolStats)) {
@@ -430,9 +431,13 @@ struct TpState {
     // Watch
     double releasedMs = 0, settledSinceMs = -1;
     float minZ = 0, lastZ = 0;
+    Vec3 settledAt{};     // where it began to stand still: a slide begins that anew
     Vec3 lowPos{};        // where it was at its lowest during the watch (a fall's end, before any rollback)
     bool risky = false;   // an interior, or a wait for collision: held for the interior, watched longer
     bool interiorReadyAtStart = true;
+    // Close by, outdoors, with the world there loaded in the first frame: a few steady frames do, and the fall watch goes on
+    // after the answer (lateFall).
+    bool quick = false, looked = false;
     // Where the time went
     double findMs = 0, interiorMs = 0, holdMs = 0;
     // Rollback
@@ -441,6 +446,19 @@ struct TpState {
     DrawnWatch room;
     int roomUnder = kDrawnRoomLow;
     bool roomGuards = false;  // only once there was enough: leaving a place that fills it must stay possible
+    // A good place near the point instead of the point itself, and the way out from there (arrive.h).
+    float spotM = 0;
+    std::vector<KeepOff> keepOff;
+    std::shared_ptr<SpotSearch> search;
+    SpotAsk ask;
+    bool loosened = false, openSky = false;
+    int again = 0;          // landings begun anew, because the floor chosen was not there to stay
+    double beforeMs = 0;    // what they took
+    bool haveSpot = false, wantWay = false, wayDone = false;
+    Spot spot;
+    WayOut way;
+    Stroll stroll;          // the same, felt out with probes: for where the navigation knows nothing
+    double waySinceMs = -1;
     std::string finalState, finalReason;
     Json finalValue, finalVerification;
     std::vector<std::string> warnings;
@@ -449,6 +467,7 @@ struct TpState {
 constexpr float kHoldHeights[] = {40.0f, 140.0f, 8.0f, 280.0f, 450.0f, 650.0f, 850.0f};
 constexpr double kStepMs = 400.0;
 constexpr float kFellM = 3.0f;
+constexpr float kNearbyM = 150.0f;  // within this the world is loaded already, as a rule
 
 void tpPlace(Ent e, Vec3 p) {
     uint64_t c0 = 0, c1 = 0;
@@ -516,8 +535,8 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
     if (st->air) st->exact = true;
     if (st->exact && !hasZ && !st->peek) { err = "world.teleport: exact needs pos [x, y, z]"; return {}; }
     st->layer = lowerStr(req.str("layer", "auto"));
-    static const std::set<std::string> kLayers = {"auto", "nearest", "ground", "street", "inside", "roof", "top", "water"};
-    if (!kLayers.count(st->layer)) { err = "world.teleport: layer must be one of auto, nearest, ground, street, inside, roof, top, water"; return {}; }
+    static const std::set<std::string> kLayers = {"auto", "nearest", "ground", "street", "inside", "roof", "top", "water", "under"};
+    if (!kLayers.count(st->layer)) { err = "world.teleport: layer must be one of auto, nearest, ground, street, inside, roof, top, water, under"; return {}; }
     if (st->exact && st->layer != "auto") { err = "world.teleport: exact puts the mover at pos itself; leave out layer, or leave out exact to pick a layer"; return {}; }
     st->haveHint = hasZ || req.has("near");
     st->hint = req.has("near") ? float(req.num("near", 0)) : target.z;
@@ -526,6 +545,13 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
     st->watchMs = std::max(500.0, std::min(5000.0, req.num("watchMs", 2000.0)));
     st->rollback = req.boolean("rollback", true);
     st->roomUnder = int(std::max(0.0, std::min(25000.0, req.num("minRoom", double(kDrawnRoomLow)))));
+    st->spotM = float(std::max(0.0, std::min(200.0, req.num("spotM", 0))));
+    st->wantWay = req.boolean("way", false);
+    st->openSky = req.boolean("openSky", false);
+    if (const Json* off = req.get("off"); off && off->isArr())
+        for (const Json& o : off->a)
+            if (o.isArr() && o.a.size() >= 4) st->keepOff.push_back({Vec3{float(o.a[0].n), float(o.a[1].n), float(o.a[2].n)}, float(o.a[3].n)});
+    if (st->spotM > 0 && (st->exact || st->layer == "water")) { err = "world.teleport: spotM looks for a good place near the point: leave out exact, air, peek and layer water"; return {}; }
     if (st->peek) {
         st->rollback = true;  // a visit always comes back
         st->holdMaxMs = std::max(200.0, std::min(10000.0, req.num("holdMs", 6000.0)));
@@ -559,6 +585,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
     }
     if (!entityExists(mover)) return envelope("failed", "engine.world", ledgerIdOf(mover), {}, {}, {}, "entity does not exist");
     st->mover = mover;
+    lateFall(mover, {}, 0);
     st->ped = entityKind(mover) == "ped";
     st->lift = st->ped ? 1.0f : 1.3f;
     st->origin = tpPos(mover);
@@ -605,6 +632,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
     aop.connId = connId;
     aop.connGen = connGen;
     aop.cleanup = [st](AsyncOp&) {
+        st->way.stop();
         if (!entityExists(st->mover)) return;
         tpFreeze(st->mover, true);
         tpPlace(st->mover, st->origin);
@@ -642,7 +670,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
             tpPlace(s.mover, Vec3{s.target.x, s.target.y, holdZ});
             requestCollisionAt(Vec3{s.target.x, s.target.y, holdZ});
             if (s.haveHint) requestCollisionAt(Vec3{s.target.x, s.target.y, s.hint});
-            if (now - s.lastStackMs >= 150.0) {
+            if (now - s.lastStackMs >= (s.quick ? 0.0 : 150.0)) {
                 s.lastStackMs = now;
                 SurfaceStack fresh;
                 surfaceStack(s.target.x, s.target.y, std::max(800.0f, s.haveHint ? s.hint + 100.0f : 0.0f), -200.0f, s.haveHint ? s.hint : NAN, fresh);
@@ -657,8 +685,14 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
             }
             bool known = false;
             const bool loaded = collisionLoadedAt(Vec3{s.target.x, s.target.y, s.haveHint ? s.hint : holdZ}, &known);
+            if (!s.looked) {
+                s.looked = true;
+                s.quick = known && loaded && s.lastCount > 0 && s.stack.interiors.empty() && !s.again && dist2(s.origin, s.target) < kNearbyM;
+            }
+            // Not steady within 0.3 s: what is there still changes, and it gets the longer looks of any other landing.
+            s.quick = s.quick && loaded && s.stack.interiors.empty() && now - s.startMs < 300.0;
             const bool steady = s.lastCount > 0 && now - s.stableSinceMs >= 600.0;
-            if (s.lastCount > 0 && ((known && loaded && now - s.stableSinceMs >= 150.0) || steady)) {
+            if (s.lastCount > 0 && ((known && loaded && now - s.stableSinceMs >= (s.quick ? 60.0 : 150.0)) || steady)) {
                 s.collisionSaid = known && loaded;
                 // An interior that matters: the one asked for, the one at the hint, or none.
                 // GET_INTERIOR_AT_COORDS answers for an interior's whole box, so an interior at the hint is only
@@ -760,11 +794,44 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                     if (unknown) s.warnings.push_back(some || !s.stack.haveStreet ? "the world around had not loaded, so the height of the street is not sure: this layer may not be the street" : "no floor here lies at the height of the street around it: this layer is not the street");
                 }
                 s.chosen = pickLayer(s.stack, s.layer, s.haveHint, s.hint, s.chosenBy, why);
-                if (s.chosen < 0) {
+                const bool dry = s.chosen >= 0 && s.stack.layers[size_t(s.chosen)].kind != "water";
+                if (s.spotM > 0) {
+                    SpotAsk& ask = s.ask;
+                    ask = SpotAsk{};
+                    ask.radius = s.spotM;
+                    ask.off = s.keepOff;
+                    ask.ignore = s.mover;
+                    ask.under = s.layer == "under";
+                    ask.openSky = s.openSky;
+                    ask.at = Vec3{s.target.x, s.target.y, 0};
+                    if (dry) {
+                        const SurfaceLayer& C = s.stack.layers[size_t(s.chosen)];
+                        ask.at.z = C.z;
+                        ask.covered = C.kind == "interior" || C.kind == "level";
+                        ask.flat = C.kind == "interior" || C.kind == "roof";
+                        if (s.openSky) ask.covered = ask.flat = false;
+                        else if (C.kind == "interior" || s.layer == "inside") ask.interior = C.interior;
+                    } else {
+                        // Water, or something solid, over the point: the land near it, at the height that was meant.
+                        const bool water = s.stack.haveWater && !(s.haveHint && std::fabs(s.hint - s.stack.waterZ) > 6);
+                        ask.at.z = water ? s.stack.waterZ + 0.8f : s.haveHint ? s.hint : s.stack.haveStreet ? s.stack.streetZ : s.stack.layers.empty() ? 0.0f : s.stack.layers.back().z;
+                    }
+                    if (!s.ped) {
+                        const uint64_t e2[2] = {s.mover.a, s.mover.b};
+                        callFloat(b1794606036::nat::kGetEntityHeading, e2, 2, &ask.headingDeg);
+                        ask.lengthM = 5; ask.widthM = 2.2f; ask.heightM = 1.8f;
+                        Vec3 lo{}, hi{};
+                        if (sizeOf(s.mover, lo, hi) && hi.y - lo.y < 60) { ask.lengthM = hi.y - lo.y; ask.widthM = hi.x - lo.x; ask.heightM = hi.z - lo.z; }
+                    }
+                    s.search = std::make_shared<SpotSearch>(ask);
+                    s.landing = Vec3{ask.at.x, ask.at.y, ask.at.z + s.lift};
+                }
+                if (s.chosen < 0 && !s.search) {
                     Json v = Json::object().set("outcome", "no-layer").set("layer", s.layer).set("surfaces", layersSummary(s.stack)).set("rolledBack", true).set("pos", v3(s.origin));
                     return conclude(s, self, "failed", std::move(v), Json::object().set("method", "layered-landing"),
                                     "layer \"" + s.layer + "\": " + why + " (" + std::to_string(s.stack.layers.size()) + " layer(s) found; see surfaces)", true);
                 }
+                if (!dry && s.search) { if (s.chosenBy.empty() || s.chosen >= 0) s.chosenBy = "nothing to stand on over the point itself"; s.chosen = -1; s.holdStartMs = now; return false; }
                 const SurfaceLayer& L = s.stack.layers[size_t(s.chosen)];
                 const float up = L.kind == "water" && s.ped ? 0.5f : s.lift;
                 s.landing = L.beside ? Vec3{L.standX, L.standY, L.z + up} : Vec3{s.target.x, s.target.y, L.z + up};
@@ -790,6 +857,37 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
             }
             tpPlace(s.mover, s.landing);  // the game can nudge a frozen ped; it stays exactly here
             requestCollisionAt(s.landing);
+            if (s.search && !s.haveSpot) {
+                if (!s.search->step(s.ped ? 6 : 4)) return false;
+                const std::vector<Spot> found = s.search->best();
+                if (found.empty() && !s.loosened && s.layer != "inside" && s.layer != "under" && !s.ask.interior) {
+                    // Nothing at that height (a chimney's top, a cliff's edge): the open sky's floors near it, whatever their height.
+                    s.loosened = true;
+                    s.ask.upM = s.layer == "roof" || s.layer == "top" ? 25.0f : 80.0f;
+                    s.ask.downM = 60;
+                    s.ask.covered = s.ask.flat = false;
+                    if (s.layer == "roof" || s.layer == "top") {
+                        if (!s.stack.haveStreet) estimateStreet(s.target.x, s.target.y, s.stack);
+                        if (s.stack.haveStreet) s.ask.lowest = s.stack.streetZ + 2.5f;
+                    }
+                    s.search = std::make_shared<SpotSearch>(s.ask);
+                    return false;
+                }
+                if (found.empty()) {
+                    Json v = Json::object().set("outcome", "no-spot").set("layer", s.layer).set("surfaces", layersSummary(s.stack)).set("rolledBack", true).set("pos", v3(s.origin));
+                    return conclude(s, self, "failed", std::move(v), Json::object().set("method", "layered-landing"), s.search->why(), true);
+                }
+                s.haveSpot = true;
+                s.spot = found.front();
+                s.landing = Vec3{s.spot.floor.x, s.spot.floor.y, s.spot.floor.z + s.lift};
+                if (!s.ped) {
+                    const uint64_t h[3] = {s.mover.a, s.mover.b, fCell(s.spot.headingDeg)};
+                    callVoid(b1794606036::nat::kSetEntityHeading, h, 3);
+                }
+                tpPlace(s.mover, s.landing);
+                s.holdStartMs = now;
+                s.probeSinceMs = -1;
+            }
             const bool loaded = collisionLoadedAround(s.mover, &s.collisionKnown);
             s.collisionSaid = s.collisionSaid || loaded;
             if (s.peek) {
@@ -877,7 +975,8 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                 s.probeSinceMs = now;  // water has no floor to probe for
             }
             s.probeSaid = s.probeSaid || (s.probeSinceMs >= 0 && now - s.probeSinceMs >= 300.0);
-            const bool held = now - s.holdStartMs >= 150.0;
+            if (!loaded || s.interior) s.quick = false;
+            const bool held = now - s.holdStartMs >= (s.quick ? 30.0 : 150.0);
             // In or over an interior, or after a wait for the world: both the game's word and a probe of the floor.
             const bool riskyHold = s.interior != 0 || s.findMs > 500.0 || s.interiorMs > 0.0 || !s.interiorReadyAtStart ||
                                    (s.chosen >= 0 && s.stack.layers[size_t(s.chosen)].kind == "interior");
@@ -890,6 +989,10 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
             if (s.player) s.camera = tpResetCamera();
             s.phase = TpState::Watch;
             s.releasedMs = now;
+            s.stroll = Stroll{};
+            s.waySinceMs = -1;
+            if (s.wantWay && s.ped) s.way.start(s.mover, Vec3{s.landing.x, s.landing.y, s.landing.z - s.lift});
+            else s.wayDone = true;
             s.holdMs = now - (s.holdStartMs >= 0 ? s.holdStartMs : now);
             s.minZ = s.lastZ = s.landing.z;
             s.lowPos = s.landing;
@@ -910,15 +1013,30 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
             s.lastZ = p.z;
             float fz = 0;
             const bool onFloor = stillZ && floorUnder(p, s.lift, &fz) && p.z - fz < s.lift + 0.6f;
-            if (onFloor) { if (s.settledSinceMs < 0) s.settledSinceMs = now; }
+            if (onFloor) { if (s.settledSinceMs < 0 || dist2(p, s.settledAt) > 0.05f) { s.settledSinceMs = now; s.settledAt = p; } }
             else s.settledSinceMs = -1;
             // A landing in an interior, or one that waited for the world, stands for 1 s (1.5 s after the release): a
             // floor that is not there to stay shows in that time. Elsewhere 250 ms (300 ms).
-            const double needStand = s.risky ? 1000.0 : 250.0, needSince = s.risky ? 1500.0 : 300.0;
+            // Outdoors, where the game itself says its collision is there, half of that will do.
+            const bool indoors = s.interior != 0 || (s.chosen >= 0 && s.stack.layers[size_t(s.chosen)].kind == "interior");
+            const bool half = s.risky && !indoors && s.collisionSaid;
+            const bool quick = s.quick && !s.risky;
+            // Where it may slide (steep, at an edge) a second more.
+            const double more = s.ped && s.haveSpot && s.spot.unsure ? 1000.0 : 0.0;
+            const double needStand = more + (half ? 500.0 : s.risky ? 1000.0 : quick ? 100.0 : 250.0), needSince = half ? 750.0 : s.risky ? 1500.0 : quick ? 130.0 : 300.0;
             const bool settled = s.settledSinceMs >= 0 && now - s.settledSinceMs >= needStand && now - s.releasedMs >= needSince;
             const bool fellSoFar = s.landing.z - s.minZ > kFellM;
             const bool settledAfterFall = fellSoFar && s.settledSinceMs >= 0 && now - s.settledSinceMs >= 300.0;
-            if (now - s.releasedMs < s.watchMs && !sunk && !(settled && !fellSoFar) && !settledAfterFall) return false;
+            s.wayDone = s.wayDone || s.way.step(now);
+            if (now - s.releasedMs < s.watchMs + more && !sunk && !(settled && !fellSoFar) && !settledAfterFall) return false;
+            // The way out is looked for while the fall is watched for; only what is left of it is waited for.
+            if (s.wantWay && s.ped && !fellSoFar) {
+                // The navigation has a moment more; meanwhile the ground is felt out, and that will do where it knows none.
+                if (s.waySinceMs < 0) { s.waySinceMs = now; if (!s.way.found) s.stroll.start(Vec3{p.x, p.y, p.z - s.lift}, s.mover, 0); }
+                const bool felt = !s.stroll.begun || strollOn(s.stroll);
+                if (!s.way.found && (!felt || (!s.wayDone && now - s.waySinceMs < (s.stroll.found ? 400.0 : 2000.0)))) return false;
+            }
+            s.way.stop();
             const float drop = s.landing.z - s.minZ;
             const float off = dist2(p, s.landing);
             const bool fell = drop > kFellM;
@@ -932,7 +1050,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                 float fz2 = 0;
                 const bool hasFloor = floorUnder(p, s.lift, &fz2);
                 if (hasFloor) underZ = fz2;
-                const float expect = (!s.exact && s.chosen >= 0) ? s.stack.layers[size_t(s.chosen)].z : (hasFloor ? fz2 : p.z - s.lift);
+                const float expect = s.haveSpot ? s.spot.floor.z : (!s.exact && s.chosen >= 0) ? s.stack.layers[size_t(s.chosen)].z : (hasFloor ? fz2 : p.z - s.lift);
                 const bool water = !s.exact && s.chosen >= 0 && s.stack.layers[size_t(s.chosen)].kind == "water";
                 if (!water) {
                     char sb[200];
@@ -955,12 +1073,49 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                     }
                 }
             }
+            const bool slid = standing && s.ped && s.haveSpot && !fell && !moved && (off > 0.6f || (off > 0.25f && !settled));  // an escalator, a slope
+            if (slid) {
+                standing = false;
+                char sb[80];
+                snprintf(sb, sizeof sb, "it slid %.1f m from where it was put", off);
+                standWhy = sb;
+                s.keepOff.push_back({s.spot.floor, 4.0f});
+            }
+            float depth = 0;
+            if (standing && s.ped && s.haveSpot && s.again < 2 && !fell && !moved && waterOver(p.x, p.y, p.z - s.lift - 0.3f, depth)) {
+                // The water of a place can come later than its floor.
+                standing = false;
+                standWhy = "it stands in water";
+            }
+            if ((fell || moved || !standing) && s.spotM > 0 && s.again < 2) {
+                // The floor that was chosen went away under it, or another came in over it, as the rest of the place loaded.
+                // It has loaded now: held there, and begun anew.
+                ++s.again;
+                s.beforeMs += now - s.startMs;
+                if (s.again == 2) s.keepOff.push_back({s.spot.floor, 1.0f});
+                tpFreeze(s.mover, true);
+                tpPlace(s.mover, Vec3{s.target.x, s.target.y, s.landing.z + 1.5f});
+                s.startMs = s.stepStartMs = now;
+                s.phase = TpState::Find;
+                s.lastStackMs = s.stableSinceMs = -1e9;
+                s.lastCount = s.chosen = -1;
+                s.holdStartMs = s.probeSinceMs = s.settledSinceMs = s.streetWaitMs = -1;
+                s.quick = false;
+                s.haveSpot = s.loosened = s.wayDone = s.collisionSaid = s.probeSaid = s.interiorWaited = false;
+                s.search.reset();
+                return false;
+            }
             Json v = Json::object().set("pos", v3(p)).set("exact", s.exact).set("placedAt", v3(s.landing));
             if (!s.exact && s.chosen >= 0) {
                 const SurfaceLayer& L = s.stack.layers[size_t(s.chosen)];
                 v.set("surface", layerJson(L)).set("chosenBy", s.chosenBy).set("layer", s.layer).set("groundZ", std::round(double(L.z) * 100.0) / 100.0);
                 if (L.kind == "water") v.set("water", true);
             }
+            if (s.haveSpot) {
+                v.set("spot", spotJson(s.spot).set("insteadBecause", s.spot.offM > 0.3f && !s.search->atPoint.empty() ? Json(s.search->atPoint) : Json()));
+                if (s.chosen < 0) v.set("chosenBy", s.chosenBy).set("layer", s.layer);
+            }
+            if (s.wantWay && s.ped) v.set("way", s.way.found ? Json::object().set("to", s.way.to).set("lengthM", std::round(double(s.way.lengthM) * 10.0) / 10.0).set("pos", v3(s.way.end)) : s.stroll.json()).set("wayAsked", s.stroll.begun || (s.way.asked && !s.way.refused));
             if (s.haveHint) v.set("hint", std::round(double(s.hint) * 100.0) / 100.0);
             if (s.exact) {
                 SurfaceStack here;
@@ -979,7 +1134,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                            .set("watchedMs", std::floor(now - s.releasedMs))
                            .set("tookMs", std::floor(now - s.startMs));
             v.set("timings", Json::object()
-                                 .set("tookMs", std::floor(now - s.startMs))
+                                 .set("tookMs", std::floor(now - s.startMs + s.beforeMs)).set("begunAnew", s.again)
                                  .set("findMs", std::floor(s.findMs))
                                  .set("interiorMs", std::floor(s.interiorMs))
                                  .set("streetMs", std::floor(s.streetMs))
@@ -1015,6 +1170,10 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
                     s.warnings.push_back("only " + std::to_string(s.room.now) + " of 25000 places are left in the game's store for what it draws, and the game ends itself when that is full: do not stay here, and make nothing new");
             }
             const bool confirmed = s.collisionSaid || s.probeSaid;
+            if (s.quick) {
+                lateFall(s.mover, p, 1500.0);
+                v.set("watchedOnMs", 1500);
+            }
             return conclude(s, self, confirmed ? "verified" : "partial", std::move(v), std::move(ver),
                             confirmed ? "" : "it stood for the whole watch, but the collision there was never confirmed", false);
         }

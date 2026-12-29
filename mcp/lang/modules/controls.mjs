@@ -1,4 +1,5 @@
 // The player's own controls: press them as a hand on the pad would, and react to a key or a button the player presses.
+import { tidy } from '../check_tidy.mjs';
 import { CONTROLS, CONTROL_WORDS, KEY_NAMES, controlInstead, controlsNamed, keyNamed } from '../../knowledge/controls.mjs';
 import { joaatExact } from '../method_names.mjs';
 import { onlyNumbers } from '../onoff.mjs';
@@ -75,8 +76,10 @@ export function install({ E, req, op, s, me, sleep, GtaError, cond, globals, rou
       if (!(await isLoadingScene(String(address)).catch(() => false)) || (await scene.state()).IsRunning !== true) continue;
       const why = await stillLoadedIn(scene);
       if (why) return { ended: false, why };
-      const r = await scene.stop();
-      return { ended: r.running === false, ...(r.running !== false && { why: 'the scene did not stop' }) };
+      let running = (await scene.stop()).running;
+      // It ends at its next turn, and while the game still loads that turn can be seconds away.
+      for (const end = Date.now() + 6000; running !== false && Date.now() < end; await sleep(200)) running = (await scene.state()).IsRunning === true;
+      return { ended: running === false, ...(running !== false && { why: 'the scene did not stop' }) };
     }
     return { ended: false, why: 'the scene of the start is not running' };
   };
@@ -87,7 +90,8 @@ export function install({ E, req, op, s, me, sleep, GtaError, cond, globals, rou
     if (!was && !(await phoneIs(true, 2000))) {
       // Asked for and not given: the one thing known to lock it is looked for, and the button is pressed once more.
       const lock = await endLoadingScene().catch(e => ({ ended: false, why: String(e.message || e).slice(0, 160) }));
-      if (lock.ended) { await sleep(1000); r = { ...(await pressed(control, options)), unlocked: 'the scene with which the game had loaded the player in was still running and kept the phone locked: it was ended' }; }
+      // The game's script takes the lock off at a moment of its own, and a press before that is lost: pressed again until the phone comes.
+      if (lock.ended) for (let i = 0; i < 3; i++) { await sleep(1000); r = { ...(await pressed(control, options)), unlocked: 'the scene with which the game had loaded the player in was still running and kept the phone locked: it was ended' }; if (await phoneIs(true, 4000)) break; }
       // Just unlocked, the phone can take more than 3 s to come (seen on 2026-12-24, on a busy computer).
       if (!lock.ended || !(await phoneIs(true, 8000))) return { ...r, phone: 'away', state: 'dispatched', reason: `the game read the button, but the phone did not come out${lock.ended ? '' : ` (${lock.why})`}` };
     } else if (was) await phoneIs(false, 1500);
@@ -95,12 +99,12 @@ export function install({ E, req, op, s, me, sleep, GtaError, cond, globals, rou
   };
   const pressed = async (control, { seconds = 0.2, amount = 1 } = {}) => {
     if (!(seconds > 0 && seconds <= 60)) throw new GtaError('me.press(control, { seconds }): more than 0, at most 60.');
-    const controls = resolve(control, amount), names = Object.keys(controls), ms = Math.max(50, Math.round(seconds * 1000)), at = await me.pos();
+    const controls = resolve(control, amount), names = Object.keys(controls), ms = Math.max(50, Math.round(seconds * 1000));
     const name = 'press-' + names[0].slice(6).toLowerCase();
     // Every frame, as the game asks for it: what is set counts for the next frame only.
-    await globals.game.every(0, [...names.map(n => ['SET_CONTROL_VALUE_NEXT_FRAME', 0, hash(n), controls[n]]), ...names.map(n => ['GET_CONTROL_NORMAL', 0, hash(n)])], { for: ms, name });
-    await sleep(ms + 30);
-    const job = await globals.game.job(name), read = (job.last || []).slice(names.length), heard = names.filter((_, i) => Math.abs(read[i]) > 0.05), to = await me.pos();
+    const [at] = await Promise.all([me.pos(), globals.game.every(0, [...names.map(n => ['SET_CONTROL_VALUE_NEXT_FRAME', 0, hash(n), controls[n]]), ...names.map(n => ['GET_CONTROL_NORMAL', 0, hash(n)])], { for: ms, name })]);
+    await sleep(ms);
+    const [job, to] = await Promise.all([globals.game.job(name), me.pos()]), read = (job.last || []).slice(names.length), heard = names.filter((_, i) => Math.abs(read[i]) > 0.05);
     const moved = round(Math.hypot(...to.map((v, i) => v - at[i])), 1);
     return { pressed: names, seconds: ms / 1000, heard, ...(moved >= 0.3 ? { moved } : {}), state: heard.length ? 'verified' : job.error ? 'failed' : 'dispatched', ...(job.error ? { reason: job.error } : {}) };
   };
@@ -176,7 +180,8 @@ export const checks = [
       for (const [n, r, ms] of [["the menu", menu, 5000], ["the freeze", freeze, 3000]]) {
         await expect(n + " paused the game and the world stood still in it", r.state === "verified" && r.still && r.stoodMs > ms - 1500 && r.stoodMs < ms + 3500);
         await expect(n + ": the wait ran out in the world's time", r.late.timedOut === true && Math.abs(r.late.worldMs - control.late.worldMs) < 700);
-        await expect(n + ": the job ended as the control did, ticks and all", r.job[0] === control.job[0] && Math.abs(r.job[1] - control.job[1]) <= 6 && r.ticks < r.job[1]);
+        // A job that had run on in the pause would have been over right after it. How many turns fit into its time is up to how fast the computer draws.
+        await expect(n + ": the job went on after it, for more than half of what was left, and ended as the control did", r.job[0] === control.job[0] && r.job[1] > r.ticks + (control.job[1] - r.ticks) / 2 && r.job[1] <= control.job[1] + 6);
         await expect(n + ": each cue of the timeline fired once", r.cues.every(c => c === 1) && control.cues.every(c => c === 1));
       }
       return true` },
@@ -221,7 +226,7 @@ export const checks = [
       let map = "", lamp = ""; try { await me.press("map") } catch (e) { map = e.message } try { await me.press("headlights") } catch (e) { lamp = e.message }
       log(all.length, r.map(x => x.name), bad, amount, k, map, lamp);
       return map.includes("game.pause({ seconds })") && /car.lights/.test(lamp) && all.length > 300 && r.some(x => x.name === "INPUT_VEH_NEXT_RADIO") && /No control is called "levitate"/.test(bad) && /0 to 1/.test(amount) && /belongs to ViceHook/.test(k)` },
-  { name: 'game: the player walks, and takes the phone out and puts it away, by the buttons', changes: true, in: ['game'], code: `
+  { name: 'game: the player walks, and takes the phone out and puts it away, by the buttons', changes: true, in: ['game'], code: tidy(`
       const fov = async () => (await native.batch([["GET_FINAL_RENDERED_CAM_FOV"]]))[0], back = async () => { let r; for (let i = 0; i < 5; i++) { r = await me.press("menu back"); if (r.phone !== "out") break; await sleep(500); } return r; };
       const before = await fov(), walk = await me.press(["forward", "sprint"], { seconds: 1.2 });
       let open, phone = null, closed;
@@ -229,7 +234,7 @@ export const checks = [
       finally { closed = await back(); }
       await until(async () => (await fov()) > 40, { timeout: 2000, every: 150, soft: true }); const after = await fov();
       log(walk, before, open, phone, closed, after);
-      return walk.state === "verified" && walk.moved > 1.5 && walk.phone === undefined && open.phone === "out" && phone < 30 && closed.phone === "away" && after > 40` },
+      return walk.state === "verified" && walk.moved > 1.5 && walk.phone === undefined && open.phone === "out" && phone < 30 && closed.phone === "away" && after > 40`) },
   { name: 'a rule on a key fires for each press, and one on two things that move sees them come together', changes: true, in: ['sim'], code: `
       await game.when(cond.key("K"), { then: [["GET_CLOCK_MINUTES"]], once: false, for: 8000, name: "verify-hotkey" });
       await sleep(150); const before = (await game.job("verify-hotkey")).fires;

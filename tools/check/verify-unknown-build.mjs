@@ -38,12 +38,17 @@ async function messages() {
     const run = async (host, code) => { const r = await host.run(code, { timeoutMs: 40000 }).catch(e => ({ ok: false, error: e.message })); return r.ok ? r.value : { failed: String(r.error) }; };
 
     const bare = await run(new LanguageHost(), 'return await game.status()');
-    check('without a table of natives the language refuses, names the build and the tool', bare.failed?.includes(String(BUILD)) && /port-build/.test(bare.failed), bare.failed);
+    check('without a table of natives a call to the game is refused, with the build and the one call that makes it', bare.failed?.includes(String(BUILD)) && /await game\.adapt\(\)/.test(bare.failed), bare.failed);
+    const first = new LanguageHost(), told = await first.ask('status');
+    check('status says the same, and that the game answers', /connected/.test(told.text ?? told) && /await game\.adapt\(\)/.test(told.text ?? told), told.text ?? told);
+    const one = await run(first, 'return await game.adapt()');
+    check('that call can be made without the table; the simulator says that it has nothing to adapt to', /simulator/.test(one.failed ?? ''), one.failed);
+    check('what is only known answers without it', (await run(first, 'return (await native.find("clock hours")).length')) > 0);
 
     process.env.AUTEUR_NATIVES = table;
     const host = new LanguageHost();
     const b = await run(host, 'return await game.build()');
-    check('game.build says which build it is, and that there is no description of it', b.build === BUILD && b.known === false && b.why?.includes(String(BUILD)) && /port-build/.test(b.why), b.why ?? b.failed);
+    check('game.build says which build it is, and that there is no description of it', b.build === BUILD && b.known === false && b.why?.includes(String(BUILD)) && /game\.adapt/.test(b.why), b.why ?? b.failed);
     check('every part is off and says why', b.on === 0 && b.off?.length === b.of && b.of > 20 && b.off.every(p => p.why.includes(String(BUILD))), `${b.off?.length} of ${b.of}`);
     check('clips and scripts say that they are another build\'s; what the scripts tell about natives is not used', b.data?.clips.same === false && b.data.clips.note.includes(String(BUILD)) && b.data.scripts.same === false && b.data['native-meta'].build === null, JSON.stringify(b.data ?? b).slice(0, 380));
 

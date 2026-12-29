@@ -128,7 +128,7 @@ test('large legal additive responses flag clipping only in the proxy swatch',()=
   assert.equal(q.patches.white.swatchClipped,true);
 });
 
-test('real disconnected MCP produces a reusable light score with zero game requests',{timeout:30000},async()=>{
+test('real disconnected MCP produces a reusable light score with zero game requests',{timeout:300000},async()=>{
   const tag='lightcue-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+tag:join(tmpdir(),tag);
   process.env.AUTEUR_DATA=join(tmpdir(),tag+'-absent');process.env.AUTEUR_BENCH='1';

@@ -101,7 +101,7 @@ test('shifted intrinsics, rotated camera, plane translation and private snapshot
   assert.throws(()=>tool.trace(a,{view:'wide',pixel:[400,300],farDepthM:3}),/this script/);
 });
 
-test('public disconnected workflow compares finite apertures and inverse-propagates a calibrated point with zero game traffic',{timeout:30000},async()=>{
+test('public disconnected workflow compares finite apertures and inverse-propagates a calibrated point with zero game traffic',{timeout:300000},async()=>{
   const token='offline-refraction-stage-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { preferences } from './setup.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HELPER = path.join(ROOT, 'capture', 'build', 'auteur-capture.exe');
@@ -19,8 +20,10 @@ export const clockMs = () => Number(process.hrtime.bigint()) / 1e6;
 export const built = () => fs.existsSync(HELPER);
 
 export function outPath(name) {
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  return path.join(OUT_DIR, name);
+  // setup.prefer({ folder }) moves all of them.
+  const own = preferences().folder, dir = own || OUT_DIR;
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { throw own ? Error(`The folder the user prefers for pictures and clips cannot be used (${own}: ${e.code}). Name a file yourself, ask the user for another folder, or go back to Auteur's own: setup.prefer({ folder: null }).`) : e; }
+  return path.join(dir, name);
 }
 export const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 

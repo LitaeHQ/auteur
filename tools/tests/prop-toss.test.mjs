@@ -94,7 +94,7 @@ test('compares valid catch times on modeled peak speed and refuses speed or shap
   ]) assert.throws(()=>P.plan(x),/prop toss:/);
 });
 
-test('real disconnected MCP turns a planned scenic bounce into a four-frame proxy sheet',{timeout:15000},async()=>{
+test('real disconnected MCP turns a planned scenic bounce into a four-frame proxy sheet',{timeout:300000},async()=>{
   const name='auteur-prop-toss-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

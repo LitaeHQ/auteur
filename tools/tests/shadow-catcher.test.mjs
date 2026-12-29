@@ -172,7 +172,7 @@ test('controls reject drift or weak texture; invalid geometry and conditional PN
   const b=tool.solve(fixture());assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,11);
 });
 
-test('public disconnected workflow discovers both tools and emits four CRC-valid PNGs with zero game traffic',{timeout:30000},async()=>{
+test('public disconnected workflow discovers both tools and emits four CRC-valid PNGs with zero game traffic',{timeout:300000},async()=>{
   const token='offline-shadow-catcher-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

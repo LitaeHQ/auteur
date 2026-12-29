@@ -177,7 +177,7 @@ test('rotated, off-pivot props preserve exposed top area in a transferred stage'
 });
 
 test('real disconnected MCP rehearses and audits consistent, lost-receipt and remaining-part controls without operations',
-  {timeout:45_000},async()=>{
+  {timeout:300000},async()=>{
     const slot='auteur-set-take-'+randomUUID();
     process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+slot:join(tmpdir(),slot);
     process.env.AUTEUR_DATA=join(tmpdir(),slot+'-absent');

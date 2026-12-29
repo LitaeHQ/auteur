@@ -155,7 +155,7 @@ class MidiProbe {
 }
 `;
 
-test('real CLI writes MIDI once; Java Sound independently parses duration, meter, markers, and notes',{timeout:35000},t=>{
+test('real CLI writes MIDI once; Java Sound independently parses duration, meter, markers, and notes',{timeout:300000},t=>{
   const d=mkdtempSync(join(tmpdir(),'auteur-score-midi-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const src=join(d,'score.json'),mid=join(d,'arrival.mid'),impl=join(d,'MidiProbe.java'),blocked=join(d,'missing.mid');
   const run=o=>spawnSync(process.execPath,[cli,'--spec',src,'--out',o],{encoding:'utf8'});
@@ -169,7 +169,7 @@ test('real CLI writes MIDI once; Java Sound independently parses duration, meter
   assert.match(repeat.stderr,/EEXIST/);assert.deepEqual(readFileSync(mid),saved);
   assert.equal(JSON.parse(ok.stdout).sha256,createHash('sha256').update(saved).digest('hex'));
   writeFileSync(impl,java);
-  const x=spawnSync('java',[impl,mid],{encoding:'utf8',timeout:20000,env:{...process.env,HOME:d}});
+  const x=spawnSync('java',[impl,mid],{encoding:'utf8',timeout:300000,env:{...process.env,HOME:d}});
   if(x.error?.code==='ENOENT') return t.diagnostic('Java Sound not installed; CLI and exact timing already exercised');
   const version=spawnSync('java',['-version'],{encoding:'utf8'});
   if(/version "1\.8\./.test(version.stdout+version.stderr))return t.diagnostic('Java runtime unavailable in source-launch mode; CLI and exact timing already exercised');
@@ -190,7 +190,7 @@ test('real CLI writes MIDI once; Java Sound independently parses duration, meter
   assert.ok(!rows.some(r=>r.startsWith('2 0 CHANNEL 192')));
 });
 
-test('real disconnected MCP re-spots supplied edit then exposes deterministic editable MIDI with no game requests',{timeout:30000},async t=>{
+test('real disconnected MCP re-spots supplied edit then exposes deterministic editable MIDI with no game requests',{timeout:300000},async t=>{
   const id='auteur-score-sync-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

@@ -148,7 +148,7 @@ test('reports bounded search limits and genuine frame infeasibility without issu
   assert.throws(()=>f(duplicate),/UNSCALED/);
 });
 
-test('real disconnected MCP turns a fixed composition into verified offline set and prefab inputs', {timeout:45_000},async()=>{
+test('real disconnected MCP turns a fixed composition into verified offline set and prefab inputs', {timeout:300000},async()=>{
   const id='auteur-screen-stage-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');

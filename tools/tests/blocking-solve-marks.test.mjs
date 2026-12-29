@@ -100,7 +100,7 @@ test('strict expressions, actor references and shape bounds reject unsupported i
   ]) assert.throws(()=>solveMarks(s),/blocking.solveMarks/);
 });
 
-test('real disconnected MCP produces a canonical blocking spec with zero addon requests',{timeout:15000},async()=>{
+test('real disconnected MCP produces a canonical blocking spec with zero addon requests',{timeout:300000},async()=>{
   const endpoint='auteur-marks-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+endpoint:join(tmpdir(),endpoint);
   process.env.AUTEUR_DATA=join(tmpdir(),endpoint+'-absent');

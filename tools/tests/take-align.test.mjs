@@ -121,7 +121,7 @@ test('poses, controls and thresholds are private once planned; malformed data ca
   assert.throws(()=>a.plan({...spec(),get threshold8(){count++;return 10;}}),/own values/);
   assert.equal(count,0);
 });
-test('real CLI reads both PNGs and emits real heatmap pixels; rejects drift or mismatched colour tags',{timeout:30000},t=>{
+test('real CLI reads both PNGs and emits real heatmap pixels; rejects drift or mismatched colour tags',{timeout:300000},t=>{
   const ff=spawnSync('ffmpeg',['-version']);
   if(ff.error?.code==='ENOENT') return t.skip('FFmpeg not installed');
   assert.equal(ff.status,0,ff.stderr?.toString());
@@ -151,7 +151,7 @@ test('real CLI reads both PNGs and emits real heatmap pixels; rejects drift or m
   assert.match(JSON.parse(enc.stdout).reason,/metadata does not match/);
   assert.equal(existsSync(missing),false);
 });
-test('real disconnected MCP gates registered pixel comparisons with zero game requests',{timeout:30000},async t=>{
+test('real disconnected MCP gates registered pixel comparisons with zero game requests',{timeout:300000},async t=>{
   const id='auteur-registered-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

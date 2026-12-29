@@ -29,7 +29,7 @@ function corr(q){
   return aa>1e-8&&bb>1e-8?ab/Math.sqrt(aa*bb):null;
 }
 function proc(c,args,name){
-  const r=spawnSync(c,args,{timeout:85000,maxBuffer:4<<20,windowsHide:true});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:4<<20,windowsHide:true});
   need(!r.error&&r.status===0,name+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function localFile(p,max,label){

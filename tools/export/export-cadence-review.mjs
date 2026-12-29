@@ -39,7 +39,7 @@ function ownership(lineage,range,source,label){
   return rows;
 }
 function output(w,mode,out){
-  const q=spawnSync(process.execPath,[cli,'--spec',w,mode,out],{encoding:'utf8',timeout:85000,maxBuffer:8<<20,windowsHide:true});
+  const q=spawnSync(process.execPath,[cli,'--spec',w,mode,out],{encoding:'utf8',timeout:300000,maxBuffer:8<<20,windowsHide:true});
   if(q.error)throw q.error;
   if(q.status===2)return {blocked:decodeReviewJSON(Buffer.from(q.stdout))};
   need(q.status===0,'native review replay failed: '+(q.stderr||q.stdout||'no detail').trim().slice(0,800));

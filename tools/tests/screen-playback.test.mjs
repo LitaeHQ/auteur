@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {createScreenPlayback} from '../../mcp/lang/modules/screen_playback.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 import {cameraFixture} from './screen-playback-fixture.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const make=()=>{const s={images:[]};return {s,...createScreenPlayback({GtaError:Error,s})};};
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -77,8 +78,8 @@ test('fixed-duration hold and moving native playback preserve the old recipient 
   assert.ok(ind.changed>12000);assert.ok(ind.held>1500);
   assert.equal(sha(frames[3]),h.frameBindings[3].outputRgbSha256);
   const supplied=rgbFromRGBA(Buffer.from(s.images[0].data,'base64'));
-  assert.deepEqual(supplied,x.originals[3].rgb);
-  assert.deepEqual(rgbFromRGBA(Buffer.from(s.images[1].data,'base64')),frames[3]);
+  sameData(supplied,x.originals[3].rgb);
+  sameData(rgbFromRGBA(Buffer.from(s.images[1].data,'base64')),frames[3]);
   assert.deepEqual(a.images.insert.sha256,sha(Buffer.from(s.images[1].data,'base64')));
 });
 test('a physically displaced bezel refuses a good corner geometry, with no patched PNG or editable handoff',()=>{
@@ -142,7 +143,7 @@ test('fresh disconnected public MCP emits real original, insert and mask images;
       assert.equal(r._meta.requests,0);
       assert.match(r.content.find(c=>c.type==='text').text,mode?/blocked[\s\S]*foreground_holdout_omitted[\s\S]*blocked/:/checked[\s\S]*verified/);
       const imgs=r.content.filter(c=>c.type==='image');assert.equal(imgs.length,mode?1:3);
-      assert.deepEqual(rgbFromRGBA(Buffer.from(imgs[0].data,'base64')),x.originals[3].rgb);
+      sameData(rgbFromRGBA(Buffer.from(imgs[0].data,'base64')),x.originals[3].rgb);
     }
   }finally{close();}
 });

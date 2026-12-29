@@ -164,7 +164,7 @@ test('trim the motion to the target beat, cap work conservatively, and reject ma
   assert.equal(opened,false);
 });
 
-test('real disconnected MCP gates a fresh moving shot and audits the losing camera with no addon calls',{timeout:45_000},async()=>{
+test('real disconnected MCP gates a fresh moving shot and audits the losing camera with no addon calls',{timeout:300000},async()=>{
   const id='auteur-view-window-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

@@ -80,16 +80,18 @@ const TYPES = {
 const NAMED = { black: [['#101010'], ['#2A2A2A']], white: [['#F4F4F2'], ['#DADADA']], grey: [['#808080'], ['#ABABAB'], ['#505050']], red: [['#C01C22'], ['#7E1A1E'], ['#D8443E']], orange: [['#E07B28'], ['#C85A1E']], yellow: [['#E8CC38'], ['#F0E28A']],
   green: [['#2E7D3A'], ['#1F4A2C'], ['#7DB55C'], ['#5C6B35']], teal: [['#1E7C7C'], ['#2F4F50']], blue: [['#2850B0'], ['#5C94D0'], ['#A8C8E4'], ['#495C78']], navy: [['#1C2440']], purple: [['#6A3A94'], ['#A78AC8'], ['#45285E']], pink: [['#E87CAC'], ['#F2BBCB'], ['#C81E82']],
   brown: [['#6B4428'], ['#4A3020'], ['#966A44']], beige: [['#D8C4A0'], ['#EDE4D0'], ['#B8A484']] };
-const lab = hex => {
+// The swatches behind each word, and a colour's place in Lab, where a distance is about what an eye sees (tools/data/garment-looks.mjs).
+export const COLOUR_SWATCHES = Object.fromEntries(Object.entries(NAMED).map(([name, list]) => [name, list.map(([hex]) => hex)]));
+export const labOf = hex => {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92));
   const f = t => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
   const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 };
-const POINTS = Object.entries(NAMED).flatMap(([name, list]) => list.map(([hex]) => [name, lab(hex)]));
+const POINTS = Object.entries(NAMED).flatMap(([name, list]) => list.map(([hex]) => [name, labOf(hex)]));
 export function colourWord(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return null;
-  const p = lab(hex);
+  const p = labOf(hex);
   return POINTS.map(([n, q]) => [n, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])]).sort((a, b) => a[1] - b[1])[0][0];
 }
 // The shop's own colour words in a variant's name ("Burgundy", "Dark Teal").
@@ -126,6 +128,39 @@ export const wordsOf = c => [...new Set([c.class, c.type, ...CLASSES[c.class].wo
 // written before the singular and plural of each: "top" is the class, "tops" the group with shirts and sweaters.
 const GROUPS = new Map([...new Set(Object.values(CLASSES).map(c => c.group))].map(g => [g, g]));
 for (const [word, group] of [['jewelry', 'jewellery'], ['accessory', 'accessories'], ['onepiece', 'one-piece'], ['one piece', 'one-piece']]) GROUPS.set(word, group);
+// More words people say, by the class or the type they mean. Kept apart from CLASSES: those words are written into every
+// record when the facts are built, these are only read here.
+const SAID_CLASS = {
+  hat: 'headgear', helmet: 'hard hat', mask: 'disguise', glasses: 'specs, eyeglasses, goggles, reading glasses, frames', headphones: 'headset, cans, earpiece',
+  shirt: 'dress shirt, button down, button up shirt, collared shirt, work shirt, oxford shirt, chemise', sweater: 'knitwear, crewneck, crew neck, woolly, knit, fleece',
+  hoodie: 'hoody, hooded top, hooded jumper', jacket: 'overcoat, raincoat, anorak, parka, puffer, puffer jacket, trench coat, mac, outer layer, duffel coat, winter coat, rain jacket',
+  vest: 'sleeveless jacket, puffer vest, bodywarmer', dress: 'sundress, ball gown, evening dress, cocktail dress', jumpsuit: 'boiler suit, dungarees, catsuit, one piece suit', trousers: 'slacks, long pants, britches',
+  shorts: 'bermudas, hot pants, short trousers', skirt: 'miniskirt, kilt', swimwear: 'swimming costume, bathers, swimmers, beach clothes', underwear: 'undies, knickers, smalls', shoes: 'footgear',
+  socks: 'stockings, sock, ankle socks', gloves: 'mittens, mitts', bag: 'rucksack, knapsack', armour: 'kevlar, kevlar vest, flak jacket, bullet proof vest, plate carrier, stab vest', watch: 'wrist watch, timekeeper, rolex',
+  bracelet: 'cuff, arm band, armband', necklace: 'neck chain, locket', ring: 'signet ring, wedding ring, engagement ring', piercing: 'stud, body piercing', grill: 'grills, tooth caps', hair: 'wig, hair style, hair cut, toupee', beard: 'whiskers, sideburns, tash',
+  'make-up': 'lipstick, eyeshadow, eyeliner, mascara, blusher, war paint', nails: 'nail varnish, false nails', eyebrows: 'eye brows', tattoo: 'tat, tats, tattoos, inked', phone: 'mobile phone, cell phone, cellphone, mobile',
+};
+const SAID_TYPE = {
+  trainers: 'sneakers, sneaker, trainer, running shoes, runners, tennis shoes, gym shoes, sports shoes, kicks, plimsolls, basketball shoes', boots: 'wellies, wellingtons, work boots, hiking boots, combat boots, cowboy boots, ankle boots, biker boots',
+  'high heels': 'heels, stilettos, stiletto, pumps, court shoes', 'flip-flops': 'flip flops, flipflops, thongs shoes, beach shoes', 'dress shoes': 'smart shoes, formal shoes, loafers, brogues, oxfords, office shoes', slides: 'sliders, slippers', 'slip-on shoes': 'slip ons, espadrilles, ballet flats',
+  'baseball cap': 'snapback, trucker hat, trucker cap, ball cap, peaked cap, baseball hat', beanie: 'bobble hat, woolly hat, woollen hat, knit cap, knitted hat, skull cap, toque, winter hat', 'cowboy hat': 'stetson, western hat, ten gallon hat', 'sun hat': 'straw hat, panama hat, fedora, trilby, beach hat', 'bucket hat': 'fishing hat',
+  headscarf: 'scarf, scarves, silk scarf, shawl', 'neck gaiter': 'neck scarf, snood, neck warmer', 'ski mask': 'balaclava, bally', bandana: 'neckerchief, kerchief', 'surgical mask': 'medical mask, covid mask', respirator: 'gas mask',
+  'motorcycle helmet': 'motorbike helmet, biker helmet', 'bicycle helmet': 'bike helmet, cycle helmet', aviators: 'pilot glasses, aviator sunglasses',
+  't-shirt': 'tee, tee shirt, tees, tshirt, graphic tee', 'tank top': 'vest top, singlet, sleeveless top, wife beater, muscle shirt, camisole', 'polo shirt': 'polo, golf shirt', turtleneck: 'polo neck, roll neck, rollneck, high neck top', jersey: 'sports shirt, football shirt, basketball shirt, team shirt',
+  'short sleeve shirt': 'hawaiian shirt, aloha shirt, holiday shirt, beach shirt', 'flannel shirt': 'lumberjack shirt, plaid shirt, checked shirt, check shirt',
+  blazer: 'suit jacket, suit, sports jacket, sport coat, tuxedo, dinner jacket, tux', 'leather jacket': 'biker jacket, motorcycle jacket', 'denim jacket': 'jean jacket, jeans jacket', windbreaker: 'windcheater, cagoule, shell jacket', 'track jacket': 'tracksuit, tracksuit top, training jacket',
+  'cargo trousers': 'cargo pants, combats, cargos', joggers: 'sweatpants, tracksuit bottoms, jogging bottoms, track pants, trackies, sweats', jeans: 'denims, jean', leggings: 'yoga pants, gym leggings', 'suit trousers': 'dress trousers, dress pants, formal trousers, smart trousers', chinos: 'khakis',
+  'swim shorts': 'swimming trunks, trunks, board shorts, swim trunks', 'denim shorts': 'jean shorts, jorts, cutoffs', 'mini dress': 'short dress', 'maxi dress': 'long dress', briefs: 'boxers, boxer shorts, underpants', earrings: 'earring, ear rings, hoops', 'digital watch': 'smart watch, smartwatch',
+  onesie: 'pyjamas, pajamas, pjs, sleepsuit', earbuds: 'airpods, ear buds',
+};
+const EVERYDAY = new Map([...Object.entries(SAID_CLASS).map(([k, v]) => [{ class: k }, v]), ...Object.entries(SAID_TYPE).map(([k, v]) => [{ type: k }, v])].flatMap(([what, list]) => list.split(', ').map(w => [w, what])));
+// What no shop of the game sells, although words of it stand in names ("Ribbon Tie Bikini Top"): the word the game's own
+// people have it under, and the nearest thing that is sold.
+const NOT_SOLD = [[/\bbow ?ties?$/, { worn: 'bow tie', near: 'suit jacket' }], [/\b(?:neck ?)?ties?$/, { worn: 'tie', near: 'suit jacket' }], [/\bcravats?$/, { worn: 'cravat', near: 'suit jacket' }], [/\b(?:belts?|belt buckle)$/, { worn: 'belt', near: 'trousers' }],
+  [/\baprons?$/, { worn: 'apron', near: null }], [/\b(?:braces|suspenders)$/, { worn: 'suspenders', near: 'trousers' }], [/\b(?:hi-?vis|high-?vis(?:ibility)?)(?: vest| jacket)?$/, { worn: 'hi-vis vest', near: 'vest' }], [/\blife ?(?:vest|jacket)$/, { worn: 'life vest', near: 'vest' }],
+  [/\b(?:name tag|badge|lanyard)$/, { worn: 'name tag', near: null }], [/\b(?:anklets?)$/, { worn: 'anklet', near: 'bracelet' }]];
+export const notSold = text => { const t = String(text).toLowerCase().trim(); return NOT_SOLD.find(([re]) => re.test(t))?.[1] ?? null; };
+export const saidWords = () => [...EVERYDAY.keys()];
 export const classesOf = group => Object.keys(CLASSES).filter(k => CLASSES[k].group === group);
 export function classNamed(word) {
   const w = String(word).toLowerCase().trim(), one = x => x.replace(/s$/, '');
@@ -136,7 +171,7 @@ export function classNamed(word) {
   for (const [g, group] of GROUPS) if (one(g) === one(w)) return groupOf(group);
   for (const [k, v] of Object.entries(CLASSES)) if (v.words.some(x => x === w || one(x) === one(w))) return { class: k };
   for (const list of Object.values(TYPES)) for (const t of list) if (t.type === w || one(t.type) === one(w)) return { type: t.type };
-  return null;
+  return EVERYDAY.get(w) ?? EVERYDAY.get(one(w)) ?? null;
 }
 
 // The part of a person's look (MetaPed category) a piece goes on -> its class. The engine keeps this per piece, apart

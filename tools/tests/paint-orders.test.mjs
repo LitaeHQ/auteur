@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildOnceSync } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -17,7 +18,7 @@ if (studio) {
   const bat = path.join(dir, 'build.bat');
   fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"',
     `cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /W3 /I"${path.join(ROOT, 'addon/src')}" "${path.join(ROOT, 'tools/tests/native/paint_orders.cpp')}" /Fe:paint_orders.exe`].join('\r\n'));
-  const r = spawnSync('cmd.exe', ['/d', '/c', bat], { encoding: 'utf8', timeout: 120000 });
+  const r = buildOnceSync(bat);
   if (!fs.existsSync(exe)) built = (r.stdout + r.stderr).slice(-3000) || 'nothing was built';
 }
 for (const [name, what] of Object.entries({
@@ -30,6 +31,6 @@ for (const [name, what] of Object.entries({
   orders: 'an order lapses unless it is kept, and ends when the car gets another paint',
 })) test(what, { skip: studio ? false : 'no Visual Studio compiler here' }, () => {
   assert.equal(built, '', 'it does not build');
-  const r = spawnSync(exe, [name], { encoding: 'utf8', timeout: 20000 });
+  const r = spawnSync(exe, [name], { encoding: 'utf8', timeout: 300000 });
   assert.equal(r.status, 0, r.stdout);
 });

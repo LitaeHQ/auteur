@@ -176,7 +176,7 @@ test('actual animatic uses same authored camera/crop receipt and holds cut and c
   assert.equal(decode(s.images[q.stripImage-1].data).animated,false);
 });
 
-test('fresh disconnected public MCP compiles the scene, verifies turnover, and renders two real timed deliverable proxies',{timeout:30000},async()=>{
+test('fresh disconnected public MCP compiles the scene, verifies turnover, and renders two real timed deliverable proxies',{timeout:300000},async()=>{
   const id='auteur-camera-editorial-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

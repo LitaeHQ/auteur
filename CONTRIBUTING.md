@@ -22,7 +22,7 @@ the knowledge base. Both write only to ignored folders and to the game's own `mo
 |---|---|
 | `addon/` | `Auteur.asi`: the in-game half (C++17, no dependencies). `build.bat` builds it. `src/auteur.cpp` is the pipe, native calls, jobs and the frame loop; `src/runtime/` the envelopes, ledger, leases, operations and the op registry; `src/engine/` the engine modules, one file each. |
 | `capture/` | The capture helper (`auteur-capture.exe`: pictures, clips and sound of the game window), its own `build.bat`, and `test.mjs`, which checks it against test windows of its own. `mcp/capture.mjs` drives it. |
-| `mcp/` | The MCP server (plain Node, no dependencies, no build step). `server.mjs` holds the tools, `instructions.mjs` what an agent is told on connecting, `bridge.mjs` the pipe, `gamefiles.mjs` what is read from the game's folder. |
+| `mcp/` | The MCP server (plain Node, no dependencies, no build step). `server.mjs` holds the tools, `instructions.mjs` what an agent is told on connecting, `bridge.mjs` the pipe, `gamefiles.mjs` what is read from the game's folder, `setup.mjs` how the user starts the game. |
 | `mcp/lang/` | The GTA language. `api.mjs` is its core reference, `engine.mjs` implements it, `modules.mjs` loads the modules, `card.mjs` prints the language on one screen, `assist.mjs` is what `help`, `find` and `status` answer with, `learned.mjs` and `observed.mjs` keep what the game taught. Scripts run in their own thread. |
 | `mcp/lang/modules/` | Language modules: each adds reference entries, calls and checks (see "Adding capability"). |
 | `mcp/knowledge/` | The knowledge base: `build.mjs` builds it, `index.mjs` is the runtime, `fields.mjs` describes every field once. Its `raw/` and `data/` folders are local. |
@@ -45,7 +45,7 @@ Never in git, and `.gitignore` is set up so that a plain `git add -A` keeps it t
 
 | Kept local | Why |
 |---|---|
-| `auteur.local.json`, `.local/` | This machine's paths and private notes. `auteur.local.example.json` is the shared template. |
+| `auteur.local.json`, `auteur.setup.json`, `.local/` | This machine's paths and private notes. `auteur.local.example.json` is the shared template. |
 | `build/`, `addon/build/`, `*.asi`, `*.dll`, `*.exe`, `*.lib`, `*.obj`, `*.pdb` | Build output. |
 | `mcp/knowledge/raw/`, `mcp/knowledge/data/` | Game data dumps, the wiki mirror, decompiled game scripts, clip and ped catalogues. They are Rockstar's, the wiki's contributors' or unlicensed third parties': not ours to redistribute. |
 | `mcp/data/` | What one machine's game reported, per game build. |

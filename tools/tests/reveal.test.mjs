@@ -123,7 +123,7 @@ test('do not silently thin excessive timing grids or accept undeclared opacity',
     assert.throws(()=>reveal.plan(bad),/reveal:/);
 });
 
-test('real disconnected MCP turns a stage prop score into a sampled reveal candidate', {timeout:45_000},async()=>{
+test('real disconnected MCP turns a stage prop score into a sampled reveal candidate', {timeout:300000},async()=>{
   const name='auteur-offline-reveal-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

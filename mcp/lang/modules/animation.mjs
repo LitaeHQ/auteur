@@ -1,7 +1,13 @@
 // Clip requests use the game's own task and read back the exact dictionary/clip pair.
 import { callbackProblem } from '../callback-report.mjs';
+import { LIGHT, STOP, stem } from '../../knowledge/clips_words.mjs';
 
 export const api = [{
+  name: 'anim.clips', sig: 'anim.clips(wordsOrName, { limit = 20, clipsPerDict = 12 } = {})',
+  returns: '{ available, dicts: [{ dict, clipCount, clips: [{ clip, duration, loops?, kind?, moves?, layer?, with? }] }], found?, exact?, close?: [{ ..., missing }], named?: [{ dict, state, note, ask }], reason? }',
+  tags: ['animation', 'animations', 'clip', 'clips', 'dictionary', 'search animations', 'find an animation', 'which animations are there', 'animation of a person', 'how long is an animation', 'does it loop', 'upper body', 'two people', 'pose', 'gesture', 'emote', 'sit', 'sitting', 'lean', 'smoke', 'smoking', 'phone', 'piano', 'bar', 'dance', 'lie down', 'someone', 'person', 'wall', 'chair', 'available', 'length'],
+  summary: 'Offline. Search every animation clip in the game\'s files by plain words ("sit at a bar", "play the piano"), by a dictionary\'s name or by a piece of one, best first. Of each clip: duration in seconds; loops (by its name: base, idle, loop); kind (person, face, animal, camera, object) and moves (the prop or vehicle that goes with it); layer (upper body, arms, head, additive), where the files tell; with (the clips of the others in the same moment). found is how many dictionaries fit when there are more than shown. When none has every word, dicts is empty and close has the nearest with the words they miss. named says of a dictionary without clips whether this build has it, and ask is the call that asks the running game. Play one with anim.play(ped, dict, clip).',
+  example: 'const r = await anim.clips("lean on a wall", { limit: 5 }); return r.dicts.map(d => [d.dict, d.clips[0].clip, d.clips[0].duration, d.clips[0].loops])' }, {
   name: 'anim.pair',
   sig: 'await anim.pair(a, b, what = "handshake", { spacingM, durationMs, place = true, hold = true, tries = 4, withinM = 0.3, bone = "SKEL_R_Hand", picture = false } = {})',
   returns: '{ ok, state: "verified" | "partial" | "failed", reason?, value: { dict, clips: [forA, forB], spacingM, contact: { minM, atMs, heldMs, samples, longestGapMs, everyFrame, clipsApartMs, bodiesM: [atStart, atClosest], palmsM?, palmsOffM?: [along, across, up] }, bodyM, picture?: { handsM, subjects, warning?, error? }, actors, tried: [{ dict, clips, spacingM, state, contact?, reason? }] } }',
@@ -77,16 +83,30 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError, me }) {
     try { return load.value?.loaded ? await action('play', ped, dict, clip, opts) : load; }
     finally { if (load.value?.waitedMs != null) await globals.anim.dictionary(dict, 'remove'); }
   }
+  // Which clip of a dictionary shows what was asked, less is better. A scene named after an action ("wave_over") also holds the
+  // waiting before and the parts of other people in it; a clip that carries the word itself, or the body of a scenario
+  // (ambient@scenarios@...@base), is the action.
+  function likely(words, dict, clip, seated) {
+    const stems = words.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !STOP.has(w) && !LIGHT.has(w)).map(stem);
+    const own = clip.toLowerCase().split(/[^a-z0-9]+/).map(stem), scenario = /^ambient@scenarios@/.test(dict);
+    let n = 0;
+    if (!scenario && stems.length && !stems.some(w => own.includes(w))) n += 4;
+    if (!scenario && /(^|_)(idle|wait|enter|exit|trans|intro|outro)(_|$)/.test(clip) && !stems.includes('idle')) n += 6;
+    if (!seated && /driver|passenger|in_vehicle/.test(clip + dict)) n += 5;
+    if (!/sit/.test(words) && /@sitting|(^|_)sit(_|$)/.test(dict + '_' + clip)) n += 5;
+    if (/^gameplay@gestures@/.test(dict)) n -= 1;  // made to be shown by anybody, anywhere
+    return n;
+  }
   async function perform(ped, words, { attempts = 3, durationMs = 5500, checkMs = 350 } = {}) {
     if (typeof words !== 'string' || !words.trim() || !Number.isInteger(attempts) || attempts < 1 || attempts > 8 ||
         !Number.isInteger(checkMs) || checkMs < 0 || checkMs >= durationMs)
       throw new GtaError('Provide search words, 1..8 attempts and checkMs from 0 to less than durationMs');
-    const matches = await globals.anim.clips(words, { limit: 20, clipsPerDict: attempts });
-    const tried = [];
+    const matches = await globals.anim.clips(words, { limit: 60, clipsPerDict: Math.max(attempts, 12) });
+    const tried = [], seated = !!(await globals.native.IS_PED_IN_ANY_VEHICLE(await handleOf(ped), false).catch(() => 0));
     const candidates = matches.dicts.filter(d => !/^hash_/i.test(d.dict))
-      .flatMap(d => d.clips.map(({ clip, duration }, rank) => ({ dict: d.dict, clip, duration, rank })))
+      .flatMap((d, order) => d.clips.filter(c => !c.kind || c.kind === 'person' || c.kind === 'unknown').map(({ clip, duration }, rank) => ({ dict: d.dict, clip, duration, order: likely(words, d.dict, clip, seated) + rank + order / 8 })))
       .filter(c => valid(c.clip) && (!c.duration || c.duration * 1000 > checkMs))
-      .sort((a, b) => a.rank - b.rank);
+      .sort((a, b) => a.order - b.order);
     for (const { dict, clip } of candidates.slice(0, attempts)) {
       const start = await play(ped, dict, clip, { durationMs });
       const row = { dict, clip, state: start.state, reason: start.reason };
@@ -432,7 +452,8 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError, me }) {
       try {
         let now = 0;
         while ((now = await phase()) < fraction) { if (Date.now() - t0 > limit) return { error: 'the clip did not reach the clasp' }; await sleep(15); }
-        const im = await globals.shot({ fresh: true }), [ha1, hb1] = await Promise.all([a.bones([bone]), b.bones([bone])]), u = ha1.bones?.[0]?.pos, v = hb1.bones?.[0]?.pos;
+        // The hands are read while the picture is taken, and nothing else is asked of it: they let go a moment later.
+        const [im, ha1, hb1] = await Promise.all([globals.shot({ fresh: true, verdict: false }), a.bones([bone]), b.bones([bone])]), u = ha1.bones?.[0]?.pos, v = hb1.bones?.[0]?.pos;
         const heads = [a, b], at = await Promise.all(heads.map(x => x.pos()));
         const seen = await globals.native.batch(at.flatMap(q => [q, [q[0], q[1], q[2] + 0.75]]).map(q => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [q, { buf: 8 }, { buf: 8 }] })));
         const on = r => { const x = r?.bufs?.[0]?.floats?.[0], y = r?.bufs?.[1]?.floats?.[0]; return r?.value !== false && x >= 0 && x <= 1 && y >= 0 && y <= 1; };
@@ -559,6 +580,20 @@ export function claspVerdict(contact, { withinM = 0.3, grips = false, everyFrame
 }
 
 export const checks = [
+  { name: 'game: a clip found by plain words is in the game with the length the catalogue says, and a name that is not in this build is not', in: ['game'], changes: true, timeoutS: 90, code: `
+    const found = await anim.clips("play the piano", { limit: 12 });
+    const one = found.dicts.flatMap(d => d.clips.map(c => ({ dict: d.dict, ...c }))).find(c => c.kind === "person" && c.duration > 5);
+    const missing = await anim.clips("gameplay@ai_combat@cop_m@longarm@base@crouch@hold@stance_lw");
+    const [x, y, z] = await me.pos(), ped = await spawn.ped("cs_cal", { hold: true, at: [x + 3, y + 3, z] }), id = n => ({ joaat: n });
+    try {
+      const played = await anim.play(ped, one.dict, one.clip, { durationMs: 6000 });
+      const read = async () => (await native.batch([["GET_ENTITY_ANIM_CURRENT_TIME", ped, id(one.dict), id(one.clip)], ["GET_GAME_TIMER"]])).map(Number);
+      await sleep(200); const [p, t] = await read(); await sleep(2000); const [q, u] = await read();
+      const seconds = (u - t) / 1000 / (q - p), has = async d => (await anim.dictionary(d, "status")).value.exists;
+      log({ one, state: played.state, seconds, missing: missing.reason });
+      return played.value.playing === true && Math.abs(seconds / one.duration - 1) < 0.05 && await has(one.dict) === true
+        && missing.dicts.length === 0 && missing.named[0].state === "absent" && await has(missing.named[0].dict) === false;
+    } finally { await ped.delete(); }` },
   { name: 'game: two people shake hands in one call: the clip pair is found, the spacing set, and the contact of their hands measured; a pair that misses says by how much', in: ['game'], changes: true, code: `
     const [x, y, z] = await me.pos();
     const a = await spawn.ped("cs_cal", { hold: true, at: [x + 3, y + 5, z] }), b = await spawn.ped("cs_brian_heder", { hold: true, at: [x + 7, y + 9, z] });
@@ -601,9 +636,9 @@ export const checks = [
     const managed = await anim.scene.play("auteur_test", { wait: "start" });
     const ped = await spawn.ped("cs_mandy");
     try {
-      const r = await anim.sequence({ actors: { lead: ped }, duration: .4, cues: [
+      const r = await anim.sequence({ actors: { lead: ped }, duration: 1.4, cues: [
         { at: 0, actor: "lead", scenario: "0xDFDDCBB6", options: { atPosition: true } },
-        { at: .2, run: async () => (await ped.scenarioState()).value.active }] });
+        { at: 1.2, run: async () => (await ped.scenarioState()).value.active }] });
       log(r.state, r.reason, r.cleanup);
       return managed.state === "failed" && typeof managed.reason === "string" &&
         r.cues[1]?.result === true && !(await ped.scenarioState()).value.active;

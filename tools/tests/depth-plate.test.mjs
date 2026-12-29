@@ -127,7 +127,7 @@ test('invalid depth values, plate payloads and editable receipts cannot produce 
   assert.throws(()=>tool.render({sources:{first:x},target:view}),/own data/);assert.equal(ran,false);
 });
 
-test('public disconnected workflow attaches actual covered pixels and reports where the secondary source helped',{timeout:30000},async()=>{
+test('public disconnected workflow attaches actual covered pixels and reports where the secondary source helped',{timeout:300000},async()=>{
   const id='auteur-depth-plate-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

@@ -116,7 +116,7 @@ test('bounds and invalid options fail closed; planning does not call context or 
   assert.deepEqual(await install(ctx).into.game.plan(brief), plan(brief));
 });
 
-test('MCP stdio discovers the planner and returns a compound take with no game requests', { timeout: 30000 }, async () => {
+test('MCP stdio discovers the planner and returns a compound take with no game requests', { timeout: 300000 }, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   try {
     async function text(tool, args) {

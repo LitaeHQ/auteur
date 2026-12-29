@@ -40,8 +40,19 @@ function scene() {
   const car = Object.assign(panel('car'), {
     xyz: [8, 11, 3], deg: [0, 0, 90], box: { min: [-1, -2, -0.5], max: [1, 2, 1.5] },
   });
+  const read = async ({ name, args: [e] }) => {
+    switch (name) {
+      case 'DOES_ENTITY_EXIST': return await e.exists();
+      case 'GET_ENTITY_COORDS': return await e.pos();
+      case 'GET_ENTITY_ROTATION': return e.deg.map(x => x * RAD);
+      case 'IS_ENTITY_ATTACHED': return !!e.parent;
+      case 'GET_ENTITY_ATTACHED_TO': return e.parent && { handle: e.parent.handle };
+      default: throw Error('unexpected call: ' + name);
+    }
+  };
   const { globals: { place } } = install({
-    GtaError: Error, handleOf: async e => e.handle,
+    GtaError: Error, handleOf: async e => e.handle, sleep: async () => { car.settle?.(); },
+    calls: async list => { const out = await Promise.all(list.map(read)); car.drop?.(); return out; },
     round: (x, n) => Number(x.toFixed(n)), vec: v => v,
     globals: { spatial: { modelBox: async e => e.box } },
     async call1(name, e, v) {
@@ -225,4 +236,21 @@ test('round-off at the boundary does not reject the requested pose', async () =>
   b.afterAttach = () => { b.xyz[2] += 0.05; };
   const s = await place.align(b, car, { face: 'top', tolM: 0.05 });
   assert.equal(s.state, 'verified', s.reason);
+});
+
+test('a fit is read in one frame, so a car that is still dropping does not leave its part behind', async () => {
+  const { place, car, panel } = scene(), a = panel('a');
+  // After every request the car is lower, and the part on it with it. Asked one after the other they were 0.67 m apart.
+  car.drop = () => { car.xyz[2] -= 0.3; if (a.parent) a.xyz[2] -= 0.3; };
+  const r = await place.fit(a, car, { face: 'top', scale: 'none' });
+  assert.deepEqual([r.state, r.measured.posErrorM], ['verified', 0]);
+});
+
+test('a part that takes a frame to follow its new parent is waited for, one that never does is not called fitted', async () => {
+  for (const [frames, state] of [[2, 'verified'], [99, 'partial']]) {
+    const { place, car, panel } = scene(), a = panel('a'); let left = frames, there;
+    a.afterAttach = () => { there = a.xyz; a.xyz = [12, 4, 8]; };
+    car.settle = () => { if (!--left) a.xyz = there; };
+    assert.equal((await place.fit(a, car, { face: 'top', scale: 'none' })).state, state);
+  }
 });

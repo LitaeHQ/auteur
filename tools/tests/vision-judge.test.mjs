@@ -63,7 +63,7 @@ test('a car stands on its tyres, whatever air there is under its body', () => {
 });
 test('pictures taken too far apart do not show an interface', () => { const f = film(stand(still), { hud: true }); f.T.hud.apartMs = 9000; assert.equal(ask(f, 'the red car').of('clean').verdict, 'cannot tell'); });
 test('what it cannot measure it says, and one picture shows nothing happening', () => {
-  const a = ask(film(stand(still)), 'the sad woman gets into the car'); assert.deepEqual(a.notJudged, ['sad']); assert.equal(a.of('enter').verdict, 'cannot tell'); assert.equal(a.verdict, 'cannot tell');
+  const a = ask(film(stand(still)), 'the elegant woman gets into the car'); assert.deepEqual(a.notJudged, ['elegant']); assert.equal(a.of('enter').verdict, 'cannot tell'); assert.equal(a.verdict, 'cannot tell');
   assert.equal(ask(film(stand(still)), 'the horse stands there').of('present').verdict, 'no');
 });
 test('without the pictures of the empty scene nothing is said to be seen', () => {
@@ -77,7 +77,7 @@ test('a word that turns the meaning round is judged turned round, or left open; 
   for (const [s, v] of [['two people stand there', 'no'], ['fewer than two people', 'yes'], ['at least one person', 'yes'], ['more than one person', 'no'], ['only one person', 'yes']]) assert.equal(of(red, s), v, s);
   // Words nobody counted on: whatever they mean, the answer is neither yes nor its opposite.
   for (const w of ['anything but', 'far from', 'scarcely', 'all but', 'frobnicately un']) for (const f of [red, blue]) assert.equal(of(f, `the car is ${w} red`), 'cannot tell', w);
-  const sad = ask(red, 'the sad woman stands next to the red car'); assert.ok(sad.r.filter(x => !x.assumed).every(x => x.verdict === 'yes')); assert.equal(sad.verdict, 'cannot tell'); assert.ok(sad.unsure.some(x => /sad/.test(x)));
+  const odd = ask(red, 'the elegant woman stands next to the red car'); assert.ok(odd.r.filter(x => !x.assumed).every(x => x.verdict === 'yes')); assert.equal(odd.verdict, 'cannot tell'); assert.ok(odd.unsure.some(x => /elegant/.test(x)));
   // What a request takes for granted does not contradict what it says.
   assert.ok(!expected(CAST, claimsOf('the woman stands behind the car', CAST).claims).some(c => c.kind === 'uncovered' && c.who === 'woman'));
 });

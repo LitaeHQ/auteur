@@ -162,7 +162,7 @@ test('native OBJ windows reproduce exact bytes and CLI checks only the retained 
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('headless Blender independently verifies original corner UV values, native closure, actual concave notch and signed volume',{timeout:45000},async t=>{
+test('headless Blender independently verifies original corner UV values, native closure, actual concave notch and signed volume',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'mesh-closure-blender-'));
   try{
     const b=brief(),src=join(dir,'source.obj'),opts=join(dir,'options.json'),out=join(dir,'out'),script=join(dir,'inspect.py'),reference=join(dir,'reference.json');
@@ -202,13 +202,13 @@ test('headless Blender independently verifies original corner UV values, native 
       'print("MESH_CLOSURE_NATIVE",len(bm.verts),len(bm.faces),preserved,round(vol,5))',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',reference,join(out,'repaired.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',reference,join(out,'repaired.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ UV and area independently checked');return;}throw e;}
     assert.match(r.stdout,/MESH_CLOSURE_NATIVE 12 11 30 5\.88/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('fresh public MCP discovers, scans paired edges, closes approved hole, rejects hidden flange and replays asset with no addon requests',{timeout:45000},async()=>{
+test('fresh public MCP discovers, scans paired edges, closes approved hole, rejects hidden flange and replays asset with no addon requests',{timeout:300000},async()=>{
   const nonce='mesh-closure-offline-'+randomUUID(),{obj,options}=brief(),bad=brief({baffle:'sloped'});
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

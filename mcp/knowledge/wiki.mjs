@@ -75,7 +75,7 @@ export function render({title,pageid,raw}){
   if(/\{\{(?:VI[|}]|released\s*\|\s*game\s*=\s*VI\b)/i.test(clean))games.add('VI')
   return {title,pageid,url:urlFor(title),categories,games:[...games],infobox,type,text:plain(body)}
 }
-let db,ranked,passages
+let db,ranked,rankedVI,about,passages
 function open(){
   if(!db&&existsSync(file))db=new DatabaseSync(file,{readOnly:true})
   return db
@@ -111,13 +111,25 @@ export function* candidates(){
     if(meta.type)yield {...meta,text:db.prepare('SELECT body FROM docs WHERE rowid=?').get(row.id).body}
   }
 }
+// One page of the copy on this computer by its title, never from the network.
+export function localPage(title){
+  const row=open()?.prepare('SELECT meta,id FROM pages WHERE title=? ORDER BY vi DESC').get(title)
+  return row?{...JSON.parse(row.meta),text:db.prepare('SELECT body FROM docs WHERE rowid=?').get(row.id).body}:null
+}
 export function localSearch(query,{limit=8,game='VI'}={}){
   const q=norm(query)
   if(!q||limit<=0||!open())return []
   const match=q.split(' ').slice(0,16).map(x=>'"'+x+'"').join(' AND ')
   // Ranked by their numbers alone; the passage of a page is read when somebody looks at it. With both in one query it
   // was made for every page that matched, most of the time a search took.
-  const rows=(ranked??=db.prepare("SELECT pages.id id,meta FROM docs JOIN pages ON pages.id=docs.rowid WHERE docs MATCH ? ORDER BY pages.title=? DESC, CASE WHEN ?='VI' THEN vi ELSE instr(meta,?)>0 END DESC,bm25(docs,15,1) LIMIT ?"))
+  // The pages about the game of today are listed once: that mark stands behind the longest text of a page, and reading it
+  // for every page that matched was again most of the time.
+  if(game==='VI'&&!rankedVI){
+    db.exec('CREATE TEMP TABLE vi_pages(id INTEGER PRIMARY KEY); INSERT INTO vi_pages SELECT id FROM pages WHERE vi=1')
+    rankedVI=db.prepare('SELECT docs.rowid id FROM docs WHERE docs MATCH ? ORDER BY docs.rowid IN (SELECT id FROM pages WHERE title=?) DESC,docs.rowid IN (SELECT id FROM vi_pages) DESC,bm25(docs,15,1) LIMIT ?')
+    about=db.prepare('SELECT id,meta FROM pages WHERE id=?')
+  }
+  const rows=game==='VI'?rankedVI.all(match,query,limit).map(r=>about.get(r.id)):(ranked??=db.prepare("SELECT pages.id id,meta FROM docs JOIN pages ON pages.id=docs.rowid WHERE docs MATCH ? ORDER BY pages.title=? DESC, CASE WHEN ?='VI' THEN vi ELSE instr(meta,?)>0 END DESC,bm25(docs,15,1) LIMIT ?"))
     .all(match,query,game,JSON.stringify(game),limit)
   passages??=db.prepare("SELECT snippet(docs,1,'','','…',24) text FROM docs WHERE docs MATCH ? AND rowid=?")
   return rows.map(({id,meta})=>{

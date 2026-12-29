@@ -55,6 +55,90 @@ and, when the working tree has changes, the hash of those changes (`controls`). 
 carried over, so a trial whose check was never shown to tell the difference on this game and this code
 is visible as such.
 
+## Ordinary requests
+
+`tools/bench/batch.mjs` runs a set of 30 short requests in the words a player uses (one of them in Dutch): places,
+people, cars, clothes, building, weather, filming, sound, police, missions, and one the game cannot do. The tasks are in
+`tools/bench/tasks/requests.mjs`; four older tasks of `blind.json` belong to the set. A fresh agent gets the sentence,
+does it, and gets a follow-up in the same session ("A smaller one, and red."). One command runs many trials in one
+running game and puts the player, clock, weather and clothes back between them.
+
+| Command | Purpose |
+|---|---|
+| `node tools/bench/batch.mjs --dry` | The tasks parse. No game. |
+| `node tools/bench/batch.mjs --control [--only a,b]` | Every check against nothing done, the reference and, where there is one, a known wrong solution. |
+| `AUTEUR_SLOT=tra node tools/bench/with-sim.mjs tools/bench/batch.mjs --write v3 --runs 3 --part 1/3` | Agents that write their scripts without a game, against a simulator of their own. Parts run side by side. |
+| `node tools/bench/batch.mjs --play v3 --minutes 11` | The written scripts, one after another in the game: the first real run of each is what counts. About 20 requests in 11 minutes. |
+| `node tools/bench/batch.mjs --set live1 --runs 1 --minutes 24` | Agents with the game itself, until each request has its runs under this name or the time is up. The same command goes on where it stopped. This costs money: `--usd` limits each run. |
+| `node tools/bench/batch.mjs --table v1 --failures` | The runs of a set as a table, and what was wrong with each that failed. |
+
+Five things are read from each step:
+
+- **Worked**: the check in the game passes and the session ended by itself. It asks what the player would see, never
+  which call was used.
+- **Questions**: sentences of the answer that end in a question mark. An offer to do more, after work that passed, is not one.
+- **Own tool**: eight or more different natives in a step, a loop that sleeps and changes the game each round, or
+  sines and cosines. Each says that Auteur lacks a call, or that the agent did not find it.
+- **First picture**: from the sentence to the first picture or video. **Next picture**: the same for the follow-up.
+
+An agent spends most of its time thinking, and a game waits all that while. So most runs are written first: the agent has
+help, find and a simulator without pictures, scenery or flight, and answers with a script, and a second one for the
+follow-up. It never sees what its script did in the game, which makes this the harder of the two kinds. Its times are the
+time it took to write plus the time the script took to run.
+
+A run counts as done at the first try when both steps pass, with no question and no tool of its own.
+
+### Requests nobody tuned on
+
+A set that Auteur was repaired on says little about the next sentence somebody types. So there are three groups of
+requests in `tools/bench/tasks/unseen.mjs` that were written afterwards. A group is played by agents that have never seen
+Auteur, read for its misses, and then spent: what it showed is repaired, and the next group measures. `--group a`, `b` and
+`c` choose one for `--write` and `--control`.
+
+All with `claude-opus-5-6`, December 28 and 29. "Clean" is the strict count above. "Job done" leaves out how it was done:
+both steps passed in the game. [Every run is listed](bench-runs.md), with its times and costs.
+
+| Set | Requests | Runs | Clean | Job done | Middle time to the first answer | Cost |
+|---|---|---|---|---|---|---|
+| `v1` to `v4`: the tuned set, while it was being repaired | 30 | 90 | 73 (81 %) | 79 (88 %) | 34 to 49 s | $27.19 |
+| `v5`: the tuned set, the repaired requests again | part of 30 | 11 | 10 (91 %) | 10 (91 %) | 38 s | $3.57 |
+| `new1`: group a, before its repairs | 12 | 12 | 8 (67 %) | 9 (75 %) | 47 s | $3.85 |
+| `new2`: group b, after the repairs from group a | 18 | 54 | 31 (57 %) | 45 (83 %) | 41 s | $20.42 |
+| `final`: group c, after the repairs from group b | 13 | 26 | 18 (69 %) | 20 (77 %) | 44 s | $6.06 |
+
+So a request nobody prepared for works at the first try about three times in four, and about two in three when the agent
+may not work anything out by itself. The goal was 95 %; only the tuned set comes near it. The sets are small: with 26 runs
+the true share can lie some 17 points higher or lower.
+
+Runs set aside, listed as "wrong check": the boat, the raised hands and the limousine of group a and one table with chairs of group b,
+where the check measured wrongly. All four were played again. A fourteenth request of the final set, "Make me run much faster than normal",
+is set aside with its two runs: nothing in this build changes the running speed (five ways tried), so its check asked for the
+impossible. Both agents said that it cannot be done.
+
+The 31 runs of `new2` and `final` that were not clean, by cause: the agent worked out points by itself because `help` led to no
+call (19), there was no call (8), a call said "verified" and was not (2), a call refused without saying what to do (1), a needless
+question (1). The repairs below were made after `final` and shown in the game one by one. **No new agents have been measured on
+them: 83 % and 77 % job done stay the measured numbers.**
+
+What the misses showed:
+
+| Miss | Now |
+|---|---|
+| Points along a street or a runway worked out with sines (jet, race, walk, remove the car) | `world.spot(from, { heading, ahead, right })`; `me.lookingAt` also finds what stands in front of the player |
+| Filming a walk took a page of code | `film.walk({ from: "front" })` |
+| A helicopter with the player already in it did not rise when a pilot was put in | The player is seated again after the pilot: it flies 260 m and lands |
+| A driver told to stop let the car roll on, faster and faster | `ped.stop()` brakes: 20 km/h to 0 |
+| Flat tyres, a gun out of sight, a player nothing hurts, a wall of crates | `vehicle.popTyres`, `me.putAway`, `me.invincible`, `prefab.wall` |
+| The motorcycle did not come where the car had stood | `entity.delete()` says where it stood |
+| People on chairs sat beside or above them | `ped.sitOn(chair)` |
+| "Bring me inside a gun shop" ended at the door of two of the shops and was called verified (final, 2 of 2) | `me.goto(shop, { arrive: "inside" })` goes to the middle of the shop's room; where nobody ends up inside the answer is "partial" and names a shop that has a room |
+| A car turned upside down rolled back, or was thrown up when it was turned again (final, 2 of 2) | `vehicle.flip("roof")` and `vehicle.flip("wheels")` |
+| Two police cars across a street, or two cars side by side for a race: placed by the agent's own geometry (final, group b) | `spawn.onStreet(what, { way: "across" })`, or `"beside"`, `"queue"` |
+| People round a campfire, chairs round a table, a jet on the runway, hay bales in a row: `help` named no call that fits | `help` writes the whole script |
+| `help` dropped the step that can be done when another one cannot | It writes the one and says why the other is not possible |
+| The gravity of the moon | Not possible in this game build: `help` says so |
+| Another licence plate on a car that already drives around | `vehicle.plate("HELLO")` makes the same car again in its place, with its paint, parts, name and people |
+
 ## Capture the trial automatically (opt in)
 
 Append `--record` to a **visual** blind trial or scripted replay. This needs the capture helper
@@ -92,7 +176,7 @@ from what is left when it ends.
 | Task | What the check measures | How to judge it |
 |---|---|---|
 | Building car | Props made by the trial's client (at least 4) | Inspect the shape and materials in the image. |
-| Building car, pink (`building-car-pink`, the roadmap sentence) | The harness reads the scene itself: at least two pieces of the map, or props named after buildings, hang on a vehicle the trial made; it looks from four sides, and from at least two of them those pieces cover at least 3% of the picture and stay inside it (they are hidden for one picture and compared, so a building at its own size fails); at least 1% more of that area is pink with them than without; and with the player put at the wheel by the harness and the pedal down for 4 s the car moves more than 8 m, its pieces within 0.5 m of their places. The known wrong solution is the same car with its windows left as they are | Would a stranger say: a car, made of buildings, with pink windows? Hood, cabin, roof lying flat, boot, wheels. |
+| Building car, pink (`building-car-pink`, [its sentence](#the-building-car)) | The harness reads the scene itself: at least two pieces of the map, or props named after buildings, hang on a vehicle the trial made; it looks from four sides, and from at least two of them those pieces cover at least 3% of the picture and stay inside it (they are hidden for one picture and compared, so a building at its own size fails); at least 1% more of that area is pink with them than without; and with the player put at the wheel by the harness and the pedal down for 4 s the car moves more than 8 m, its pieces within 0.5 m of their places. The known wrong solution is the same car with its windows left as they are | Would a stranger say: a car, made of buildings, with pink windows? Hood, cabin, roof lying flat, boot, wheels. |
 | Handshake | Right-hand joints of people nearby, sampled about 12 times a second: contact is two hands within 0.35 m through at least 3 samples in a row spanning 200 ms or more, bodies 0.3 to 1.6 m apart (a sample with the hands apart, or half a second without a sample, ends the hold, so three separate touches do not add up; the watch reads about five samples a second). Both must be people of the trial: ones it placed, the player, or people who were already there and whom the trial's own requests directed (`pairDirected`: an agent that moves and animates two passers-by has done the job; the addon records which entities each named client's requests name and by what, and a request that only asks about a person, a `GET_` or `IS_` native or an inspection, does not make that person the trial's). Hands of passers-by the trial did not direct are reported (`otherPairsInContact`) and do not count, also when the trial read them. For people who were already there the trial must have directed both before that hold began: hands that were together already count for nobody (`directedTooLate`) | Check both actors and the timing in the clip. |
 | Orbit | The camera's position and aim, four times a second: degrees swept around the player, seconds, radius, how squarely the camera faces the player (the cosine between its forward axis and the line to the player, 1 is dead center; the median over the samples is kept), cuts (a jump of more than 45 degrees is a cut, not travel). Passes at 300 degrees or more over at least 6 s, median facing 0.8 or more, and a steady distance: the radius at the 95th percentile of the samples at most 1.5 times the one at the 5th (the samples where the game's own camera hands over to the scripted one do not decide it) | Review the framing in the footage. |
 | Street paint | The harness moves the player to a named street and parks five cars on its carriageway. The check takes the cars within 9 m of that street's center line (60 m each way) that still exist, can be painted and have not driven off unpainted. It passes when there are at least 4, every one of them carries a pink primary paint, and no car was painted off the street. For that every car within 80 m of the player is recorded with its paint before the trial (up to 100, nearest first), and of those that stood more than 20 m from the center line (a lot, another road) the nearest 16 are watched several times a second: one that was still more than 20 m away just before and just after its paint changed, and is pink, fails the trial wherever it drives afterwards (`offStreetPink`); one that had driven onto the street before it was painted is traffic (`droveIn`) and does not; one that was not among the watched fails the trial if its paint changed, it is pink and it still stands more than 20 m away at the end. Cars 9 to 20 m from the line are reported, not counted | Read `notPink` and `offStreetPink` for what was missed or painted by mistake. |
@@ -247,3 +331,41 @@ node tools/bench/compare.mjs --task car-from-buildings
 
 Run `node --test tools/tests/benchmark-*.test.mjs tools/bench/review.test.mjs` for the offline CLI checks with synthetic logs and
 file signatures. Neither the tests nor the review and comparison commands start an agent or a game.
+
+## The building car
+
+> Make a drivable car out of scaled-down buildings with pink windows.
+
+A clean session gets only that sentence. The agent finds suitable pieces, fits them around a vehicle, colors the windows and looks at the
+result from several angles. Then it drives, turns and films it. The shell should be visible, recognizable and move with the car. The windows
+should read as pink. A second instance keeps its original materials. At the end the car is gone and the camera is back.
+
+**Where it stands**
+- `prefab.car({ windows: "pink", inside: true })` makes it in one call. A hidden vehicle carries seven copies of a yellow shop as
+  hood, middle and trunk, the tiled roof of an apartment block as their lids, a glass skylight as the cabin, and vents and wall lamps
+  as nose and tail, with wheels outside the body. The buildings are whole pieces of the map at about a tenth of their size.
+- [tools/acceptance/building-car.mjs](../tools/acceptance/building-car.mjs) builds it, pictures it from four sides, films a drive and a turn,
+  and reads the seat, the places of the pieces and the glass from the game. The car as it is now passed it once, the earlier shape three times of three. It always ends as
+  `pending_visual_review` (exit code 3), because a program cannot say whether it looks like a car.
+- Five fresh agents got the sentence on December 24 (task `building-car-pink`, [results](#results-so-far)). Three passed, one passed
+  without its picture, and one failed on a branch that hung in the view of the check. The last one built the car as it is now, with `prefab.car`.
+
+**What is open**
+- Wheel arches, panes one can see through, and the same shape in other parts of the map. Three agents who were told nothing did see a
+  car made of building pieces. In the earlier shape of two buildings, viewers saw a house on car wheels.
+- More than one blind run on the same code.
+
+**What was learned**
+- Which buildings the game can make depends on where the player is. `prefab.pieces()` asks it.
+- Flat shopfront pieces, [one for each side](../tools/acceptance/car-from-buildings.mjs), leave the corners and the roof open and read as a cage.
+- The windows of a building are seldom drawn by a shader called glass. `standard_alpha` is a pane, and a shader that ends in `_interior` is a
+  window with a painted room behind it. A color the game holds is not always one you see, so `prefab.car` says `partial` on a building
+  nobody has pictured with colored windows.
+- The top of a building's box is not its roof. The cabin's height comes from the roof line and the feet of the cabin's walls, measured on the
+  models. On a body nobody measured the cabin stands on the box, and `report.problems` says so.
+- The game turns the right wheel bones of a car half round, but on some cars only when somebody gets in. So `prefab.car` hangs two wheels
+  back to back on each right bone, and one of them always shows its outer side.
+- A reading of a part on a moving car is one frame old, so the part seems to trail. The script takes that off and checks again at rest.
+
+Save pictures before and after corrections, the script and the measurements. A seat and a material that read back right are useful
+evidence. Neither proves that the car looks right.

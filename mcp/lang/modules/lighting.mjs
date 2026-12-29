@@ -191,7 +191,7 @@ export const checks = [{
   name: 'lighting: check two looks then restore, including after a failed take', in: ['sim'], changes: true,
   code: `
     const plan = game.lightPlan(['dawn', 'neon-rain']);
-    const first = await game.lightStudy(plan, { take: async look => ({ ok: (await game.weather()).name === look.weather }) });
+    const first = await game.lightStudy(plan, { take: async look => ({ ok: (await game.weather()).name.endsWith(look.weather) }) });
     const negative = await game.lightStudy({ time: '00:00' }, { take: async () => { throw Error('missed'); } });
     return first.state === 'verified' && first.takes.length === 2 && first.restore.hash === first.before.hash &&
       negative.state === 'partial' && /missed/.test(negative.stopped) && negative.restore.state === 'verified';`,

@@ -6,19 +6,17 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { modelKey, hex } from './natives.mjs';
+import { closedText, crashLogs, gameDirs, localSettings } from './setup.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export function logPath(h) { return path.join(h.mods_dir, 'ViceHook.log'); }
-// The mods folder of the configured game (auteur.local.json), for when no game has answered yet in this session.
+// The mods folder of the configured game (auteur.local.json, else the saved setup), for when no game has answered yet in this session.
 export function configuredModsDir() {
-  try {
-    const { gameDir } = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'auteur.local.json'), 'utf8'));
-    for (const sub of ['mods', path.join('runtime', 'mods')]) {
-      const dir = path.join(gameDir, sub);
-      if (fs.existsSync(path.join(dir, 'ViceHook.dll'))) return { mods_dir: dir };
-    }
-  } catch { /* not configured */ }
+  for (const gameDir of gameDirs()) for (const sub of ['mods', path.join('runtime', 'mods')]) {
+    const dir = path.join(gameDir, sub);
+    if (fs.existsSync(path.join(dir, 'ViceHook.dll'))) return { mods_dir: dir };
+  }
   return null;
 }
 // ViceHook 0.32 and newer leave a plugin out of the next start after its code ended the game or kept faulting. Its list has a
@@ -176,11 +174,13 @@ export function endedInFlight(h) {
 // The runtime's own crash log, where there is one. Tequila, and Vodka before it, write blocks of
 //   unix time <seconds>, process <pid>
 //   larp: unhandled exception 0xc0000005 at <module>+0x<rva> (read 0x8: nothing mapped there)
-// AUTEUR_CRASH_LOG names another file; auteur.local.json may hold "crashLog".
+// AUTEUR_CRASH_LOG names another file; auteur.local.json may hold "crashLog", and so may a saved setup (setup.save).
+// The folders named below are the older way, for a setup that does not say.
 function crashLogFiles() {
   const out = [];
   if (process.env.AUTEUR_CRASH_LOG) out.push(process.env.AUTEUR_CRASH_LOG);
-  try { const local = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'auteur.local.json'), 'utf8')); if (local.crashLog) out.push(local.crashLog); } catch { /* no local file */ }
+  if (localSettings().crashLog) out.push(localSettings().crashLog);
+  out.push(...crashLogs());
   // The test games of tools/game.ps1 keep theirs in their lanes.
   const lanes = path.join(HERE, '..', '.local', 'lanes');
   let own = [];
@@ -189,7 +189,8 @@ function crashLogFiles() {
     if (!base) continue;
     try { for (const title of fs.readdirSync(base)) out.push(path.join(base, title, 'crashes.log')); } catch { /* not this launcher */ }
   }
-  return out.filter(f => { try { return fs.statSync(f).isFile(); } catch { return false; } });
+  const seen = new Set();
+  return out.filter(f => { const key = path.resolve(f).toLowerCase(); return !seen.has(key) && seen.add(key); }).filter(f => { try { return fs.statSync(f).isFile(); } catch { return false; } });
 }
 export function crashes() {
   const out = [];
@@ -263,7 +264,8 @@ export function markedProcess(h) {
 }
 
 // The running game when nothing has answered yet (still loading, at a menu, or stuck): the process the marker names,
-// else the one started from the configured game folder. A title's launcher is not the game. null when there is none.
+// else the one started from the configured game folder. A title's launcher is not the game. null when there is none,
+// undefined when Windows did not say in time.
 export function runningGame() {
   const where = configuredModsDir();
   if (!where) return null;
@@ -274,11 +276,39 @@ export function runningGame() {
   const dirs = path.basename(dir).toLowerCase() === 'runtime' ? [dir, path.dirname(dir)] : [dir];
   try { names = dirs.flatMap(d => fs.readdirSync(d)).filter(f => /\.exe$/i.test(f) && !/launcher|setup|install|unins/i.test(f)).map(f => f.toLowerCase()); } catch { return marked; }
   try {
-    const rows = execFileSync('tasklist.exe', ['/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 8 << 20 })
-      .split(/\r?\n/).map(l => /^"([^"]+)","(\d+)"/.exec(l)).filter(m => m && names.includes(m[1].toLowerCase()));
+    // (Not tasklist: on a busy computer its full list was seen to take over 20 seconds, this one three.)
+    const rows = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-Process | ForEach-Object { $_.ProcessName + '.exe,' + $_.Id }"], { encoding: 'utf8', timeout: 60000, windowsHide: true, maxBuffer: 8 << 20 })
+      .split(/\r?\n/).map(l => /^(.+),(\d+)$/.exec(l)).filter(m => m && names.includes(m[1].toLowerCase()));
     const pids = rows.map(m => Number(m[2]));
     return pids.includes(marked) ? marked : pids[0] || null;
-  } catch { return marked; }
+  } catch { return marked || undefined; }
+}
+
+// What an agent is shown when there is no game to talk to: the reason, then how this user starts it (setup.mjs). `running`
+// is a process of the saved game folder, when one was found: a game that is still starting has no pipe yet, and an agent
+// that is told "not running" then would start a second one.
+export function closedReason(e, { mods = null, running }) {
+  if (!e.first) return e.message;
+  if (running) return `Can't reach the game, but process ${running} from the saved game folder is running and no Auteur answers. It may still be starting, be only a launcher or a test game, or have been started without Auteur.asi${mods && !fs.existsSync(path.join(mods, 'Auteur.asi')) ? ` (it is not in ${mods}: tools\\sync.ps1 installs it)` : ''}. Look at it and ask status again before you start anything: do not start the game twice.`;
+  if (running === undefined) return "Can't reach the game: no Auteur answers, and Windows did not say in time whether the game runs. Look yourself before you start it: do not start the game twice.";
+  if (mods && fs.existsSync(path.join(mods, 'Auteur.asi'))) return "Can't reach the game (the game is not running).";
+  if (mods) return `Can't reach the game (the game is not running, and Auteur.asi is not in ${mods}: tools\\sync.ps1 installs it).`;
+  return e.message;
+}
+let lookedFor = { pid: null, at: 0 };
+export function closedNow(e) {
+  const mods = configuredModsDir()?.mods_dir || null;
+  // Asking Windows for its processes takes half a second, and seconds on a busy computer. A pipe of its own (simulator, test game) is another game than this one.
+  const ask = e.first && mods && !process.env.AUTEUR_PIPE && process.env.AUTEUR_OFFLINE !== '1';
+  if (ask && Date.now() - lookedFor.at > 5000) lookedFor = { pid: runningGame(), at: Date.now() };
+  const running = ask ? lookedFor.pid : null;
+  return { why: closedReason(e, { mods, running }), how: closedText(Date.now(), running !== null) };
+}
+// Any error of a tool as text, with the above when there is no game.
+export function explain(e) {
+  if (!e?.closed) return (e && e.message) || String(e);
+  const { why, how } = closedNow(e);
+  return `${why}\n${how}`;
 }
 
 // The marker (Auteur.now): the native this game process is inside right now, or null when it is between calls.
@@ -294,8 +324,8 @@ export function insideNative(h) {
 }
 
 export function screenshot(h, { maxWidth = 1280 } = {}) {
-  // The headless simulator exercises attachment transport with a labelled, one-pixel fixture.
-  if (h.simulator) return { mimeType: 'image/png', note: 'Simulator fixture', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
+  // The headless simulator exercises attachment transport with a labelled, one-pixel RGB fixture.
+  if (h.simulator) return { mimeType: 'image/png', note: 'Simulator fixture', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNomLAAAANEAbF61zYUAAAAAElFTkSuQmCC' };
   if (!h.pid) return Promise.reject(new Error('the game is not running, so there is no window to picture'));
   const out = path.join(os.tmpdir(), `auteur-shot-${process.pid}-${Date.now()}.jpg`);
   return new Promise((resolve, reject) => {

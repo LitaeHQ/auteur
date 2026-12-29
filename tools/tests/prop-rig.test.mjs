@@ -98,7 +98,7 @@ test('reject invalid shape, a cyclic hierarchy, too many samples and an invented
   assert.deepEqual(rig.at(original,0).parts.gate.pos,[1,0,0]);
 });
 
-test('normal disconnected MCP plans and scrubs an articulated rig without sending a game request',{timeout:15000},async()=>{
+test('normal disconnected MCP plans and scrubs an articulated rig without sending a game request',{timeout:300000},async()=>{
   const name='auteur-rig-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

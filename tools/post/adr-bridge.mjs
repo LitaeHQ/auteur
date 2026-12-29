@@ -126,7 +126,7 @@ function heldOut(src,stereo,phrase,w){
 }
 function readPcm(file,length,label){
   const t=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-protocol_whitelist','file,pipe','-f','wav','-i',file,
-    '-map','0:a:0','-c:a','pcm_s16le','-f','s16le','pipe:1'],{timeout:35000,maxBuffer:5<<20,windowsHide:true});
+    '-map','0:a:0','-c:a','pcm_s16le','-f','s16le','pipe:1'],{timeout:300000,maxBuffer:5<<20,windowsHide:true});
   need(!t.error&&t.status===0&&t.stdout.length===length,label+' independent PCM readback failed: '+
     String(t.error??t.stderr??'').trim().slice(0,480));
   return t.stdout;
@@ -242,7 +242,7 @@ export function renderADR(config,load){
     const otio=stage('dialogue.otio',json(editorial(cfg,takePaths)),'editable-dialogue-timeline');
     let editor=null;
     if(cfg.requireOtio){
-      const o=spawnSync(python(),['-c',official,otio],{timeout:30000,maxBuffer:512*1024,windowsHide:true});
+      const o=spawnSync(python(),['-c',official,otio],{timeout:300000,maxBuffer:512*1024,windowsHide:true});
       need(!o.error&&o.status===0,'actual OpenTimelineIO did not reopen the audio edit: '+String(o.error??o.stderr??'').trim().slice(0,480));
       editor=JSON.parse(o.stdout.toString('utf8'));
       need(editor.samples===b.frames&&same(editor.links,[['m-and-e.wav',0,b.frames],...reports.map(p=>

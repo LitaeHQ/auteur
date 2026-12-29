@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildOnceSync } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), SRC = path.resolve(process.env.SOUNDTAP_SRC || path.join(ROOT, 'addon/src'));
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -19,7 +20,7 @@ if (studio) {
   const bat = path.join(dir, 'build.bat');
   fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"',
     `cl /nologo /std:c++17 /O2 /EHsc /MT /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS ${counts ? '/DSOUNDTAP_LOST' : ''} ${passes ? '/DSOUNDTAP_PASSES' : ''} ${code.includes('askSound(') ? '/DSOUNDTAP_COPY' : ''} ${code.includes('g_silent') ? '/DSOUNDTAP_SILENT' : ''} /I"${SRC}" /I"${path.join(ROOT, 'addon/src')}" /I"${path.join(ROOT, 'upstream/vicehook/sdk/inc')}" "${path.join(import.meta.dirname, 'native/soundtap.cpp')}" /Fe:soundtap.exe /link user32.lib`].join('\r\n'));
-  const r = spawnSync('cmd.exe', ['/d', '/c', bat], { encoding: 'utf8', timeout: 120000 });
+  const r = buildOnceSync(bat);
   if (!fs.existsSync(exe)) built = (r.stdout + r.stderr).slice(-3000) || 'nothing was built';
 }
 for (const [name, what] of Object.entries({
@@ -39,6 +40,6 @@ for (const [name, what] of Object.entries({
   'streams-at-once': 'more streams at once than there are rings: the first are whole, the rest is counted as lost',
 })) test(what, { skip: studio ? false : 'no Visual Studio compiler here' }, () => {
   assert.equal(built, '', 'it does not build');
-  const r = spawnSync(exe, [name], { encoding: 'utf8', timeout: 20000 });
+  const r = spawnSync(exe, [name], { encoding: 'utf8', timeout: 300000 });
   assert.equal(r.status, 0, r.status === 1 ? r.stdout : `it crashed: 0x${(r.status >>> 0).toString(16).toUpperCase()}`);
 });

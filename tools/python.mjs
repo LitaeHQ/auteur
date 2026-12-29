@@ -11,7 +11,7 @@ export function python() {
   const candidates = named ? [named] : process.platform === 'win32' ? ['python', 'py', 'python3'] : ['python3', 'python'];
   for (const cmd of candidates) {
     const r = spawnSync(cmd, ['-c', 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)'],
-      { timeout: 15000, windowsHide: true, stdio: 'ignore' });
+      { timeout: 300000, windowsHide: true, stdio: 'ignore' });
     if (!r.error && r.status === 0) return (found = cmd);
   }
   return (found = named || 'python3');

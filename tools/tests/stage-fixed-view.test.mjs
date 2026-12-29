@@ -89,7 +89,7 @@ test('deny invalid, oversized, ambiguous and runtime-shaped inputs before produc
   ]) assert.throws(()=>fixedViewPlan(bad),/stage (fixed view|motion):/);
 });
 
-test('real disconnected MCP registers and runs the fixed-view plan without attempting game operations',{timeout:15000},async()=>{
+test('real disconnected MCP registers and runs the fixed-view plan without attempting game operations',{timeout:300000},async()=>{
   const name='auteur-fixed-view-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

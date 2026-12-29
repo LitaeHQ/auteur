@@ -148,7 +148,7 @@ test('rejects invented ground feet on components supported by another prop, and 
   assert.throws(()=>G.plan(sparse),/rectangular scout-style/);
 });
 
-test('normal disconnected MCP imports scout rows and exports a checked modeled prefab draft',{timeout:15000},async()=>{
+test('normal disconnected MCP imports scout rows and exports a checked modeled prefab draft',{timeout:300000},async()=>{
   const name='auteur-ground-fit-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

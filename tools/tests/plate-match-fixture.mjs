@@ -74,7 +74,7 @@ function video(root,file,kind,side){
   }
   const r=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-f','rawvideo','-pixel_format','rgb24',
     '-video_size',w+'x'+h,'-framerate',rate.join('/'),'-i','pipe:0','-an','-c:v','png','-pix_fmt','rgb24',
-    '-threads','1','-video_track_timescale',String(rate[0]),'-f','mov',join(root,file)],{input:raw,encoding:'utf8',timeout:30000});
+    '-threads','1','-video_track_timescale',String(rate[0]),'-f','mov',join(root,file)],{input:raw,encoding:'utf8',timeout:300000});
   if(r.error||r.status!==0)throw new Error(String(r.error??r.stderr));
 }
 

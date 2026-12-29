@@ -18,7 +18,7 @@ const headers=['-hide_banner','-v','error','-nostdin'],
   inputLimit=86*1024*1024,outputLimit=124*1024*1024,
   tags={srgb:'iec61966-2-1',rec709:'bt709'};
 function cmd(c,args,label,budget=2<<20){
-  const r=spawnSync(c,args,{timeout:85000,maxBuffer:budget,windowsHide:true});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:budget,windowsHide:true});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function bytes(p,max,which){

@@ -11,7 +11,10 @@ import { createHash } from 'node:crypto';
 import { crc32, inflateSync } from 'node:zlib';
 import * as captureHelper from '../../capture.mjs';
 import { parseColour } from './materials.mjs';
-import { oneOrAll } from '../given.mjs';
+import { oneOrAll, aFile } from '../given.mjs';
+import { optionKeys, optionsLike } from '../options.mjs';
+import { preferences, questionOnce } from '../../setup.mjs';
+import { follow } from '../../preferences.mjs';
 import { measureHdr, readHdrPng } from '../hdr_png.mjs';
 import { band, findIn, level, readWav, tones as strongestTones } from '../sound_measure.mjs';
 
@@ -20,10 +23,10 @@ const MAX_BYTES = 8 * 1024 * 1024; // their base64, together: a tool result has 
 const OBSERVE_HEIGHT = 720;
 
 export const api = [
-  { name: 'shot', sig: 'shot({ maxWidth = 1280, overlay = true, fresh = false, format = "jpeg", quality = 85, save, attach = true, focus, distance, height, angleDeg, fov, cutSettleMs = 450, frames = "auto", hdr = false } = {})',
-    returns: '{ via: "helper" | "game" | "powershell" | "simulator", subjects?: [{ handle, inFrame, screen, top }], width, height, ms, overlay: { requested, included, detail }, window: { minimized, occluded, foreground, coveredBy, width, height }, frame: { clockMs, ageMs }, hdr: { display, frames, toneMapped, sdrWhiteNits?, peakNits?, aboveWhite?, kept? }, saved?, framingVerified?, framingEvidence?, opticalFocusVerified: null, focusVerified?, cutSettle?, freshRequested, camera?, fallbackBecause? }',
+  { name: 'shot', sig: 'shot({ maxWidth = 1280, overlay = true, fresh = false, format = "jpeg", quality = 85, save, attach = true, focus, distance, height, angleDeg, fov, cutSettleMs = 450, frames = "auto", hdr = false, shows, verdict = true } = {})',
+    returns: '{ via: "helper" | "game" | "powershell" | "simulator", subjects?: [{ handle, inFrame, screen, top }], width, height, ms, overlay: { requested, included, detail }, window: { minimized, occluded, foreground, coveredBy, width, height }, frame: { clockMs, ageMs }, hdr: { display, frames, toneMapped, sdrWhiteNits?, peakNits?, aboveWhite?, kept? }, saved?, framingVerified?, framingEvidence?, opticalFocusVerified: null, focusVerified?, cutSettle?, freshRequested, camera?, fallbackBecause?, verdict? }',
     tags: ['flow', 'see', 'picture', 'screenshot', 'capture', 'overlay', 'hud'],
-    summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Of a covered or minimised game, whose overlay ViceHook hides, the helper draws the game.hud text into the picture itself (overlay.drawnBy: "capture helper"); game.notify messages are not in that one. Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. A window that gives only black (the computer has no display, or its session is disconnected) is answered with the frame the game itself drew: via "game", 0.3-0.5 s. fresh: true waits (up to 250 ms) for a frame drawn after the call. frames: "game" takes the game\'s own frame instead of its window\'s picture. hdr: true (or a file path) keeps the frame\'s HDR values too: a PNG of 16 bits a colour (PQ, BT.2020) at hdr.kept.path, without the overlay, which capture.light measures; the attached picture is tone-mapped. That needs a game that draws HDR: hdr = on in its settings.ini at its start, and an HDR screen or, on an ordinary one, a game started with the environment variable AUTEUR_HDR_FRAMES=on. hdr.frames says whether this frame was HDR (hdr.display is only the screen), peakNits the brightest pixel in it, aboveWhite the share of its pixels above sdrWhiteNits (203); of an SDR frame nothing is kept, and hdr.kept.why says so. focus points the camera director at an entity, a group, a point [x, y, z] or several entities ([a, b]: aimed at their middle from far enough to hold them all, and two are seen from square to the line between them, on the player\'s side, so neither hides the other; subjects then says for each where it projects and whether it is inside the frame, read while the camera is held) first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits the requested cutSettleMs (bounded 0–3000; opt out with 0) after verified aim, then captures and releases. cutSettle describes the completed wait, not a confirmed transition. freshRequested describes the request, not the result; check freshNote and frame separately. framingVerified checks director-reported rendering, projection, and a clear ray at aim time; framingEvidence identifies this observation as not synchronized to the captured pixels. opticalFocusVerified is always null. Deprecated focusVerified is a legacy camera-only hint, not optical focus. save: a file path to keep a copy; with attach: false only the file is made (to compare with vision.diff), and it does not count as one of the script\'s pictures. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one.',
+    summary: 'Attach a picture of the game window to the result, and say how it was taken. With the capture helper built (capture\\build.bat) a picture takes about 10-30 ms once the capture is warm (the first one about 100 ms), comes from the compositor (so a covered window still shows the game, not what covers it) and includes ViceHook\'s overlay, where game.hud and game.notify text is drawn (overlay: false leaves it out). Of a covered or minimised game, whose overlay ViceHook hides, the helper draws the game.hud text into the picture itself (overlay.drawnBy: "capture helper"); game.notify messages are not in that one. Without the helper, or when it fails, the older PowerShell picture is taken (1-2 s, no overlay) and fallbackBecause says why. A window that gives only black (the computer has no display, or its session is disconnected) is answered with the frame the game itself drew: via "game", 0.3-0.5 s. fresh: true waits (up to 250 ms) for a frame drawn after the call. frames: "game" takes the game\'s own frame instead of its window\'s picture. hdr: true (or a file path) keeps the frame\'s HDR values too: a PNG of 16 bits a colour (PQ, BT.2020) at hdr.kept.path, without the overlay, which capture.light measures; the attached picture is tone-mapped. That needs a game that draws HDR: hdr = on in its settings.ini at its start, and an HDR screen or, on an ordinary one, a game started with the environment variable AUTEUR_HDR_FRAMES=on. hdr.frames says whether this frame was HDR (hdr.display is only the screen), peakNits the brightest pixel in it, aboveWhite the share of its pixels above sdrWhiteNits (203); of an SDR frame nothing is kept, and hdr.kept.why says so. focus points the camera director at an entity, a group, a point [x, y, z] or several entities ([a, b]: aimed at their middle from far enough to hold them all, and two are seen from square to the line between them, on the player\'s side, so neither hides the other; subjects then says for each where it projects and whether it is inside the frame, read while the camera is held) first (distance and height in metres, angleDeg in degrees round the target, fov in degrees), waits the requested cutSettleMs (bounded 0–3000; opt out with 0) after verified aim, then captures and releases. cutSettle describes the completed wait, not a confirmed transition. freshRequested describes the request, not the result; check freshNote and frame separately. framingVerified checks director-reported rendering, projection, and a clear ray at aim time; framingEvidence identifies this observation as not synchronized to the captured pixels. opticalFocusVerified is always null. Deprecated focusVerified is a legacy camera-only hint, not optical focus. save: a file path to keep a copy; with attach: false only the file is made (to compare with vision.diff), and it does not count as one of the script\'s pictures. frame.clockMs is the monotonic clock (process.hrtime, ms) of the frame; frame.ageMs how old it was when taken (a still scene sends no new frames, so a large age there is normal). A minimised window gives its last picture with window.minimized: true, or an error when there is none. A script attaches at most 12 pictures (8 MB): capture.sheet shows motion in one. fresh: true waits for a picture made after the call (up to 0.25 s); a number waits for that many new pictures, which is quicker. shows: "a sentence" checks that the picture shows it, and verdict in the answer says what is right, what is wrong, where, and the code that repairs it (vision.check, about a second and a half more). Without it verdict is there only when something Auteur made in view looks broken (floating, sunk in, no pose, see-through); verdict: false leaves that out.',
     example: 'await game.hud(["Act 1"], { for: 3000 }); const s = await shot(); return [s.via, s.overlay.included, s.window.occluded]' },
   { name: 'capture.observe', sig: 'await capture.observe({ frames = 2, everyMs = 200, maxWidth = 640, maxAgeMs = 250, overlay = false, region = [0,0,1,1], threshold = 12, inside, ignoreMoving = false, ignoreShading = false, tint, previous } = {})',
     returns: '{ state: "captured" | "partial", semanticVerdict: null, requested, attached, frames: [{ image, clockMs, index, fresh, repeated, window, crop, camera, issues, tones?, delta? }], stopped? }',
@@ -37,6 +40,10 @@ export const api = [
     required: ['state', 'score', 'isolatedGain', 'backToBaseline', 'semanticVerdict'],
     summary: 'Measure a tint change against a separate untouched region. Use original overlay-free capture.observe reports in one script, fixed camera; compares their last frames. target and control: disjoint normalized [left,top,right,bottom] boxes of at least 16 pixels each. Use 0 ≤ maxDrift < minFraction ≤ 1. colour: a non-grey material name, hex RGB or RGB array. Count pixels gaining at least minGain (12–255) of tint both directly and after normalizing peak RGB to 255, ending within 30° of the requested hue. score is target fraction minus control fraction. isolatedGain needs score ≥ minFraction. Check optional restored against before in BOTH regions. A drift is a pixel moving ≥12 in any RGB channel or ≥minGain in tint. More than maxDrift fraction in the control or a failed restoration makes score null, as do missing or incomparable frames. For intent.correct use a numeric read of score with want:{min:0.2}; throw on null. Measurements concern encoded pixels only. They neither identify objects nor prove an edit, rollback or alignment: inspect attached images and check bindings separately.',
     example: 'const before = await capture.observe({frames:1}); /* apply edit, hold camera */ const after = await capture.observe({frames:1, previous:before}); /* undo edit */ const restored = await capture.observe({frames:1, previous:after}); return capture.colourChange({before,after,restored,target:[0.2,0.3,0.4,0.7],control:[0.6,0.3,0.8,0.7],colour:"pink"})' },
+  { name: 'capture.show', sig: 'capture.show({ seconds, as, ...options } = {})', returns: '{ as, shown: [paths of the files], picture?, video?, instead?, fromPreferences?, askUser? }',
+    tags: ['show me', 'show the result', 'see', 'picture', 'video', 'result', 'let me see', 'pictures or video', 'preferences'],
+    summary: 'Show the user the result the way they like it, as they saved it with setup.prefer({ show }): pictures (one picture, or with seconds a contact sheet of that time), video (a clip of seconds, 6 if not given), both, or nothing. Give the user the files in shown. as: "pictures" | "video" | "both" says it for this one time. Without the capture helper a video becomes a picture, and instead says why. Other options go to shot (focus, distance, ...) and capture.clip (fps, audio, ...). askUser, when it is there, is a question for the user that is handed out only once.',
+    example: 'const r = await capture.show(); return [r.as, r.shown]' },
   { name: 'capture.sheet', sig: 'capture.sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = "jpeg", save } = {})',
     returns: '{ path, width, height, columns, rows, frames: [{ i, clockMs, offsetMs, repeated }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attached }',
     tags: ['see', 'picture', 'motion', 'contact sheet', 'storyboard', 'capture', 'animation', 'timing'],
@@ -47,10 +54,10 @@ export const api = [
     tags: ['see', 'picture', 'burst', 'sequence', 'capture', 'timing'],
     summary: 'count separate pictures of the game window, everyMs apart (0: every new frame), each saved as a file; as many as the script\'s picture budget allows are attached (attach: false attaches none). Each frame has the monotonic clockMs of the game frame, so it can be matched with events a script timed with game calls. For looking at motion, capture.sheet is one picture instead of many. Needs the capture helper.',
     example: 'const b = await capture.burst(4, { everyMs: 500 }); return b.frames.map(f => f.offsetMs)' },
-  { name: 'capture.clip', sig: 'capture.clip({ seconds = 5, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, sheetFrames = 9, soundFrom = "auto" } = {})  |  capture.start({ maxSeconds = 60, fps, maxWidth, audio, overlay, maxMB, out, soundFrom })  |  capture.stop(clip?, { sheetFrames })',
+  { name: 'capture.clip', sig: 'capture.clip({ seconds = 5, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, sheetFrames = 9, soundFrom = "auto", shows } = {})  |  capture.start({ maxSeconds = 60, fps, maxWidth, audio, overlay, maxMB, out, soundFrom, frames = "auto", leadMs, count })  |  capture.stop(clip?, { sheetFrames })',
     returns: '{ path, bytes, durationMs, width, height, fps, frames: { written, dropped, repeated, minimized, withOverlay }, silent, soundFrom, sound: { present, peakDb, rmsDb, fromProcessMs, silenceFilledMs, why?, lost? } | "none: why", file: { ok, durationMs, videoFrames, hasAudio, audioMs }, sheet: { path, decodedFrames }, startClockMs, endClockMs, stopped }',
     tags: ['video', 'record', 'clip', 'film', 'movie', 'sound', 'audio', 'capture', 'take', 'mp4'],
-    summary: 'Record the game window as an MP4 (H.264) with the game\'s own sound (AAC; only the game\'s process, not the rest of the machine), with ViceHook\'s overlay in the picture. capture.clip records for seconds and returns when done (keep it under the script\'s timeout_s); capture.start begins a recording that keeps going while the script directs the scene (and after the script ends, until capture.stop or maxSeconds, default 60), capture.stop(clip) ends it (without a clip the newest one this client began; another client\'s is refused with whose it is). The answer never holds the video: it gives the file path, a contact sheet decoded FROM the file (attached: proof the clip plays, and a look at it), what the file holds read back from it (file.videoFrames, file.hasAudio), dropped frames (the helper fell behind), repeated ones (the game showed no new frame), whether there was sound (silent: true when nothing was louder than -50 dBFS, and sound.why). soundFrom is as in capture.sound. The size is fixed at the start (the window fitted in maxWidth); a window resized later is fitted into it. maxMB caps the file size. startClockMs and endClockMs are on the monotonic clock. Needs the capture helper.',
+    summary: 'Record the game window as an MP4 (H.264) with the game\'s own sound (AAC; only the game\'s process, not the rest of the machine), with ViceHook\'s overlay in the picture. frames: "game" takes the game\'s own frames instead of what Windows shows of its window: a window behind others gets only a few new pictures a second from Windows. leadMs begins the recording that long from now (startClockMs says when), count ends it after so many frames. capture.clip records for seconds and returns when done (keep it under the script\'s timeout_s); capture.start begins a recording that keeps going while the script directs the scene (and after the script ends, until capture.stop or maxSeconds, default 60), capture.stop(clip) ends it (without a clip the newest one this client began; another client\'s is refused with whose it is). The answer never holds the video: it gives the file path, a contact sheet decoded FROM the file (attached: proof the clip plays, and a look at it), what the file holds read back from it (file.videoFrames, file.hasAudio), dropped frames (the helper fell behind), repeated ones (the game showed no new frame), whether there was sound (silent: true when nothing was louder than -50 dBFS, and sound.why). soundFrom is as in capture.sound. The size is fixed at the start (the window fitted in maxWidth); a window resized later is fitted into it. maxMB caps the file size. startClockMs and endClockMs are on the monotonic clock. Needs the capture helper.',
     example: 'const c = await capture.start({ maxSeconds: 30 }); await cam.lookAt(me, { distance: 5 }); await sleep(4000); await cam.release(); const take = await capture.stop(c.clip); return [take.path, take.file.videoFrames, take.silent]' },
   { name: 'capture.sound', sig: 'capture.sound({ seconds = 5, out, soundFrom = "auto" } = {})',
     returns: '{ path, seconds, silent, soundFrom, sound: { present, peakDb, rmsDb, fromProcessMs, silenceFilledMs, why?, lost? }, startClockMs }',
@@ -60,12 +67,12 @@ export const api = [
   { name: 'capture.hdr', sig: 'await capture.hdr()', returns: '{ screen, wanted, answering, watching, asked, answered, colourSpacesSet, lastColourSpace, lastResult, why? }',
     tags: ['capture', 'hdr', 'screen', 'display', 'hdr10', 'colour space'],
     summary: 'Whether this game can give HDR pictures, and why not. screen: Windows has a screen in HDR mode. wanted: the game was started with AUTEUR_HDR_FRAMES=on, so on an ordinary screen it is told of an HDR one (answered: how often since the addon was loaded), in its own process only, and the colour space it sets is watched (watching). Without the variable the addon does none of this and only asks Windows about the screens, now. lastColourSpace: what the game set (12 is HDR10, 0 SDR, -1 not seen), lastResult Windows\' answer to that (0 is yes). That a frame is HDR only shot() can say: hdr.frames.',
-    example: 'const s = await shot({ frames: "game" }); return [s.hdr.frames, await capture.hdr()]' },
+    example: 'const s = await shot({ frames: "game" }); return [s.hdr?.frames, await capture.hdr()]' },
   { name: 'capture.light', sig: 'await capture.light(file, { region = [0, 0, 1, 1], white = 203 } = {})',
     returns: '{ width, height, peakNits, meanNits, aboveWhite, pixelsAbove, whiteNits, brightestAt: [x, y] }',
     tags: ['capture', 'hdr', 'brightness', 'nits', 'light', 'highlights', 'measure', 'picture'],
     summary: 'How bright an HDR picture is, in nits, read from the file that shot({ hdr: true }) keeps (give hdr.kept.path, or the result of the shot). region is [left, top, right, bottom] from 0 to 1. A pixel counts by its brightest colour. aboveWhite is the share of the pixels above white nits and pixelsAbove their number: 0 for everything an SDR picture could hold. brightestAt is from 0 to 1 too. These are the nits the game asks the screen for, not what a screen shows. Any other picture is refused.',
-    example: 'const s = await shot({ hdr: true, attach: false, save: "C:/temp/lamp.png" }); return s.hdr.kept.saved ? await capture.light(s, { region: [0.25, 0.25, 0.75, 0.75] }) : s.hdr.kept.why' },
+    example: 'const { outDir } = await capture.status(); const s = await shot({ hdr: true, attach: false, save: outDir + "/light.png" }); return s.hdr.kept.saved ? await capture.light(s, { region: [0.25, 0.25, 0.75, 0.75] }) : s.hdr.kept.why' },
   { name: 'capture.hear', sig: 'capture.hear(recording, { from = 0, to, everyMs = 250, band: [lowHz, highHz], like, whole = false } = {})',
     returns: '{ seconds, silent, rmsDb, peakDb, over: [{ at, rmsDb, bandDb? }], tones: [{ hz, db }], bandDb?, like?: { match, at, gainDb, heard, why? } }',
     tags: ['sound', 'audio', 'measure', 'loudness', 'level', 'frequency', 'quiet', 'compare', 'verify', 'clip'],
@@ -119,7 +126,7 @@ function decodePngStill(r, maxWidth, allowAlpha, maxHeight = OBSERVE_HEIGHT) {
     const b = png.subarray(i + 8, stop);
     if (type === 'IHDR') {
       if (i !== 8 || n !== 13 || b.readUInt32BE(0) !== w || b.readUInt32BE(4) !== h ||
-          b[8] !== 8 || ![2, 6].includes(b[9]) || b[10] || b[11] || b[12]) throw Error('unsupported PNG header');
+          b[8] !== 8 || ![2, 6].includes(b[9]) || b[10] || b[11] || b[12]) throw Error(w <= 1 && h <= 1 ? 'the simulator draws no picture: only the game can show it' : 'unsupported PNG header');
       channels = b[9] === 2 ? 3 : 4;
     } else if (type === 'IDAT') parts.push(b);
     else if (type === 'IEND') { end = n === 0 && stop + 4 === png.length; break; }
@@ -615,7 +622,7 @@ export function install(ctx, cap = captureHelper) {
   }
 
   let hdrShots = 0;
-  async function shot({ maxWidth = 1280, overlay = true, fresh = false, format = 'jpeg', quality = 85, save, attach = true, focus, distance, height, angleDeg, fov, cutSettleMs, frames, hdr = false } = {}) {
+  async function shot({ maxWidth = 1280, overlay = true, fresh = false, format = 'jpeg', quality = 85, save, attach = true, focus, distance, height, angleDeg, fov, cutSettleMs, frames, hdr = false, shows, verdict = true } = {}) {
     if (hdr !== true && hdr !== false && typeof hdr !== 'string') throw new GtaError('shot: hdr is true, false or a path for the file with the HDR values.');
     if (hdr && frames !== undefined && frames !== 'game') throw new GtaError('shot({ hdr }) keeps the values of the game\'s own frame: leave frames out, or say "game".');
     if (attach) ensureRoom('another picture');
@@ -656,7 +663,7 @@ export function install(ctx, cap = captureHelper) {
       if (s.h && !s.h.simulator && s.h.pid && cap.built()) {
         try {
           const r = await grab('still', {
-            pid: s.h.pid, maxWidth, overlay, format, quality, fresh, ...(hdrOut ? { hdrOut } : {}),
+            pid: s.h.pid, maxWidth, overlay, format, quality, fresh: fresh === true, ...(Number.isInteger(fresh) && fresh > 0 ? { settleFrames: fresh, settleMaxMs: 400 } : {}), ...(hdrOut ? { hdrOut } : {}),
             // After a camera cut the game shows the new view a frame or two later.
             ...(camInfo ? { settleFrames: 4, settleMaxMs: 600 } : {}),
           }, { timeoutMs: 10000 }, hdr ? 'game' : frames);
@@ -696,7 +703,7 @@ export function install(ctx, cap = captureHelper) {
         fs.writeFileSync(p, Buffer.from(img.data, 'base64'));
         info.saved = p;
       }
-      info.freshRequested = fresh === true;
+      info.freshRequested = !!fresh;
       info.opticalFocusVerified = null;
       if (camInfo) {
         Object.assign(img, framing);
@@ -716,6 +723,8 @@ export function install(ctx, cap = captureHelper) {
       if (attach) s.images.push(img);
       else if (!img.data) throw new GtaError('No picture was taken. Check the game window.');
       else info.attached = false;
+      // Does it show what was asked for, and does nothing look broken? Judged while the camera still stands there.
+      const said = shows ? await ctx.carry?.check(shows) : attach && verdict ? await ctx.carry?.health() : null; if (said) info.verdict = said;
       return info;
     } finally {
       if (camInfo) await req('camera.release', {}).catch(() => {});
@@ -793,27 +802,32 @@ export function install(ctx, cap = captureHelper) {
         } catch (e) { report.stopped = 'capture helper: ' + e.message; break; }
         s.controller?.signal.throwIfAborted();
       }
-      const status = await req('camera.status', {}, { timeout: 2000 }).catch(e => ({ state: 'failed', reason: e.message }));
-      s.controller?.signal.throwIfAborted();
-      if (s.lost) { report.stopped = String(s.lost); break; }
-      const { exists, rendering, camId, pos, rot, fov, mode, targetEntity } = status?.value || {};
-      const requestedMs = cap.clockMs();
-      const camera = { status: status?.ok === false ? 'failed' : status?.state, exists, rendering, camId, pos, rot, fov, mode, targetEntity,
-        ...(status?.reason ? { reason: status.reason } : {}) };
-      let r;
-      try {
-        r = await grab('still', { pid, maxWidth, maxHeight: OBSERVE_HEIGHT, overlay, area: 'client', format: 'png', fresh: true }, { timeoutMs: 5000 });
-      } catch (e) { report.stopped = 'capture helper: ' + e.message; break; }
-      const receivedMs = cap.clockMs();
-      s.controller?.signal.throwIfAborted();
-      // Another capture in this script could have filled the budget while this one waited.
-      if (!r || typeof r.data !== 'string' || !r.data) { report.stopped = 'no picture from capture helper'; break; }
-      const room = budget();
-      if (room.left <= 0 || room.bytesLeft < r.data.length) { report.stopped = 'picture exceeds remaining attachment budget'; break; }
-      let decoded;
-      try { decoded = decodeStill(r, maxWidth); }
-      catch (e) { report.stopped = 'invalid helper picture: ' + e.message; break; }
-      const frame = describeStill(r, settings, camera, requestedMs, receivedMs, before);
+      // On a busy computer a picture can come later than maxAgeMs allows. One that is only late is taken again, camera and all.
+      let r, decoded, frame;
+      for (let again = 0; again < 3; again++) {
+        const status = await req('camera.status', {}, { timeout: 2000 }).catch(e => ({ state: 'failed', reason: e.message }));
+        s.controller?.signal.throwIfAborted();
+        if (s.lost) { report.stopped = String(s.lost); break; }
+        const { exists, rendering, camId, pos, rot, fov, mode, targetEntity } = status?.value || {};
+        const requestedMs = cap.clockMs();
+        const camera = { status: status?.ok === false ? 'failed' : status?.state, exists, rendering, camId, pos, rot, fov, mode, targetEntity,
+          ...(status?.reason ? { reason: status.reason } : {}) };
+        try {
+          r = await grab('still', { pid, maxWidth, maxHeight: OBSERVE_HEIGHT, overlay, area: 'client', format: 'png', fresh: true }, { timeoutMs: 5000 });
+        } catch (e) { report.stopped = 'capture helper: ' + e.message; break; }
+        const receivedMs = cap.clockMs();
+        s.controller?.signal.throwIfAborted();
+        // Another capture in this script could have filled the budget while this one waited.
+        if (!r || typeof r.data !== 'string' || !r.data) { report.stopped = 'no picture from capture helper'; break; }
+        const room = budget();
+        if (room.left <= 0 || room.bytesLeft < r.data.length) { report.stopped = 'picture exceeds remaining attachment budget'; break; }
+        try { decoded = decodeStill(r, maxWidth); }
+        catch (e) { report.stopped = 'invalid helper picture: ' + e.message; break; }
+        frame = describeStill(r, settings, camera, requestedMs, receivedMs, before);
+        const late = frame.clockMs > requestedMs && (frame.ageAtReceiptMs > maxAgeMs || (frame.ageAtReceiptMs >= -0.1 && frame.issues.includes('camera-status-too-old')));
+        if (!late || r.freshNote || !frame.issues.every(x => x === 'freshness-unconfirmed' || x === 'camera-status-too-old')) break;
+      }
+      if (report.stopped) break;
       frame.image = s.images.length + 1;
       frame.sha256 = decoded.sha256;
       const current = { ...decoded, frame };
@@ -921,9 +935,9 @@ export function install(ctx, cap = captureHelper) {
       const p = typeof file === 'string' ? file : file?.hdr?.kept?.path;
       if (!p) throw new GtaError(`capture.light: give the path of a picture shot({ hdr: true }) kept${file?.hdr?.kept?.why ? '. This shot kept none: ' + file.hdr.kept.why : ''}.`);
       try {
-        const pic = readHdrPng(path.resolve(p));
+        const pic = readHdrPng(aFile(p, 'capture.light', 'a picture that shot({ hdr: true }) kept', Error));
         return { width: pic.width, height: pic.height, ...measureHdr(pic, { region, white }) };
-      } catch (e) { throw new GtaError(`capture.light: ${e.message}`); }
+      } catch (e) { throw new GtaError(e.message.startsWith('capture.light') ? e.message : `capture.light: ${e.message}`); }
     },
     async sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = 'jpeg', quality = 82, save, attach = true } = {}) {
       const pid = needHelper('capture.sheet');
@@ -953,11 +967,11 @@ export function install(ctx, cap = captureHelper) {
       return res;
     },
 
-    async start({ maxSeconds = 60, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, soundFrom } = {}) {
+    async start({ maxSeconds = 60, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, soundFrom, frames, leadMs, count } = {}) {
       const pid = needHelper('capture.start');
       const file = out ? path.resolve(String(out)) : cap.outPath(`clip-${unique()}.mp4`);
       const { own, ...tap } = audio ? await soundSource(soundFrom) : {};
-      const r = await grab('clipStart', { pid, out: file, maxSeconds, fps, maxWidth, audio, overlay, ...(maxMB ? { maxMB } : {}), ...tap }, { timeoutMs: 15000 });
+      const r = await grab('clipStart', { pid, out: file, maxSeconds, fps, maxWidth, audio, overlay, ...(maxMB ? { maxMB } : {}), ...(leadMs ? { leadMs } : {}), ...(count ? { frames: count } : {}), ...tap }, { timeoutMs: 15000 }, frames);
       if (own) ownOutput.add(r.path);
       return { clip: r.clip, path: r.path, owner: CLIENT, width: r.width, height: r.height, fps: r.fps, maxMs: r.maxMs, sound: r.sound, ...(r.soundTapWhy ? { soundNote: r.soundTapWhy } : {}), encoder: r.encoder,
         startClockMs: r.startClockMs, source: r.source || 'window', window: r.window, ...(r.border ? { border: r.border } : {}) };
@@ -987,17 +1001,20 @@ export function install(ctx, cap = captureHelper) {
       return res;
     },
 
-    async clip({ seconds = 5, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, sheetFrames = 9, soundFrom } = {}) {
+    async clip({ seconds = 5, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, sheetFrames = 9, soundFrom, shows } = {}) {
       const c = await capture.start({ maxSeconds: seconds + 5, fps, maxWidth, audio, overlay, maxMB, out, soundFrom });
-      let result;
+      let result, verdict;
       awaited.add(c.path);
       try {
-        await sleep(Math.max(0, seconds) * 1000);
+        // While it records, the judge looks along: nobody is hidden for it, so nobody blinks in the clip.
+        const look = shows && ctx.carry ? ctx.carry.check(shows, { seconds: Math.min(40, Math.max(1, seconds - 0.4)), hide: false }).catch(e => ({ verdict: 'look', failed: e.message })) : null;
+        await sleep(Math.max(0, seconds) * 1000); verdict = look;
       } finally {
         // Stopped here even when the script is being stopped, so the file is finished and plays.
         try { result = await capture.stop(c.clip, { sheetFrames }); } finally { awaited.delete(c.path); }
       }
-      return { ...result, source: c.source };
+      verdict = await verdict;  // the clip is as long as it was asked for, whatever the judge still thinks about
+      return { ...result, source: c.source, ...(verdict ? { verdict } : {}) };
     },
 
     async sound({ seconds = 5, out, soundFrom } = {}) {
@@ -1047,7 +1064,45 @@ export function install(ctx, cap = captureHelper) {
     },
   };
 
-  return { globals: { shot, capture } };
+  // What the user always wants fills in what the script did not say, and the answer names it.
+  const FILE = { shot: 'save', sheet: 'save', burst: 'dir', start: 'out', clip: 'out', sound: 'out' };
+  const following = (name, fn, map, at = 0) => optionsLike(async (...args) => {
+    const wants = preferences(), { options, used } = follow(wants, args[at] ?? {}, map), given = [...args];
+    if (Object.keys(used).length) given[at] = options;
+    if (wants.folder && options[FILE[name]] === undefined && name !== 'shot') used.folder = wants.folder;
+    const r = await fn(...given);
+    return Object.keys(used).length && r && typeof r === 'object' ? Object.assign(r, { fromPreferences: used }) : r;
+  }, fn);
+  const STILL = { overlay: 'overlay' }, MOVING = { overlay: 'overlay', maxWidth: 'videoWidth', fps: 'videoFps' };
+  const plainShot = shot, shotAsWanted = following('shot', plainShot, STILL);
+  capture.sheet = following('sheet', capture.sheet, STILL);
+  capture.burst = following('burst', capture.burst, STILL, 1);
+  capture.clip = following('clip', capture.clip, MOVING);
+  capture.start = following('start', capture.start, MOVING);
+  capture.sound = following('sound', capture.sound, {});
+  capture.show = async ({ seconds, as, ...options } = {}) => {
+    const { options: { as: way = 'pictures' }, used } = follow(preferences(), { as }, { as: 'show' });
+    if (!['pictures', 'video', 'both', 'nothing'].includes(way)) throw new GtaError(`capture.show: as is "pictures", "video", "both" or "nothing", not ${JSON.stringify(way)}.`);
+    if (seconds !== undefined && !(seconds > 0 && seconds <= 600)) throw new GtaError('capture.show: seconds is more than 0 and at most 600.');
+    const out = { as: way, shown: [] }, merged = {};
+    const take = r => { Object.assign(merged, r.fromPreferences); delete r.fromPreferences; return r; };
+    const noFilm = way === 'video' || way === 'both' ? (s.h?.simulator ? 'the simulator has no window to film' : cap.built() ? null : 'the capture helper is not built (setup.check() says how to get it)') : null;
+    if (noFilm) { out.as = 'pictures'; out.instead = `a picture and no video: ${noFilm}`; }
+    if ((way === 'video' || way === 'both') && !noFilm) { out.video = take(await capture.clip({ seconds: seconds ?? 6, ...options })); out.shown.push(out.video.path); }
+    if (way === 'pictures' || way === 'both' || noFilm) {
+      const time = seconds && !noFilm && way === 'pictures' && !s.h?.simulator && cap.built();
+      out.picture = take(time ? await capture.sheet({ everyMs: Math.round(seconds * 1000 / 12), ...options }) : await shotAsWanted({ save: cap.outPath(`show-${unique()}.${s.h?.simulator ? 'png' : 'jpg'}`), ...options }));
+      out.shown.push(out.picture.path ?? out.picture.saved);
+    }
+    if (used.as) merged.show = used.as;
+    if (Object.keys(merged).length) out.fromPreferences = merged;
+    const question = as === undefined && !used.as ? questionOnce() : null;
+    if (question) out.askUser = question;
+    return out;
+  };
+  optionsLike(capture.show, [...new Set(['seconds', 'as', ...[shot, capture.clip, capture.sheet].flatMap(f => optionKeys(f)[0])])]);
+
+  return { globals: { shot: shotAsWanted, capture } };
 }
 
 export const checks = [
@@ -1122,7 +1177,7 @@ try {
   await game.setClock(1, 0);
   await cam.set({ pos: [p[0], p[1] + 8, p[2] - 1.6], target: [p[0], p[1], p[2] + 1.4], fov: 45 });
   const take = async () => {
-    await sleep(2500);  // the eye of the camera gets used to it
+    await cam.steady({ timeout: 20 });  // the night falls in seconds, and the eye of the camera gets used to it
     const s = await shot({ hdr: true, maxWidth: 1920, format: "png", overlay: false, fresh: true });
     return { all: await capture.light(s), lamps: await capture.light(s, { region: [0.3, 0.35, 0.7, 0.85] }), hdr: s.hdr };
   };

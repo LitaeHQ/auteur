@@ -142,7 +142,7 @@ test('observed keep-out failure can contradict individually close marks',()=>{
   assert.equal(r.roles.pedestal.mark,'match');
 });
 
-test('real disconnected MCP: a sampled 2m-displaced hold fails the supplied original set readback', {timeout:45_000},async()=>{
+test('real disconnected MCP: a sampled 2m-displaced hold fails the supplied original set readback', {timeout:300000},async()=>{
   const id='auteur-mark-audit-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');

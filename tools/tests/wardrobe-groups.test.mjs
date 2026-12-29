@@ -63,3 +63,9 @@ test('footwear offers shoes before socks; wearing and takeOff work on the whole 
   assert.equal(left.length, before - 2);
   assert.ok(!left.some(x => x.class === 'shoes' || x.class === 'socks'));
 });
+
+test('a tie is not swapped for the nearest piece by wear', async () => {
+  const { wardrobe } = setup();
+  const r = await wardrobe.wear('red tie');
+  assert.deepEqual(r.on, []); assert.match(r.notListed[0].why, /wardrobe\.find/);
+});

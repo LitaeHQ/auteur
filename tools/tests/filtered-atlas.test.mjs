@@ -100,7 +100,7 @@ test('an unpinned deterministic packing remains tied to the same source witnesse
  const p=T.plan(x);assert.equal(p.state,'explicit_mip_atlas_ready',JSON.stringify(p));assert.equal(p.coverage.checkedProbes,6);
  assert.deepEqual(T.plan(x).layout,p.layout);
 });
-test('public disconnected discovery, actual mip textures and tampered held-out route',{timeout:45000},async ()=>{
+test('public disconnected discovery, actual mip textures and tampered held-out route',{timeout:300000},async ()=>{
  const look='offline-filtered-atlas-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

@@ -191,7 +191,9 @@ std::string g_initTimes;  // how long each step of captureInit took (ping report
 bool captureInit(std::string& why) {
     static std::mutex once;
     std::lock_guard<std::mutex> l(once);
-    if (g_gpu) return true;
+    if (g_gpu && !g_gpu->lost()) return true;
+    g_gpu = nullptr;
+    g_initTimes.clear();
     auto gpu = std::make_shared<Gpu>();
     int64_t t = qpcNow100ns();
     auto lap = [&](const char* what) { const int64_t n = qpcNow100ns(); g_initTimes += std::string(what) + " " + std::to_string(int((n - t) / 10000)) + " ms; "; t = n; };
@@ -223,6 +225,7 @@ bool captureInit(std::string& why) {
 }
 
 struct Cap::Impl {
+    wd3::IDirect3DDevice dev{nullptr};  // the one the pool was made on: a later capture may have another
     wgc::GraphicsCaptureItem item{nullptr};
     wgc::Direct3D11CaptureFramePool pool{nullptr};
     wgc::GraphicsCaptureSession session{nullptr};
@@ -244,7 +247,8 @@ std::shared_ptr<Cap> Cap::open(HWND h, bool hdr, std::string& why) {
         winrt::check_hresult(interop->CreateForWindow(h, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(I.item)));
         I.fmt = hdr ? wdx::DirectXPixelFormat::R16G16B16A16Float : wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized;
         I.size = I.item.Size();
-        I.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(g_rtDev, I.fmt, 2, I.size);
+        I.dev = g_rtDev;
+        I.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(I.dev, I.fmt, 2, I.size);
         I.session = I.pool.CreateCaptureSession(I.item);
         std::weak_ptr<Cap> weak = c;
         I.arrived = I.pool.FrameArrived([weak](auto&&, auto&&) { if (auto s = weak.lock()) s->onFrame(); });
@@ -268,7 +272,7 @@ std::shared_ptr<Cap> Cap::open(HWND h, bool hdr, std::string& why) {
 }
 
 // Copies a frame that belongs to someone else into the texture of ours that read() reads.
-void Cap::keepLatest(ID3D11Texture2D* tex, const D3D11_TEXTURE2D_DESC& d, int w, int h, int64_t t) {
+void Cap::keepLatest(ID3D11Texture2D* tex, const D3D11_TEXTURE2D_DESC& d, int w, int h, int64_t t, int64_t number) {
     std::lock_guard<std::mutex> cl(gpu_->lock);
     std::lock_guard<std::mutex> l(m_);
     D3D11_TEXTURE2D_DESC have{};
@@ -291,6 +295,7 @@ void Cap::keepLatest(ID3D11Texture2D* tex, const D3D11_TEXTURE2D_DESC& d, int w,
     gpu_->ctx->CopySubresourceRegion(latest_.get(), 0, 0, 0, 0, tex, 0, &box);
     ++frames_;
     frameT_ = t;
+    number_ = number;
 }
 
 void Cap::onFrame() {
@@ -314,8 +319,18 @@ void Cap::onFrame() {
     // A window that changed size: the pool is made again at the new size (the frame above was cut to its content).
     if (cs.Width != I.size.Width || cs.Height != I.size.Height) {
         I.size = cs;
-        try { I.pool.Recreate(g_rtDev, I.fmt, 2, cs); } catch (...) {}
+        try { I.pool.Recreate(I.dev, I.fmt, 2, cs); } catch (...) {}
     }
+}
+
+bool Cap::lost() {
+    std::lock_guard<std::mutex> l(m_);
+    return gpu_ && gpu_->lost();
+}
+
+void Cap::dropDevice() {
+    std::lock_guard<std::mutex> l(m_);
+    if (gpu_) gpu_->dropped = true;
 }
 
 bool Cap::waitFrame(uint64_t after, int timeoutMs) {
@@ -328,9 +343,10 @@ bool Cap::waitFrameAfter(int64_t t, int timeoutMs) {
     return cv_.wait_for(l, std::chrono::milliseconds(timeoutMs), [&] { return (frames_ && frameT_ > t) || gone_; }) && frames_ && frameT_ > t;
 }
 
-bool Cap::read(Raw& out, std::string& why, int level) {
+bool Cap::read(Raw& out, std::string& why, int level, bool rough) {
     lastUse = qpcNow100ns();
     std::lock_guard<std::mutex> cl(gpu_->lock);
+    if (gpu_->lost()) { why = "the graphics device of this capture was lost"; return false; }
     ID3D11Device* dev = gpu_->dev.get();
     ID3D11DeviceContext* ctx = gpu_->ctx.get();
     winrt::com_ptr<ID3D11Texture2D> src;
@@ -341,6 +357,7 @@ bool Cap::read(Raw& out, std::string& why, int level) {
         src = latest_;
         out.index = frames_;
         out.t = frameT_;
+        out.number = number_;
         space = space_;
         out.fullW = out.w = lw_;
         out.fullH = out.h = lh_;
@@ -350,7 +367,7 @@ bool Cap::read(Raw& out, std::string& why, int level) {
     out.guessed = d.Format == DXGI_FORMAT_R10G10B10A2_UNORM && !space && tap_;
     out.pq = d.Format == DXGI_FORMAT_R10G10B10A2_UNORM && (space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 + 1 || (out.guessed && hdrScreen));
     // An HDR frame of the game's is read whole: its brightest pixels are measured, and halving PQ steps is not halving light.
-    if (out.pq || (tap_ && d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)) level = 0;
+    if (!rough && (out.pq || (tap_ && d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT))) level = 0;
     while (level > 0 && ((int(d.Width) >> level) < 16 || (int(d.Height) >> level) < 16)) --level;
     ID3D11Texture2D* from = src.get();
     UINT sub = 0;
@@ -382,9 +399,10 @@ bool Cap::read(Raw& out, std::string& why, int level) {
         }
     }
     out.level = level;
+    auto& stage = rough ? stagingRough_ : staging_;  // two sizes in turn: neither is made again for the other
     D3D11_TEXTURE2D_DESC sd{};
-    if (staging_) staging_->GetDesc(&sd);
-    if (!staging_ || int(sd.Width) != out.w || int(sd.Height) != out.h || sd.Format != d.Format) {
+    if (stage) stage->GetDesc(&sd);
+    if (!stage || int(sd.Width) != out.w || int(sd.Height) != out.h || sd.Format != d.Format) {
         D3D11_TEXTURE2D_DESC n = d;
         n.Width = out.w;
         n.Height = out.h;
@@ -393,20 +411,20 @@ bool Cap::read(Raw& out, std::string& why, int level) {
         n.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         n.BindFlags = 0;
         n.MiscFlags = 0;
-        staging_ = nullptr;
-        HRESULT hr = dev->CreateTexture2D(&n, nullptr, staging_.put());
+        stage = nullptr;
+        HRESULT hr = dev->CreateTexture2D(&n, nullptr, stage.put());
         if (FAILED(hr)) { why = "no staging texture: " + hresultText(hr); return false; }
     }
-    ctx->CopySubresourceRegion(staging_.get(), 0, 0, 0, 0, from, sub, nullptr);
+    ctx->CopySubresourceRegion(stage.get(), 0, 0, 0, 0, from, sub, nullptr);
     D3D11_MAPPED_SUBRESOURCE m{};
-    HRESULT hr = ctx->Map(staging_.get(), 0, D3D11_MAP_READ, 0, &m);
+    HRESULT hr = ctx->Map(stage.get(), 0, D3D11_MAP_READ, 0, &m);
     if (FAILED(hr)) { why = "reading the frame failed: " + hresultText(hr); return false; }
     out.half = d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
     const int bpp = out.half ? 8 : 4;
     out.stride = out.w * bpp;
     out.px.resize(size_t(out.stride) * out.h);
     for (int y = 0; y < out.h; ++y) memcpy(out.px.data() + size_t(y) * out.stride, static_cast<uint8_t*>(m.pData) + size_t(y) * m.RowPitch, out.stride);
-    ctx->Unmap(staging_.get(), 0);
+    ctx->Unmap(stage.get(), 0);
     // The game's own frames come as it draws them: 8 bits in the other order, or 10 bits a colour.
     if (out.pq) return true;
     if (d.Format == DXGI_FORMAT_R8G8B8A8_UNORM || d.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || d.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
@@ -445,11 +463,13 @@ std::map<std::pair<HWND, bool>, std::shared_ptr<Cap>> g_caps;
 std::map<DWORD, std::shared_ptr<Cap>> g_taps;  // a game's own frames, by its process
 }  // namespace
 
+static bool useless(Cap& c) { return c.closedByWindow() || c.lost(); }
+
 std::shared_ptr<Cap> capFor(HWND h, bool hdr, std::string& why) {
     std::lock_guard<std::mutex> l(g_capsLock);
     auto key = std::make_pair(h, hdr);
     auto it = g_caps.find(key);
-    if (it != g_caps.end() && !it->second->closedByWindow()) { it->second->lastUse = qpcNow100ns(); return it->second; }
+    if (it != g_caps.end() && !useless(*it->second)) { it->second->lastUse = qpcNow100ns(); return it->second; }
     if (it != g_caps.end()) { it->second->close(); g_caps.erase(it); }
     // A window captured in the other pixel format (the display changed between SDR and HDR) is let go.
     auto other = g_caps.find(std::make_pair(h, !hdr));
@@ -462,7 +482,7 @@ std::shared_ptr<Cap> capFor(HWND h, bool hdr, std::string& why) {
 std::shared_ptr<Cap> tapFor(DWORD pid, std::string& why) {
     std::lock_guard<std::mutex> l(g_capsLock);
     auto it = g_taps.find(pid);
-    if (it != g_taps.end() && !it->second->closedByWindow()) { it->second->lastUse = qpcNow100ns(); return it->second; }
+    if (it != g_taps.end() && !useless(*it->second)) { it->second->lastUse = qpcNow100ns(); return it->second; }
     if (it != g_taps.end()) { it->second->close(); g_taps.erase(it); }
     auto c = Cap::openTap(pid, why);
     if (c) g_taps[pid] = c;
@@ -474,13 +494,13 @@ void closeIdleCaps(int64_t idle) {
     const int64_t now = qpcNow100ns();
     for (auto it = g_caps.begin(); it != g_caps.end();) {
         // A capture still held elsewhere (a clip recording) is in use whatever its time says.
-        if ((now - it->second->lastUse > idle && it->second.use_count() == 1) || it->second->closedByWindow()) {
+        if ((now - it->second->lastUse > idle && it->second.use_count() == 1) || useless(*it->second)) {
             it->second->close();
             it = g_caps.erase(it);
         } else ++it;
     }
     for (auto it = g_taps.begin(); it != g_taps.end();) {
-        if ((now - it->second->lastUse > idle && it->second.use_count() == 1) || it->second->closedByWindow()) {
+        if ((now - it->second->lastUse > idle && it->second.use_count() == 1) || useless(*it->second)) {
             it->second->close();
             it = g_taps.erase(it);
         } else ++it;
@@ -493,4 +513,20 @@ void closeAllCaps() {
     for (auto& [k, c] : g_taps) c->close();
     g_caps.clear();
     g_taps.clear();
+}
+
+// Lets go of every capture whose graphics device is lost; how many those were.
+int dropLostCaps() {
+    std::lock_guard<std::mutex> l(g_capsLock);
+    int n = 0;
+    for (auto it = g_caps.begin(); it != g_caps.end();) if (it->second->lost()) { it->second->close(); it = g_caps.erase(it); ++n; } else ++it;
+    for (auto it = g_taps.begin(); it != g_taps.end();) if (it->second->lost()) { it->second->close(); it = g_taps.erase(it); ++n; } else ++it;
+    return n;
+}
+
+int dropDevicesForTest() {
+    std::lock_guard<std::mutex> l(g_capsLock);
+    for (auto& [k, c] : g_caps) c->dropDevice();
+    for (auto& [k, c] : g_taps) c->dropDevice();
+    return int(g_caps.size() + g_taps.size());
 }

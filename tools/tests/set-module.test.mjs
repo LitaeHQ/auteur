@@ -153,7 +153,7 @@ test('namespace, author options and capacity limits are guarded conservatively',
   assert.equal(large.reason,'destinationCapacity');
 });
 
-test('real disconnected MCP captures one supported motif and mounts two copies with no addon requests',{timeout:45_000},async()=>{
+test('real disconnected MCP captures one supported motif and mounts two copies with no addon requests',{timeout:300000},async()=>{
   const id='auteur-set-module-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

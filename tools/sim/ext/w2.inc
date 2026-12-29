@@ -1,10 +1,8 @@
 // w2: an inventory for the simulator, as far as natives reach it, and the getters the ped-task readbacks use.
 //
-// The weapon grant itself (VI_GIVE_ITEM_TO_PED_ASYNC, then the engine's pin routine called by address) cannot be
-// modelled here, so the simulator answers a grant of a weapon the ped doesn't carry with "unsupported". What it does
-// model is everything after a weapon is on the body: ammo types, counts and maxima, the current weapon with an equip
+// The weapon grant itself is in truth/d_weapons.inc. Here is everything after a weapon is on the body: ammo types, counts and maxima, the current weapon with an equip
 // that takes a few frames (the equip animation), and the weapon object in hand. The player starts with four weapons:
-//   Klose K17 (gun, 40 of 250 rounds), Sticky Bomb (throwable, 2 of 25), Combat Knife (melee, no ammo),
+//   Klose K17 (gun, 40 of 100 rounds), Sticky Bomb (throwable, 2 of 5), Combat Knife (melee, no ammo),
 //   Flash Grenade (throwable whose maximum the game "does not report", and that keeps at most 10), AdB FRA (long gun,
 //   30 of 300). A ped seated in a vehicle draws nothing here: every equip request is ignored (in game a seated player
 //   drew no long gun), so the grant's "not drawn" answers can be checked.
@@ -31,13 +29,19 @@ struct W2Weapon {
     int max;           // 0: the game reports no maximum
     int cap;           // what SET_PED_AMMO_BY_TYPE keeps at most
     int start;
+    int mag = 0;       // rounds in a magazine (0: 12)
 };
 static const W2Weapon kW2Weapons[] = {
-    {0x5875B5DCu, "GROUP_PISTOL", "AMMO_PISTOL", 250, 250, 40},
-    {0x25EAE03Cu, "GROUP_THROWN", "AMMO_STICKYBOMB", 25, 25, 2},
+    {0x5875B5DCu, "GROUP_PISTOL", "AMMO_PISTOL", 100, 100, 40},
+    {0x25EAE03Cu, "GROUP_THROWN", "AMMO_STICKYBOMB", 5, 5, 2},
     {0x4969611Cu, "GROUP_MELEE", nullptr, 0, 0, 0},
     {0x82ACE2D4u, "GROUP_THROWN", "AMMO_FLASHGRENADE", 0, 10, 1},
     {0xD20C3144u, "GROUP_RIFLE", "AMMO_RIFLE", 300, 300, 30},
+};
+// The other weapons of the game, from this computer's facts (gen.mjs writes the list; without the facts it is empty).
+static const W2Weapon kW2More[] = {
+#include "sim_weapons.h"
+    {0u, "", nullptr, 0, 0, 0},
 };
 constexpr uint32_t kW2Unarmed = 0x5595784Fu;
 constexpr double kW2EquipSeconds = 0.35;
@@ -45,10 +49,14 @@ constexpr double kW2EquipSeconds = 0.35;
 static const W2Weapon* w2Weapon(uint32_t h) {
     for (const W2Weapon& w : kW2Weapons)
         if (w.hash == h) return &w;
+    for (const W2Weapon& w : kW2More)
+        if (h && w.hash == h) return &w;
     return nullptr;
 }
 static const W2Weapon* w2ByAmmo(uint32_t type) {
     for (const W2Weapon& w : kW2Weapons)
+        if (w.ammo && w2Joaat(w.ammo) == type) return &w;
+    for (const W2Weapon& w : kW2More)
         if (w.ammo && w2Joaat(w.ammo) == type) return &w;
     return nullptr;
 }
@@ -134,6 +142,7 @@ SIM_NATIVE(GET_CURRENT_PED_WEAPON_ENTITY_INDEX) {
 SIM_NATIVE(_IS_ENTITY_FROZEN) { r[0] = e && e->frozen ? 1 : 0; }
 SIM_NATIVE(_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS) { r[0] = e && e->blockingEvents ? 1 : 0; }
 SIM_NATIVE(IS_PED_STILL) {
+    if (e && e->inVeh) { r[0] = 1; return; }  // who sits in a car is still, however fast it goes (live)
     if (!e) return;
     const Ent* v = e->inVeh && g_world.count(e->inVeh) ? &g_world[e->inVeh] : e;
     r[0] = std::fabs(v->speed) < 0.05f ? 1 : 0;

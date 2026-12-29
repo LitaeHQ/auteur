@@ -72,7 +72,7 @@ function readKits() {
 function nameKeys(wanted, namesFile) {
   const out = new Map();
   for (const line of fs.readFileSync(namesFile, 'latin1').split(/\r?\n/)) {
-    if (!/_(full|alt_\d+)(\.|$)/.test(line)) continue;  // how the drawables' names end; the rest of the million are other files
+    if (!line) continue;  // every name is tried: a few drawables end in "_large" or "_ws01" (3 s for the million)
     const name = line.replace(/\.[^.]*$/, ''), key = modelKey(name).toString(16).toUpperCase().padStart(16, '0');
     if (wanted.has(key)) out.set(key, name);
   }

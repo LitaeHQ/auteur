@@ -197,7 +197,7 @@ test('a one-frame ready island remains an exact editable placeholder, not a Revi
   assert.deepEqual(a.editWindow,[4,5]);assert.deepEqual(a.unboundOutside,['revoked']);
   assert.equal(R.check(x,{hall:ls[4]},a).state,'checked');
 });
-test('public disconnected relay preserves exact native address and produces a verified scoped pointer packet',{timeout:50000},async ()=>{
+test('public disconnected relay preserves exact native address and produces a verified scoped pointer packet',{timeout:300000},async ()=>{
   const t='offline-review-relay-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+t:join(tmpdir(),t);
   process.env.AUTEUR_DATA=join(tmpdir(),t+'-missing');

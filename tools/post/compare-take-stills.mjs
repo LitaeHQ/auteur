@@ -43,7 +43,7 @@ export function pngInfo(bytes,dim) {
 function rgb(bytes,[w,h]) {
   const x=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-protocol_whitelist','pipe','-f','png_pipe',
     '-noautorotate','-i','pipe:0','-map','0:v:0','-frames:v','1','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],
-  {input:bytes,maxBuffer:w*h*3+1024,timeout:30000,windowsHide:true});
+  {input:bytes,maxBuffer:w*h*3+1024,timeout:300000,windowsHide:true});
   check(!x.error&&x.status===0&&x.stdout.length===w*h*3,
     'PNG decoder did not produce the declared RGB24 raster: '+String(x.error??x.stderr??'').trim().slice(0,600));
   return x.stdout;

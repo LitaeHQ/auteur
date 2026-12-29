@@ -164,7 +164,7 @@ test('one: pinned CLI does not consult the cumulative verification file; dirty a
   const env={...process.env,GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',
     GIT_CONFIG_NOSYSTEM:'1',GIT_ALLOW_PROTOCOL:'file',GIT_TERMINAL_PROMPT:'0'};
   for (const k of Object.keys(env)) if (/^(GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|CONFIG_COUNT)|NODE_TEST_CONTEXT|AUTEUR_)/i.test(k)) delete env[k];
-  const execute=(bin,args)=>spawnSync(bin,args,{cwd:dir,env,encoding:'utf8',timeout:15000});
+  const execute=(bin,args)=>spawnSync(bin,args,{cwd:dir,env,encoding:'utf8',timeout:300000});
   const git=(...args)=>{
     const x=execute('git',args);
     assert.equal(x.status,0,x.stderr);

@@ -131,6 +131,8 @@ test('the tables of the addon fit together: every need has a name, every name a 
     const needs = readNeeds(), names = new Set([...needs.addresses, ...needs.fields].map(x => x.id)), prints = fs.existsSync(PRINTS) ? JSON.parse(zlib.gunzipSync(fs.readFileSync(PRINTS))) : null;
     assert.equal(names.size, needs.addresses.length + needs.fields.length, 'no name twice');
     for (const f of needs.features) for (const id of [...f.needs, ...f.reads]) assert.ok(names.has(id), `${f.id} needs ${id}`);
+    for (const f of needs.fields) for (const id of f.from) assert.ok(/^(@[0-9A-F]+|live)$/i.test(id) || needs.addresses.some(a => a.id === id.replace('=', '')), `${f.id} is read from ${id}`);
+    for (const h of needs.hooks) assert.ok(needs.addresses.some(a => a.id === h.id), `a hook at ${h.id}`);
     const builds = fs.readdirSync(FOLDER).filter(f => /^where_\d+\.h$/.test(f));
     // The fingerprints are made on each machine, so a fresh clone has none.
     if (prints) assert.ok(builds.includes(`where_${prints.from}.h`));
@@ -166,4 +168,22 @@ test('data of a build: the running build\'s own set, else another with a note, a
         assert.equal(dataFor('clips').same, true);
         assert.equal(dataReport()['venues-seen'].build, null);
     } finally { useDataFolder(null); setRunningBuild(null); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sections a layer put behind the game\'s own are not taken for the game\'s', () => {
+    // Four sections as made here, then the relocations, one more that is dropped after loading, and with extra one that stays.
+    const exe = extra => {
+        const b = Buffer.from(made.exe), pe = b.readUInt32LE(0x3C), at = pe + 24 + b.readUInt16LE(pe + 20) + 40 * b.readUInt16LE(pe + 6), size = b.readUInt32LE(pe + 80);
+        [['.reloc', 0x42000040], ['.last', 0xC2000040], ...(extra ? [['.more', 0xC0000040]] : [])].forEach(([name, flags], i, all) => {
+            b.fill(0, at + i * 40, at + i * 40 + 40); b.write(name, at + i * 40, 'latin1');
+            b.writeUInt32LE(0x100, at + i * 40 + 8); b.writeUInt32LE(size + i * 0x1000, at + i * 40 + 12); b.writeUInt32LE(flags, at + i * 40 + 36);
+            b.writeUInt16LE(b.readUInt16LE(pe + 6) + 1, pe + 6); b.writeUInt32LE(size + (all.length) * 0x1000, pe + 80);
+        });
+        b.writeUInt32LE(size, pe + 24 + 112 + 5 * 8); b.writeUInt32LE(0x100, pe + 24 + 112 + 5 * 8 + 4);
+        return [openImage(b), size];
+    };
+    const [plain, size] = exe(false), [more] = exe(true);
+    assert.deepEqual([home.ownSize, plain.ownSize, plain.imageSize], [home.imageSize, size + 0x2000, size + 0x2000]);
+    assert.deepEqual([more.ownSize, more.imageSize], [size + 0x2000, size + 0x3000]);
+    assert.equal(buildFrom(more, { addresses: [], fields: [], features: [] }, { addresses: {}, fields: {}, layouts: {} }).imageSize, size + 0x2000, 'and the description says the size of the game\'s own');
 });

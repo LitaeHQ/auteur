@@ -24,7 +24,7 @@ function gcd(a,b){while(b)[a,b]=[b,a%b];return a;}
 const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
 const round=n=>+n.toFixed(5);
 function exec(c,args,label,{cwd}={}){
-  const r=spawnSync(c,args,{timeout:100000,maxBuffer:5<<20,windowsHide:true,...(cwd?{cwd}:{})});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:5<<20,windowsHide:true,...(cwd?{cwd}:{})});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function bounded(x,max,label){

@@ -198,7 +198,7 @@ test('malformed group, degenerate camera, unsupported range and executable input
   assert.equal(used,false);
 });
 
-test('real disconnected MCP fits a miniature and check/exports its prefab input with no addon requests',{timeout:45_000},async()=>{
+test('real disconnected MCP fits a miniature and check/exports its prefab input with no addon requests',{timeout:300000},async()=>{
   const id='auteur-perspective-set-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

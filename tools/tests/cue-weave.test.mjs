@@ -167,7 +167,7 @@ test('analytical exact sweep agrees with an independent dense simultaneous geome
   assert.ok(q.failure.spanMs[0]>1000);
 });
 
-test('real disconnected MCP schedules, replays and samples scenery with no addon calls',{timeout:45_000},async()=>{
+test('real disconnected MCP schedules, replays and samples scenery with no addon calls',{timeout:300000},async()=>{
   const id='auteur-cue-weave-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

@@ -26,3 +26,5 @@ The reports contain counts and outcomes only. Calls include help and find. Reque
 All tasks in `tools/bench/tasks/blind.json` take a fresh agent: the game names what each client made, and the checks count only that.
 [docs/bench.md](../../docs/bench.md) describes the tasks, their controls and the results. For a scripted reference run use
 `node tools/bench/rehearsed/run.mjs <id>`. Keep other clients idle.
+
+`node tools/bench/batch.mjs` runs the 30 ordinary requests with their follow-ups, many in one game ("Ordinary requests" in docs/bench.md).

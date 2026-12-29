@@ -356,7 +356,16 @@ export function install({ Entity, Group, GtaError, handleOf, req, point, op, E, 
   const film = async (h, duration, opt) => {
     const o = typeof opt === 'number' ? { frames: opt } : { ...opt };
     const n = Math.max(2, Math.min(64, o.frames | 0 || 8));
-    const st = await h.status();
+    // The newest picture of the window can be a quarter of a second old: a first frame taken at once would still show what was there before.
+    // How old it is depends on the computer (half a second was seen), so its own clock is asked, not a wait trusted.
+    let st = await h.status();
+    for (const until = Date.now() + 3000; ['starting', 'playing'].includes(st.playback) && Date.now() < until; st = await h.status()) {
+      if (!((st.seconds || 0) > 0)) { await sleep(20); continue; }
+      const now = (await capture().sheet({ frames: 1, everyMs: 0, width: 320, attach: false })).frames?.[0];
+      if (!now || timeAt(st, now.clockMs).where !== 'before it played') break;
+      await sleep(20);
+    }
+    st = await h.status();
     const left = Math.max(0.2, duration - (st.seconds || 0));
     const everyMs = Math.max(30, Math.floor((left * 1000 - 120) / (n - 1)));
     const sh = await capture().sheet({ frames: n, everyMs, ...(o.columns ? { columns: o.columns } : {}), ...(o.width ? { width: o.width } : {}) });

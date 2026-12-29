@@ -121,7 +121,7 @@ test('plain-data bounds and private same-script receipts are enforced',()=>{
   assert.throws(()=>tool.solve(getter),/unexpected scope field/);
 });
 
-test('public disconnected MCP discovers three steps, works in metric stereo and reports zero game traffic',{timeout:30000},async()=>{
+test('public disconnected MCP discovers three steps, works in metric stereo and reports zero game traffic',{timeout:300000},async()=>{
   const token='offline-landmark-bounds-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

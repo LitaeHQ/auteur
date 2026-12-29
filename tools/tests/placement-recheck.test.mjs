@@ -45,6 +45,7 @@ function assembly(simulator = false) {
   const { globals: { place } } = install({
     s, GtaError: Error, handleOf: e => e.handle,
     round: (x, n) => Number(x.toFixed(n)), vec: v => v, call1: io,
+    sleep: async () => {},
     async calls(rows) { calls.push(rows); return rows.map(({ name, args }) => io(name, ...args)); },
     globals: {
       entity: h => { assert.ok(h === car.id || h === car.handle); return car; },
@@ -58,7 +59,7 @@ function assembly(simulator = false) {
 test('recheck a turned, moving assembly in one frame without making more changes or consuming undo', async () => {
   for (const simulator of [false, true]) {
     const { place, a, b, car, calls, writes, build } = assembly(simulator);
-    const r = await build();
+    const r = await build(); calls.length = 0;
     assert.equal(r.ok, true, r.problems.join('; ')); // attachment parent is the ledger id, not the raw handle
     const before = writes.length;
     car.xyz = [-43, 320, 3]; car.angle = 155; a.follow(); b.follow();
@@ -128,7 +129,7 @@ test('a shared host never borrows tokens from another active script', async () =
 
 test('a single fit can be rechecked; concurrent undo cannot race that read', async () => {
   const { place, a, car, calls, writes } = assembly();
-  const r = await place.align(a, car, { face: 'right', attach: false });
+  const r = await place.align(a, car, { face: 'right', attach: false }); calls.length = 0;
   const first = place.recheck(r.undo);
   await assert.rejects(place.undo(r.undo), /already in use/);
   const again = await first;

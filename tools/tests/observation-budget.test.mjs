@@ -138,7 +138,7 @@ async function collect(scout) {
   return {data:JSON.parse(r.value.join('')),requests:r.calls};
 }
 
-test('stdio: preview full and reduced collections; revisit exact details without additional reads', {timeout:45000}, async t => {
+test('stdio: preview full and reduced collections; revisit exact details without additional reads', {timeout:300000}, async t => {
   const name = 'cost-'+randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\'+name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

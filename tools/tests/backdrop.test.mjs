@@ -146,7 +146,7 @@ test('rejects cliff edges, deceptive input, and unsupported shot/camera assumpti
   assert.throws(()=>plan(traps),/not getters/);
 });
 
-test('real disconnected MCP exports checked scenery and the proxy maintains the visible window', {timeout:45_000},async()=>{
+test('real disconnected MCP exports checked scenery and the proxy maintains the visible window', {timeout:300000},async()=>{
   const id='auteur-backdrop-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

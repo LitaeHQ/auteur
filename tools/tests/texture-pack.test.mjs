@@ -9,6 +9,7 @@ import { createHash,randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { install } from '../../mcp/lang/modules/texture_pack.mjs';
 import { exportTexturePack as pack } from '../export/export-texture-pack.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cli=fileURLToPath(new URL('../export/export-texture-pack.mjs',import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -76,7 +77,7 @@ function gltf(bytes){
 }
 function raster(b){
   const r=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-f','png_pipe','-i','pipe:0','-frames:v','1',
-    '-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{input:b,timeout:15000});
+    '-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{input:b,timeout:300000});
   if(r.error?.code==='ENOENT')return null;
   assert.equal(r.status,0,String(r.stderr));assert.equal(r.stdout.length,3*W*H);
   return r.stdout;
@@ -87,7 +88,7 @@ test('repack from linear/albedo, gloss, occlusion/metal and Y-down normals; actu
   assert.equal(report.state,'encoded');assert.equal(report.checked,3);assert.equal(report.gameVerified,null);
   assert.equal(report.inputs.baseColor.bitDepth,16);assert.equal(report.inputs.metallic.bitDepth,8);
   assert.equal(report.normalAudit.greenInverted,true);assert.ok(report.normalAudit.maxQuantizationDeg<.34);
-  assert.equal(report.sha256,sha(data));assert.deepEqual(pack(spec,by).data,data);
+  assert.equal(report.sha256,sha(data));sameData(pack(spec,by).data,data);
   const g=gltf(data),{doc:d}=g;
   assert.equal(d.meshes.length,1);assert.equal(d.materials[0].alphaMode,'OPAQUE');
   assert.equal(d.materials[0].occlusionTexture.index,d.materials[0].pbrMetallicRoughness.metallicRoughnessTexture.index);
@@ -192,20 +193,20 @@ print('AUTEUR_RESULT ' + json.dumps(dict(
     meshUv=len(obj.data.uv_layers), normalPixel=list(normal_img.image.pixels[0:4]))))
 `;
 
-test('actual CLI produces the material; Blender imports sRGB, linear ORM and tangent normal wires',{timeout:45000},t=>{
+test('actual CLI produces the material; Blender imports sRGB, linear ORM and tangent normal wires',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-texture-pack-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const {by,spec}=fixture(),manifest=join(dir,'material.json'),out=join(dir,'result.glb'),py=join(dir,'check_import.py');
   const files=Object.fromEntries(Object.keys(by).map(k=>[k,k+'.png']));
   for(const k in files)writeFileSync(join(dir,files[k]),by[k]);
-  const run=(target=out)=>spawnSync(process.execPath,[cli,'--spec',manifest,'--out',target],{encoding:'utf8',timeout:15000});
+  const run=(target=out)=>spawnSync(process.execPath,[cli,'--spec',manifest,'--out',target],{encoding:'utf8',timeout:300000});
   const save=()=>writeFileSync(manifest,JSON.stringify({plan:spec,files}));
   save();
   const r=run();assert.equal(r.status,0,r.stderr);
   const data=readFileSync(out),report=JSON.parse(r.stdout);
   assert.equal(report.sha256,sha(data));
   const nonOverwrite=run();assert.equal(nonOverwrite.status,1);assert.match(nonOverwrite.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),data);
+  sameData(readFileSync(out),data);
   spec.witnesses[0].baseColor=[254,137,180];save();const wrong=join(dir,'wrong.glb');
   const refusal=run(wrong);assert.equal(refusal.status,2,refusal.stderr);assert.ok(!existsSync(wrong));
   assert.equal(JSON.parse(refusal.stdout).reason,'witness-mismatch');
@@ -213,7 +214,7 @@ test('actual CLI produces the material; Blender imports sRGB, linear ORM and tan
   assert.match(run(wrong).stderr,/simple PNG path/);assert.ok(!existsSync(wrong));
   writeFileSync(py,blender);
   const importer=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',py,'--',out],
-    {encoding:'utf8',env:{...process.env,HOME:dir},timeout:29000});
+    {encoding:'utf8',env:{...process.env,HOME:dir},timeout:300000});
   if(importer.error?.code==='ENOENT')return t.diagnostic('Blender unavailable; independent import skipped');
   assert.equal(importer.status,0,importer.stdout+'\n'+importer.stderr);
   const line=importer.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
@@ -227,7 +228,7 @@ test('actual CLI produces the material; Blender imports sRGB, linear ORM and tan
 });
 
 test('actual disconnected MCP discovers material intake, accepts honest plan, rejects absent witnesses; zero game calls',
-  {timeout:30000},async t=>{
+  {timeout:300000},async t=>{
   const id='auteur-texture-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

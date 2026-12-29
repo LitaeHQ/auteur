@@ -14,12 +14,17 @@ export const EVIDENCE_LEVELS = [
   'returned', 'effect-verified', 'faulted', 'interrupted', 'quarantined',
 ];
 
+// A game that is closed from outside stops inside whatever runs just then, most likely the native that is called most. One that
+// came back this often before is not what stopped it (the addon goes by the same number within one process).
+export const PROVEN = 50;
+
 export class Learned {
   constructor(build) {
     this.build = String(build);
     this.file = path.join(DIR, `learned-${this.build}.json`);
     this.data = { game_build: this.build, ran: {}, faulted: {}, stopped: {}, evidence: {}, journalSeen: '', endingsRule: 2 };
     this.dirty = false;
+    this.cleared = [];
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (saved.game_build == null) {
@@ -38,6 +43,9 @@ export class Learned {
           this.data.endingsRule = 2;
           this.dirty = true;
         }
+        // Refused under the older rule, by one such ending: allowed again, here and in the addon's own list (syncRefusals).
+        this.data.stopped ||= {};
+        for (const name of Object.keys(this.data.stopped)) if (this.innocent(name)) { delete this.data.stopped[name]; this.cleared.push(name); this.dirty = true; }
       }
     } catch (e) { if (e.code !== 'ENOENT') this.warning = 'Unreadable learned file: ' + e.message; }
   }
@@ -61,7 +69,7 @@ export class Learned {
     this.record(name, 'returned');
     this.dirty = true;
   }
-  runs(name) { return this.data.ran[name] || 0; }
+  runs(name) { return this.data.ran?.[name] || 0; }
   verified(name, detail) { this.record(name, 'effect-verified', detail); }
 
   faulted(name, error) {
@@ -72,7 +80,8 @@ export class Learned {
     this.record(name, 'faulted', { last: f.last });
     this.dirty = true;
   }
-  faults(name) { return this.data.faulted[name] || null; }
+  faults(name) { return this.data.faulted?.[name] || null; }
+  innocent(name) { return this.runs(name) >= PROVEN && !this.faults(name); }
 
   stopped(name, why) {
     if (this.data.stopped[name]) return false;
@@ -90,7 +99,8 @@ export class Learned {
     for (const n of notes) {
       if (n.at <= this.data.journalSeen) continue;
       const name = nameOf(n.native);
-      if (name && this.stopped(name, `the game stopped inside it (${n.at})`)) fresh.push(name);
+      if (name && this.innocent(name)) { this.record(name, 'interrupted'); this.cleared.push(name); }
+      else if (name && this.stopped(name, `the game stopped inside it (${n.at})`)) fresh.push(name);
     }
     if (notes.length && notes[notes.length - 1].at > this.data.journalSeen) {
       this.data.journalSeen = notes[notes.length - 1].at;

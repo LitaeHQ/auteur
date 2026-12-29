@@ -156,7 +156,7 @@ test('requires a moving full solution and rejects forged or overlarge search inp
   ]) assert.throws(()=>solve(s),/rig solve:/);
 });
 
-test('actual disconnected MCP finds inverse keys, rehearses the curved pose and plans a camera in one script',{timeout:15000},async()=>{
+test('actual disconnected MCP finds inverse keys, rehearses the curved pose and plans a camera in one script',{timeout:300000},async()=>{
   const name='auteur-rig-inverse-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

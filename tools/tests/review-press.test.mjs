@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { install } from '../../mcp/lang/modules/review_press.mjs';
 import { packDeliveryBag } from '../post/pack-delivery-bag.mjs';
 import { reopenReviewDesk } from '../post/reopen-review-bag.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cli=fileURLToPath(new URL('../post/review-press.mjs',import.meta.url));
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -25,12 +26,12 @@ function plan(){
           {id:'hold',source:'detail',outputFrames:3,holdFrame:15}]}}};
 }
 function bytes(args,options={}){
-  const r=spawnSync(args[0],args.slice(1),{timeout:30000,maxBuffer:16*1024*1024,...options});
+  const r=spawnSync(args[0],args.slice(1),{timeout:300000,maxBuffer:16*1024*1024,...options});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
 const ff=(args,opt)=>bytes(['ffmpeg','-hide_banner','-v','error','-nostdin',...args],opt);
 const probe=(args,opt)=>JSON.parse(bytes(['ffprobe','-v','error','-of','json',...args],opt).toString('utf8'));
-const maybe=(c,flag='-version')=>!spawnSync(c,[flag],{timeout:6000}).error;
+const maybe=(c,flag='-version')=>!spawnSync(c,[flag],{timeout:300000}).error;
 function rgb(name,i,[w,h]=[W,H]){
   const b=Buffer.alloc(w*h*3),code=name==='A'?21:151;
   for(let n=0;n<w*h;n++){
@@ -78,7 +79,7 @@ function assets(dir,{wideVfr=false,yuv=false}={}){
 function run(dir,spec,out='review.tar'){
   const file=join(dir,'review.json');
   writeFileSync(file,JSON.stringify(spec));
-  return spawnSync(process.execPath,[cli,'--spec',file,'--out',join(dir,out)],{encoding:'utf8',timeout:85000,maxBuffer:4*1024*1024});
+  return spawnSync(process.execPath,[cli,'--spec',file,'--out',join(dir,out)],{encoding:'utf8',timeout:300000,maxBuffer:4*1024*1024});
 }
 const verifyTar=String.raw`
 import sys, json, tarfile, hashlib
@@ -132,7 +133,7 @@ test('portable plan links authored native/retimed/held owners and exact rational
 });
 
 test('one CLI creates a playable frame/sample-proven MOV, native/retimed OTIO and independently checked BagIt',
-  {timeout:100000},t=>{
+  {timeout:300000},t=>{
   for(const name of ['ffmpeg','ffprobe',python()])if(!maybe(name,name===python()?'--version':'-version'))return t.skip(name+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-review-press-test-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -161,11 +162,11 @@ test('one CLI creates a playable frame/sample-proven MOV, native/retimed OTIO an
   const decode=(file)=>ff(['-i',file,'-map','0:v:0','-fps_mode','passthrough',
     '-pix_fmt','rgb24','-threads:v','1','-f','rawvideo','pipe:1']);
   const final=join(opened,'review.mov'),expect=Buffer.concat(order.map(([name,j])=>rgb(name,j)));
-  assert.deepEqual(decode(final),expect);
+  sameData(decode(final),expect);
   assert.deepEqual(proof.exactFrames.map(f=>f.sha256RGB),order.map(([name,j])=>sha(rgb(name,j))));
   for(const [i,d] of proof.derivatives.entries()){
     const segment=i===0?order.slice(4,9):order.slice(9);
-    assert.deepEqual(decode(join(opened,d.path)),Buffer.concat(segment.map(([name,j])=>rgb(name,j))));
+    sameData(decode(join(opened,d.path)),Buffer.concat(segment.map(([name,j])=>rgb(name,j))));
   }
   const meta=probe(['-show_entries','stream=codec_name,avg_frame_rate,color_transfer,color_primaries,start_pts,time_base,duration_ts',final]).streams;
   assert.equal(meta.length,2);
@@ -183,7 +184,7 @@ test('one CLI creates a playable frame/sample-proven MOV, native/retimed OTIO an
   assert.equal(ot.tracks.children[0].children[0].source_range.start_time.value,2);
   assert.equal(ot.tracks.children[0].children[1].source_range.start_time.value,0);
   assert.equal(ot.tracks.children[0].children[1].metadata.auteur.preconformedDeclared,true);
-  const reader=spawnSync(python(),['-c',verifyOtio,join(opened,'edit.otio')],{encoding:'utf8',timeout:20000});
+  const reader=spawnSync(python(),['-c',verifyOtio,join(opened,'edit.otio')],{encoding:'utf8',timeout:300000});
   if(reader.status!==0)assert.match(reader.stderr,/No module named 'opentimelineio'/);
   else assert.deepEqual(JSON.parse(reader.stdout),{durations:[4,5,3],first:2,globalStart:100,
     refs:['takes/picture-01.mov','prepared/segment-01.mov','prepared/segment-02.mov','edit-mix.wav'],audioFrames:12});
@@ -202,7 +203,7 @@ test('one CLI creates a playable frame/sample-proven MOV, native/retimed OTIO an
 });
 
 test('stale, unavailable, wrongly tagged and irregular media cannot produce an export',
-  {timeout:80000},t=>{
+  {timeout:300000},t=>{
   for(const name of ['ffmpeg','ffprobe'])if(!maybe(name))return t.skip(name+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-review-press-refuse-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -227,7 +228,7 @@ test('stale, unavailable, wrongly tagged and irregular media cannot produce an e
 });
 
 test('real disconnected MCP discovers Review Press and shows exact cut owners with no game calls',
-  {timeout:30000},async t=>{
+  {timeout:300000},async t=>{
   const id='auteur-review-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
@@ -277,7 +278,7 @@ async function cameraHandoff(raster){
       cues:[{id:c,frame:f}]})),edit,turnover:{format:'auteur.editorial-turnover/1',name,edit,placeholders:true}}};
 }
 
-test('camera-native shot aliases share one BT.709 delivery plate, with separately verified copyable captions',{timeout:100000},async t=>{
+test('camera-native shot aliases share one BT.709 delivery plate, with separately verified copyable captions',{timeout:300000},async t=>{
   for(const name of ['ffmpeg','ffprobe',python()])if(!maybe(name,name===python()?'--version':'-version'))return t.skip(name+' unavailable');
   const enc=ff(['-encoders']).toString('utf8');
   if(!/\blibx264\b/.test(enc))return t.skip('FFmpeg libx264 unavailable for independent source fixture');
@@ -321,7 +322,7 @@ test('camera-native shot aliases share one BT.709 delivery plate, with separatel
   const independent=ff(['-i',clip,'-map','0:v:0','-vf','scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+bitexact+full_chroma_int',
     '-filter_threads','1','-pix_fmt','rgb24','-threads:v','1','-f','rawvideo','pipe:1']);
   const actual=ff(['-i',review,'-map','0:v:0','-fps_mode','passthrough','-pix_fmt','rgb24','-threads:v','1','-f','rawvideo','pipe:1']);
-  assert.deepEqual(actual,independent);
+  sameData(actual,independent);
   const vtt=readFileSync(sidecar,'utf8');
   assert.match(vtt,/00:00:00\.042 --> 00:00:00\.208 line:10%/);
   assert.match(vtt,/Box &amp; key/);

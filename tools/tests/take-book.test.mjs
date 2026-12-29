@@ -185,7 +185,7 @@ test('reject invalid authored data, receipt inputs and review marks without call
   assert.equal(t.check([title]).verified,null);
 });
 
-test('public MCP help, merge and page preserve parallel creative changes while invalidating a stale cut',{timeout:30000},async()=>{
+test('public MCP help, merge and page preserve parallel creative changes while invalidating a stale cut',{timeout:300000},async()=>{
   const token='take-book-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

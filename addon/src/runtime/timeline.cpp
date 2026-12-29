@@ -1201,7 +1201,8 @@ Json settledStatus(const std::string& op, const std::string& id, int conn, uint6
 
 Json control(const Json& req, int conn, uint64_t gen, std::string& err) {
     const std::string tid = req.str("timelineId");
-    if (!g_current || g_current->conn != conn || g_current->gen != gen || g_current->id != tid) {
+    // Without an id: the one that runs for this client (scene.keep asks what goes on without having started it).
+    if (!g_current || g_current->conn != conn || g_current->gen != gen || (!tid.empty() && g_current->id != tid)) {
         err = "timeline not found on this connection";
         return {};
     }

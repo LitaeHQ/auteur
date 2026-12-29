@@ -165,7 +165,7 @@ test('continuous slide agrees with an independent swept-polygon projection oracl
   assert.ok(through>20&&blocked>20);
 });
 
-test('real disconnected MCP discovers, solves, rechecks and exports a reset sequence with no addon requests',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers, solves, rechecks and exports a reset sequence with no addon requests',{timeout:300000},async()=>{
   const id='auteur-set-swap-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

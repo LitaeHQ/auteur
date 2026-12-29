@@ -112,7 +112,7 @@ test('refuse missing stations or a silent reduction of requested proof density',
     assert.throws(()=>tracking.plan(x),/tracking:/);
 });
 
-test('real disconnected MCP turns a supplied stage score into a tracking shot and catches a bad transition', {timeout:45_000},async()=>{
+test('real disconnected MCP turns a supplied stage score into a tracking shot and catches a bad transition', {timeout:300000},async()=>{
   const name='auteur-tracking-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

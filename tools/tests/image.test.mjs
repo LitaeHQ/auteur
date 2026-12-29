@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildOnceSync } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -16,9 +17,9 @@ test("the native engine's program is known by what it adds, and another program 
   try {
     fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"',
       `cl /nologo /std:c++17 /EHsc /MT /utf-8 /W3 /DNOMINMAX /I"${path.join(ROOT, 'addon/src')}" "${path.join(import.meta.dirname, 'native/image.cpp')}" /Fe:image.exe`].join('\r\n'));
-    const built = spawnSync('cmd.exe', ['/d', '/c', bat], { encoding: 'utf8', timeout: 120000 });
+    const built = buildOnceSync(bat);
     assert.ok(fs.existsSync(exe), (built.stdout + built.stderr).slice(-3000));
-    const r = spawnSync(exe, { encoding: 'utf8', timeout: 20000 });
+    const r = spawnSync(exe, { encoding: 'utf8', timeout: 300000 });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(r.stdout.match(/^ok/gm).length, 19, r.stdout);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

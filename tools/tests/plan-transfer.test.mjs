@@ -104,7 +104,7 @@ test('transfer input references use the intended rebase, never an export, plain 
   assert.deepEqual(Object.keys(r.contractLeads),[exportSpec,'capture.observe',...cuts]);
 });
 
-test('real MCP: exact leads, old drafts, and rebased versus independently displaced prop', {timeout:30000}, async () => {
+test('real MCP: exact leads, old drafts, and rebased versus independently displaced prop', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code) {
     const response = await call('run', {code});

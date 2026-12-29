@@ -28,7 +28,22 @@ start GTA VI and ask the agent:
 > add-on is connected and which camera functions are available. Leave the game unchanged.
 
 If a provider is unavailable, check the [build limits](status.md) before trying a live task.
-Recording requires the Windows capture helper built by sync.
+Recording needs the capture helper, which `sync.ps1` puts in place.
+
+## What can I ask for?
+
+Anything, in your own words. Some requests to begin with:
+
+> - Film a red sports car driving past me at sunset.
+> - Find a woman in a red dress and have her walk to that bench, sit down and wave.
+> - Remember this scene, then blow up the car. Now put it all back.
+> - Put me on the roof of this building, with my car parked below.
+> - Make me a mission: meet Marta, take the van, lose the police.
+> - Paint that crate dark green, but keep the wood.
+> - Let me play as that dog, and bring me back afterwards.
+> - Put ten cones in a circle round my car. Now make them twice as big.
+
+[What does not work](status.md#known-not-to-work) is listed too.
 
 ## How do I film a tracking shot with AI?
 

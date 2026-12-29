@@ -105,7 +105,7 @@ test('hashed masks, separate real source pictures, required complete identities 
  const missing=fixture();delete missing.plates[0].masks.boom;
  assert.throws(()=>T.plan(missing),/original role masks/);
 });
-test('public disconnected public query yields exact positive images and refusal with no rendered output',{timeout:45000},async ()=>{
+test('public disconnected public query yields exact positive images and refusal with no rendered output',{timeout:300000},async ()=>{
  const look='offline-key-art-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

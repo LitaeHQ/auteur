@@ -165,6 +165,7 @@ constexpr uint64_t kSetVehicleEngineOn = 0x3465D18749B305EBull;
 // MetaPed natives
 constexpr uint64_t kMetaPedWearPiece = 0x33E80177B03DA5B6ull;
 constexpr uint64_t kMetaPedTakeOff = 0xD91AA37E72B91618ull;
+constexpr uint64_t kMetaPedReleaseRequest = 0x73D9CF64D8561193ull;  // lets go of a piece that was asked for: the 12 bytes of its key, by value
 
 // Vehicle preset & mod natives
 
@@ -207,6 +208,7 @@ constexpr FldOf kBlocksOff = fld::clothes_blocks;
 constexpr uint32_t kEntrySize = 0x28u;
 constexpr uint32_t kItemOff = 0x50u;
 constexpr uint32_t kCatOff = 0x54u;
+constexpr uint32_t kShapeOff = 0x10u;  // the file of its shape (name64)
 constexpr uint32_t kRecordOff = 0x08u;
 constexpr uint32_t kMaxComponents = 512u;
 constexpr uint8_t kStripFlags = 0x1Du;

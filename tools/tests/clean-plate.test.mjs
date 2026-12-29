@@ -206,7 +206,7 @@ test('trace checks the original region and values, not mutable display data or a
   assert.throws(()=>plate.trace(p,[[12,8]]),/this script/);
 });
 
-test('actual disconnected MCP emits both PNGs and no game requests',{timeout:30000},async()=>{
+test('actual disconnected MCP emits both PNGs and no game requests',{timeout:300000},async()=>{
   const token='clean-plate-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

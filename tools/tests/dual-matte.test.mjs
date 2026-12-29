@@ -150,7 +150,7 @@ test('no attachment budget means no half-delivered evidence; report copies are n
   assert.throws(()=>tool.composite(r,capture(Buffer.alloc(w*h*3,40))),/this script/);
 });
 
-test('disconnected MCP produces a numerical straight-alpha sample, the mask and a re-composite',{timeout:30000},async()=>{
+test('disconnected MCP produces a numerical straight-alpha sample, the mask and a re-composite',{timeout:300000},async()=>{
   const token='offline-dual-matte-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

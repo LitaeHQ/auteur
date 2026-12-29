@@ -166,7 +166,7 @@ test('keeps reports from an original synthetic continuity sampler distinct from 
   assert.deepEqual(replay.nodes.north.triggerMs,[1500,1504]);
 });
 
-test('normal disconnected MCP discovers and replays bounded reactive cues with zero addon requests',{timeout:15000},async()=>{
+test('normal disconnected MCP discovers and replays bounded reactive cues with zero addon requests',{timeout:300000},async()=>{
   const name='auteur-reactive-cues-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

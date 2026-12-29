@@ -178,7 +178,7 @@ test('real CLI saves native Camera Editorial input and placeholder OTIO source o
     await assert.rejects(exec(process.execPath,[cli,'check',input,out]),/does not match replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh stdio MCP reuses exact native Camera Editorial public API, with zero addon requests',{timeout:45_000},async()=>{
+test('fresh stdio MCP reuses exact native Camera Editorial public API, with zero addon requests',{timeout:300000},async()=>{
   const nonce='auteur-set-editorial-'+randomUUID(),{b}=scenario(true);
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

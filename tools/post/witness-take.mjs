@@ -18,7 +18,7 @@ function probe(file,dims){
   const q=spawnSync('ffprobe',['-v','error','-protocol_whitelist','file','-f','mov',
     '-enable_drefs','0','-use_absolute_path','0','-select_streams','v:0','-show_streams','-show_frames','-show_entries',
     'stream=time_base,width,height,codec_type:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:frame=best_effort_timestamp,width,height',
-    '-of','json',file],{encoding:'utf8',timeout:45000,maxBuffer:2<<20,windowsHide:true});
+    '-of','json',file],{encoding:'utf8',timeout:300000,maxBuffer:2<<20,windowsHide:true});
   need(!q.error&&q.status===0,'offline source timestamp probe failed: '+String(q.error??q.stderr??'').trim().slice(0,240));
   const j=JSON.parse(q.stdout),[w,h]=dims,s=j.streams?.[0],frames=j.frames;
   need(j.streams?.length===1&&s.codec_type==='video'&&s.width===w&&s.height===h&&s.disposition?.attached_pic===0&&

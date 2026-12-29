@@ -22,7 +22,7 @@ const same=(a,b)=>stableReviewJSON(a)===stableReviewJSON(b);
 const R=x=>+x.toFixed(5)||0;
 
 function exec(c,args,label){
-  const r=spawnSync(c,args,{timeout:85000,maxBuffer:4<<20,windowsHide:true});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:4<<20,windowsHide:true});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function decode(src,raw,frames,w,h,selection=[]){

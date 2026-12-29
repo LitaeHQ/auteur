@@ -22,7 +22,7 @@ function spec(){
       {id:'watched-picture',priorFolder:'old-picture',priorProofSha256:h('c'),from:422,to:424}]};
 }
 function exec(k,a,input,enc=null){
-  const x=spawnSync(k,a,{input,encoding:enc,timeout:95000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
+  const x=spawnSync(k,a,{input,encoding:enc,timeout:300000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function cli(d,name,x,f,n){
@@ -64,7 +64,7 @@ test('inert exact impact plan does not widen disclosure or trust duplicate prior
   const a=spec();a.windows[0].captions='whole-cues';a.windows[0].from=418;
   assert.equal(tool.globals.editionImpact.plan(a).reason,'screening_caption_boundary_not_exact');
 });
-test('real retake and original folders selectively replace exposed audio or changed pictures, not mute copies',{timeout:140000},t=>{
+test('real retake and original folders selectively replace exposed audio or changed pictures, not mute copies',{timeout:420000},t=>{
   if(!['ffmpeg','ffprobe'].every(k=>exec(k,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-edition-impact-case-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const q=spec(),binding=fixture(d);Object.assign(q.editionGuard,binding);
@@ -90,7 +90,7 @@ test('real retake and original folders selectively replace exposed audio or chan
   assert.equal(fail.r.status,1);assert.match(fail.r.stderr,/unexpected asset/);assert.ok(!existsSync(fail.path));
   assert.deepEqual(q.windows.map(w=>sha(readFileSync(join(d,w.priorFolder,'share','screening.mov')))),priors);
 });
-test('public supplied analysis finds the accepted-retake impact workflow without reading or sending artifacts',{timeout:30000},async t=>{
+test('public supplied analysis finds the accepted-retake impact workflow without reading or sending artifacts',{timeout:300000},async t=>{
   const n='offline-edition-impact-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
   const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());

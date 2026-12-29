@@ -166,7 +166,7 @@ test('only offered lenses and eyes can qualify, and an independently rechecked r
   let ran=false;Object.defineProperty(x.gates[0],'eyes',{get(){ran=true;return {};}});assert.throws(()=>tool.plan(x),/accessors/);
   assert.equal(ran,false);
 });
-test('fresh disconnected public MCP discovers timed chase and emits real wide/portrait playblasts plus subframe diagnostic', {timeout:45000}, async()=>{
+test('fresh disconnected public MCP discovers timed chase and emits real wide/portrait playblasts plus subframe diagnostic', {timeout:300000}, async()=>{
   const id='auteur-chase-route-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

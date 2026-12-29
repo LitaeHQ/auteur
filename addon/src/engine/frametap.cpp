@@ -16,6 +16,7 @@
 #include <d3d12.h>
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 
 namespace ks {
@@ -34,7 +35,7 @@ struct Slot {
     HANDLE shared = nullptr;  // keeps the texture's name alive
     ID3D12CommandAllocator* alloc = nullptr;
     uint64_t fence = 0;       // done when the fence reaches this
-    int64_t frame = 0, at = 0;
+    int64_t frame = 0, at = 0, present = 0;
     bool pending = false;
 };
 
@@ -48,6 +49,7 @@ ID3D12GraphicsCommandList* g_list = nullptr;
 Slot g_slot[kTapSlots];
 uint64_t g_fenceNext = 1;
 int64_t g_frames = 0;
+std::atomic<int64_t> g_presents{0};  // all of them, also those nobody copied
 
 using RegisterFn = decltype(&::presentRegister);
 using UnregisterFn = decltype(&::presentUnregister);
@@ -71,6 +73,7 @@ void publish() {
         s->pending = false;
         TapSlot& out = g_head->slot[s->frame % kTapSlots];
         out.at = s->at;
+        g_head->present[s->frame % kTapSlots] = s->present;
         MemoryBarrier();
         out.frame = s->frame;
         InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&g_head->latest), s->frame);
@@ -140,6 +143,7 @@ bool make(ID3D12Device* dev, const D3D12_RESOURCE_DESC& like) {
 // On the thread that presents, before the frame goes out. ViceHook's command list is not ours to close, and the copy
 // has to be on its way now: a list of our own goes on the same queue.
 void onPresent(const VhPresent* p, void*) {
+    const int64_t present = ++g_presents;
     if (!g_head) return;
     const int64_t now = clock100ns();
     if (now > g_head->wantedUntil) return;
@@ -176,6 +180,7 @@ void onPresent(const VhPresent* p, void*) {
     queue->Signal(g_fence, s.fence);
     s.frame = g_frames = frame;
     s.at = now;
+    s.present = present;
     s.pending = true;
 }
 
@@ -254,4 +259,8 @@ const OpModule kTap{"engine.frametap", available, {
 }, {tick, nullptr, shutdown}};
 
 }  // namespace
+
+// For filming frame by frame (film.cpp): the block both sides see, and how often the game has presented.
+FilmDesk* tapFilmDesk() { return g_head ? &g_head->film : nullptr; }
+int64_t tapPresents() { return g_presents; }
 }  // namespace ks

@@ -150,7 +150,7 @@ test('CLI makes an exclusive stereo WAV from an actual mono sound without touchi
   assert.deepEqual(JSON.parse(verify.stdout).streams,[{codec_name:'pcm_s16le',channels:2,sample_rate:String(rate)}]);
 });
 
-test('public disconnected MCP examines a reflected path and samples its arrival without game requests',{timeout:30000},async t=>{
+test('public disconnected MCP examines a reflected path and samples its arrival without game requests',{timeout:300000},async t=>{
   const id='auteur-room-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

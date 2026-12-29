@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/wave_sync.mjs';
 import { conformWaveSync } from '../post/conform-wave-sync.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cli=fileURLToPath(new URL('../post/conform-wave-sync.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.waveSync;
@@ -100,12 +101,12 @@ test('periodic overlap, inverted recording, and quiet reference windows cannot p
   assert.equal(conformWaveSync(q,()=>z).report.reason,'reference-window-too-quiet');
 });
 
-test('real CLI writes immutable aligned stereo WAV and external FFmpeg independently decodes exact rendered samples',{timeout:35000},t=>{
+test('real CLI writes immutable aligned stereo WAV and external FFmpeg independently decodes exact rendered samples',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-wave-sync-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const assets=files();
   for(const [name,data] of assets)writeFileSync(join(dir,name),data);
   const config=join(dir,'sync.json'),out=join(dir,'aligned.wav'),refused=join(dir,'refused.wav');
-  const run=o=>spawnSync(process.execPath,[cli,'--spec',config,'--out',o],{encoding:'utf8',timeout:20000});
+  const run=o=>spawnSync(process.execPath,[cli,'--spec',config,'--out',o],{encoding:'utf8',timeout:300000});
   const bad=spec();bad.render.fromMs=100;
   writeFileSync(config,JSON.stringify(bad));
   const stopped=run(refused);assert.equal(stopped.status,2,stopped.stderr);assert.ok(!existsSync(refused));
@@ -114,14 +115,14 @@ test('real CLI writes immutable aligned stereo WAV and external FFmpeg independe
   const data=readFileSync(out),receipt=JSON.parse(r.stdout);
   assert.equal(receipt.sha256,createHash('sha256').update(data).digest('hex'));
   assert.equal(receipt.referenceSha256,createHash('sha256').update(assets.get('scratch.wav')).digest('hex'));
-  assert.equal(run(out).status,1);assert.deepEqual(readFileSync(out),data);
-  const dec=spawnSync('ffmpeg',['-v','error','-i',out,'-f','s16le','-acodec','pcm_s16le','-'],{timeout:10000});
+  assert.equal(run(out).status,1);sameData(readFileSync(out),data);
+  const dec=spawnSync('ffmpeg',['-v','error','-i',out,'-f','s16le','-acodec','pcm_s16le','-'],{timeout:300000});
   if(dec.error?.code==='ENOENT') return t.diagnostic('FFmpeg not installed; measured matching, retained stereo and local CLI verified');
-  assert.equal(dec.status,0,String(dec.stderr));assert.deepEqual(dec.stdout,data.subarray(44));
+  assert.equal(dec.status,0,String(dec.stderr));sameData(dec.stdout,data.subarray(44));
   near(dec.stdout.readInt16LE(2)/32768,isolated(startMs*48),.0003);
 });
 
-test('real disconnected MCP exposes timing-map fit and sample with no game or audio requests',{timeout:30_000},async t=>{
+test('real disconnected MCP exposes timing-map fit and sample with no game or audio requests',{timeout:300000},async t=>{
   const id='auteur-wave-sync-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

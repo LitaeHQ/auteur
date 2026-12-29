@@ -55,7 +55,7 @@ uint64_t entityModel(Ent e) {
 }
 
 // ---- Looks (build 1794606036) ---------------------------------------------------------------
-constexpr int kMostLooks = 128;              // the look table's index is 16 bits; no model comes near this
+constexpr int kMostLooks = 512;              // the look table's index is 16 bits; the most of any model is 272 (a story lead), counted in the game's files
 constexpr double kFirstTryMs = 750.0;        // after asking for the files: the first dressing call, if they don't report in
 constexpr double kRetryEveryMs = 250.0;      // between dressing calls while the game says not yet
 constexpr double kGiveUpAfterMs = 10000.0;   // after asking for the files

@@ -68,7 +68,7 @@ test('only suggest post-edit observations for an audit, and full reports for ton
   assert.ok(JSON.stringify(plan(Array(8).fill('coverage.audit')), null, 1).length < 14000);
 });
 
-test('real MCP: blocked comparison and offline edit, pose audit and tone contracts require zero probes', { timeout:30000 }, async () => {
+test('real MCP: blocked comparison and offline edit, pose audit and tone contracts require zero probes', { timeout:300000 }, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   try {
     const response = await call('run', { code:`

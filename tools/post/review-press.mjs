@@ -34,7 +34,7 @@ const rgbTag=x=>x==='gbr'||x==='rgb';
 const transferCode={srgb:'iec61966-2-1',rec709:'bt709'};
 
 function proc(command,args,label,{maxBuffer=4*1024*1024}={}){
-  const r=spawnSync(command,args,{maxBuffer,timeout:60000,windowsHide:true});
+  const r=spawnSync(command,args,{maxBuffer,timeout:300000,windowsHide:true});
   check(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));
   return r.stdout;
 }

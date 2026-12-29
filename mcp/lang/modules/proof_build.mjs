@@ -83,7 +83,7 @@ try {
 
   game('a GLB with three steps of its own colour is drawn as three steps, low on the left', `${AIR}
 try {
-  await game.setClock(12, 0); const m = await mesh.spawn(${shape('three-steps.glb')}, { at, gloss: 0 }); keep(m.entity); await m.entity.freeze(true); await m.entity.setPos(at);
+  await game.setClock(12, 0); await cam.steady(); const m = await mesh.spawn(${shape('three-steps.glb')}, { at, gloss: 0 }); keep(m.entity); await m.entity.freeze(true); await m.entity.setPos(at);
   await cam.set({ pos: [at[0], at[1] - 13, at[2] + 1.5], target: [at[0], at[1], at[2] + 1.5], fov: 40 }); await sleep(900);
   // Three columns of a metre, 1, 2 and 3 m high: how much of each is of the colour in the file.
   const cols = []; for (const k of [0, 1, 2]) cols.push(around(await onScreen([[at[0] - 1.35 + k, at[1] - 0.4, at[2] + 0.1], [at[0] - 0.65 + k, at[1] - 0.4, at[2] + 2.95]])));
@@ -96,7 +96,7 @@ try {
 
   game('a hollow loft and a swept ribbon from our planners are drawn: one sees through the loft and not through its wall, and the ribbon rises as planned', `${AIR}
 try {
-  await game.setClock(12, 0);
+  await game.setClock(12, 0); await cam.steady();
   const m = await mesh.spawn(${shape('hollow-loft.obj')}, { at, up: "z", picture: "#FF00FF", gloss: 0 }); keep(m.entity); await m.entity.freeze(true); await m.entity.setPos(at);
   // It is 1.5 m deep along x and stands on its underside: its middle is 0.6 m up. Looked at along x.
   const z = at[2] + 0.6; await cam.set({ pos: [at[0] - 5, at[1], z], target: [at[0], at[1], z], fov: 30 }); await sleep(900);

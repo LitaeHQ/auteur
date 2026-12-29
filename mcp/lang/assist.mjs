@@ -3,11 +3,19 @@
 // natives database, the knowledge base. Each one that looks at the game does so by running a script of the language.
 import { API } from './api.mjs';
 import { commandEntry, sceneRoutes, routeLines } from './scene-routes.mjs';
+import { NO_GAME, callsOf, worksWithoutGame } from './areas.mjs';
+import { suppliedReview } from './supplied-review.mjs';
+import { closestCalls } from './closest.mjs';
 import { areaCard, card, production as productionCard } from './card.mjs';
 import { productionClauses } from './production-leads.mjs';
 import { MODULE_PROBLEMS } from './modules.mjs';
 import * as files from '../gamefiles.mjs';
 import { planFor } from '../knowledge/intents.mjs';
+import { cannot } from '../knowledge/cannot.mjs';
+import { absent } from '../knowledge/absent.mjs';
+import { waysFor } from '../knowledge/ways.mjs';
+import { answerSetup, asksSetup, notedLine, preferencesLine } from '../setup.mjs';
+import { installLines } from '../install_check.mjs';
 
 // The game's decompiled scripts and its clip catalogue: read when asked, absent on a machine that has not exported them.
 const lazy = file => { let p; return () => (p ??= import(new URL('../knowledge/' + file, import.meta.url)).catch(() => null)); };
@@ -42,7 +50,7 @@ const statusOf = (a, ev) => {
   if (!e) return 'no verification for this build';
   return e.ok ? `checked ${e.where === 'game' ? 'in game' : 'against the simulator'} ${String(e.at).slice(0, 10)}` : `FAILED its check ${e.where === 'game' ? 'in game' : 'against the simulator'} ${String(e.at).slice(0, 10)}: ${e.note || ''}`;
 };
-const apiLine = (a, ev) => `${a.sig}${a.returns && a.returns !== 'void' && a.returns !== 'class' ? '  -> ' + a.returns : ''}\n    ${a.summary}  [${statusOf(a, ev)}]${a.example ? '\n    e.g. ' + a.example : ''}`;
+const apiLine = (a, ev) => `${a.sig}${a.returns && a.returns !== 'void' && a.returns !== 'class' ? '  -> ' + a.returns : ''}\n    ${a.summary}  [${statusOf(a, ev)}]${!a.dynamic && worksWithoutGame(a.name) ? ' ' + NO_GAME : ''}${a.example ? '\n    e.g. ' + a.example : ''}`;
 
 // help() with nothing asked: every call by name and where to go on. help("all") is the reference itself, all of it.
 export async function overview(engine) {
@@ -65,6 +73,26 @@ export async function reference(engine) {
     API.map(a => apiLine(a, ev)).join('\n') + kinds;
 }
 
+// Several names at once ("Ped.follow, sound.play, vehicles"): each in full. Agents guess names too: one that does not exist is
+// answered with the closest that do, so that it does not turn the others into a search for words.
+function severalEntries(goal, ev, natives) {
+  const words = String(goal).replace(/\([^)]*\)/g, '').split(/\s*[,;]\s*|\s+and\s+|\s+/).filter(Boolean), said = String(goal).trim();
+  const known = n => (n.includes('.') ? commandEntry(API, n) : API.some(a => a.name === n)), name = n => /^[A-Za-z]\w*(?:\.\w+)+$/.test(n) || /^_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(n);
+  if (!words.some(n => name(n) || known(n)) || !words.every(n => name(n) || known(n) || areaCard(n))) return null;
+  if (words.length === 1 && !name(said)) return null;
+  const out = new Set(), left = words.length - 12, roots = new Map();
+  for (const c of new Set(API.flatMap(callsOf))) { const [r, ...m] = c.split('.'); if (m.length) roots.set(r, [...(roots.get(r) || []), m.join('.')]); }
+  for (const n of words.slice(0, 12)) {
+    const native = /^_?[A-Z][A-Z0-9_]+$/.test(n) && natives?.byName?.get(n);
+    const own = native ? `native.${n}: ${natives.signature(native)}${native.desc ? '\n    ' + native.desc : ''}` : n.includes('.') || known(n) ? (known(n) || !n.includes('.') ? entry(n, ev) : null) : areaCard(n);
+    if (own) { out.add(own); continue; }
+    if (!n.includes('.') && !natives?.byName?.size) { out.add(`${n}: the list of natives is not on this computer.`); continue; }
+    const [root, last] = [n.split('.')[0], n.split('.').pop()], near = closestCalls(last).slice(0, 4), others = roots.get(root) || [];
+    out.add(`There is no ${n}.${near.length ? ` Closest: ${near.join(', ')}.` : ''}${others.length && others.length <= 24 ? ` ${root} has: ${others.join(', ')}.` : ''}`);
+  }
+  if (left > 0) out.add(`(${left} more names were not looked up: at most 12 at once.)`);
+  return [...out].join('\n');
+}
 function entry(goal, ev) {
   const g = goal.trim().replace(/\(.*$/, '').toLowerCase();
   if (/\s/.test(goal.trim())) return null;
@@ -111,6 +139,9 @@ export async function orient(engine, goal) {
     const own = API.find(a => a.name.toLowerCase() === word);
     return (own ? apiLine(own, engine.evidence().verified) + '\n\n' : '') + area;
   }
+  // Starting the game, its launcher and what was noted about it: answered from the saved setup, with the game closed too.
+  // An update is another matter: game.adapt() says what changed and what to do.
+  if (asksSetup(goal) && !/\b(?:updated?|patch(?:ed)?|new version)\b/i.test(word) && !commandEntry(API, goal)) return answerSetup(goal, await engine.hello().then(() => true, () => false));
   // Pure authored production requests neither need nor benefit from probing
   // the current game. Exact method help retains its original path and evidence.
   const production = productionClauses(goal);
@@ -121,10 +152,19 @@ export async function orient(engine, goal) {
   }
   const down = await engine.hello().then(() => null, e => e);
   const K = await engine.know();
-  const named = entry(goal, engine.evidence().verified);
+  if (/[A-Z]_[A-Z]/.test(goal) && !engine.natives.list.length) engine.natives.load();
+  const ev = engine.evidence().verified, named = entry(goal, ev) ?? severalEntries(goal, ev, engine.natives);
   if (named) return named;
+  // Names and things to search for in one go ("Ped.follow, sound.play; wedding cake; how to pause"): agents need both to finish a
+  // script, and asked for them in two or three lookups. Each part is answered as it is by itself, the searches with few matches.
+  // A request with guessed names behind it ("make it rain frogs; game.when, spawn.rain") is answered as the request first.
+  const parts = String(goal).split(/\s*;\s*/).filter(Boolean).slice(0, 8), read = parts.map(p => entry(p, ev) ?? severalEntries(p, ev, engine.natives));
+  if (parts.length > 1 && read.some(Boolean)) {
+    const request = !read[0] && parts[0].split(/\s+/).length > 4;
+    return (await Promise.all(parts.map(async (p, i) => read[i] ?? (request && !i ? await orient(engine, p) : `"${p}":\n` + await Promise.all([find(engine, { query: p, limit: 4 }), clipLine(p)]).then(([t, clips]) => (clips && /^Nothing indexed/.test(t) ? clips.trim() : t + clips)))))).join('\n\n');
+  }
   const v = down ? { down: down.message } : await look(engine);
-  const now = v.down ? `Now: the game is not reachable (${String(v.down).split('.')[0]}). What follows is from the knowledge base.` : nowLine(v, K);
+  const now = (v.down ? `Now: the game is not reachable (${String(v.down).split(/\.(?:\s|$)/)[0]}). What follows is from the knowledge base; help("start the game") says how this user starts it.` : nowLine(v, K)) + notedLine(goal);
   if (!K) {
     const leads = routeLines(sceneRoutes(goal, planFor(goal), API));
     return now + '\n\nThe knowledge base is not built (node mcp/knowledge/build.mjs --all).\n\n' +
@@ -138,8 +178,37 @@ export async function orient(engine, goal) {
   return K.orient(goal, { now, near: v.down ? undefined : v.me.pos, scripts }).text;
 }
 
+// The clips for something somebody does ("cough", "sit on a curb"): searched for in a lookup of its own until now.
+async function clipLine(words) {
+  if (!/^[a-z' -]{3,40}$/i.test(words) || /_/.test(words)) return '';
+  const C = await clipsIndex().catch(() => null), r = C?.askClips(words, { limit: 2, clipsPerDict: 2 });
+  if (!r?.available || !r.dicts.length) return '';
+  return `\nClips (anim.play(ped, dict, clip), more with find("${words}", { kind: "clip" })): ` + r.dicts.map(m => `${m.dict} ${m.clips.slice(0, 2).map(c => c.clip).join(', ')}${m.missing?.length ? ` (without "${m.missing.join('", "')}")` : ''}`).join('; ');
+}
+
+// help as a script calls it: the same answer as the tool's, for the same words.
+export async function help(engine, { goal, scope, sources } = {}) {
+  if (scope !== undefined && scope !== 'supplied') throw new Error('The only explicit help scope is "supplied"; omit scope for ordinary help.');
+  if (scope === 'supplied') return JSON.stringify(suppliedReview({ goal, sources }, API), null, 2);
+  if (sources !== undefined) throw new Error('Source types require help scope "supplied".');
+  return goal && String(goal).trim() ? await orient(engine, String(goal)) : await overview(engine);
+}
+
+// What is known of a wish as a whole, before what its words match: agents search on to be sure that something is not there.
+const ABOUT = /^(?:api|native|weather|weapon|clothing|ped|vehicle)$/;
+function known(query, kind) {
+  if (kind && !ABOUT.test(kind) || commandEntry(API, query) || /^[A-Z0-9_]+$/.test(query.trim())) return '';
+  const no = cannot(query), ways = no ? [] : waysFor(query), gone = no ? null : absent(query, { kind });
+  return no ? `Not possible: ${no.why}. What comes near: ${no.say}.\n` : (gone ? gone.things.map(t => t.say + '\n').join('') : '') + ways.map(w => w.say + '\n').join('');
+}
 // One search over everything: things of the game, natives, the language, examples, the wiki.
-export async function find(engine, { query, kind, limit = 12 }) {
+export async function find(engine, args) {
+  // Several things at once ("fish; wooden sword"): each answered by itself, with fewer matches.
+  const each = String(args.query).split(/\s*;\s*/).filter(Boolean).slice(0, 6);
+  if (each.length > 1) return (await Promise.all(each.map(async query => `"${query}":\n` + await find(engine, { ...args, query, limit: Math.min(args.limit ?? 5, 5) })))).join('\n\n');
+  return known(String(args.query), args.kind) + await matches(engine, args);
+}
+async function matches(engine, { query, kind, limit = 12 }) {
   // The game's own scripts, decompiled: by name, by the names and texts they use, by the natives they call.
   if (kind === 'script' || kind === 'scripts') {
     const S = await scriptsIndex();
@@ -151,12 +220,11 @@ export async function find(engine, { query, kind, limit = 12 }) {
   }
   // Animation dictionaries and the clips inside them: assets, each said as such.
   if (kind === 'clip' || kind === 'clips') {
-    const C = await clipsIndex();
-    if (!C || !C.clipsIndexSummary().available) return 'The animation clip catalogue is not on this machine yet (mcp/knowledge/data/clips-<build>.json, read out of the game\'s anim archives).';
-    const r = C.searchClips(query, { limit, clipsPerDict: 6 });
-    if (!r.matches || !r.matches.length) return `No animation dictionary or clip has all the words of "${query}": try fewer, or a part of the name.`;
-    return `${r.matches.length} animation dictionar${r.matches.length === 1 ? 'y' : 'ies'} for "${query}" (assets: a dictionary holds clips, it is not a playable scenario; anim.clips(name) lists all of one):\n` + r.matches.map(m =>
-      `[clip dictionary] ${m.dict}  (${m.clipCount} clips)\n    ${(m.clips || m.matchedClips || []).map(c => c.clip + (c.duration ? ' ' + Math.round(c.duration * 10) / 10 + ' s' : '')).join(', ')}`).join('\n');
+    const C = await clipsIndex(), r = C ? C.askClips(query, { limit, clipsPerDict: 6 }) : { available: false, reason: 'mcp/knowledge/clips_index.mjs is missing' };
+    if (!r.available) return r.reason;
+    const row = m => `[clip dictionary] ${m.dict}  (${m.clipCount} clips${m.missing?.length ? ', without "' + m.missing.join('", "') + '"' : ''})\n    ${m.clips.slice(0, 6).map(c => c.clip + (c.duration ? ' ' + Math.round(c.duration * 10) / 10 + ' s' : '') + (c.loops ? ' loops' : '') + (c.kind && c.kind !== 'person' ? ' [' + (c.moves || c.kind) + ']' : '') + (c.layer ? ' [' + c.layer + ']' : '') + (c.with ? ' with ' + c.with.join(', ') : '')).join('; ')}`;
+    if (!r.dicts.length) return `Nothing for "${query}": ${r.reason}` + (r.close ? '\n' + r.close.map(row).join('\n') : '') + (r.named?.length > 1 ? '\n' + r.named.map(n => `[name only] ${n.dict}: ${n.note}`).join('\n') : '');
+    return `${r.found ? r.found + ' animation dictionaries, the best ' + r.dicts.length : r.dicts.length + ' animation dictionar' + (r.dicts.length === 1 ? 'y' : 'ies')} for "${query}" (assets: a dictionary holds clips, it is not a playable scenario; anim.clips(name) lists all of one, anim.play(ped, dict, clip) plays one):\n` + r.dicts.map(row).join('\n');
   }
   const K = await engine.know();
   if (!engine.natives.list.length) engine.natives.load();
@@ -166,10 +234,12 @@ export async function find(engine, { query, kind, limit = 12 }) {
     K.attach({ natives: engine.natives, trust: n => engine.trust(n) });
     if (kind && !K.kindNames().includes(kind) && kind !== 'wiki') throw new Error(`Unknown kind "${kind}". Kinds: ${[...K.kindNames(), 'script', 'clip', 'wiki'].join(', ')}.`);
     const hits = K.search(query, { kinds: kinds || undefined, limit, relax: true });
+    const nobody = !kind || kind === 'ped' ? K.noSuchLook(query, kind === 'ped') : null;
+    if (nobody) lines.push(nobody);
     for (const h of hits) {
       // An animation hit is said for what it is: a scenario a ped can be given, or a clip dictionary (an asset).
       const what = h.mechanism === 'dictionary' ? 'animation dictionary, asset only' : h.mechanism === 'scenario' ? 'scenario' : h.kind;
-      let line = `[${what}] ${h.name}${h.partial ? `  (fits only "${h.matched.join('", "')}" of the words asked)` : ''}`;
+      let line = `[${what}] ${h.name}${h.kind === 'api' && worksWithoutGame(h.name) ? '  ' + NO_GAME : ''}${h.partial ? `  (fits only "${h.matched.join('", "')}" of the words asked)` : ''}`;
       if (h.use) line += `\n    ${h.use}`;
       if (h.summary) line += `\n    ${String(h.summary).replace(/\s+/g, ' ').slice(0, 220)}`;
       if (h.trust) line += `\n    trust: ${h.trust}`;
@@ -177,7 +247,7 @@ export async function find(engine, { query, kind, limit = 12 }) {
     }
   }
   if (!kind && engine.natives.list.length) {
-    const nh = engine.natives.search(query, 4);
+    const nh = lines.length ? engine.natives.search(query, 4) : engine.natives.look(query, { limit: 4 }).map(h => h.item);
     for (const n of nh) lines.push(`[native] ${engine.natives.signature(n)}\n    trust: ${engine.trust(n.name)}${n.desc ? '\n    ' + n.desc : ''}`);
   }
   if (!lines.length) return `Nothing indexed under "${query}"${kind ? ` among ${kind}s` : ''}. That is not proof the game lacks it: try other words, a broader kind, or help with the goal in plain words.`;
@@ -198,14 +268,18 @@ export async function status(engine) {
       const text = `Game: running${pid ? ` (process ${pid})` : ''} but not answering. ${e.message}${picture ? '\nThe picture is its window as it is now.' : ''}\nWhat is known still answers meanwhile (help, find, wiki, and in run: facts.*, scripts.search / source / callers, native.find / info).`;
       return picture ? { text, images: [picture] } : text;
     }
+    if (e.unknownBuild) return `Game: connected, but it is a build Auteur does not know (${e.unknownBuild}). ${[...engine.updated?.words ?? [], e.message].join(' ')}\nUntil then only what is known answers (help, find, wiki, and in run: facts.*, native.find / info).`;
     const gone = where ? files.deadProcesses(where).slice(-2).map(deadLine) : [];
-    return `Game: not reachable. ${e.message}\n${gone.length ? gone.join('\n') + '\n' : ''}What is known still answers with the game closed (help, find, wiki, and in run: facts.*, scripts.search / source / callers, anim.clips, native.find / info).\n${await indexesLine()}`;
+    const wrong = installLines({ reached: e, parts: MODULE_PROBLEMS });
+    return `Game: not reachable. ${files.explain(e)}\n${wrong.length ? wrong.join('\n') + '\n' : ''}${gone.length ? gone.join('\n') + '\n' : ''}What is known still answers with the game closed (help, find, wiki, and in run: facts.*, scripts.search / source / callers, anim.clips, native.find / info).\n${await indexesLine()}`;
   }
   lines.push(`Game: connected (build ${h.game_build}, ViceHook ${h.vicehook}, Auteur engine addon ${h.auteur}, protocol ${h.protocol || 1}${h.frame_ms ? `, ${Math.round(1000 / h.frame_ms)} fps` : ''})`);
   const stop = await engine.bridge.request('pause.status', {}, { timeout: 3000 }).then(r => r?.value ?? r, () => null);
   if (stop?.paused || stop?.dialogs?.length) lines.push(`PAUSED${stop.why ? ` by ${stop.why}` : ''}${stop.forMs ? ` for ${Math.round(stop.forMs / 1000)} s` : ''}: the world stands still, reads are answered, and what waits goes on afterwards.${(stop.dialogs || []).map(d => ` On the screen: "${d.heading}" ${d.text.replace(/\s+/g, ' ')} [${d.buttons.map(k => k.text).join(' | ')}].`).join('')} game.resume() ends it.`);
+  if (engine.updated?.next) lines.push([...engine.updated.words, engine.updated.next].join(' '));
   if (h.sound_older) lines.push(`Sound: ${h.sound_older}.`);
-  if ((h.protocol || 1) < 4) lines.push('The addon in the game is older than this server: run tools\\sync.ps1.');
+  if (preferencesLine()) lines.push(preferencesLine());
+  lines.push(...installLines({ hello: h, parts: MODULE_PROBLEMS }));
   const K = await engine.know();
   const v = await look(engine);
   if (v.down) lines.push(`The player could not be read: ${v.down}`);
@@ -218,8 +292,8 @@ export async function status(engine) {
     for (const j of [...jobs.filter(x => x.state === 'running'), ...jobs.filter(x => x.state !== 'running').slice(-2)])
       lines.push(`Game-side job "${j.name}": ${j.state}, ran ${j.ticks}x${j.left_ms !== undefined ? `, ${Math.round(j.left_ms / 1000)} s left` : ''}${j.error ? `, error: ${j.error}` : ''}`);
   } catch { /* an older addon */ }
-  for (const p of MODULE_PROBLEMS) lines.push(`Part of the language is missing: ${p}`);
   for (const r of engine.listRoutines()) lines.push(`Routine "${r.name}": ${r.state}, ${r.seconds} s`);
+  for (const r of await engine.stays.list().catch(() => [])) if (r.state !== 'saved') lines.push(`${r.state === 'running' ? 'Stays in the game without an agent' : `Stayed in the game, ${r.state} now`}: "${r.name}" (${r.kind}, by ${r.by})${r.error ? `: ${r.error}` : ''}`);
   for (const n of engine.bridge.notices.slice(-4)) lines.push(`The game, by itself, ${Math.round((Date.now() - n.at) / 1000)} s ago: ${n.text}`);
   for (const dead of files.deadProcesses(h, { exceptPid: h.pid }).slice(-2)) lines.push(deadLine(dead));
   const endings = Object.entries(engine.learned.data.endings || {}).filter(([, e]) => e.crashed);
@@ -273,7 +347,7 @@ export async function wiki(engine, { query, title, section, max_chars = 6000 }) 
 
 export async function capabilities(engine) {
   let h;
-  try { h = await engine.hello(); } catch (e) { return JSON.stringify({ reachable: false, error: e.message }, null, 2); }
+  try { h = await engine.hello(); } catch (e) { return JSON.stringify({ reachable: false, error: files.explain(e) }, null, 2); }
   const caps = await engine.bridge.request('capabilities', {}).catch(e => ({ error: e.message }));
   const ev = engine.evidence();
   return JSON.stringify({

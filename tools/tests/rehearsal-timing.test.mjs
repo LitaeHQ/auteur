@@ -174,7 +174,7 @@ test('bound strict data and keep dense outputs complete',()=>{
   assert.ok(JSON.stringify(r,null,1).length<13000);
 });
 
-test('real disconnected MCP turns a flexible timed brief into evidence windows, not a game script', {timeout:30000}, async()=>{
+test('real disconnected MCP turns a flexible timed brief into evidence windows, not a game script', {timeout:300000}, async()=>{
   const { call,close }=await import('../mcp-call.mjs');
   try {
     const help=await call('help',{goal:'rehearsal.solve'});

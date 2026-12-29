@@ -251,6 +251,12 @@ Measured in pictures; `docs/material-palette.md` has the table, `colourPlan` in 
   neon bottle turned red until its palette was white. White in `EmissiveTex` burns out to white; only `standard_emissive_animated_3lyr` (the UFO's
   sun) has a coloured one, and takes grey. The flames of that sun (`standard_emissive_layer_alpha`) stayed blue with all of it white; the ghost ship, of the
   same kind, did not.
+- **Where a tint applies** (seen Dec 29). The alpha of `SpecularTex2` (`0x739E3D0D`) says it: 0 keeps the picture's own colour. The white bands
+  of a life ring, the light stripes of a rug and the silver on a card are such places. A tint palette alone never reaches them.
+- **The film of light on dirt and stains** (seen Dec 29). `0x3BB5EB4C` and `0x134D2C5C` say how much the shine of a layer of dirt replaces the shine of
+  the thing under it, `0x9DB47191` the same for a stain (decal). Dirt is white and dull in that layer, so a red mattress came out brown. At 0 the
+  thing's own gloss is seen. `0x0BC0CD58` is how much of a stain there is, 1 for all. `0x6A8062B8` = 0 takes away the soft edge of a stain, and with it its
+  shape: not used.
 - **What the game blocks.** `signs`, `signs_emissive`, `signs_emissive_inst`: the numbers it prints. All 21 values and the one texture
   tried on a crate: no change; under `signs_emissive` the same red comes out darker, whatever its values are, so the ink lies in the points of the model; a
   plain material draws a block. `radar`: neither values nor textures; under ten other materials, in its own passes and in
@@ -272,3 +278,26 @@ Measured in pictures; `docs/material-palette.md` has the table, `colourPlan` in 
 - `0x04F66840` (`grmShader_setTexture`): `41 56 56 57 53 48 83 EC 28 45 84 C0 0F 85 86 00`
 - `0x04F669B0` (`grmShader_updateGpuTex`): `+0` original prologue (`41 57 41 56 41 54`) or `E9` / `FF 25` detour (live: `E9 DB A5 05 FB CC`), AND `+6` intact 14 bytes: `56 57 53 48 83 EC 48 48 8B 41 30 48 85 C0`.
 - `0x04F96890` (`grmShader_setVar`): `vodka`/larp installs a 5-byte `E9` detour at `+0` at runtime (observed live: `E9 CB A3 02 FB CC` jumping to a relay trampoline below `gameBase`). Therefore `materials.cpp` verifies `+0` is either the original prologue (`41 57 41 56 41 55`) or a `JMP` detour (`E9` / `FF 25`), AND verifies all 22 intact bytes at `+6`: `41 54 56 57 53 48 83 EC 40 84 D2 0F 84 85 00 00 00 48 8B 01 48 89`. Live readback confirmed `grmShader::SetVar` writes both `cbufPtrs[0] + byteOff` and `gpuCbufs[0].gpuWritePtr + byteOff` (`[1, 0, 0.6, 1]` verified in GPU cbuf memory on `ds_13_bglass02`).
+
+## 8. Woven clothes on a person (build 1794606036)
+
+Most shirts, jackets, trousers and skirts of people (shaders with `muv` in the name) have no picture of their own colour. `woven.cpp`
+colours them.
+
+- **Where it is:** the draw data of a person is entity `+0x28`. In it `+0x150` is the look (`+0x18` count, `+0x20` garments of `0x110` bytes: `+8` style,
+  `+0x24..26` made flags), `+0x300` what is drawn (`0x80` bytes each, `+0x74` number of the garment's table) and `+0x318 + 4 * i` whether garment `i` is woven.
+  In a garment `+0x10` is its item and `+0x1C` its category, as in `metaped.components`. That list also has pieces that are not drawn, so a
+  garment's number is not its place there.
+- **The table:** `0xF00` bytes, 30 rows with 16 bytes for each of 8 areas of cloth. The rows from `0x910` to `0xD90` are ten colours. Each holds three
+  shades as bytes of light: a tenth of the colour, the colour, and a paler one (saturation and value times 0.55, plus 0.45). The fourth byte of the
+  colour says whether it is used.
+- **A print** that covers the garment is bit 0 of `+0xE10`; its pictures stand in the rows `0x780` to `0x88F`, each as the number the graphics card knows it by
+  (32 bits: how far the texture's description at `+0x18` lies behind the first one, in steps of 32 bytes, as `shader_update_texture` works it out). While the bit
+  is set the colours of the threads hardly show. The style has seven pictures for each area, from `+0x18` (a pointer each: the texture at
+  `+0x28`, its name behind `+0x30` at `+8`), so a number is found back as a picture with a name. The first four of an area are of the cloth, the picture of the
+  print is the first number of its row from `0x810`. Most prints are masks between two threads and need none of this: they follow the colours of the threads. Another number in its place is another picture, for this
+  garment only: that is how a print gets another colour.
+- `0x017CBA80` (`style_pack`) fills the table in. `0x004D36F0` (`garment_restyle`: draw data, number, style, two made flags) makes it, looks it
+  up by what is in it and points the garment to that entry. Two garments with different tables never share one, so a changed table
+  changes one garment of one person. It takes 1 to 94 ms.
+- The game makes the tables again when it builds the body anew. `tick()` sees another number and colours it again.

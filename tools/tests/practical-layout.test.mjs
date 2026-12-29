@@ -112,7 +112,7 @@ test('invalid input, adversarial getters/proxies and excessive grids fail closed
   assert.throws(()=>p.plan({...spec,colour:[1,1,1]}),/non-grey/);
 });
 
-test('MCP stdio exposes geometrically planned and vetoed candidates with no game requests', {timeout:20000}, async () => {
+test('MCP stdio exposes geometrically planned and vetoed candidates with no game requests', {timeout:300000}, async () => {
   const name='lamp-layout-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

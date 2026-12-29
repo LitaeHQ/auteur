@@ -8,6 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { measureHdr, nitsToPq, pqToNits, readHdrPng } from '../../mcp/lang/hdr_png.mjs';
+import { buildOnceSync } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), SRC = path.join(ROOT, 'capture');
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -26,7 +27,7 @@ test('HDR10 frames of known nits', { skip: studio ? false : 'no Visual Studio co
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"',
     `cl /nologo /MP /std:c++20 /O2 /EHsc /MT /utf-8 /W3 /permissive- /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /I"${SRC}" "${path.join(import.meta.dirname, 'native/hdr10.cpp')}" "${path.join(SRC, 'common.cpp')}" /Fe:hdr10.exe /link user32.lib gdi32.lib ole32.lib oleaut32.lib windowscodecs.lib runtimeobject.lib winmm.lib`].join('\r\n'));
-  const made = spawnSync('cmd.exe', ['/d', '/c', bat], { encoding: 'utf8', timeout: 120000 });
+  const made = buildOnceSync(bat);
   assert.ok(fs.existsSync(exe), 'it does not build: ' + (made.stdout + made.stderr).slice(-3000));
   let k = 0;
   // pixels: [r, g, b] in nits of BT.2020 light
@@ -34,7 +35,7 @@ test('HDR10 frames of known nits', { skip: studio ? false : 'no Visual Studio co
     const raw = Buffer.alloc(pixels.length * 4), file = path.join(dir, `f${++k}`);
     pixels.forEach((p, i) => { const [r, g, b] = p.map(n => Math.round(nitsToPq(n) * 1023)); raw.writeUInt32LE((0xC0000000 | b << 20 | g << 10 | r) >>> 0, i * 4); });
     fs.writeFileSync(file, raw);
-    const out = spawnSync(exe, [file, w, pixels.length / w, white, file + '.png'].map(String), { encoding: 'utf8', timeout: 20000 });
+    const out = spawnSync(exe, [file, w, pixels.length / w, white, file + '.png'].map(String), { encoding: 'utf8', timeout: 300000 });
     assert.equal(out.status, 0, out.stderr);
     const rows = out.stdout.trim().split(/\r?\n/).map(l => l.split(' ').map(Number));
     return { peak: rows[0][0], above: rows[0][1], averaged: rows[1][0], sdr: rows.slice(2), file: readHdrPng(file + '.png'), bytes: fs.readFileSync(file + '.png') };

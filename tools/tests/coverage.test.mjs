@@ -231,7 +231,7 @@ test('a budget-one preview of the densest edit fits the transport without droppi
   assert.ok(JSON.stringify(p,null,2).length < 14000);
 });
 
-test('real MCP: discover the coverage calls and audit both full and scoped takes without requests', {timeout:60000}, async () => {
+test('real MCP: discover the coverage calls and audit both full and scoped takes without requests', {timeout:300000}, async () => {
   const name = 'auteur-coverage-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

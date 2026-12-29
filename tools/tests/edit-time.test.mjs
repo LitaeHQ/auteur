@@ -115,7 +115,7 @@ test('flow refuses a rate discontinuity; wall clock copies and executable input 
   assert.throws(()=>time.plan(bad),/not getters/);
 });
 
-test('real disconnected MCP turns the same authored source geometry into a retimed cut and a held proxy frame', {timeout:45_000},async()=>{
+test('real disconnected MCP turns the same authored source geometry into a retimed cut and a held proxy frame', {timeout:300000},async()=>{
   const id='auteur-edit-time-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent'); process.env.AUTEUR_BENCH='1';

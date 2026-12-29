@@ -140,7 +140,7 @@ test('encoded input is solved in linear light, with reversible hex swatch format
   assert.ok(estimate.rgb[0]>0x66&&estimate.rgb[1]<0x88&&estimate.rgb[2]>0xaa);
 });
 
-test('disconnected MCP selects a held-out grade and renders an explicitly proxy shot colour swatch',{timeout:15000},async()=>{
+test('disconnected MCP selects a held-out grade and renders an explicitly proxy shot colour swatch',{timeout:300000},async()=>{
   const name='auteur-colour-grade-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

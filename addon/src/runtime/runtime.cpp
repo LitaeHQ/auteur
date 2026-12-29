@@ -157,6 +157,7 @@ void runtimeOnClientDisconnect(int connId, uint64_t connGen) {
     traceReleaseForConn(connId, connGen);
     hooksReleaseForConn(connId, connGen);
     leaseReleaseForConn(connId, connGen);
+    runtimeStaysGone(connId, connGen);
 }
 
 // The world stands still: an operation that waits for it is left exactly where it is, and its clock stands still too
@@ -192,7 +193,12 @@ void runtimeTick(double deadlineMs) {
             }
             it->updatedMs = now;
             setMarkerContext(it->op.c_str(), "step", it->target.c_str());
-            const bool done = it->step(*it, deadlineMs);
+            bool done;
+            {
+                // What it makes in a later frame is the work of the client that asked, like what it made at once.
+                RequestClientScope client(it->connId, it->connGen);
+                done = it->step(*it, deadlineMs);
+            }
             clearMarkerContext();
             if (done) {
                 if (it->state == "running") it->state = it->error.empty() ? "verified" : "failed";
@@ -337,6 +343,25 @@ Json settleLater(const std::string& op, const std::string& provider, const std::
     a.step = [left, verify = std::move(verify)](AsyncOp& self, double) mutable {
         if (--left > 0) return false;
         return finishOperation(self, verify());
+    };
+    return Json::object().set("_asyncOpId", operationStart(std::move(a)));
+}
+
+Json settleSoon(const std::string& op, const std::string& provider, const std::string& target, int connId, uint64_t connGen,
+                int frames, std::function<Json()> verify) {
+    AsyncOp a;
+    a.op = op;
+    a.provider = provider;
+    a.target = target;
+    a.connId = connId;
+    a.connGen = connGen;
+    int left = std::max(1, frames) + 1;
+    a.step = [left, first = true, verify = std::move(verify)](AsyncOp& self, double) mutable {
+        --left;
+        if (first) { first = false; return false; }  // still the frame that asked
+        Json answer = verify();
+        if (left > 0 && answer.str("state") != "verified") return false;
+        return finishOperation(self, std::move(answer));
     };
     return Json::object().set("_asyncOpId", operationStart(std::move(a)));
 }
@@ -842,6 +867,8 @@ static bool dispatchRuntimeOpInner(const std::string& op, const Json& req, int c
 namespace {
 std::map<std::pair<int, uint64_t>, std::string> g_connClients;
 std::string g_requestClient;
+struct Stay { std::string client, title; };
+std::map<std::pair<int, uint64_t>, Stay> g_stays;  // the connections that are there now
 }  // namespace
 
 bool runtimeNameConn(int connId, uint64_t connGen, const std::string& label) {
@@ -871,6 +898,25 @@ std::string runtimeWho(int connId, uint64_t connGen) {
 }
 
 const std::string& runtimeRequestClient() { return g_requestClient; }
+
+void runtimeStaysGone(int connId, uint64_t connGen) { g_stays.erase(std::make_pair(connId, connGen)); }
+void runtimeStays(int connId, uint64_t connGen, const std::string& title) {
+    const std::string client = runtimeConnClient(connId, connGen);
+    if (client.rfind("stay:", 0) == 0) g_stays[std::make_pair(connId, connGen)] = Stay{client, title.substr(0, 120)};
+}
+std::string runtimeStaysFor(const std::string& owner) {
+    // The resident program itself ("stay:resident") tidies up after all of them.
+    if (owner.rfind("stay:", 0) != 0 || owner == g_requestClient || g_requestClient == "stay:resident") return {};
+    for (const auto& kv : g_stays)
+        if (kv.second.client == owner) return kv.second.title.empty() ? "a rule that stays" : "\"" + kv.second.title + "\"";
+    return {};
+}
+std::vector<std::string> runtimeStaying() {
+    std::vector<std::string> out;
+    for (const auto& kv : g_stays)
+        if (!kv.second.title.empty()) out.push_back(kv.second.title);
+    return out;
+}
 
 namespace {
 struct Addressed {
@@ -1009,12 +1055,29 @@ RequestClientScope::~RequestClientScope() {
     if (set_) g_requestClient = prev_;
 }
 
+// What is read out of the game's memory the simulator has no memory for: its ViceHook.dll answers some of it instead
+// (tools/sim/truth/ops.h), in the same shape. Its answers never say "verified" of something it does not act out.
+bool simAnswers(const std::string& op, const Json& req, Json& res, std::string& err) {
+    if (!simAdapter()) return false;
+    using Put = void (*)(const char*, void*);
+    static const auto ask = reinterpret_cast<BOOL (*)(const char*, const char*, Put, void*)>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "auteurSimAnswer")));
+    std::string text, bad;
+    if (!ask || !ask(op.c_str(), req.dump().c_str(), [](const char* json, void* to) { *static_cast<std::string*>(to) = json; }, &text)) return false;
+    Json a;
+    if (!Json::parse(text, a, bad)) return false;
+    for (const auto& field : req.o) field.second.read = true;
+    if (a.has("err")) { err = a.str("err"); return true; }
+    const Json* value = a.get("value");
+    res = envelope(a.str("state"), "simulator", "", value ? *value : Json(), Json::object().set("method", "simulated"), {}, a.str("reason"));
+    return true;
+}
+
 Json dispatchRuntimeOp(const std::string& op, const Json& req, int connId, uint64_t connGen, std::string& err) {
     RequestClientScope client(connId, connGen);
     ++g_totalOps;
     setMarkerContext(op.c_str(), "dispatch", "");
     Json res;
-    if (!dispatchRuntimeOpInner(op, req, connId, connGen, res, err)) {
+    if (!simAnswers(op, req, res, err) && !dispatchRuntimeOpInner(op, req, connId, connGen, res, err)) {
         err = "unknown runtime op \"" + op + "\"";
     }
 

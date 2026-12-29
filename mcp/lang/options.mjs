@@ -31,7 +31,10 @@ function parts(text) {
   return out.map(p => p.replace(/\/\*[\s\S]*?\*\//g, '').trim()).filter(Boolean);
 }
 
-const known = new WeakMap(), leading = new WeakMap(), players = new WeakMap();
+const known = new WeakMap(), leading = new WeakMap(), players = new WeakMap(), empty = new WeakSet(), alike = new WeakMap();
+// For a function whose own list does not tell: it only passes its arguments on to another (like), or gathers the rest of its
+// options under one name (these are all of them).
+export const optionsLike = (fn, like) => { if (Array.isArray(like)) known.set(fn, [like]); else alike.set(fn, like); return fn; };
 // What of one parameter is the player when it is left out: { arg } for `where = me`, { options } for `{ from = me, seconds }`.
 const ME = /^(\w+)(?:\s*:\s*\w+)?\s*=\s*(?:ctx\.)?me$/;
 const whoIsMe = p => (p[0] === '{' ? { options: parts(inside(p, 0) ?? '').map(f => ME.exec(f)?.[1]).filter(Boolean) } : { arg: ME.exec(p)?.[1] });
@@ -40,11 +43,12 @@ export function optionKeys(fn) {
   if (known.has(fn)) return known.get(fn);
   let list = [];
   try {
-    const text = Function.prototype.toString.call(fn);
+    const text = Function.prototype.toString.call(alike.get(fn) ?? fn);
     const open = text.indexOf('('), arrow = text.indexOf('=>');
     // `x => ...` has no list; `[native code]` tells nothing.
     const params = open < 0 || (arrow >= 0 && arrow < open) || /\{\s*\[native code\]\s*\}\s*$/.test(text) ? null : inside(text, open);
     const all = params === null ? [] : parts(params), number = /^(\w+) = -?[\d.]+$/.exec(all[0] ?? '');
+    if (params !== null && !all.length && !/\barguments\b/.test(text)) empty.add(fn);
     if (number) leading.set(fn, { name: number[1], more: all.length > 1 });
     players.set(fn, all.map(whoIsMe));
     list = all.map(p => {
@@ -56,6 +60,11 @@ export function optionKeys(fn) {
   known.set(fn, list);
   return list;
 }
+
+// Whether argument i is the number a call starts with (numberFirst reads it).
+export const firstIsNumber = (fn, i) => { optionKeys(fn); return i === 0 && leading.has(fn); };
+// Whether a function takes no arguments at all.
+export const takesNothing = fn => { optionKeys(fn); return empty.has(fn); };
 
 const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.prototype.toString.call(v) === '[object Object]' && (v.constructor === undefined || v.constructor.name === 'Object');
 
@@ -100,6 +109,23 @@ export function strangers(fn, args) {
     for (const name of Object.keys(args[i])) if (!list[i].includes(name) && args[i][name] !== undefined) out.push({ name, meant: closest(name, list[i]), takes: list[i] });
   }
   return out;
+}
+// A text where a call takes options: destructured, it gives nothing at all, and spread it becomes its letters. Where one
+// option is plainly what a text would be, it is taken as that one: facts.find("bench", "object"), world.scan("peds").
+// Anything else is told to `wrong`.
+export function textForOptions(fn, args, wrong) {
+  if (!args.some(a => typeof a === 'string')) return args;
+  const list = optionKeys(fn);
+  return args.map((a, i) => {
+    if (typeof a !== 'string' || !list[i]) return a;
+    const as = (i ? ['kind', 'kinds'] : ['query', 'words', 'name', 'text', 'kind', 'kinds']).find(k => list[i].includes(k));
+    if (as) return { [as]: a };
+    // shot("car.png"): the name of a file is where the result goes.
+    const into = /^[^\n]*\.(?:png|jpe?g|mp4|wav)$/i.test(a) && ['save', 'out'].find(k => list[i].includes(k));
+    if (into) return { [into]: a };
+    wrong(i, a, list[i]);
+    return a;
+  });
 }
 // A call that starts with a number (`peds(radius = 60, o = {})`) is as often written with that number among its options:
 // world.peds({ radius: 30 }) means world.peds(30). Gives the arguments as the function takes them. Anything else that is

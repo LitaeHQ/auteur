@@ -149,7 +149,8 @@ export const checks = [
         log({ beside, on, gap, board: board.entity?.handle === t.handle, aside, held, fell, down, under: under.pos, none });
         await expect("the bottle was below the top of the table before", beside < -0.2);
         await expect("it stands on the top, over the middle: " + gap.toFixed(3) + " m, " + aside.toFixed(2) + " m aside", on.state === "verified" && /table/.test(on.on.what) && board.hit && board.entity?.handle === t.handle && Math.abs(gap) < 0.03 && aside < 0.4);
-        await expect("a held cone stays up, a cone let go falls and lies on what is under it", Math.abs(held) < 0.01 && fell.state === "verified" && down > 0.5 && Math.abs(fell.movedM - down) < 0.4 && under.hit && Math.abs(await low(c) - under.pos[2]) < 0.06);
+        // The box of a cone that lies reaches into the ground past its round side.
+        await expect("a held cone stays up, a cone let go falls and lies on what is under it", Math.abs(held) < 0.01 && fell.state === "verified" && down > 0.5 && Math.abs(fell.movedM - down) < 0.4 && under.hit && Math.abs(await low(c) - under.pos[2]) < (fell.tiltDeg < 10 ? 0.06 : 0.3));
         await expect("a thing that is not there is refused by name", /nothing called "piano"/.test(none));
         return true;
       } finally { for (const e of made) await e.delete(); }` },

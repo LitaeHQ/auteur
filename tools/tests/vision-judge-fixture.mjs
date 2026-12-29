@@ -11,10 +11,11 @@ function bonesAt([x, y, z], heading = 180, pose = 'stand') {
   const up = pose === 'handsup';
   return { head: at(0, 0, 1.65), neck: at(0, 0, 1.5), chest: at(0, 0, 1.3), pelvis: at(0, 0, 0.95), lelbow: at(-0.3, 0, up ? 1.6 : 1.1), relbow: at(0.3, 0, up ? 1.6 : 1.1), lhand: at(-0.35, 0, up ? 1.9 : 0.85), rhand: at(0.35, 0, up ? 1.9 : 0.85), lknee: at(-0.12, 0, 0.5), rknee: at(0.12, 0, 0.5), lfoot: at(-0.12, 0, 0.09), rfoot: at(0.12, 0, 0.09) };
 }
+const GROUND = Buffer.alloc(W * H * 3);  // the same in every picture
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const n = 90 + 70 * noise(x >> 2, y >> 2), i = (y * W + x) * 3; GROUND[i] = n * 0.95; GROUND[i + 1] = n; GROUND[i + 2] = n * 0.9; }
 // Draws what is given, nearest last. A thing: { box: { p, r, min, max }, rgb } or { b: bones, rgb }.
 function draw(things, { dark = 1, soft = 0, blockers = [] } = {}) {
-  const v = viewOf(CAM, W / H), px = Buffer.alloc(W * H * 3);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const n = 90 + 70 * noise(x >> 2, y >> 2), i = (y * W + x) * 3; px[i] = n * 0.95; px[i + 1] = n; px[i + 2] = n * 0.9; }
+  const v = viewOf(CAM, W / H), px = Buffer.from(GROUND);
   const put = (x, y, c, k) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 3; for (let q = 0; q < 3; q++) px[i + q] = c[q] * k; };
   for (const t of [...things, ...blockers].sort((a, b) => depth(b, v) - depth(a, v))) {
     if (t.b) for (const p of bonePoints(t.b).concat(Object.values(t.b))) { const q = project(v, p); if (!q) continue; const rr = 0.09 / q[2] / (2 * v.tx) * W; for (let y = Math.floor(q[1] * H - rr); y <= q[1] * H + rr; y++) for (let x = Math.floor(q[0] * W - rr); x <= q[0] * W + rr; x++) put(x, y, t.rgb, 0.8 + 0.2 * noise(x >> 1, y >> 1)); }
@@ -61,8 +62,14 @@ function film(scene, { seconds = 0, rgb = {}, blockers = [], dark, soft, hud, go
   if (hud) { const p = pics.get(T.frames[0].file), q = { ...p, px: Buffer.from(p.px) }; for (let y = 220; y < 260; y++) for (let x = 20; x < 120; x++) { const i = (y * W + x) * 3; q.px[i] = q.px[i + 1] = q.px[i + 2] = (x + y) % 3 ? 250 : 5; } pics.set('hud', q); T.hud = { shown: 'hud', without: T.frames[0].file, says: [] }; } else T.hud = { shown: T.frames[0].file, without: T.frames[0].file, says: [] };
   return { T, load: f => pics.get(f) };
 }
+// A film is measured once and all sentences about it are judged from that, as vision.check does with all it is asked at once.
+// One that was changed in between is another film.
+const measured = new WeakMap(), measureOnce = (T, load) => {
+  const as = JSON.stringify(T), had = measured.get(load); if (had?.as === as) return had.of;
+  const of = measure(T, load); measured.set(load, { as: JSON.stringify(T), of }); return of;
+};
 function ask({ T, load }, sentence, look = true) {
-  const said = claimsOf(sentence, T.cast), list = said.claims.concat(look ? expected(T.cast, said.claims).map((c, i) => ({ ...c, id: said.claims.length + i })) : []), r = decide(measure(T, load), list);
+  const said = claimsOf(sentence, T.cast), list = said.claims.concat(look ? expected(T.cast, said.claims).map((c, i) => ({ ...c, id: said.claims.length + i })) : []), r = decide(measureOnce(T, load), list);
   return { ...conclude(r, said.notJudged), r, notJudged: said.notJudged, of: (kind, who) => r.find(x => x.kind === kind && (!who || list[x.id].who === who)) };
 }
 const stand = o => () => o, still = { woman: { p: [-1.6, 0, 0], h: 180 }, car: { p: [1.4, 1, 0], h: 70 } };

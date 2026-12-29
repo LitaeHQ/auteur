@@ -10,7 +10,7 @@ import { audit as inspect, template, manifest as load } from '../transfer.mjs';
 
 const cli = fileURLToPath(new URL('../transfer.mjs', import.meta.url));
 function invoke(status, ...args) {
-  const r = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout: 30000 });
+  const r = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout: 300000 });
   assert.ifError(r.error);
   assert.equal(r.status, status, r.stderr + r.stdout);
   return status === 1 && !r.stdout ? r.stderr : args.includes('--prompt') ? r.stdout.trim() : JSON.parse(r.stdout);

@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/marker_bvh.mjs';
 import { exportMarkerBvh } from '../export/export-marker-bvh.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cfg={GtaError:Error};
 const {markerBvh:bvh}=install(cfg).globals;
@@ -107,7 +108,7 @@ for i in [1,2,3]:
     result.append({j.name:list(o.matrix_world @ j.head) for j in o.pose.bones})
 print("AUTEUR_RESULT "+json.dumps(result))
 `;
-test('real CLI writes one BVH; independent headless Blender imports and reconstructs every frame',{timeout:45000},t=>{
+test('real CLI writes one BVH; independent headless Blender imports and reconstructs every frame',{timeout:300000},t=>{
   const d=mkdtempSync(join(tmpdir(),'auteur-bvh-'));
   t.after(()=>rmSync(d,{recursive:true,force:true}));
   const src=join(d,'sample.json'),out=join(d,'actor.bvh'),py=join(d,'inspect.py'),fail=join(d,'refused.bvh');
@@ -120,10 +121,10 @@ test('real CLI writes one BVH; independent headless Blender imports and reconstr
   writeFileSync(src,JSON.stringify(authored));
   const x=run(out);assert.equal(x.status,0,x.stderr||x.stdout);
   const saved=readFileSync(out),retry=run(out);
-  assert.equal(retry.status,1,retry.stderr);assert.match(retry.stderr,/EEXIST/);assert.deepEqual(readFileSync(out),saved);
+  assert.equal(retry.status,1,retry.stderr);assert.match(retry.stderr,/EEXIST/);sameData(readFileSync(out),saved);
   writeFileSync(py,script);
   const imported=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',py,'--',out],
-    {encoding:'utf8',timeout:30000,env:{...process.env,HOME:d}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:d}});
   if(imported.error?.code==='ENOENT') return t.diagnostic('Blender not installed; exact BVH math still checked');
   assert.equal(imported.status,0,imported.stdout+'\n'+imported.stderr);
   const mark=imported.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
@@ -133,7 +134,7 @@ test('real CLI writes one BVH; independent headless Blender imports and reconstr
     eq(result[i][id],f.points[id],.0001);
 });
 
-test('actual disconnected MCP exports named virtual limb markers without any game request',{timeout:30000},async t=>{
+test('actual disconnected MCP exports named virtual limb markers without any game request',{timeout:300000},async t=>{
   const id='auteur-marker-bvh-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

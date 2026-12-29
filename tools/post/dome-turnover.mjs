@@ -29,7 +29,7 @@ function fileBytes(p,max,label){
   const s=statSync(p);need(s.isFile()&&s.size>=1&&s.size<=max,label+' file is missing, empty, or too large');return readFileSync(p);
 }
 function command(which,args,label,maxBuffer=2<<20){
-  const r=spawnSync(which,args,{timeout:85000,maxBuffer,windowsHide:true});
+  const r=spawnSync(which,args,{timeout:300000,maxBuffer,windowsHide:true});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function header(b,dims,role,output=false){

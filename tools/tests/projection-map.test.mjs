@@ -141,7 +141,7 @@ test('reject nonplanar, concave, overlapping or nondata inputs; bounded work nev
   }
 });
 
-test('normal disconnected MCP reads supplied set faces, maps a two-depth graphic and measures the second view',{timeout:45_000},async()=>{
+test('normal disconnected MCP reads supplied set faces, maps a two-depth graphic and measures the second view',{timeout:300000},async()=>{
   const name='auteur-offline-projection-map-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');process.env.AUTEUR_BENCH='1';

@@ -37,6 +37,7 @@ ScenarioRead readScenario(Ent ped) {
 
 // Tracked blips created by Auteur
 std::map<int, Ent> g_blips;
+std::map<int, std::string> g_blipClient;  // who made it, for blip.remove { client }
 // Tracked attachments (child -> parent)
 std::map<Ent, Ent> g_attachments;
 
@@ -239,6 +240,7 @@ Json sentOnly(const std::string& target, Json value, Json sent, std::vector<std:
                     Json::object().set("method", "none: sent only (readback: true reads it back one frame or more later)"), std::move(warnings));
 }
 
+// It ends as soon as everything reads as asked. On a busy computer a frame can take 100 ms, and somebody who walks needs some to stop.
 double readbackWait(const Json& req, double def, double cap) { return std::max(0.0, std::min(cap, req.num("waitMs", def))); }
 
 }  // namespace
@@ -272,7 +274,7 @@ Json opPedHold(const Json& req, std::string& err) {
     ps.push_back(promiseBool("still", kNatIsPedStill, "IS_PED_STILL", ped, true));
     ps.push_back(promiseKeepTask("keepTask", ped, true));
     if (resist) ps.push_back(promiseRagdoll("resistKnockdown", ped, false));
-    return startReadback("ped.hold", ped, target, std::move(ps), std::move(value), readbackWait(req, 500, 3000), {}, req.boolean("async", false));
+    return startReadback("ped.hold", ped, target, std::move(ps), std::move(value), readbackWait(req, 1500, 3000), {}, req.boolean("async", false));
 }
 
 Json opPedRelease(const Json& req, std::string& err) {
@@ -300,7 +302,7 @@ Json opPedRelease(const Json& req, std::string& err) {
     ps.push_back(promiseBool("eventsUnblocked", kNatGetBlockingOfNonTempEvents, "_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS", ped, false));
     ps.push_back(promiseKeepTask("keepTaskOff", ped, false));
     ps.push_back(promiseRagdoll("canRagdoll", ped, true));
-    return startReadback("ped.release", ped, target, std::move(ps), std::move(value), readbackWait(req, 500, 3000), {}, req.boolean("async", false));
+    return startReadback("ped.release", ped, target, std::move(ps), std::move(value), readbackWait(req, 1500, 3000), {}, req.boolean("async", false));
 }
 
 Json opPedFace(const Json& req, std::string& err) {
@@ -469,8 +471,8 @@ Json opPedStop(const Json& req, std::string& err) {
     still.read = [ped]() -> int {
         bool v = false;
         const bool got = readPedBool(kNatIsPedStill, ped, &v);
-        if (got && v) return 1;
         const float sp = pedSpeedMs(ped);
+        if (got && v && sp <= 1.0f) return 1;  // of a driver the game says it too while the car rolls on
         if (sp >= 0) return sp < 0.3f ? 1 : 0;
         return got ? 0 : -1;
     };
@@ -671,7 +673,7 @@ Json opPedBehavior(const Json& req, std::string& err) {
     if (ps.empty()) return envelope("refused", "engine.tasks", target, {}, {}, {}, "ped.behavior: give at least one of ability, movement, range, targetLoss");
     Json value = Json::object().set("applied", applied).set("asked", std::move(asked));
     if (!req.boolean("readback", false)) return sentOnly(target, std::move(value), std::move(sent));
-    return startReadback("ped.behavior", ped, target, std::move(ps), std::move(value), readbackWait(req, 200, 2000), {}, req.boolean("async", false));
+    return startReadback("ped.behavior", ped, target, std::move(ps), std::move(value), readbackWait(req, 1000, 2000), {}, req.boolean("async", false));
 }
 
 // Keeps a ped from fleeing or panicking. Three things, each only when this build has the native:
@@ -746,7 +748,7 @@ Json opPedCalm(const Json& req, std::string& err) {
                              if (!hasNative(kNatGetPedCombatAttribute) || !callBool(kNatGetPedCombatAttribute, a, 3, &flees) || !callBool(kNatGetPedCombatAttribute, b, 3, &stays)) return -1;
                              return !flees && stays ? 1 : 0;
                          }, "_GET_PED_COMBAT_ATTRIBUTE is not in this build or faulted"});
-    return startReadback("ped.calm", ped, target, std::move(ps), std::move(value), readbackWait(req, 600, 3000), std::move(warnings), req.boolean("async", false));
+    return startReadback("ped.calm", ped, target, std::move(ps), std::move(value), readbackWait(req, 1500, 3000), std::move(warnings), req.boolean("async", false));
 }
 
 // ---- Entity Attachments ---------------------------------------------------------------------
@@ -1053,6 +1055,7 @@ Json opBlipAdd(const Json& req, int connId, uint64_t connGen, std::string& err) 
     const float scale = req.has("scale") ? float(req.num("scale", 1.0)) : 0.0f;
     if (scale > 0) sizeBlip(int(blipId), scale);
     g_blips[int(blipId)] = attachEnt;
+    g_blipClient[int(blipId)] = runtimeRequestClient();
     const uint32_t icon = req.has("icon") ? parseHash(*req.get("icon")) : 0;
     return settleLater("blip.add", "engine.blips", "blip:" + std::to_string(blipId), connId, connGen, 3, [blipId, hasEnt, attachEnt, icon, scale]() -> Json {
         bool ex = false, wrong = false, unread = false;
@@ -1102,13 +1105,30 @@ Json opBlipUpdate(const Json& req, int connId, uint64_t connGen, std::string& er
 }
 
 Json opBlipRemove(const Json& req, int connId, uint64_t connGen, std::string& err) {
+    // All marks a named client left: what stays in the game is taken back whole, also what its script forgot.
+    if (const std::string client = req.str("client"); !client.empty()) {
+        int gone = 0;
+        for (auto it = g_blipClient.begin(); it != g_blipClient.end();) {
+            if (it->second != client) { ++it; continue; }
+            if (blipThere(it->first)) {
+                alignas(16) uint64_t cell[2] = {uint64_t(uint32_t(it->first)), 0};
+                uint64_t a[1] = {reinterpret_cast<uint64_t>(cell)};
+                callVoid(b1794606036::nat::kRemoveBlip, a, 1);
+                ++gone;
+            }
+            g_blips.erase(it->first);
+            it = g_blipClient.erase(it);
+        }
+        return envelope("dispatched", "engine.blips", "client:" + client, Json::object().set("removed", gone));
+    }
     const int id = int(req.num("blipId", 0));
-    if (!id) { err = "blip.remove: \"blipId\" required"; return {}; }
+    if (!id) { err = "blip.remove: \"blipId\" or \"client\" required"; return {}; }
     if (!blipThere(id)) return envelope("failed", "engine.blips", "blip:" + std::to_string(id), Json::object().set("removed", false), {}, {}, "there is no such blip");
     alignas(16) uint64_t cell[2] = {uint64_t(uint32_t(id)), 0};
     uint64_t a[1] = {reinterpret_cast<uint64_t>(cell)};
     callVoid(b1794606036::nat::kRemoveBlip, a, 1);
     g_blips.erase(id);
+    g_blipClient.erase(id);
     return settleLater("blip.remove", "engine.blips", "blip:" + std::to_string(id), connId, connGen, 2, [id]() -> Json {
         const bool gone = !blipThere(id);
         return envelope(gone ? "verified" : "failed", "engine.blips", "blip:" + std::to_string(id), Json::object().set("removed", gone), Json::object().set("method", "DOES_BLIP_EXIST two frames later"), {}, gone ? "" : "the map still has it");
@@ -1284,6 +1304,16 @@ void destroyAllDirectorCams() {
     g_cam = CamState{};
 }
 
+// Who has the camera and how to go on, for a call that was refused it: "leased" alone reads like a fault of the caller.
+std::string cameraHeldBy(int connId, uint64_t connGen) {
+    const bool own = g_camDir.connId == connId && g_camDir.connGen == connGen;
+    return "the camera is held by " + (own ? std::string("this client") : runtimeWho(g_camDir.connId, g_camDir.connGen)) +
+           " as \"" + g_camDir.leaseOwner + "\", so this call did nothing. " +
+           (own ? "cam.release() frees it, and ends the shot that has it."
+                : "It is free when that client calls cam.release(), its shot ends or it disconnects; nobody else can take it. "
+                  "Wait with until(async () => !(await cam.status()).value.leaseHeld), or go on without the camera.");
+}
+
 bool acquireCamLease(int connId, uint64_t connGen, const std::string& requestedOwner, std::string& conflict) {
     std::string effective = requestedOwner;
     if (effective.empty()) {
@@ -1293,7 +1323,10 @@ bool acquireCamLease(int connId, uint64_t connGen, const std::string& requestedO
             effective = "camera";
         }
     }
-    if (!leaseAcquire("camera:active", connId, connGen, effective, conflict)) return false;
+    if (!leaseAcquire("camera:active", connId, connGen, effective, conflict)) {
+        if (g_camDir.leaseHeld) conflict = cameraHeldBy(connId, connGen);
+        return false;
+    }
     g_camDir.leaseHeld = true;
     g_camDir.connId = connId;
     g_camDir.connGen = connGen;
@@ -1419,11 +1452,13 @@ bool projectWorldPoint(Vec3 w, Vec3 camPos, Vec3 camRotDeg, float fovDeg, float&
                 usedNative = true;
                 return true;
             }
-            // Native ran cleanly and said off-screen; keep unclamped math coordinates for direction labeling.
+            // Native ran cleanly and said off-screen; keep unclamped math coordinates for direction labeling. It has said so
+            // of corners in full view (4 of 8 of the player, in two games; why is not known), so what the reckoning puts well
+            // inside the picture is on screen.
             sx = mx;
             sy = my;
             usedNative = true;
-            return false;
+            return mathOn && mx > 0.05f && mx < 0.95f && my > 0.05f && my < 0.95f;
         }
     }
     sx = mx;
@@ -2205,6 +2240,7 @@ Json camDirectorReadFresh() {
                    .set("rendering", rend)
                    .set("leaseHeld", g_camDir.leaseHeld)
                    .set("leaseOwner", g_camDir.leaseOwner)
+                   .set("heldBy", g_camDir.leaseHeld ? Json(runtimeWho(g_camDir.connId, g_camDir.connGen)) : Json())
                    .set("ownedCamCount", int(g_camDir.ownedCams.size()))
                    .set("poseRead", read.complete())
                    .set("pos", read.pos ? vec3Json(pos) : Json())
@@ -2441,7 +2477,7 @@ Json opCameraStatus(const Json& /*req*/, std::string& /*err*/) {
 
 Json opCameraRelease(const Json&, int connId, uint64_t connGen, std::string&) {
     if (g_camDir.leaseHeld && (g_camDir.connId != connId || g_camDir.connGen != connGen))
-        return envelope("refused", "engine.camera", "camera", {}, {}, {}, "camera leased by another connection");
+        return envelope("refused", "engine.camera", "camera", {}, {}, {}, cameraHeldBy(connId, connGen));
     const bool wasActive = g_camDir.leaseHeld || g_camDir.camId >= 0 || !g_camDir.ownedCams.empty();
     const int destroyedCount = int(g_camDir.ownedCams.size());
     destroyAllDirectorCams();

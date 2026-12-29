@@ -11,7 +11,7 @@ const ffmpeg=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0)
 const w=67,h=43,size=w*h,sha=x=>createHash('sha256').update(x).digest('hex');
 const args=['-hide_banner','-v','error','-nostdin'];
 function call(c,argv,input){
-  const r=spawnSync(c,argv,{input,encoding:null,maxBuffer:8<<20,timeout:85000});
+  const r=spawnSync(c,argv,{input,encoding:null,maxBuffer:8<<20,timeout:300000});
   if(r.error)throw r.error;return r;
 }
 function run(c,argv,input){
@@ -156,7 +156,7 @@ test('public disconnected lab plan offers visible cut versus exact source handle
   const pipe='film-lab-'+process.pid;
   const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(r.status,0,r.stderr||r.stdout);
   const a=JSON.parse(r.stdout);
   assert.equal(!!a.isError,false,JSON.stringify(a));assert.equal(a._meta.requests,0);

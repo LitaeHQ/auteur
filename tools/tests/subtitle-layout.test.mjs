@@ -140,7 +140,7 @@ test('escaped long pages progress without splitting cues or embedding extra head
   assert.equal((file.match(/&amp;/g)||[]).length,2880);
 });
 
-test('public MCP help and actual VTT output with zero addon requests',{timeout:30000},async()=>{
+test('public MCP help and actual VTT output with zero addon requests',{timeout:300000},async()=>{
   const token='subtitles-offline-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

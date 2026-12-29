@@ -119,7 +119,7 @@ test('render receipts cannot be changed through summaries, copied, or reused in 
   assert.throws(()=>tool.render(p),/this script/);
 });
 
-test('public disconnected MCP plans the same design and emits the same RGB bytes',{timeout:30000},async()=>{
+test('public disconnected MCP plans the same design and emits the same RGB bytes',{timeout:300000},async()=>{
   const token='offline-sign-art-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

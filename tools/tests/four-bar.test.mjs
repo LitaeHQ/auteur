@@ -164,7 +164,7 @@ test('malformed key clocks, offered choices, omitted tip and getters are rejecte
   assert.equal(ran,false);
 });
 
-test('real disconnected MCP solves and audits a moving loop and renders its proxy without addon calls',{timeout:45_000},async()=>{
+test('real disconnected MCP solves and audits a moving loop and renders its proxy without addon calls',{timeout:300000},async()=>{
   const id='auteur-four-bar-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

@@ -1,6 +1,6 @@
 // Runs the addon's own code for choosing a build (addon/src/engine/builds.cpp, unchanged) on an exe that is mapped as a file
 // is, not started: tools/data/port-try.mjs compiles it with a description the porting tool wrote. Prints one JSON line.
-//   harness.exe <image> [address to spoil, hex]
+//   harness.exe <image> [address to spoil, hex | --leave: end as a game that quits, not as one that dies]
 #include "engine/engine.h"
 #include "runtime/runtime.h"
 
@@ -18,8 +18,14 @@ bool readMem(uint64_t p, void* out, size_t n) {
 std::string hex(uint64_t v) { char t[32]; snprintf(t, sizeof t, "0x%llX", static_cast<unsigned long long>(v)); return t; }
 Json envelope(const std::string&, const std::string&, const std::string&, Json value, Json, std::vector<std::string>, const std::string&) { return value; }
 static OpFn g_parts = nullptr;
-OpModule::OpModule(const char*, bool (*)(std::string*), std::initializer_list<OpInfo> ops, OpHooks) { g_parts = ops.begin()->fn; }
+static void (*g_leave)() = nullptr;
+OpModule::OpModule(const char*, bool (*)(std::string*), std::initializer_list<OpInfo> ops, OpHooks hooks) {
+    for (const OpInfo& o : ops) if (!strcmp(o.name, "build.parts")) g_parts = o.fn;
+    g_leave = hooks.shutdown;
+}
 }  // namespace ks
+
+static std::string quoted(const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; o += c; } return o + "\""; }
 
 int main(int argc, char** argv) {
     using namespace ks;
@@ -36,14 +42,16 @@ int main(int argc, char** argv) {
     std::memcpy(g_image, file.data(), nt->OptionalHeader.SizeOfHeaders);
     const IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
     for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) if (s[i].SizeOfRawData) std::memcpy(g_image + s[i].VirtualAddress, file.data() + s[i].PointerToRawData, s[i].SizeOfRawData);
-    if (argc > 2) g_image[strtoull(argv[2], nullptr, 16)] ^= 0xFF;
+    const bool leave = argc > 2 && !strcmp(argv[2], "--leave");
+    if (argc > 2 && !leave) g_image[strtoull(argv[2], nullptr, 16)] ^= 0xFF;
     std::string why, err;
     const bool known = checkBuild(&why);
-    printf("{\"known\":%s,\"why\":\"%s\",\"image\":%llu,\"codeEnd\":%llu,\"at\":{", known ? "true" : "false", why.c_str(), (unsigned long long)imageBytes(), (unsigned long long)codeEnd());
+    printf("{\"known\":%s,\"why\":%s,\"image\":%llu,\"codeEnd\":%llu,\"at\":{", known ? "true" : "false", quoted(why).c_str(), (unsigned long long)imageBytes(), (unsigned long long)codeEnd());
 #define FEATURE(id, whole, what)
 #define NEED(feature, id)
 #define READS(feature, id)
 #define MAY(feature, id)
+#define HOOK(id, count, registers, from, to)
 #define FIELD(id, from, what)
 #define ADDRESS(id, kind, skip, what) printf("%s\"%s\":[%llu,%d]", first ? "" : ",", #id, (unsigned long long)uint64_t(adr::id), fits(adr::id) ? 1 : 0); first = false;
     bool first = true;
@@ -57,10 +65,11 @@ int main(int argc, char** argv) {
 #undef FEATURE
 #undef FIELD
 #define FIELD(id, from, what)
-#define FEATURE(id, whole, what) { std::string w; const bool ok = buildHas(GamePart::id, &w); printf("%s\"%s\":[%d,\"%s\"]", first ? "" : ",", #id, ok ? 1 : 0, w.c_str()); first = false; }
+#define FEATURE(id, whole, what) { std::string w; const bool ok = buildHas(GamePart::id, &w); printf("%s\"%s\":[%d,%s]", first ? "" : ",", #id, ok ? 1 : 0, quoted(w).c_str()); first = false; }
     printf("},\"parts\":{"); first = true;
 #include "engine/builds/needs.h"
     const Json report = g_parts(Json::object(), 0, 0, err);
-    printf("},\"on\":%d}\n", int(report.num("on", -1)));
+    printf("},\"on\":%d,\"from\":\"%s\",\"report\":%s}\n", int(report.num("on", -1)), report.str("from").c_str(), report.dump().c_str());
+    if (leave && g_leave) g_leave();
     return 0;
 }

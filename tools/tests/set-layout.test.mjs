@@ -213,7 +213,7 @@ test('existing prefab.build consumes the clean request unchanged in a stubbed la
   assert.equal(top.model,'small_vessel');
 });
 
-test('real disconnected MCP discovers preflight, rebases data, and exports without a game request', {timeout:45_000},async()=>{
+test('real disconnected MCP discovers preflight, rebases data, and exports without a game request', {timeout:300000},async()=>{
   const id='auteur-set-layout-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');

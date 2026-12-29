@@ -1,4 +1,4 @@
-// The roadmap sentence, with the player at the wheel: "Make a drivable car out of scaled-down buildings with pink windows."
+// The sentence of docs/bench.md, with the player at the wheel: "Make a drivable car out of scaled-down buildings with pink windows."
 //   node tools/acceptance/building-car.mjs [--dry] [--out <folder>]
 // Builds it with prefab.car, pictures it from four sides by daylight, drives and turns it while it is filmed, compares its
 // glass with an untouched copy and removes everything. car-from-buildings.mjs next to it tests the older route, one flat

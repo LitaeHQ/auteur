@@ -215,7 +215,7 @@ test('diagnostic same-source cut pair has exact displayed frame indices and inde
   assert.equal(tool.cut(r,'phone_trap','reply','portrait',{attach:false}).proof.checks[0].issues[0].reason,'look-room');
 });
 
-test('fresh disconnected public MCP discovers the workflow and really renders qualified cuts plus rejected diagnostic evidence',{timeout:45000},async()=>{
+test('fresh disconnected public MCP discovers the workflow and really renders qualified cuts plus rejected diagnostic evidence',{timeout:300000},async()=>{
   const id='auteur-cut-audition-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

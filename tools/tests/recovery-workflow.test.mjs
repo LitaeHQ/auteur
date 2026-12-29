@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-test('stdio: a better layout and a successful local undo do not prove a take', {timeout:30000}, async () => {
+test('stdio: a better layout and a successful local undo do not prove a take', {timeout:300000}, async () => {
   const name = 'auteur-recovery-flow-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');

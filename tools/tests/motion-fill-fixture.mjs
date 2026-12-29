@@ -63,8 +63,16 @@ function render(layers,bg,frame,mode,precision=8){
     }
     return null;
   };
+  // Where no layer is near, all samples of a pixel are the background's: their mean is made once for each value.
+  const n=precision*precision,alone=new Map(),mean=v=>{
+    if(!alone.has(v)){let s=0;for(let i=0;i<n;i++)s+=decoded[v];alone.set(v,encode(s/n));}
+    return alone.get(v);
+  };
+  const near=(x,y)=>layers.some((l,i)=>x+1>=origins[i][0]&&x<=origins[i][0]+l.size[0]&&y+1>=origins[i][1]&&y<=origins[i][1]+l.size[1]);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const i=y*w+x,center=nearest(x+.5,y+.5),n=precision*precision,b=3*i;
+    const i=y*w+x,b=3*i;
+    if(!near(x,y)){for(let k=0;k<3;k++)rgb[b+k]=mean(bg.rgb[b+k]);continue;}
+    const center=nearest(x+.5,y+.5);
     if(center)masks[center.id][i]=255;
     const sum=[0,0,0];
     for(let fy=0;fy<precision;fy++)for(let fx=0;fx<precision;fx++){

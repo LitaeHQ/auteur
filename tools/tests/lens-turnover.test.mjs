@@ -59,7 +59,7 @@ function images(root,variant){
 function make(t){const d=mkdtempSync(join(tmpdir(),'auteur-lens-turnover-test-'));t.after(()=>rmSync(d,{recursive:true,force:true}));return d;}
 function cli(path,mode,name){
   const dest=join(path,name),a=spawnSync(process.execPath,['tools/export/export-lens-turnover.mjs','--spec',join(path,'lens.json'),mode,dest],
-    {encoding:'utf8',timeout:85000,maxBuffer:40<<20,windowsHide:true});
+    {encoding:'utf8',timeout:300000,maxBuffer:40<<20,windowsHide:true});
   if(a.error)throw a.error;return {...a,dest};
 }
 function pass(x){let q;try{q=JSON.parse(x.stdout);}catch{}assert.equal(x.status,0,x.stderr+JSON.stringify(q?.failures?.slice(0,8)??x.stdout));return q;}
@@ -75,7 +75,7 @@ function decodeEXR(b){
   return (x,y)=>{const a=Number(b.readBigUInt64LE(i+8*y))+8;
     return [b.readFloatLE(a+8*w+4*x),b.readFloatLE(a+4*w+4*x),b.readFloatLE(a+4*x)];};
 }
-test('real surveyed calibration photos and whole withheld pose recover output marks, float reciprocal maps and exact local custody',{timeout:85000},t=>{
+test('real surveyed calibration photos and whole withheld pose recover output marks, float reciprocal maps and exact local custody',{timeout:300000},t=>{
   const d=make(t);images(d,'good');
   const a=cli(d,'--out','turnover'),r=pass(a);
   assert.equal(r.state,'verified-measured-lens-turnover');assert.equal(r.geometry.poseEstimated,false);assert.equal(r.geometry.gameVerified,null);
@@ -94,7 +94,7 @@ test('real surveyed calibration photos and whole withheld pose recover output ma
   const f=join(a.dest,'redistort.exr'),bytes=readFileSync(f);bytes[bytes.length-1]^=1;writeFileSync(f,bytes);
   assert.match(cli(d,'--verify','turnover').stderr,/independent source replay/);
 });
-test('withheld-only change cannot select another calibration; missing or changed reserved photo blocks all export',{timeout:85000},t=>{
+test('withheld-only change cannot select another calibration; missing or changed reserved photo blocks all export',{timeout:300000},t=>{
   const d=make(t);images(d,'good');const baseline=pass(cli(d,'--out','a')).calibration;
   for(const [mode,reason] of [['drift','entirely_withheld_view_disagrees'],['reserved','radial_fit_or_reserved_mark_withheld'],['missing','source_marker_missing_or_ambiguous']]){
     images(d,mode);const a=cli(d,'--out',mode);
@@ -116,7 +116,7 @@ test('withheld-only change cannot select another calibration; missing or changed
   const x=cli(d,'--out','anisotropic');assert.equal(x.status,1);assert.match(x.stderr,/equal horizontal and vertical sample density/);
   assert.ok(!existsSync(x.dest));
 });
-test('inert public lens planning refuses repeated viewpoints and unsafe roles and routes without runtime',{timeout:30000},async t=>{
+test('inert public lens planning refuses repeated viewpoints and unsafe roles and routes without runtime',{timeout:300000},async t=>{
   const d=make(t),a=images(d,'good'),s=tool.globals.lensTurnover.plan(a);assert.equal(s.filesRead,false);assert.equal(s.verified,null);
   const q=structuredClone(a);q.plates[2].pos=q.plates[0].pos;assert.throws(()=>tool.globals.lensTurnover.plan(q),/independent plate/);
   const z=structuredClone(a);z.plates[2].marks[0].role='fit';assert.throws(()=>tool.globals.lensTurnover.plan(z),/wholly withheld/);

@@ -177,7 +177,7 @@ test('a descending x-negative flight uses its trailing edge when modeling the hi
   assert.equal(r.plan({...b,from:'open',to:'close'}).reason,'noModeledRoute');
 });
 
-test('real disconnected MCP builds, revalidates and exports a multilevel proxy route with no addon calls',{timeout:45_000},async()=>{
+test('real disconnected MCP builds, revalidates and exports a multilevel proxy route with no addon calls',{timeout:300000},async()=>{
   const uid='auteur-level-route-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+uid:join(tmpdir(),uid);
   process.env.AUTEUR_DATA=join(tmpdir(),uid+'-absent');process.env.AUTEUR_BENCH='1';

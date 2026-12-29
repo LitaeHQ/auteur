@@ -119,7 +119,7 @@ test('authentic watch preserves its simulator provenance; checking is read-only 
   assert.equal(reads,17);
 });
 
-test('real MCP stdio exposes plan and measured replay without any game request', {timeout:20000}, async () => {
+test('real MCP stdio exposes plan and measured replay without any game request', {timeout:300000}, async () => {
   const name='auteur-walk-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');

@@ -4,13 +4,14 @@ export const api = [
     summary: 'Put a time-cycle look over the whole picture: one of the game\'s modifiers by name (such as "EquipmentNightVision") at a strength, or single variables held at a value every frame (names as in the timecycle files: postfx_exposure, light_dir_mult, ...), read back. null takes all of it off.',
     example: 'const v = await world.lookValue("postfx_exposure"); const r = await world.look({ postfx_exposure: v.value + 1 }); await shot(); await world.look(null); return r' },
   { name: 'cam.view', sig: 'cam.view()  |  cam.view("first" | "third" | "game")', returns: '{ view, before, state }', changes: 'camera', tags: ['first person', 'third person', 'fps view', 'point of view', 'pov'], summary: 'Which view the on-foot camera is in, or put the player in first or third person and hold it there; "game" gives it back.', example: 'await cam.view("first"); await shot(); return await cam.view("game")' },
-  { name: 'looks.save', sig: 'looks.save(ped = me)  |  looks.put(ped, outfit)  |  looks.worn(ped = me)  |  looks.takeOff(ped, item)', returns: '{ outfit }  |  { pieces, changed, state }  |  { pieces: [{ item, category }] }', changes: 'outfit', tags: ['copy outfit', 'clone clothes', 'swap clothes', 'dress', 'wear their clothes', 'outfit', 'costume', 'save outfit'],
-    summary: 'Keep everything a ped wears as an outfit and put it on any ped of a body it fits, the player included: every piece, those without a catalogue name too. looks.worn lists the pieces, takeOff removes one.', example: 'const mine = await looks.save(me); const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await looks.put(p, mine)' },
+  { name: 'looks.save', sig: 'looks.save(ped = me)  |  looks.put(ped, outfit)  |  looks.worn(ped = me)  |  looks.takeOff(ped, item)', returns: '{ outfit, colours? }  |  { pieces, changed, state, colours? }  |  { pieces: [{ item, category }] }', changes: 'outfit', tags: ['copy outfit', 'clone clothes', 'swap clothes', 'dress', 'wear their clothes', 'outfit', 'costume', 'save outfit'],
+    summary: 'Keep everything a ped wears as an outfit and put it on any ped of a body it fits, the player included: every piece, those without a catalogue name too. Colours given with entity.color go with it (in colours). looks.worn lists the pieces, takeOff removes one.', example: 'const mine = await looks.save(me); const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await looks.put(p, mine)' },
   { name: 'Ped.items', sig: 'ped.items(item)  |  ped.giveItem(item, count = 1)', returns: '{ item, count, before?, state }', changes: 'inventory', tags: ['inventory', 'item', 'give item', 'armour', 'snack', 'consumable', 'how many'], summary: 'How many of an inventory item a ped carries, or give some through the game\'s own transaction and count again. item is a catalogue name or hash.', example: 'return await me.items("0x5875B5DC")' },
   { name: 'game.limits', sig: 'game.limits()', returns: '{ peds, vehicles, objects: { inWorld, capacity, ours, oursLimit } }', tags: ['how many can I spawn', 'capacity', 'pool', 'spawn limit', 'full', 'too many'], summary: 'How full the world is and how much of it is ours. A script can own about 120 peds and 98 vehicles, however empty the pools are: look here before spawning a crowd.', example: 'const l = await game.limits(); return l.peds.oursLimit - l.peds.ours' },
   { name: 'game.features', sig: 'game.features()', returns: '{ vicehook, works: [..], missing: { name: why } }', tags: ['supported', 'version', 'vicehook', 'works here', 'diagnose'], summary: 'What the running ViceHook can do in this game build, function by function, with the reason for each that cannot.', example: 'return Object.keys((await game.features()).missing)' },
 ];
-export function install({ op, handleOf, me, GtaError, call1, sleep }) {
+export function install(ctx) {
+  const { op, handleOf, me, GtaError, call1, sleep } = ctx;
   let worn = null;  // the look put on last, to put it back when the next one does not exist
   return { into: {
     world: {
@@ -39,8 +40,12 @@ export function install({ op, handleOf, me, GtaError, call1, sleep }) {
     },
     cam: { async view(view) { return await op('look.view', view ? { view } : {}, { timeout: 8000 }); } },
     looks: {
-      async save(ped = me) { return await op('outfit', { do: 'save', entity: await handleOf(ped) }); },
-      async put(ped, outfit) { return await op('outfit', { do: 'apply', entity: await handleOf(ped), outfit: typeof outfit === 'object' ? outfit.outfit : outfit }, { timeout: 16000 }); },
+      async save(ped = me) { const h = await handleOf(ped), [r, colours] = await Promise.all([op('outfit', { do: 'save', entity: h }), ctx.dyes.of(h)]); return colours.length ? { ...r, colours } : r; },
+      async put(ped, outfit) {
+        const h = await handleOf(ped), r = await op('outfit', { do: 'apply', entity: h, outfit: typeof outfit === 'object' ? outfit.outfit : outfit }, { timeout: 16000 }), dyed = [];
+        for (const c of outfit?.colours ?? []) dyed.push(await ctx.dyes.put(new ctx.Ped(h), c));
+        return dyed.length ? { ...r, colours: dyed.map(d => ({ asked: d.asked, state: d.state, ...(d.reason ? { reason: d.reason } : {}) })) } : r;
+      },
       async worn(ped = me) { return await op('outfit', { do: 'worn', entity: await handleOf(ped) }); },
       async takeOff(ped, item) { return await op('outfit', { do: 'remove', entity: await handleOf(ped), item }, { timeout: 8000 }); },
     },

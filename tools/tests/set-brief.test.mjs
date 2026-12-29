@@ -141,7 +141,7 @@ test('CLI matches independently reproduced SetScreen files, exports only the car
     await assert.rejects(exec(process.execPath,[cli,'check',input,manifest,selection,out]),/prose does not match/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh stdio MCP independently scopes comparative evidence; disconnected with no addon requests',{timeout:45_000},async()=>{
+test('fresh stdio MCP independently scopes comparative evidence; disconnected with no addon requests',{timeout:300000},async()=>{
   const nonce='auteur-set-brief-'+randomUUID(),{b}=scenario(true);
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

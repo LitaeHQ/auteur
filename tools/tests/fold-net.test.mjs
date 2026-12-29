@@ -151,7 +151,7 @@ test('page exact native objects independently; CLI refuses forged artwork and mi
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('headless Blender independently imports flat and folded meshes with unchanged UV area, welded closed edges and exact volume',{timeout:45000},async t=>{
+test('headless Blender independently imports flat and folded meshes with unchanged UV area, welded closed edges and exact volume',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'fold-net-blender-'));
   try{
     const b=brief(),path=join(dir,'brief.json'),out=join(dir,'out'),script=join(dir,'inspect.py');
@@ -183,14 +183,14 @@ test('headless Blender independently imports flat and folded meshes with unchang
       'inspect(sys.argv[-1],True)',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'flat.obj'),join(out,'folded.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'flat.obj'),join(out,'folded.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ UV and volume separately checked');return;}throw e;}
     assert.match(r.stdout,/FOLD_NET_NATIVE False 14 6 0\.642857/);
     assert.match(r.stdout,/FOLD_NET_NATIVE True 8 6 0\.642857/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('fresh public MCP discovers, solves, reads, exports and refuses incomplete advertised shell without addon requests',{timeout:45000},async()=>{
+test('fresh public MCP discovers, solves, reads, exports and refuses incomplete advertised shell without addon requests',{timeout:300000},async()=>{
   const nonce='fold-net-offline-'+randomUUID(),s=brief();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

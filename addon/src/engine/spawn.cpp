@@ -28,7 +28,16 @@ constexpr size_t kMostInOneCall = 8;       // in the game: more than this runs a
 constexpr int kLooksAtOnce = 4;            // looks going on at the same time
 constexpr int kLookListTries = 6;          // a new ped's look table can be unreadable for a moment
 constexpr double kLookRetryMs = 250.0;
-constexpr double kSettleMs = 250.0;        // after the last create, before the on-the-ground readback
+constexpr double kSettleMs = 250.0;        // after the last create, before the on-the-ground readback; sooner when all stand still
+constexpr int kSettleFrames = 4;
+// A new car is a coarse stand-in at first, which hangs up to 0.9 m above the ground; its body comes 0.25 to 0.6 s later
+// (measured on eight cars of six models, 2026-12-29), and only then does it stand on its wheels and wear what it is given.
+constexpr uint64_t kNatVehicleGraphicsReady = 0x070E39257F4E0EF0ull;  // _IS_VEHICLE_GRAPHICS_READY
+constexpr uint64_t kNatVehicleOnAllWheels = 0xD69AB11FF2A2EE6Aull;    // IS_VEHICLE_ON_ALL_WHEELS
+constexpr uint64_t kNatSetVehicleFixed = 0x562E51A9867EED7Dull;       // SET_VEHICLE_FIXED
+constexpr double kBodyMs = 1500.0, kWheelsMs = 400.0, kFallMs = 2000.0;
+constexpr float kHangsM = 0.4f;  // lower than this above the ground it lies on it: the box of a model reaches a little past its body
+constexpr int kBodyFrames = 3;                                        // it says so for a frame or two, and takes it back
 constexpr float kFloatingM = 0.3f;         // higher than this above where it was put: floating
 constexpr float kUnderGroundM = 1.0f;      // lower than this under the ground: it fell through
 
@@ -194,6 +203,8 @@ struct SpawnJob {
     size_t next = 0;
     double startMs = 0;
     double settleAtMs = 0;
+    std::vector<float> settleZ;  // the heights at the last look, and for how many frames in a row nothing moved
+    int settleFrames = 0;
     double giveUpAtMs = 0;
     bool gaveUp = false;
 };
@@ -263,6 +274,22 @@ void settleSlot(const SpawnJob& j, Slot& s) {
         placeEntity(s.ent, s.pos);
         s.adjusted = true;
     }
+}
+
+// Everybody made stands on the ground found for them, and has for kSettleFrames frames without moving up or down.
+bool stillStanding(SpawnJob& j) {
+    std::vector<float> z;
+    bool good = true;
+    for (Slot& s : j.slots) {
+        Vec3 p{};
+        if (!s.made) { z.push_back(0); continue; }
+        good = good && s.snapped && readCoords(s.ent, p) && std::fabs(p.z - s.pos.z) <= kFloatingM;
+        z.push_back(p.z);
+    }
+    for (size_t i = 0; i < z.size(); ++i) good = good && j.settleZ.size() == z.size() && std::fabs(z[i] - j.settleZ[i]) < 0.01f;
+    j.settleZ = std::move(z);
+    j.settleFrames = good ? j.settleFrames + 1 : 0;
+    return j.settleFrames >= kSettleFrames;
 }
 
 Json lookFailed(const std::string& target, const Json& asked, const char* state, const std::string& reason) {
@@ -405,7 +432,7 @@ bool stepSpawnJob(SpawnJob& j, double frameDeadlineMs) {
         if (!j.instant) return false;
     }
     if (j.phase == SpawnJob::Settling) {
-        if (!j.instant && nowMs() < j.settleAtMs) return false;
+        if (!j.instant && !stillStanding(j) && nowMs() < j.settleAtMs) return false;
         for (Slot& s : j.slots) settleSlot(j, s);
         j.phase = SpawnJob::Dressing;
     }
@@ -781,7 +808,7 @@ Json opSpawnCreate(const Json& req, int connId, uint64_t connGen, std::string& e
 
     // The game leaves a new vehicle hanging where it was made, asleep, until something touches it. Near the ground it is
     // put on its wheels; higher up it is woken, so it falls as a car does (freeze() holds one in the air).
-    bool down = false, wake = false;
+    bool down = false, wake = false, byGround = false;
     if (kind == "vehicle" && !simAdapter()) {
         float floorZ = v.z;
         // Nothing to stand on for eight metres below a spot that could be read: it is in the air (from up there the game
@@ -800,6 +827,7 @@ Json opSpawnCreate(const Json& req, int connId, uint64_t connGen, std::string& e
             }
         }
         wake = !down && (floor || high);
+        byGround = !high && (down || floor);
         if (!down && !wake) warnings.push_back("the ground under it is not loaded, so it hangs where it was put");
         if (info.isObj()) info.set("onGround", down);
     }
@@ -831,23 +859,93 @@ Json opSpawnCreate(const Json& req, int connId, uint64_t connGen, std::string& e
     g_lastOwned[kind] = made;
     if (!placeNote.empty() && info.isObj()) info.set("placed", placeNote);
 
-    Json answer = envelope("verified", "engine.spawn", ledgerIdOf(made), std::move(info),
-                           Json::object().set("method", "spawn-and-readback: exists, position and heading read on the frame it was made").set("keepPrevious", keepPrevious),
-                           std::move(warnings));
-    if (!wake) return answer;
+    const bool body = kind == "vehicle" && !simAdapter() && req.boolean("body", true);  // body: false for what must be done in its first second
+    const auto answerOf = [made, keepPrevious](Json value, std::vector<std::string> said) {
+        return envelope("verified", "engine.spawn", ledgerIdOf(made), std::move(value),
+                        Json::object().set("method", "spawn-and-readback: exists, position and heading read on the frame it was made").set("keepPrevious", keepPrevious), std::move(said));
+    };
+    if (!wake && !body) return answerOf(std::move(info), std::move(warnings));
     // Not on the frame it was made: its body is not in the world yet. Its collision off and on again puts it there (far
     // above the ground waking it is not enough). The answer waits for it, so nothing a script does next is undone.
     AsyncOp a;
     a.op = "spawn.create"; a.provider = "engine.spawn"; a.target = ledgerIdOf(made); a.connId = connId; a.connGen = connGen;
-    a.step = [made, answer = std::move(answer), frames = 0](AsyncOp& self, double) mutable -> bool {
+    a.step = [made, key, wake, body, byGround, answerOf, info = std::move(info), warnings = std::move(warnings), frames = 0, ready = 0, from = nowMs(), bodyAt = 0.0, wokenAt = 0.0, woken = 0, health0 = int64_t(0), still = 0](AsyncOp& self, double) mutable -> bool {
         ++frames;
-        if (entityExists(made) && (frames == 5 || frames == 8)) {
+        const uint64_t own[2] = {made.a, made.b};
+        if (frames == 1) callInt(b1794606036::nat::kGetEntityHealth, own, 2, &health0);
+        // Set down on its skids a helicopter can lose half its health, and then crashes on its first climb (2026-12-29): what is
+        // new is whole.
+        const auto whole = [&] {
+            int64_t health = 0;
+            if (!byGround || health0 <= 0 || !callInt(b1794606036::nat::kGetEntityHealth, own, 2, &health) || health >= health0) return;
+            const uint64_t set[7] = {made.a, made.b, uint64_t(health0), 0, 0, 0, 0};
+            callVoid(kNatSetVehicleFixed, own, 2);
+            callVoid(b1794606036::nat::kSetEntityHealth, set, 7);
+            if (info.isObj()) info.set("mendedFrom", health);
+        };
+        // What is high up falls from the moment it is woken: a helicopter made at 25 m was on the ground before anybody could
+        // fly it (2026-12-29). So it hangs until it is drawn in full, and is woken just before the answer.
+        const bool hangs = wake && body && !byGround;
+        if (wake && !body && entityExists(made) && (frames == 5 || frames == 8)) {
             const bool on = frames == 8;
             const uint64_t c[4] = {made.a, made.b, on, on}, id[2] = {made.a, made.b};
             callVoid(b1794606036::nat::kSetEntityCollision, c, 4);
             if (on) callVoid(b1794606036::nat::kActivatePhysics, id, 2);
         }
-        return frames >= 8 && finishOperation(self, std::move(answer));
+        if (wake && !body && frames < 8) return false;
+        if (body && entityExists(made)) {
+            const uint64_t id[2] = {made.a, made.b};
+            const double now = nowMs();
+            if (bodyAt == 0.0) {
+                bool there = false;
+                if (!callBool(kNatVehicleGraphicsReady, id, 2, &there)) return finishOperation(self, answerOf(std::move(info), std::move(warnings)));
+                ready = there ? ready + 1 : 0;
+                if (ready < kBodyFrames && now - from < kBodyMs) return false;
+                if (ready < kBodyFrames) warnings.push_back("the game had not drawn it in full after 1.5 s: until then it is a coarse stand-in that may hang above the ground");
+                bodyAt = now;
+                // Put on its wheels before, the stand-in was: now the car itself.
+                if (byGround) { const uint64_t g[5] = {made.a, made.b, 1, 0, 0}; bool on = false; callBool(b1794606036::nat::kSetVehicleOnGroundProperly, g, 5, &on); }
+                return false;
+            }
+            if (hangs && ++woken <= 4) {
+                if (woken == 1 || woken == 4) {
+                    const uint64_t c[4] = {made.a, made.b, woken == 4, woken == 4};
+                    callVoid(b1794606036::nat::kSetEntityCollision, c, 4);
+                    if (woken == 4) callVoid(b1794606036::nat::kActivatePhysics, id, 2);
+                }
+                if (woken < 4) return false;
+            }
+            bool wheels = false;
+            if (byGround && callBool(kNatVehicleOnAllWheels, id, 2, &wheels) && !wheels) {
+                if (now - bodyAt < kWheelsMs) return false;
+                // A helicopter on its skids or a boat has no wheels to stand on, and lies on the ground all the same: taking its
+                // collision away for a moment lets it sink in, and it comes out broken (2026-12-29). Only what hangs is woken.
+                if (wokenAt == 0.0) {
+                    const uint64_t h[3] = {made.a, made.b, 0};
+                    float up = 0, low = 0;
+                    if (lowestOf(key, low) && callFloat(b1794606036::nat::kGetEntityHeightAboveGround, h, 3, &up) && up + low < kHangsM) {
+                        whole();
+                        return finishOperation(self, answerOf(std::move(info), std::move(warnings)));
+                    }
+                }
+                // On a slope the game says yes to putting it on the ground and leaves it hanging there, asleep, nearly two metres
+                // up (2026-12-29). Woken it falls onto its wheels; what has none lies still after that.
+                if (wokenAt == 0.0) wokenAt = now;
+                ++woken;
+                if (woken == 1 || woken == 4) {
+                    const bool on = woken == 4;
+                    const uint64_t c[4] = {made.a, made.b, on, on};
+                    callVoid(b1794606036::nat::kSetEntityCollision, c, 4);
+                    if (on) callVoid(b1794606036::nat::kActivatePhysics, id, 2);
+                }
+                float speed = 0;
+                still = woken > 10 && callFloat(b1794606036::nat::kGetEntitySpeed, id, 2, &speed) && speed < 0.15f ? still + 1 : 0;
+                if (woken < 5 || (still < 4 && now - wokenAt < kFallMs)) return false;
+            }
+            whole();
+            if (info.isObj()) info.set("bodyMs", std::floor(now - from));
+        }
+        return finishOperation(self, answerOf(std::move(info), std::move(warnings)));
     };
     return Json::object().set("_asyncOpId", operationStart(std::move(a)));
 }

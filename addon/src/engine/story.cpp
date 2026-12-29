@@ -19,6 +19,7 @@
 #include "engine/builds/b1794606036.h"
 #include "engine/story_classes.h"
 #include "engine/story_lock.h"
+#include "engine/story_numbers.h"
 #include "engine/story_order.h"
 #include "runtime/runtime.h"
 #pragma warning(pop)
@@ -548,6 +549,7 @@ Json opAct(const Json& req, int connId, uint64_t connGen, std::string& err) {
     const Json before = missionJson(fit[0]);
     if (int(before.num("hostState", -1)) != kHostRunning)
         return envelope("failed", kProvider, action, Json::object().set("mission", before), {}, {}, "the mission's script is loading or already ending: it takes no such call now");
+    if (!storyCodeHolds(kFrames[fit[0].frame].lib, &why)) return envelope("unsupported", kProvider, action, {}, {}, {}, why);
     auto watch = hook<NativeWatchFn>("nativeWatch");
     int watched = 0;  // asked for again every time: the same watcher twice is one, and a reload forgets them
     if (watch) for (const uint64_t id : kOftenCalled) guarded([&] { watched += watch(id, &onNative) ? 1 : 0; });
@@ -636,7 +638,23 @@ uint64_t storyMark(uint64_t* runner, bool* free) {
     return m ? m : 1;
 }
 
+// story.contents: title, place and flags of any content by its GUID, offered now or not.
+Json opContents(const Json& req, int, uint64_t, std::string& err) {
+    Json no;
+    if (!ready(no)) return no;
+    const Json* list = req.get("guids");
+    if (!list || !list->isArr() || list->a.size() > 400) { err = "story.contents: guids is a list of at most 400 \"0x..:0x..\""; return {}; }
+    Json out = Json::array();
+    for (const Json& x : list->a) {
+        Ent e;
+        if (!x.isStr() || !parseEntStr(x.s, e)) { err = "story.contents: \"" + (x.isStr() ? x.s : std::string("?")) + "\" is no GUID"; return {}; }
+        out.push(guidJson({e.a, e.b}));
+    }
+    return envelope("verified", kProvider, "contents", Json::object().set("contents", std::move(out)), Json::object().set("method", "the game's own records of its contents"));
+}
+
 const OpModule kStory{kProvider, storyAvailable, {
+    {"story.contents", opContents, "guids: up to 400", "the game's own records"},
     {"story.nodes", opNodes, "nodes?: node ids to say active, done or not reached; ids?: bool, every id", "the story graph's own tables"},
     {"story.running", opRunning, "", "the running scripts' own objects"},
     {"story.act", opAct, "action: pass | leave | retry | skip | restart; confirm: true; script?: hash; result?: 0..4; end?: bool; afterMs?: not before that long; limitMs?: and then within that long, 6000", "none: story.nodes and story.running show what came of it", true},

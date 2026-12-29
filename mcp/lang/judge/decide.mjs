@@ -7,8 +7,11 @@
 //   probes: [{ t, c: { name: { pts: [[x, y, z, seen, by]], gap, through } }, others: [{ kind, box, seen, distanceM }] }]   rays, a few times a second
 //   frames: [{ t, file }], solo: [{ t, shown, empty, hidden: { name: file } }], quiet: [[file, file]], hud, world }
 
+import { groundOf, GROUND } from './ground.mjs';
 import { axesFromRotation, obbCorners, relationOf, toLocal, modelScreenFootprint } from '../modules/spatial.mjs';
 import * as px from './pixels.mjs';
+import { more } from './more.mjs';
+import { PLACES } from './words.mjs';
 
 // The limits, all in one place. Set on the calibration takes marked "tune", never on those that measure the call.
 export const LIMITS = {
@@ -46,27 +49,34 @@ export function stateAt(rows, t) {
   return { t, cam: { pos: mix(a.cam.pos, b.cam.pos, k), rot: mixAngle(a.cam.rot, b.cam.rot, k), fov: a.cam.fov + (b.cam.fov - a.cam.fov) * k }, c };
 }
 export const frameOf = s => ({ pos: s.p, rot: s.r, ...axesFromRotation(s.r) });
-const cornersOf = (s, cast) => obbCorners(frameOf(s), cast.min, cast.max);
+// The box of a model is that of its standing self. Somebody who lies, sits or stretches is where their bones are.
+const cornersOf = (s, cast, room = 0.22) => {
+  const b = cast.kind === 'ped' && s.b && Object.values(s.b).filter(Boolean); if (!b || b.length < 6 || !s.b.head) return obbCorners(frameOf(s), cast.min, cast.max);
+  const l = b.map(p => toLocal(frameOf(s), p)), lo = [0, 1, 2].map(i => Math.min(...l.map(p => p[i])) - room), hi = [0, 1, 2].map(i => Math.max(...l.map(p => p[i])) + room); lo[2] = lo[2] + room - 0.12; return obbCorners(frameOf(s), lo, hi);
+};
 
 // Everything measured per frame, for every member of the cast.
-export function measure(take, load, limits = LIMITS) {
+// about: where no picture without it was taken, let its bones and the rays say where it is (vision.check).
+export function measure(take, load, limits = LIMITS, { about = false } = {}) {
   const pics = new Map(), pic = f => { if (!f) return null; if (!pics.has(f)) pics.set(f, load(f)); return pics.get(f); };
   const names = Object.keys(take.cast), lag = take.lagMs ?? 40, solo = take.solo || [], frames = take.frames.map((f, i) => ({ i, t: f.t, file: f.file, atS: r2((f.t - take.frames[0].t) / 1000), who: {} }));
   const first = pic(take.frames[0]?.file); if (!first) throw Error('the take has no frames');
   const w = first.width, h = first.height, aspect = w / h;
+  // A skeleton whose neck has another name: it sits a little above the middle between chest and head.
+  for (const r of take.rows) for (const n of names) { const b = r.c[n]?.b; if (b?.head && b.chest && !b.neck) b.neck = mix(b.chest, b.head, 0.62); }
   // What changes by itself: between pictures of the untouched scene, and between the empty pictures before and after.
   const quiet = (take.quiet || []).map(pair => pair.map(pic).filter(Boolean)).filter(p => p.length > 1);
   const still = quiet.length ? quiet.map(p => px.movingPixels(p, 20, 1)).reduce((a, b) => { for (let k = 0; k < a.length; k++) a[k] |= b[k]; return a; }) : null;
   const camStill = take.cameraStill !== false;
   for (const f of frames) {
     const s = stateAt(take.rows, f.t - lag); f.state = s; if (!s) continue;
-    const view = viewOf(s.cam, aspect), d = pic(f.file), order = [];
+    const view = viewOf(s.cam, aspect), d = pic(f.file), order = []; f.view = view;
     f.probe = nearestProbe(take, f.t);
     for (const n of names) {
       const e = s.c[n], c = take.cast[n], m = f.who[n] = { exists: !!e?.p }; if (!e?.p) continue;
       if (c.min) {
         const fp = modelScreenFootprint(cornersOf(e, c), view.pos, view);
-        const all = cornersOf(e, c).map(p => project(view, p)).filter(Boolean);
+        const all = cornersOf(e, c, 0.14).map(p => project(view, p)).filter(Boolean);
         Object.assign(m, { poly: fp?.polygon || null, box: fp?.screenBox || null, depth: dist(toCentre(e, c), view.pos), beyond: all.length === 8 ? outside(all) : null });
       } else if (c.kind === 'effect') { const q = project(view, e.p), rr = (c.radius || 1) / (q ? q[2] : 1); m.box = q ? [q[0] - rr / 2 / view.tx, q[1] - rr / view.ty, q[0] + rr / 2 / view.tx, q[1] + rr / 4 / view.ty].map(v => Math.min(1, Math.max(0, v))) : null; m.poly = m.box && m.box[2] > m.box[0] && m.box[3] > m.box[1] ? [[m.box[0], m.box[1]], [m.box[2], m.box[1]], [m.box[2], m.box[3]], [m.box[0], m.box[3]]] : null; m.depth = dist(e.p, view.pos); }
       m.vis = e.vis !== false;
@@ -82,7 +92,7 @@ export function measure(take, load, limits = LIMITS) {
       if (!at || (!camStill && !f.isSolo && f.file !== at.shown)) continue;
       const own = f.file === at.shown && at.hidden?.[n];
       const against = pic(own ? at.hidden[n] : at.empty); if (!against || !px.sameSize(d, against)) continue;
-      const got = px.drawnMask(d, against, { within, still: take.cast[n].kind === 'effect' ? null : still });
+      const got = px.drawnMask(d, against, { within, still: take.cast[n].kind === 'effect' ? null : still, body: still && bodyOf(view, s.c[n]?.b, w, h) });
       if (!own) { let c = 0; for (let k = 0; k < got.mask.length; k++) if (got.mask[k]) { if (taken[k]) got.mask[k] = 0; else { taken[k] = 1; c++; } } got.count = c; }
       m.mask = got.mask; m.exact = !!own; m.pixels = got.count; m.lost = got.lost; m.unsure = got.unsure; m.shape = px.shapeOf(got.mask, w, h);
       m.drawn = got.count >= Math.max(40, limits.drawnShare * w * h);
@@ -96,10 +106,14 @@ export function measure(take, load, limits = LIMITS) {
       const inside = on.filter(p => p.in), told = inside.filter(p => p.drawn !== null), rays = inside.filter(p => p.seen !== null && p.seen !== undefined);
       m.points = { all: on.length, inFrame: inside.length, shown: m.mask && told.length >= 0.5 * inside.length ? r2(told.filter(p => p.drawn).length / Math.max(1, told.length)) : null,
         blocked: rays.length ? r2(rays.filter(p => !p.seen).length / rays.length) : null, by: mostOften(rays.filter(p => !p.seen).map(p => p.by)), list: on };
+      // No picture without it (a camera that moves, a film): then the body round its bones, or the places round what the
+      // rays met of it, are what is surely it. Enough for light, sharpness and colour, never for where it ends.
+      if (about && !m.mask) { const clear = inside.filter(p => p.seen !== false), r = Math.max(3, w / 90); if (clear.length < 0.6 * inside.length || !clear.length) continue; m.about = bodyOf(view, s0(f, n), w, h) || px.capsuleMask(clear.map(p => [p.q[0] * w, p.q[1] * h, p.q[0] * w, p.q[1] * h, r]), w, h); m.aboutPixels = m.about.reduce((a, v) => a + v, 0); }
     }
   }
-  return { take, frames, w, h, pic, still, camStill, limits, names };
+  return { take, frames, w, h, pic, still, camStill, limits, names, fuller: about };
 }
+const s0 = (f, n) => f.state.c[n]?.b;
 const toCentre = (e, c) => { const f = frameOf(e), m = c.min.map((v, i) => (v + c.max[i]) / 2); return [0, 1, 2].map(i => f.pos[i] + f.right[i] * m[0] + f.forward[i] * m[1] + f.up[i] * m[2]); };
 const outside = q => { const x = q.map(p => p[0]), y = q.map(p => p[1]), bw = Math.max(...x) - Math.min(...x), bh = Math.max(...y) - Math.min(...y); return { left: r3(Math.max(0, -Math.min(...x)) / bw), right: r3(Math.max(0, Math.max(...x) - 1) / bw), top: r3(Math.max(0, -Math.min(...y)) / bh), bottom: r3(Math.max(0, Math.max(...y) - 1) / bh) }; };
 const mostOften = a => { const c = {}; let best = null; for (const x of a) if (x) { c[x] = (c[x] || 0) + 1; if (!best || c[x] > c[best]) best = x; } return best; };
@@ -109,8 +123,16 @@ const nearestProbe = (take, t) => (take.probes || []).reduce((a, b) => !a || Mat
 // two probes they are carried along with the thing.
 const LIMBS = [['head', 'neck'], ['neck', 'chest'], ['chest', 'pelvis'], ['pelvis', 'lknee'], ['lknee', 'lfoot'], ['pelvis', 'rknee'], ['rknee', 'rfoot'], ['chest', 'lelbow'], ['lelbow', 'lhand'], ['chest', 'relbow'], ['relbow', 'rhand']];
 export const bonePoints = b => { const out = []; for (const [x, y] of LIMBS) if (b[x] && b[y]) out.push(mix(b[x], b[y], 0.33), mix(b[x], b[y], 0.8)); return out; };
+// Where the body is in the picture, as thick as people are. Who shifts a little between two pictures changes their own
+// pixels, and that is no moving background.
+const THICK = [['head', 'head', 0.13], ['head', 'neck', 0.09], ['neck', 'pelvis', 0.16], ['chest', 'lelbow', 0.08], ['chest', 'relbow', 0.08], ['lelbow', 'lhand', 0.06], ['relbow', 'rhand', 0.06], ['pelvis', 'lknee', 0.1], ['pelvis', 'rknee', 0.1], ['lknee', 'lfoot', 0.07], ['rknee', 'rfoot', 0.07]];
+function bodyOf(view, b, w, h) {
+  if (!b?.head || !b.pelvis) return null; const lines = [];
+  for (const [x, y, r] of THICK) { if (!b[x] || !b[y]) continue; const up = x === 'head' ? 0.07 : 0, p = project(view, [b[x][0], b[x][1], b[x][2] + up]), q = project(view, x === y ? [b[y][0], b[y][1], b[y][2] + up] : b[y]); if (p && q) lines.push([p[0] * w, p[1] * h, q[0] * w, q[1] * h, r * h / (2 * view.ty * Math.min(p[2], q[2]))]); }
+  return px.capsuleMask(lines, w, h);
+}
 function pointsOf(take, f, n) {
-  const e = f.state.c[n], p = f.probe, list = p?.c[n]?.pts || [], near = p && Math.abs(p.t - f.t) < 400;
+  const e = f.state.c[n], p = f.probe, list = p?.c[n]?.pts || [], near = p && (take.still || Math.abs(p.t - f.t) < 400);
   if (e.b && Object.keys(e.b).length >= 6) return bonePoints(e.b).map((pos, i) => ({ pos, seen: near && list[i] ? list[i][3] : null, by: near && list[i] ? list[i][4] : null }));
   if (!list.length || !p.pose?.[n]) return [];
   const from = frameOf({ p: p.pose[n].p, r: p.pose[n].r }), to = frameOf(e);
@@ -170,7 +192,7 @@ export function decide(m, claims) {
   const uncovered = claim => {
     const k = claim.who, end = leaves[k] ?? Infinity, list = frames.filter(f => f.t <= end && f.who[k]?.points?.inFrame >= 4 && !hiddenInCar(f, k));
     if (!list.length) return say(claim, UNSURE, isPed(k) && frames.some(f => hiddenInCar(f, k)) ? 'it sits in a vehicle the whole time' : 'too few points on it to measure');
-    const v = list.map(f => { const q = f.who[k].points; if (q.shown !== null) return q.shown >= L.seenYes ? 1 : q.shown <= L.seenNo ? (q.blocked === null || q.blocked >= L.blockedNo ? -1 : 0) : 0; return q.blocked === null ? 0 : q.blocked <= 0.15 ? 1 : q.blocked >= 0.4 ? -1 : 0; });
+    const v = list.map(f => { const q = f.who[k].points; if (q.shown !== null) return q.shown >= L.seenYes || (m.fuller && q.blocked !== null && q.blocked <= 0.1 && q.shown >= 0.55) ? 1 : q.shown <= L.seenNo ? (q.blocked === null || q.blocked >= L.blockedNo ? -1 : 0) : 0; return q.blocked === null ? 0 : q.blocked <= 0.15 ? 1 : q.blocked >= 0.4 ? -1 : 0; });
     const good = v.filter(x => x > 0).length / v.length, bad = v.filter(x => x < 0).length / v.length, worst = list[v.indexOf(-1)] || list.reduce((a, f) => (f.who[k].points.shown ?? 1) < (a.who[k].points.shown ?? 1) ? f : a), q = worst.who[k].points, basis = q.shown !== null ? ['picture', 'game'] : ['game'];
     const numbers = { shown: q.shown, blocked: q.blocked, points: q.inFrame, framesCovered: r2(bad) };
     if (bad >= 0.35) return say(claim, NO, `only ${Math.round(100 * (q.shown ?? 1 - q.blocked))}% of it shows${q.by ? `: ${q.by} is in front of it` : ''}`, { basis, frame: worst.i, numbers });
@@ -182,13 +204,17 @@ export function decide(m, claims) {
   const whole = claim => {
     const k = claim.who, end = leaves[k] ?? Infinity, list = frames.filter(f => f.t <= end && f.who[k]?.box && !hiddenInCar(f, k));
     if (!list.length) return say(claim, frames.some(f => hiddenInCar(f, k)) ? UNSURE : NO, frames.some(f => hiddenInCar(f, k)) ? 'it sits in a vehicle the whole time' : 'it is outside the picture', { frame: 0, basis: ['game'] });
-    const cutAt = f => { const q = f.who[k], pts = q.points, off = pts?.all >= 8 ? 1 - pts.inFrame / pts.all : 0, e = q.shape?.edges, touch = e ? Math.max(e.left, e.right, e.top, e.bottom) : null, over = q.beyond ? Math.max(...Object.values(q.beyond)) : 1; return { off, touch, over, cut: (off >= 0.08 || over > 0.12) && (touch === null || touch > L.cutYes) && (off > 0 || touch !== null || over > 0.35) }; };
+    // People are taken from the waist up all the time: what nobody asked for whole may end at the lower edge, as long as
+    // the head and the chest are well inside. A cut through the side or the head stays one. For a face, or what is worn on the
+    // head, the head and the neck are enough.
+    const portrait = f => { if (!claim.assumed || !isPed(k)) return false; const b = f.state?.c[k]?.b, v = f.view; if (!b?.head || !b.chest || !v) return false; const top = project(v, [b.head[0], b.head[1], b.head[2] + 0.17]), arms = (claim.face ? ['head', 'neck'] : ['head', 'neck', 'chest']).map(n => b[n] && project(v, b[n])).filter(Boolean); return !!top && top[1] > (claim.face ? -0.03 : 0) && arms.length >= 2 && arms.every(q => q[0] > 0.02 && q[0] < 0.98 && q[1] < 0.97); };
+    const cutAt = f => { const q = f.who[k], pts = q.points, off = pts?.all >= 8 ? 1 - pts.inFrame / pts.all : 0, e = q.shape?.edges, touch = e ? Math.max(e.left, e.right, e.top, e.bottom) : null, over = q.beyond ? Math.max(...Object.values(q.beyond)) : 1; return { off, touch, over, cut: (off >= 0.08 || over > 0.12) && (touch === null || touch > L.cutYes) && (off > 0 || touch !== null || over > 0.35) && !portrait(f) }; };
     const v = list.map(cutAt), bad = v.filter(x => x.cut).length / v.length, i = Math.max(0, v.findIndex(x => x.cut)), x = v[bad ? i : 0], numbers = { beyondTheEdge: r2(x.over), pointsOutside: r2(x.off), alongTheEdge: x.touch === null ? null : r2(x.touch), framesCut: r2(bad) }, basis = x.touch === null ? ['game'] : ['picture', 'game'];
     return bad >= 0.4 ? say(claim, NO, `the edge of the picture cuts it: ${Math.round(100 * Math.max(x.off, x.over))}% of it lies outside`, { basis, frame: list[i].i, numbers }) : bad <= 0.15 ? say(claim, YES, 'it lies within the picture', { basis, frame: list[0].i, numbers }) : say(claim, UNSURE, 'cut off in some of the frames', { basis, frame: list[i].i, numbers });
   };
 
   const onPixels = (claim, f1) => {
-    const k = claim.who, list = (k ? frames.filter(f => f.who[k]?.drawn) : frames), pick = [...list].sort((a, b) => k ? b.who[k].pixels - a.who[k].pixels : 0).slice(0, 5);
+    const k = claim.who, sure = k ? frames.filter(f => f.who[k]?.drawn) : frames, list = sure.length || pictured(k) ? sure : frames.filter(f => f.who[k]?.aboutPixels >= 200).map(f => ({ ...f, who: { ...f.who, [k]: { ...f.who[k], mask: f.who[k].about, pixels: f.who[k].aboutPixels } } })), pick = [...list].sort((a, b) => k ? b.who[k].pixels - a.who[k].pixels : 0).slice(0, 5);
     if (!pick.length) return say(claim, UNSURE, pictured(k) ? 'the picture does not show it' : 'the pixels that belong to it are not known (the camera moved, or nothing was taken without it)');
     return f1(pick, k);
   };
@@ -196,7 +222,8 @@ export function decide(m, claims) {
     const v = list.map(f => px.sharpness(m.pic(f.file), k ? px.widen(f.who[k].mask, m.w, m.h, 2) : null).score), s = median(v);
     if (s === null) return say(claim, UNSURE, 'it has too few edges to tell', { frame: list[0].i });
     const moving = k && speeds(k).some(x => x.v > 6);
-    return say(claim, s >= L.sharpYes ? YES : s <= L.sharpNo && !moving ? NO : UNSURE, `${Math.round(100 * s)}% of the step at its edges happens within one pixel${s <= L.sharpNo && moving ? ': soft, but it moves fast' : ''}`, { basis: ['picture'], frame: list[0].i, numbers: { sharpness: r3(s) } });
+    const dark = m.fuller && Math.min(median(list.map(f => px.tonesIn(m.pic(f.file), k ? f.who[k].mask : null).median)), px.tonesIn(m.pic(list[0].file), null).median) < 32;  // few edges in the dark, and round a lamp a glow
+    return say(claim, s >= L.sharpYes ? YES : s <= L.sharpNo && !moving && !dark ? NO : UNSURE, `${Math.round(100 * s)}% of the step at its edges happens within one pixel${s <= L.sharpNo && moving ? ': soft, but it moves fast' : ''}`, { basis: ['picture'], frame: list[0].i, numbers: { sharpness: r3(s) } });
   });
   const lit = claim => {
     const k = claim.who, f = k && pictured(k) && !seenIn(k).length ? frames.find(f => f.who[k]?.within && f.who[k].vis) : null;
@@ -219,8 +246,14 @@ export function decide(m, claims) {
     const seen = `${Math.round(100 * want)}% of it looks ${claim.colour}; most looks ${top[0]}`;
     if (claim.colour === 'white') { // in the shade white is grey, so how bright its neutral parts get decides
       const neutral = s.white + s.grey, t = Math.max(...list.slice(0, 3).map(f => px.tonesIn(m.pic(f.file), f.who[k].mask).p80)); numbers.neutral = r2(neutral); numbers.p80 = t;
+      // At dusk white paint takes the colour of the sky and is no brighter than any other.
+      if (m.fuller && t < 60) return say(claim, UNSURE, `too dark to tell white from another colour: it is ${t} of 255 bright`, o);
+      // Dirt lies brown and dull over the paint; how much of it there is the game says.
+      if (m.fuller && take.extra?.[k]?.dirt > 0.5 && neutral >= 0.3 && t >= 115 && other < 0.75) return say(claim, YES, `under its dirt ${Math.round(100 * neutral)}% of it has no colour of its own, and it is ${t} of 255 bright`, o);
       return say(claim, neutral >= 0.4 && other < 0.2 && t >= 160 ? YES : neutral < 0.25 || other >= 0.35 || (neutral >= 0.4 && t < 115) ? NO : UNSURE, `${Math.round(100 * neutral)}% of it has no colour of its own under this light, and it is ${t} of 255 bright`, o);
     }
+    // White paint in the shade is grey, and glass, tyres and shade are black on any car: bright white on it says what the paint is.
+    if (m.fuller && plain && take.cast[k].kind === 'vehicle' && s.white >= 0.08 && tone.p95 >= 170 && s.white + s.grey >= 0.35) return say(claim, claim.colour === 'black' ? NO : UNSURE, `${seen}, but ${Math.round(100 * s.white)}% of it is bright white`, o);
     if (plain) { const paint = top.filter(c => c !== 'black' || claim.colour === 'black')[0]; return say(claim, want >= 0.42 && other < 0.22 || (paint === claim.colour && want >= 0.3 && other < 0.15) ? YES : other >= 0.3 || (want < 0.15 && top[0] !== 'grey') ? NO : UNSURE, seen, o); }
     // Glass, tyres and shade are grey and black on a car of any colour, so its paint is never all of it. But a thing that is
     // mostly white, or grey as paint is, with some of the colour on it is not called by that colour.
@@ -228,6 +261,7 @@ export function decide(m, claims) {
     if (want >= L.colourYes && want >= 0.8 * near && want >= 1.3 * far && want < L.colourOfPale * pale) return say(claim, want < 0.5 * L.colourOfPale * pale ? NO : UNSURE, `${seen}: ${Math.round(100 * pale)}% of it is white or grey`, o);
     if (want >= L.colourYes && want >= 0.8 * near && want >= 1.3 * far) return want < L.colourOfBlack * s.black ? say(claim, UNSURE, `${seen}: more black than glass, tyres and shade make a car`, o) : say(claim, YES, seen, o);
     if (want < L.colourNo && near < 0.12 || far >= 0.14 && want < 0.6 * far || want < L.colourNo && near < 3 * L.colourNo) return say(claim, NO, seen, o);
+    if (m.fuller && want < 0.04 && tone.p95 >= 120) return say(claim, NO, seen, o);  // light bends a colour, it does not take all of it away
     if (want < 0.05 && near >= 0.4) return say(claim, NO, seen, o);  // a neighbour all over, and next to nothing of the colour itself
     return say(claim, UNSURE, seen + (near > want ? ', a neighbouring colour: the light can do that' : ''), o);
   });
@@ -237,20 +271,47 @@ export function decide(m, claims) {
   const grounded = claim => {
     const k = claim.who, probes = (take.probes || []).filter(p => single || (p.t >= T0 - 60 && p.t <= T1 + 60)), g = probes.map(p => p.c[k]?.gap).filter(x => x && Number.isFinite(x.least));
     if (isPed(k) && shareOfRows(r => !!r.c[k]?.in) > 0.5) return say(claim, YES, 'it sits in a vehicle', { basis: ['game'], frame: 0 });
+    if (swallowed(k)) return say(claim, UNSURE, 'it stands inside a vehicle, whose floor is no ground', { frame: 0 });
     // A vehicle on its tyres has air under its body all the same.
     const tyres = probes.map(p => p.c[k]?.wheels).filter(Boolean);
     if (tyres.length) {
       const on = median(tyres.map(([a, b]) => a / b)), air = g.length ? median(g.map(x => x.least)) : null, o = { basis: ['game'], frame: at(probes[0].t), numbers: { tyresCarrying: r2(on), ...(air === null ? {} : { bodyAboveGroundM: r3(air) }) } };
       if (air !== null && air < -L.sunkM) return withPicture(say(claim, NO, `its body is ${Math.round(-100 * air)} cm in the ground`, o), k);
+      // Two wheels on a kerb are nothing; standing steeply aslant on two of them is a car that hangs or leans on something.
+      const r = all.at(-1)?.c[k]?.r || [0, 0, 0], tilt = Math.max(Math.abs(turn(r[0], 0)), Math.abs(turn(r[1], 0)));
+      if (on > 0 && on <= 0.5 && tilt > 8 && Math.max(0, ...speeds(k).map(x => x.v)) < 0.5) return withPicture(say(claim, NO, `only ${Math.round(on * tyres[0][1])} of its tyres touch the ground, and it stands ${Math.round(tilt)} degrees aslant`, o), k);
+      if (m.fuller && on === 0 && air === null && !probes.some(p => p.c[k]?.pts?.length)) return say(claim, UNSURE, 'the rays of the game meet nothing of it, so whether it stands was not measured', o);
       return withPicture(on >= 0.5 ? say(claim, YES, 'it stands on its tyres', o) : on === 0 && (air === null || air > L.floatsM) ? say(claim, NO, `no tyre carries it${air === null ? '' : `, and there are ${Math.round(100 * air)} cm of air under its body`}`, o) : say(claim, UNSURE, 'only some of its tyres carry it', o), k);
     }
     if (!g.length) return say(claim, UNSURE, 'the game gave no ground under it', { frame: 0 });
     const least = median(g.map(x => x.least)), mid = median(g.map(x => x.median)), numbers = { lowestPointAboveGroundM: r3(least), middleM: r3(mid) }, o = { basis: ['game'], frame: at(probes[0].t), numbers };
     if (isPed(k)) return withPicture(say(claim, least > L.footM[1] ? NO : least < L.footM[0] ? NO : YES, least > L.footM[1] ? `the lowest foot is ${Math.round(100 * least)} cm above what is under it` : least < L.footM[0] ? `a foot is ${Math.round(-100 * least)} cm under the ground` : 'its feet are on the ground', o), k);
+    // A crate on a crate: the rays do not meet every thing, but the game knows where the one below ends.
+    const row = all[0], box = q => obbCorners(frameOf(row.c[q]), take.cast[q].min, take.cast[q].max), low = least > L.floatsM && take.cast[k].min && row.c[k]?.p ? Math.min(...box(k).map(p => p[2])) : null;
+    const under = low === null ? null : Object.keys(take.cast).find(q => { if (q === k || isPed(q) || !take.cast[q].min || !row.c[q]?.p) return false; const b = box(q), top = Math.max(...b.map(p => p[2])), wide = [0, 1].map(i => [Math.min(...b.map(p => p[i])), Math.max(...b.map(p => p[i]))]); return Math.abs(low - top) < L.floatsM && [0, 1].every(i => row.c[k].p[i] > wide[i][0] && row.c[k].p[i] < wide[i][1]); });
+    if (under) return withPicture(say(claim, YES, `it stands on ${under}`, o), k);
+    // A part that is fastened to something needs no ground of its own while it touches one of the others; the lowest of
+    // them is still asked, so a whole that hangs in the air is found.
+    if (low !== null && take.extra?.[k]?.held) {
+      const mates = Object.keys(take.cast).filter(q => q !== k && take.cast[q].min && row.c[q]?.p && row.c[q].vis !== false), lowOf = q => Math.min(...box(q).map(p => p[2])), span = q => [0, 1, 2].map(i => { const v = box(q).map(p => p[i]); return [Math.min(...v), Math.max(...v)]; }), mine = span(k);
+      // People and cars that only stand near are none of its mates, and what is not drawn carries nothing.
+      const meets = q => span(q).every(([a, b], i) => a - L.floatsM <= mine[i][1] && b + L.floatsM >= mine[i][0]);
+      if (mates.some(q => (kindOf(q) === 'object' || meets(q)) && (lowOf(q) < low - 0.02 || !take.extra[q]?.held))) { const on = mates.find(meets); return withPicture(say(claim, on ? YES : UNSURE, on ? `it is fastened, and touches ${on}` : 'it is fastened and touches nothing; whether it should hang free is not known', o), k); }
+    }
     return withPicture(say(claim, least > L.floatsM ? NO : mid < -L.sunkM ? NO : YES, least > L.floatsM ? `it floats: ${Math.round(100 * least)} cm of air under its lowest point` : mid < -L.sunkM ? `it is sunk ${Math.round(-100 * mid)} cm into the ground` : 'it rests on what is under it', o), k);
+  };
+  // Somebody in the middle of a bodywork without sitting in it: how much of the body is well inside the vehicle's box.
+  const swallowed = k => {
+    if (!m.fuller || !isPed(k)) return null; let most = null;
+    for (const n of m.names.filter(n => kindOf(n) === 'vehicle' && take.cast[n].min)) {
+      const v = run.filter(r => r.c[k]?.b && r.c[n]?.p && !r.c[k].in && !r.c[k].entering).map(r => { const b = Object.values(r.c[k].b).filter(Boolean), f = frameOf(r.c[n]), { min, max } = take.cast[n]; return b.filter(p => toLocal(f, p).every((x, i) => x > min[i] + 0.15 && x < max[i] - (i === 2 ? 0.05 : 0.15))).length / Math.max(1, b.length); });
+      const s = v.length ? median(v) : 0; if (s > (most?.share ?? 0.35)) most = { n, share: s };
+    }
+    return most;
   };
   const solid = claim => {
     const k = claim.who, probes = (take.probes || []).filter(p => p.c[k]); if (!probes.length) return say(claim, UNSURE, 'not measured');
+    const eaten = swallowed(k); if (eaten) return withPicture(say(claim, NO, `${Math.round(100 * eaten.share)}% of the body is inside ${eaten.n}, without sitting in it`, { basis: ['game'], frame: 0, numbers: { inside: r2(eaten.share) } }), k);
     const bad = probes.filter(p => p.c[k].through?.length); if (bad.length >= Math.max(1, 0.5 * probes.length) && !(isPed(k) && shareOfRows(r => !!r.c[k]?.in) > 0.5)) return withPicture(say(claim, NO, `${bad[0].c[k].through.join(', ')} of it goes through something solid`, { basis: ['game'], frame: at(bad[0].t), numbers: { through: bad[0].c[k].through } }), k);
     // Lines through both, where the game was asked for them, say more than two boxes.
     const lines = probes.flatMap(p => p.inside || []).filter(x => x.a === k || x.b === k), into = lines.reduce((a, b) => b.m > (a?.m ?? 0.02) ? b : a, null), told = new Set(lines.map(x => x.a === k ? x.b : x.a));
@@ -270,6 +331,9 @@ export function decide(m, claims) {
   const steady = claim => {
     if (frames.length < 5) return say(claim, UNSURE, 'one picture cannot show flicker: record a few seconds');
     const list = frames.map(f => m.pic(f.file)); let worst = { share: 0 };
+    // Gone for less than the time between two pictures, or in a picture where nobody was compared: the game's own state is
+    // read far more often.
+    for (const k of m.fuller ? m.names : []) { const v = all.filter(r => r.c[k]?.p && !r.c[k].in), i = v.findIndex((r, j) => r.c[k].vis === false && j > 0 && v[j - 1].c[k].vis), j = i < 0 ? -1 : v.findIndex((r, q) => q > i && r.c[k].vis); if (j > 0) return say(claim, NO, `${k} is switched off for ${r2((v[j].t - v[i].t) / 1000)} s and comes back`, { basis: ['game'], frame: at(v[i].t), numbers: { goneS: r2((v[j].t - v[i].t) / 1000) } }); }
     // One of the cast that moves is at a place in one frame and gone from it in the next, with its shadow: no flicker. Frames
     // far apart show other things so too, a bird or a car that passes: then only a large jump counts.
     const goes = m.names.filter(k => speeds(k).some(x => x.v > 0.3)), apart = (T1 - T0) / Math.max(1, frames.length - 1), limit = apart > 220 ? 4 * L.flicker : L.flicker;
@@ -300,6 +364,7 @@ export function decide(m, claims) {
     if (claim.at === 'right') return say(claim, most(x => x > 0.55, x => x < 0.5), w, o);
     if (claim.at === 'middle') return say(claim, most(x => Math.abs(x - 0.5) <= 0.12, x => Math.abs(x - 0.5) >= 0.18), w, o);
     if (claim.at === 'close' || claim.at === 'far') { const hgt = f.who[k].box[3] - f.who[k].box[1], big = Math.max(hgt, f.who[k].box[2] - f.who[k].box[0]), y = claim.at === 'close' ? big >= 0.6 : big <= 0.35, n = claim.at === 'close' ? big <= 0.45 : big >= 0.5; return say(claim, y ? YES : n ? NO : UNSURE, `it takes ${Math.round(100 * big)}% of the picture`, o); }
+    if (claim.at === 'waist') { const v = list.map(f => { const b = f.state?.c[k]?.b, w = f.view; if (!b?.head || !b.pelvis || !w) return null; const y = p => p && project(w, p)?.[1], top = y([b.head[0], b.head[1], b.head[2] + 0.17]), hip = y(b.pelvis), foot = y(b.lfoot), knee = y(b.lknee); return { top, hip, knee, foot }; }).filter(Boolean)[0]; if (!v) return say(claim, UNSURE, 'where the body ends in the picture was not read', o); const cut = !(v.knee < 1); return say(claim, cut && v.top > -0.05 && v.hip > 0.6 ? YES : v.foot < 1 || v.top < -0.15 ? NO : UNSURE, v.foot < 1 ? 'the feet are in the picture' : cut ? `the head begins at ${Math.round(100 * v.top)}% of the height and the hips are at ${Math.round(100 * v.hip)}%` : 'the knees are in the picture', o); }
     if (claim.at === 'in') return { ...present({ ...claim, kind: 'present' }), kind: 'where' };
     const mine = f.who[k].depth, rest = m.names.filter(n => n !== k && f.who[n]?.box).map(n => f.who[n].depth); if (!rest.length) return say(claim, UNSURE, 'nothing else of the cast is in the picture to compare with', o);
     const back = claim.at === 'background', y = back ? mine > Math.max(...rest) + 1 : mine < Math.min(...rest) - 0.5, n = back ? mine < Math.max(...rest) - 0.5 : mine > Math.min(...rest) + 1;
@@ -311,19 +376,19 @@ export function decide(m, claims) {
     const { who: a, with: b, rel } = claim; if (!a || !b) return say(claim, UNSURE, claim.unsure || 'one of the two is not known');
     const near = r => boxes(r, a, b);
     // "at", "by" and "with" a thing is within reach of it, "next to" and "near" it is a step away at most.
-    if (rel === 'near' || rel === 'at') { const [yes, no] = rel === 'at' && !isPed(b) ? [L.reachYes, L.reachNo] : [L.nearYes, L.nearNo]; return withPicture(holds(claim, r => r.c[a]?.in === b || r.c[b]?.in === a ? 99 : near(r)?.distanceM ?? null, v => v <= yes, v => v >= no, ' m', 'the gap between them is'), a, b); }
+    if (rel === 'near' || rel === 'at') { const [yes, no] = rel === 'at' && !isPed(b) ? [L.reachYes, L.reachNo] : m.fuller && [a, b].every(n => kindOf(n) === 'vehicle') ? [3, 6] : [m.fuller ? 1.6 : L.nearYes, L.nearNo]; return withPicture(holds(claim, r => r.c[a]?.in === b || r.c[b]?.in === a ? 99 : near(r)?.distanceM ?? null, v => v <= yes, v => v >= no, ' m', 'the gap between them is'), a, b); }
     // What the rays found beneath it says more than two boxes: a table's box can be higher than its top.
     if (rel === 'on') { const g = (take.probes || []).map(p => p.c[a]?.gap).filter(Boolean), over = g.filter(x => x.over === b); if (over.length && over.length >= 0.5 * g.length) { const up = median(over.map(x => x.least)); return withPicture(say(claim, up <= L.floatsM && up >= -0.08 ? YES : up >= 0.08 ? NO : UNSURE, up <= L.floatsM ? 'it rests on it' : `there are ${Math.round(100 * up)} cm of air between them`, { basis: ['game'], frame: 0, numbers: { gapM: r3(up) } }), a, b); } }
     if (rel === 'on') return withPicture(holds(claim, r => { const q = near(r)?.axes; return q ? (q.x.gap > 0.05 || q.y.gap > 0.05 ? 9 : q.z.side === 'top' ? Math.abs(q.z.gap) : 9) : null; }, v => v <= 0.06, v => v >= 0.1, ' m', 'the gap between its underside and the top is'), a, b);
     if (rel === 'under') return holds(claim, r => { const q = near(r)?.axes; return q ? (q.x.gap > 0 || q.y.gap > 0 ? 9 : q.z.side === 'bottom' ? 0 : 9) : null; }, v => v < 1, v => v >= 1, '', 'how far from being under it (0 is under)');
-    if (rel === 'in') { if (kindOf(b) === 'vehicle' && isPed(a)) { const s = shareOfRows(r => r.c[a]?.in === b); return say(claim, s >= 0.6 ? YES : s <= 0.2 ? NO : UNSURE, `in it for ${Math.round(100 * s)}% of the clip`, { basis: ['game'], frame: 0 }); } const s = shareOfRows(r => near(r)?.inside); return say(claim, s >= 0.6 ? YES : NO, s >= 0.6 ? 'its box lies within' : 'its box does not lie within', { basis: ['game'], frame: 0 }); }
+    if (rel === 'in') { if (kindOf(b) === 'vehicle' && isPed(a)) { const s = shareOfRows(r => r.c[a]?.in === b); if (claim.wheel && s >= 0.6) { const own = shareOfRows(r => Number.isInteger(r.c[a]?.seat) ? r.c[a].seat === -1 : null); return say(claim, own === null ? UNSURE : own >= 0.6 ? YES : NO, own === null ? 'which seat they have was not recorded' : own >= 0.6 ? 'they have the seat at the wheel' : 'they have another seat than the one at the wheel', { basis: ['game'], frame: 0 }); } return say(claim, s >= 0.6 ? YES : s <= 0.2 ? NO : UNSURE, `in it for ${Math.round(100 * s)}% of the clip`, { basis: ['game'], frame: 0 }); } const s = shareOfRows(r => near(r)?.inside); return say(claim, s >= 0.6 ? YES : NO, s >= 0.6 ? 'its box lies within' : 'its box does not lie within', { basis: ['game'], frame: 0 }); }
     if (rel === 'left' || rel === 'right') { const v = shots().map(f => { const x = n => f.who[n]?.shape?.middle?.[0] ?? (f.who[n]?.box ? (f.who[n].box[0] + f.who[n].box[2]) / 2 : null); return x(a) === null || x(b) === null ? null : x(b) - x(a); }).filter(x => x !== null); if (!v.length) return say(claim, UNSURE, 'they are not in the picture together'); const d = median(v) * (rel === 'left' ? 1 : -1); return say(claim, d > 0.03 ? YES : d < -0.03 ? NO : UNSURE, `their middles are ${Math.round(100 * Math.abs(d))}% of the width apart`, { basis: pictured(a) ? ['picture', 'game'] : ['game'], frame: best(a)?.i ?? 0, numbers: { apart: r2(d) } }); }
     // In front of or behind: as the picture has it, or as the other thing itself faces. Both mean something, so where they
     // differ neither is the answer; and what is far to the side is beside it, not before it.
     const r = run[Math.floor(run.length / 2)], s = rel === 'front' ? 1 : -1; if (!r.c[a]?.p || !r.c[b]?.p) return say(claim, UNSURE, 'one of the two is not there');
     const cam = viewOf(r.cam, m.w / m.h), A = toLocal(cam, r.c[a].p), B = toLocal(cam, r.c[b].p), depth = (B[1] - A[1]) * s, aside = Math.abs(A[0] - B[0]), l = toLocal(frameOf(r.c[b]), r.c[a].p), faces = kindOf(b) !== 'object' && kindOf(b) !== 'effect', c = take.cast[b], wide = c.max ? (c.max[0] - c.min[0]) / 2 : 0.5, long = c.max ? c.max[1] : 0.5;
     const seen = depth > 0.4 && aside <= depth * 1.2 + 0.9 ? 1 : depth < -0.4 ? -1 : 0, own = !faces ? seen : l[1] * s > 0.6 * long && Math.abs(l[0]) <= wide + 0.7 * Math.max(0, Math.abs(l[1]) - long) + 0.4 ? 1 : l[1] * s < 0 ? -1 : 0;
-    return withPicture(say(claim, seen > 0 && own > 0 ? YES : seen < 0 && own < 0 ? NO : UNSURE, `from the camera ${r2(Math.abs(depth))} m ${depth * s > 0 ? 'nearer' : 'farther'} and ${r2(aside)} m to the side${faces ? `; on the ${l[1] > 0 ? 'front' : 'back'} side of ${b}, ${r2(Math.abs(l[0]))} m to its side` : ''}${seen > 0 !== own > 0 ? ': the two do not agree' : ''}`, { basis: ['game'], frame: 0, numbers: { nearerM: r2(depth * s), frontM: r2(l[1]), asideM: r2(aside) } }), a, b);
+    return withPicture(say(claim, (seen > 0 && own > 0) || (m.fuller && isPed(b) && own > 0 && seen === 0 && Math.abs(l[0]) < 0.5 && Math.abs(l[1]) < 2.5) ? YES : seen < 0 && own < 0 ? NO : UNSURE, `from the camera ${r2(Math.abs(depth))} m ${depth * s > 0 ? 'nearer' : 'farther'} and ${r2(aside)} m to the side${faces ? `; on the ${l[1] > 0 ? 'front' : 'back'} side of ${b}, ${r2(Math.abs(l[0]))} m to its side` : ''}${seen > 0 !== own > 0 ? ': the two do not agree' : ''}`, { basis: ['game'], frame: 0, numbers: { nearerM: r2(depth * s), frontM: r2(l[1]), asideM: r2(aside) } }), a, b);
   };
 
   const event = (claim, k, from, to, why, numbers) => { const r = say(claim, YES, why, { basis: ['game'], frame: at((from + to) / 2), span: [secs(from), secs(to)], numbers }); r.times = [from, to]; return r; };
@@ -344,7 +409,7 @@ export function decide(m, claims) {
     const way = Math.max(0.6, 0.5 * dist(a.c[k].p, z.c[k].p));
     if (sense === 'towards') return no(d0 - d1 >= way ? YES : d0 - d1 <= -0.6 ? NO : UNSURE, went);
     // Up to somebody or something is within reach of it; to somebody is where one talks to them.
-    if (sense === 'to' || sense === 'upto') { const [yes, not] = sense === 'upto' ? [L.reachYes, L.reachNo] : [!cam && isPed(to) ? L.toPersonYes : L.nearYes, L.nearNo]; return no(d0 - d1 >= 0.6 && g1 <= yes ? YES : d0 - d1 <= -0.6 || g1 >= not ? NO : UNSURE, went); }
+    if (sense === 'to' || sense === 'upto') { const [yes, not] = sense === 'upto' ? [!cam && isPed(to) ? 1 : L.reachYes, L.reachNo] : [!cam && isPed(to) ? L.toPersonYes : L.nearYes, L.nearNo]; return no(d0 - d1 >= 0.6 && g1 <= yes ? YES : d0 - d1 <= -0.6 || g1 >= not ? NO : UNSURE, went); }
     if (sense === 'away') return no(d1 - d0 >= way ? YES : d1 - d0 <= -0.6 ? NO : UNSURE, went);
     if (sense === 'from') return no(d1 - d0 >= 0.6 && g0 <= L.nearYes ? YES : d1 - d0 <= -0.6 || g0 >= L.nearNo ? NO : UNSURE, went);
     return no(UNSURE, 'this call has no measurement for that direction');
@@ -370,7 +435,7 @@ export function decide(m, claims) {
   };
   const does = claim => {
     const k = claim.who, d = claim.does; if (!k || claim.unsure) return say(claim, UNSURE, claim.unsure || 'nobody of the cast fits');
-    if (claim.eyes) { const r = does({ ...claim, eyes: false }); return r.verdict === YES ? { ...r, verdict: UNSURE, why: `${r.why}; the body is turned there, where the eyes look is not known` } : r; }
+    if (claim.eyes) { const r = does({ ...claim, eyes: false }); if (m.fuller && r.verdict === YES && r.numbers?.median < 25) return { ...r, why: `${r.why}; the eyes themselves are not measured` }; return r.verdict === YES ? { ...r, verdict: UNSURE, why: `${r.why}; the body is turned there, where the eyes look is not known` } : r; }
     // Three who hold hands: each with another, and none left over.
     if (claim.all) {
       const n = claim.all, tied = level => { const got = new Set([n[0]]); for (let go = true; go;) { go = false; for (const p of pairs) if (level.includes(p.r.verdict) && got.has(p.a) !== got.has(p.b)) { got.add(p.a); got.add(p.b); go = true; } } return n.filter(x => !got.has(x)); }, pairs = n.flatMap((a, i) => n.slice(i + 1).map(b => ({ a, b, r: does({ ...claim, all: null, who: a, with: b }) })));
@@ -418,8 +483,11 @@ export function decide(m, claims) {
     if (d === 'faces') {
       const h = r => r.c[k].r[2], pos = r => r.c[k].p;
       if (claim.to === 'camera' || claim.to === 'away') { const s = claim.to === 'camera' ? 0 : 180; return withPicture(holds(claim, r => turn(h(r) + s, headingTo(pos(r), r.cam.pos)), v => v <= L.faceYes, v => v >= L.faceNo, ' degrees', 'it is turned from that by'), k); }
+      if (claim.to === 'side') return withPicture(holds(claim, r => Math.abs(turn(h(r), headingTo(pos(r), r.cam.pos)) - 90), v => v <= 30, v => v >= 45, ' degrees', 'it is off a view from the side by'), k);
       if (claim.to) { const s = claim.to === 'left' ? 90 : -90; return withPicture(holds(claim, r => turn(h(r), r.cam.rot[2] + s), v => v <= 50, v => v >= 75, ' degrees', 'it is turned from that by'), k); }
       if (!claim.with) return say(claim, UNSURE, 'what it faces is not known');
+      // Back to back: each looks away from the other, and they stand close.
+      if (claim.back) return withPicture(holds(claim, r => { const o = r.c[claim.with]; return o?.p ? Math.max(turn(h(r), headingTo(o.p, pos(r))), turn(o.r[2], headingTo(pos(r), o.p))) : null; }, v => v <= 40, v => v >= 60, ' degrees', 'they are turned from that by'), k, claim.with);
       return withPicture(holds(claim, r => r.c[claim.with]?.p ? Math.max(turn(h(r), headingTo(pos(r), r.c[claim.with].p)), claim.mutual ? turn(r.c[claim.with].r[2], headingTo(r.c[claim.with].p, pos(r))) : 0) : null, v => v <= L.towardsYes, v => v >= L.towardsNo, ' degrees', 'it is turned from that by'), k, claim.with);
     }
     if (d === 'burns') {
@@ -451,7 +519,7 @@ export function decide(m, claims) {
       if (d === 'kisses') return withPicture(holds(claim, r => pair(r, 'head', 'head'), v => v <= L.kissYes, v => v >= L.kissNo, ' m', 'between their heads'), k, claim.with);
       if (d === 'touches') return withPicture(holds(claim, r => least(r, ALL, ALL), v => v <= L.touchYes, v => v >= L.touchNo, ' m', 'between their nearest limbs'), k, claim.with);
     }
-    const pose = r => { if (r.c[k].in && d === 'stands') return 'sits'; const h = bone(r, 'head'), p = bone(r, 'pelvis'), kn = ['lknee', 'rknee'].map(n => bone(r, n)).filter(Boolean), ft = ['lfoot', 'rfoot'].map(n => bone(r, n)).filter(Boolean); if (!h || !p || !ft.length) return null; const foot = Math.min(...ft.map(x => x[2])), knee = kn.length ? Math.max(...kn.map(x => x[2])) : foot + 0.4, lowKnee = kn.length ? Math.min(...kn.map(x => x[2])) : knee, up = h[2] - p[2], tall = h[2] - foot, seat = p[2] - foot; if (up < 0.33) return tall < 0.75 ? 'lies' : 'bends'; if (seat > 0.72 && p[2] - knee > 0.25) return 'stands'; if (lowKnee - foot < 0.16 && seat < 0.8) return 'kneels'; if (p[2] - knee < 0.2 && seat > 0.3) return r.c[k].in || seat < 0.72 ? (p[2] < knee - 0.02 || seat < 0.36 ? 'crouches' : 'sits') : 'stands'; return seat < 0.35 ? 'crouches' : 'half up'; };
+    const pose = r => { if (r.c[k].in && d === 'stands') return 'sits'; const h = bone(r, 'head'), p = bone(r, 'pelvis'), kn = ['lknee', 'rknee'].map(n => bone(r, n)).filter(Boolean), ft = ['lfoot', 'rfoot'].map(n => bone(r, n)).filter(Boolean); if (!h || !p || !ft.length) return null; const foot = Math.min(...ft.map(x => x[2])), knee = kn.length ? Math.max(...kn.map(x => x[2])) : foot + 0.4, lowKnee = kn.length ? Math.min(...kn.map(x => x[2])) : knee, up = h[2] - p[2], tall = h[2] - foot, seat = p[2] - foot; if (up < 0.33) return tall < 0.75 ? 'lies' : 'bends'; if (seat > 0.72 && p[2] - knee > 0.25) return 'stands'; if (tall < 1.05 && seat < 0.3 && kn.length && ft.length && Math.max(...kn.map((x, i) => Math.hypot(x[0] - p[0], x[1] - p[1]))) > 0.3 && !kn.some((x, i) => ft[i] && x[2] - ft[i][2] < 0.02 && Math.hypot(ft[i][0] - p[0], ft[i][1] - p[1]) < 0.3)) return 'sits'; if (lowKnee - foot < 0.16 && seat < 0.8) return 'kneels'; if (p[2] - knee < 0.2 && seat > 0.3) return r.c[k].in || seat < 0.72 ? (p[2] < knee - 0.02 || seat < 0.36 ? 'crouches' : 'sits') : 'stands'; return seat < 0.35 ? 'crouches' : 'half up'; };
     // Who gives up holds the hands at the shoulders, the elbows bent: up is above the chest and the elbows.
     if (d === 'handsup' && !claim.above) return withPicture(holds(claim, r => ['l', 'r'].every(x => bone(r, x + 'hand')) && bone(r, 'chest') ? Math.min(...['l', 'r'].map(x => bone(r, x + 'hand')[2] - Math.max(bone(r, 'chest')[2], bone(r, x + 'elbow')?.[2] ?? -1e9))) : null, v => v >= 0.05, v => v <= -0.1, ' m', 'the lower hand above chest and elbow'), k);
     if (d === 'handsup') return withPicture(holds(claim, r => bone(r, 'head') && bone(r, 'lhand') && bone(r, 'rhand') ? Math.min(bone(r, 'lhand')[2], bone(r, 'rhand')[2]) - bone(r, 'head')[2] : null, v => v >= 0, v => v <= -0.12, ' m', 'the lower hand above the head'), k);
@@ -462,18 +530,33 @@ export function decide(m, claims) {
 
   const world = claim => {
     const w = take.world || {}, f = m.pic(frames[Math.floor(frames.length / 2)].file), t = px.tonesIn(f), o = { basis: ['game', 'picture'], frame: Math.floor(frames.length / 2), numbers: { hour: w.hour, medianLight: t.median, weather: w.weather, inside: w.inside } }, H = w.hour + (w.minute || 0) / 60, clock = `${String(w.hour).padStart(2, '0')}:${String(w.minute || 0).padStart(2, '0')}`;
-    if (['night', 'day', 'dusk'].includes(claim.is)) { if (!Number.isFinite(H)) return say(claim, UNSURE, 'the time is not known'); const is = H >= 21 || H < 5.3 ? 'night' : H < 7.5 || H >= 18.5 ? 'dusk' : 'day', ok = is === claim.is, light = claim.is === 'night' ? t.median < 95 : claim.is === 'day' ? t.p95 > 90 : true; return say(claim, ok && (light || w.inside) ? YES : ok ? UNSURE : NO, `it is ${String(w.hour).padStart(2, '0')}:${String(w.minute || 0).padStart(2, '0')} in the game${ok && !light ? ', but the picture does not look it' : ''}`, o); }
+    // Looked at by the hour in the game: the sun is low from 17:00, gone by 18:15, and back at 6:30.
+    if (['night', 'day', 'dusk'].includes(claim.is)) { if (!Number.isFinite(H)) return say(claim, UNSURE, 'the time is not known'); const is = H >= 19.25 || H < 5.3 ? 'night' : H < 6.75 || H >= 18 ? 'dusk' : 'day', ok = is === claim.is, light = claim.is === 'night' ? t.median < 95 : claim.is === 'day' ? t.p95 > 90 : true; return say(claim, ok && (light || w.inside) ? YES : ok ? UNSURE : NO, `it is ${String(w.hour).padStart(2, '0')}:${String(w.minute || 0).padStart(2, '0')} in the game${ok && !light ? ', but the picture does not look it' : ''}`, o); }
     if (claim.is === 'rain') return say(claim, !w.weather ? UNSURE : /rain|thunder|drizzle|shower/i.test(w.weather) ? YES : /storm|hurricane/i.test(w.weather) ? UNSURE : NO, `the weather is ${w.weather || 'not known'}`, { ...o, basis: ['game'] });
-    if (claim.is === 'sunny') { const day = H >= 7.5 && H < 18.5, sun = /SUNNY/i.test(w.weather || ''); return say(claim, !w.weather || !Number.isFinite(H) || w.inside !== false ? UNSURE : sun && day ? YES : !day || !/CLEAR/i.test(w.weather) ? NO : UNSURE, `the weather is ${w.weather || 'not known'}, at ${clock}`, { ...o, basis: ['game'] }); }
+    if (claim.is === 'storm') { const name = w.weather || ''; return say(claim, /thunder|hurricane|storm/i.test(name) ? YES : !name || /rain|overcast|shower|drizzle/i.test(name) ? UNSURE : NO, `the weather is ${name || 'not known'}`, { ...o, basis: ['game'] }); }
+    if (claim.is === 'cloudy' || claim.is === 'clear sky') { const name = w.weather || '', clouds = /(^|_)(CLOUDS|OVERCAST|OVERCASTDARK|RAIN|DRIZZLE|THUNDER|THUNDERSTORM|SHOWER|HURRICANE)$/i.test(name), blue = /(^|_)(SUNNY|HIGHPRESSURE|CLEAR)$/i.test(name); return say(claim, w.inside || clouds === blue ? UNSURE : (claim.is === 'cloudy') === clouds ? YES : NO, `the weather is ${name || 'not known'}`, { ...o, basis: ['game'] }); }
+    if (claim.is === 'sunny') { const day = H >= 6.75 && H < 18, sun = /SUNNY/i.test(w.weather || ''); return say(claim, !w.weather || !Number.isFinite(H) || w.inside !== false ? UNSURE : sun && day ? YES : !day || !/CLEAR/i.test(w.weather) ? NO : UNSURE, `the weather is ${w.weather || 'not known'}, at ${clock}`, { ...o, basis: ['game'] }); }
     // An hour is called by several names, so each has hours that are certainly its own and hours that are certainly not.
-    const HOURS = { midnight: [23.5, 0.5, 22.5, 1.5], morning: [6, 11.5, 4, 12], noon: [11.5, 12.75, 11, 13.5], afternoon: [12.5, 17.5, 12, 19], evening: [18, 22, 17, 24], sunset: [18.5, 20.5, 17.5, 21.5], sunrise: [5.3, 7.5, 4.5, 8.5] }[claim.is];
+    const HOURS = { midnight: [23.5, 0.5, 22.5, 1.5], morning: [6, 11.5, 4, 12], 'early morning': [5.5, 8.5, 4.5, 10], noon: [11.5, 12.75, 11, 13.5], afternoon: [12.5, 17.5, 12, 19], evening: [17, 22, 16.5, 24], sunset: [17, 18.75, 16.25, 20], sunrise: [5.3, 7.5, 4.5, 8.5] }[claim.is];
     if (HOURS) { const within = (a, b) => a <= b ? H >= a && H <= b : H >= a || H <= b; return say(claim, !Number.isFinite(H) ? UNSURE : within(HOURS[0], HOURS[1]) ? YES : within(HOURS[2], HOURS[3]) ? UNSURE : NO, `it is ${clock} in the game`, { ...o, basis: ['game'] }); }
+    // What kind of place it is: the game's own list of its venues says what is there.
+    if (claim.venue && (m.fuller || claim.is === 'at place')) {
+      const near = (w.venues || []).filter(v => v.distanceM <= 45), fits = near.find(v => PLACES[claim.venue]?.test(v.kind)), inside = claim.is === 'inside';
+      if (inside && w.inside === false) return say(claim, NO, 'the camera is outside', { ...o, basis: ['game'] });
+      return fits && (!inside || w.inside) ? say(claim, YES, `${fits.name}, a ${fits.kind}, is ${inside ? 'where the camera is' : `${Math.round(fits.distanceM)} m away`}`, { ...o, basis: ['game'] }) : say(claim, UNSURE, near.length ? `the game knows no ${claim.venue} here, but ${near.slice(0, 2).map(v => `${v.name}, a ${v.kind}`).join(', and ')}` : 'the game names no such place here', { ...o, basis: ['game'] });
+    }
     return say(claim, typeof w.inside !== 'boolean' ? UNSURE : w.inside === (claim.is === 'inside') ? YES : NO, w.inside ? 'the camera is in an interior' : 'the camera is outside', { ...o, basis: ['game'] });
   };
   // The game says of a point whether it is on a road. Of what else the ground is made it gives a number without a name.
   const ground = claim => {
     const on = (take.probes || []).map(p => p.c[claim.who]?.road).filter(x => typeof x === 'boolean'), yes = on.filter(Boolean).length / Math.max(1, on.length);
     if (claim.is === 'floor' && take.world?.inside === true) { const r = grounded(claim); return { ...r, why: `${r.why}, and it is indoors` }; }
+    const under = groundOf((take.probes || []).map(p => p.c[claim.who]?.on).find(Boolean)), want = GROUND[claim.is];
+    // A street has its verges, a beach its grass and a park its paths: there the eye tells where it is.
+    const loose = { street: ['grass'], road: ['grass'], sidewalk: ['grass'], pavement: ['grass'], beach: ['grass'], park: ['paved', 'sand'] }[claim.is];
+    if (loose?.includes(under)) return say(claim, UNSURE, `it stands on ${under === 'paved' ? 'a paved ground' : under}`, { basis: ['game'], frame: 0 });
+    if (under && want && under !== want) return say(claim, NO, `it stands on ${under === 'paved' ? 'a paved ground' : under}`, { basis: ['game'], frame: 0 });
+    if (under && want === under && want !== 'paved') return say(claim, YES, `it stands on ${under}`, { basis: ['game'], frame: 0 });
     if (!['road', 'street'].includes(claim.is)) return say(claim, UNSURE, `that what is under it is ${claim.is} is not known: the game gives a number for the ground, without a name`);
     return say(claim, on.length && yes >= 0.9 ? YES : UNSURE, !on.length ? 'whether that is a road was not recorded' : yes >= 0.9 ? 'the game has it on a road' : 'the game does not have it on a road', { basis: ['game'], frame: 0 });
   };
@@ -500,7 +583,18 @@ export function decide(m, claims) {
     if (claim.loose) return say(claim, s < s2 + 300 ? YES : UNSURE, s < s2 + 300 ? (e <= s2 + 600 ? 'in that order' : 'at the same time') : 'the other way round; the sentence does not say which comes first', { basis: ['game'], frame: at(s2), numbers });
     return say(claim, s < s2 && e <= s2 + 600 ? YES : s >= s2 ? NO : UNSURE, s < s2 ? (e <= s2 + 600 ? 'in that order' : 'the second begins while the first goes on') : 'the other way round', { basis: ['game'], frame: at(s2), numbers });
   };
-  const by = { present, is, ground, uncovered, whole, sharp, lit, colour, grounded, solid, steady, clean, where, relation, does, world, count, alone, order, together: order };
+  // Holds for some two of them, whichever.
+  const some = claim => { const r = claim.of.flatMap(a => claim.of.filter(b => b !== a).map(b => relation({ ...claim, kind: 'relation', who: a, with: b }))); return r.find(x => x.verdict === YES) || r.find(x => x.verdict === UNSURE) || say(claim, NO, `for no two of them (${r.map(x => x.why)[0]})`, { basis: ['game'], frame: 0 }); };
+  const setting = claim => { const on = (take.probes || []).flatMap(p => Object.values(p.c)).map(c => c.road).filter(x => typeof x === 'boolean'); const others = Math.max(0, ...(take.probes || []).map(p => (p.others || []).filter(o => o.seen).length)); return claim.quiet && others > 4 ? say(claim, NO, `there are ${others} others in the picture: it is not quiet`, { basis: ['game'], frame: 0, numbers: { others } }) : on.some(Boolean) ? say(claim, YES, 'the game has a road there', { basis: ['game'], frame: 0 }) : say(claim, UNSURE, on.length ? 'the game has none of the cast on a road' : 'whether that is a road was not recorded', { frame: 0 }); };
+  // One on the other: from the lowest up, each stands on the one before it.
+  const stack = claim => {
+    const r = all[0], box = q => { const p = obbCorners(frameOf(r.c[q]), take.cast[q].min, take.cast[q].max); return { z: [Math.min(...p.map(x => x[2])), Math.max(...p.map(x => x[2]))], at: r.c[q].p, wide: Math.min(...[0, 1].map(i => Math.max(...p.map(x => x[i])) - Math.min(...p.map(x => x[i])))) }; };
+    if (claim.all.some(q => !take.cast[q].min || !r.c[q]?.p)) return say(claim, UNSURE, 'where they all stand could not be read'); const list = claim.all.map(box).sort((a, b) => a.z[0] - b.z[0]), gaps = list.slice(1).map((b, i) => ({ up: b.z[0] - list[i].z[1], aside: Math.hypot(b.at[0] - list[i].at[0], b.at[1] - list[i].at[1]) / list[i].wide })), up = Math.max(...gaps.map(g => Math.abs(g.up))), aside = Math.max(...gaps.map(g => g.aside)), o = { basis: ['game'], frame: 0, numbers: { largestGapM: r2(up), asideShare: r2(aside) } };
+    return withPicture(say(claim, up < 0.06 && aside < 0.5 ? YES : up > 0.15 || aside > 0.75 ? NO : UNSURE, up < 0.06 && aside < 0.5 ? 'each stands on the one below it' : 'not each of them stands on another', o), ...claim.all);
+  };
+  const extra = more({ m, say, YES, NO, UNSURE, withPicture, all, run: null, single, at, isPed, viewOf, project, headingTo, turn, best, T0, T1, speeds, now: () => run });
+  const eye = claim => claim.car === 'tyre' && typeof take.extra?.[claim.who]?.burst === 'boolean' ? say(claim, take.extra[claim.who].burst ? YES : NO, take.extra[claim.who].burst ? 'a tyre of it is flat' : 'none of its tyres is flat', { basis: ['game'], frame: 0 }) : say(claim, UNSURE, 'only an eye can tell', { frame: (claim.who && best(claim.who)?.i) ?? 0 });
+  const by = { ...extra, stack, some, setting, eye, present, is, ground, uncovered, whole, sharp, lit, colour, grounded, solid, steady, clean, where, relation, does, world, count, alone, order, together: order };
   // "is not red": the answer about red, turned round. What was only not shown (it was over before the clip began) is not
   // thereby shown never to happen.
   const turned = (c, r) => r.verdict === UNSURE || (r.verdict === NO && (r.notShown || r.some > 0.05)) ? { ...r, verdict: UNSURE, ...(r.notShown ? { why: r.why + ': that does not show it never happens' } : r.verdict === NO ? { why: r.why + ', but for a part of the clip it does' } : {}) } : { ...r, verdict: r.verdict === YES ? NO : YES, times: undefined };

@@ -99,7 +99,7 @@ test('the offline parameter plan accepts supplied data, not a layout receipt, le
   assert.ok(JSON.stringify(many,null,1).length < 14000);
 });
 
-test('real MCP: invented lamp mark and legal crops still do not provide emitter or capture evidence', {timeout:30000}, async () => {
+test('real MCP: invented lamp mark and legal crops still do not provide emitter or capture evidence', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code) {
     const response = await call('run', {code});

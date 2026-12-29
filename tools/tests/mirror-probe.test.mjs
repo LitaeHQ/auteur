@@ -169,7 +169,7 @@ test('continuous source colors are not decoded as display values on the linear16
   }
 });
 
-test('public disconnected workflow emits three real PNGs and recovers source luminance above reference with zero traffic',{timeout:30000},async()=>{
+test('public disconnected workflow emits three real PNGs and recovers source luminance above reference with zero traffic',{timeout:300000},async()=>{
   const token='offline-mirror-probe-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

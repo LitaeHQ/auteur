@@ -46,7 +46,7 @@ function getFrames(path,indices,stride){
   const p=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-protocol_whitelist','file,pipe','-f','mov','-enable_drefs','0',
     '-use_absolute_path','0','-noautorotate','-i',path,'-map','0:v:0','-an','-sn','-dn','-filter_threads','1','-vf',expr,
     '-fps_mode','passthrough','-pix_fmt','rgb24','-c:v','rawvideo','-threads:v','1','-f','rawvideo','pipe:1'],
-    {timeout:30000,maxBuffer:stride*indices.length+65536,windowsHide:true});
+    {timeout:300000,maxBuffer:stride*indices.length+65536,windowsHide:true});
   if(p.error)throw p.error;
   need(p.status===0&&p.stdout.length===stride*indices.length,'could not independently decode exact comparison frames');
   return p.stdout;

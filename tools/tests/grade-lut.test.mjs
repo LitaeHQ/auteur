@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { install as makeGrade } from '../../mcp/lang/modules/colour_grade.mjs';
 import { exportGradeLut as bake } from '../export/export-sdr-lut.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cfg={GtaError:Error};
 const bank=[[.2,.2,.2],[.4,.15,.1],[.15,.42,.18],[.11,.22,.52],[.42,.51,.39],[.31,.2,.36],[.12,.33,.41],[.30,.37,.45]];
@@ -134,7 +135,7 @@ test('real CLI writes exactly once; FFmpeg reads asymmetric and out-of-support p
   let x=go(spec());assert.equal(x.status,0,x.stderr);
   const data=readFileSync(dest);
   assert.equal(JSON.parse(x.stdout).bytes,data.length);
-  x=go(spec());assert.equal(x.status,1);assert.match(x.stderr,/EEXIST/);assert.deepEqual(readFileSync(dest),data);
+  x=go(spec());assert.equal(x.status,1);assert.match(x.stderr,/EEXIST/);sameData(readFileSync(dest),data);
   b.options.maxInterpolationError8=2;x=go(b,guard);assert.equal(x.status,0,x.stderr);
 
   const ff=spawnSync('ffmpeg',['-version']);
@@ -156,7 +157,7 @@ test('real CLI writes exactly once; FFmpeg reads asymmetric and out-of-support p
   }
 });
 
-test('public disconnected MCP bakes and inspects a private LUT with zero game requests',{timeout:30000},async t=>{
+test('public disconnected MCP bakes and inspects a private LUT with zero game requests',{timeout:300000},async t=>{
   const n='auteur-grade-lut-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

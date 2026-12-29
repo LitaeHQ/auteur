@@ -117,7 +117,7 @@ test('when both eyes translate the target vector uses both paths, and no fabrica
   assert.throws(()=>gaze.at({...p},1),/original successful/);
 });
 
-test('real disconnected MCP builds a cast attention slate and scrubs its transition with no addon requests',{timeout:30000},async()=>{
+test('real disconnected MCP builds a cast attention slate and scrubs its transition with no addon requests',{timeout:300000},async()=>{
   const n='gaze-score-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

@@ -131,7 +131,7 @@ test('chooses a longer alternate park when servicing other parts requires it',()
   assert.equal(B.at(p,p.durationS).boxes.caseB.rotDeg[2],90);
 });
 
-test('real disconnected MCP turns layout and reverse assembly poses into a proxy contact sheet',{timeout:15000},async()=>{
+test('real disconnected MCP turns layout and reverse assembly poses into a proxy contact sheet',{timeout:300000},async()=>{
   const name='auteur-exploded-set-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

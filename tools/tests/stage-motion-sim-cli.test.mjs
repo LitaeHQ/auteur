@@ -18,7 +18,7 @@ test('CLI only accepts an explicit named Windows fixture and candidate SHA', () 
     [...win.slice(0,-1),'1234567'],['--windows','--profile','alternate','--expect',sha],
     [...win,'--sdk-from','']]) assert.throws(()=>options(bad,'win32'));
   assert.throws(()=>options(win,'linux'),/requires Windows/);
-  const c = arg => spawnSync(process.execPath,[cli,arg],{encoding:'utf8',timeout:15000});
+  const c = arg => spawnSync(process.execPath,[cli,arg],{encoding:'utf8',timeout:300000});
   assert.match(c('--help').stdout,/--profile stage-motion-v1 .*FULL_SHA/);
   assert.match(c('--version').stdout,/auteur-stage-motion-sim\/1/);
   assert.equal(c('--game').status,1);

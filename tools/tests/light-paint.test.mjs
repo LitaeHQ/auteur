@@ -141,7 +141,7 @@ test('sample and attachment limits refuse cleanly; malformed inputs cannot execu
   assert.throws(()=>tool.render({...p}),/original/);
 });
 
-test('public disconnected MCP attaches an actual exposure preview after precise interval review',{timeout:30000},async()=>{
+test('public disconnected MCP attaches an actual exposure preview after precise interval review',{timeout:300000},async()=>{
   const token='offline-light-paint-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

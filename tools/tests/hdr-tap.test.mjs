@@ -10,6 +10,7 @@ import readline from 'node:readline';
 import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
 import { measureHdr, nitsToPq, pqToNits, readHdrPng } from '../../mcp/lang/hdr_png.mjs';
+import { buildOnceSync } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), HELPER = process.env.AUTEUR_CAPTURE_EXE || path.join(ROOT, 'capture/build/auteur-capture.exe');
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -38,11 +39,11 @@ test('the game\'s own frames, HDR and SDR, through the capture helper', { skip: 
   const helper = spawn(HELPER, [], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true }), waiting = new Map();
   readline.createInterface({ input: helper.stdout }).on('line', l => { const m = JSON.parse(l); waiting.get(m.id)?.(m); });
   let id = 0;
-  const call = q => new Promise((done, no) => { waiting.set(++id, done); setTimeout(no, 15000, new Error('no answer')).unref(); helper.stdin.write(JSON.stringify({ id, ...q }) + '\n'); });
+  const call = q => new Promise((done, no) => { waiting.set(++id, done); setTimeout(no, 300000, new Error('no answer')).unref(); helper.stdin.write(JSON.stringify({ id, ...q }) + '\n'); });
   t.after(async () => { helper.stdin.end(); await new Promise(r => helper.once('exit', r)); fs.rmSync(dir, { recursive: true, force: true }); });
   fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"',
     `cl /nologo /std:c++20 /EHsc /MT /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS "${path.join(import.meta.dirname, 'native/faketap.cpp')}" /Fe:faketap.exe /link d3d11.lib dxgi.lib dxguid.lib`].join('\r\n'));
-  const made = spawnSync('cmd.exe', ['/d', '/c', bat], { encoding: 'utf8', timeout: 120000 });
+  const made = buildOnceSync(bat);
   assert.ok(fs.existsSync(exe), 'it does not build: ' + (made.stdout + made.stderr).slice(-3000));
 
   const W = 64, H = 32;

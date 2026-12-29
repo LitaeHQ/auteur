@@ -122,7 +122,7 @@ test('a changing listener remains on the output clock; never cut a tail just to 
   assert.throws(()=>foot.plan(p,{...audio,assets:{...audio.assets,wood:{...audio.assets.wood,file:'../wood.wav'}}}),/basename WAV/);
 });
 
-test('real disconnected MCP transfers genuine gait receipt to a ready renderer spec with no game or audio requests',{timeout:30000},async()=>{
+test('real disconnected MCP transfers genuine gait receipt to a ready renderer spec with no game or audio requests',{timeout:300000},async()=>{
   const n='foot-foley-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

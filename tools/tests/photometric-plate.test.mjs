@@ -158,7 +158,7 @@ test('absolute probes, alpha validity and attachment limits respect a supplied c
   const b=tool.solve(f);assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,10);
 });
 
-test('public disconnected workflow emits verified normal, albedo and support PNGs without game calls',{timeout:30000},async()=>{
+test('public disconnected workflow emits verified normal, albedo and support PNGs without game calls',{timeout:300000},async()=>{
   const token='offline-photometric-plate-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

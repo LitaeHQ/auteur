@@ -19,7 +19,7 @@ function clock(s) {
 }
 function decode(cmd) {
   const x=spawnSync('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-f','mov','-threads','1',...cmd],
-    {encoding:'utf8',timeout:30000,maxBuffer:3*1024*1024,windowsHide:true});
+    {encoding:'utf8',timeout:300000,maxBuffer:3*1024*1024,windowsHide:true});
   if(x.error?.code==='ENOENT')throw new Error('timecode ingest: requires local ffprobe on PATH');
   check(x.status===0&&!x.error,'ffprobe did not complete successfully'+(x.error?' ('+x.error.code+')':''));
   return JSON.parse(x.stdout);

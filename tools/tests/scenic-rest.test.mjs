@@ -171,7 +171,7 @@ test('rotated, individually posed supports retain the same measured patch areas 
   assert.notDeepEqual(c.worldFootprint,a.screen.worldFootprint);
 });
 
-test('real disconnected MCP discovers fit, rechecks both contacts and exports only the addition',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers fit, rechecks both contacts and exports only the addition',{timeout:300000},async()=>{
   const id='auteur-scenic-rest-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

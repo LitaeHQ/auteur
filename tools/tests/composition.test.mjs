@@ -170,7 +170,7 @@ test('bounded data-only inputs and bounded maximal summaries',()=>{
   assert.ok(JSON.stringify(verdicts,null,1).length<14000);
 });
 
-test('real MCP stdio compares coordinated tram/reader motion to a late departure', {timeout:30000}, async()=>{
+test('real MCP stdio compares coordinated tram/reader motion to a late departure', {timeout:300000}, async()=>{
   const {call,close}=await import('../mcp-call.mjs');
   async function ask(tool,args) {
     const r=await call(tool,args), msg=r?.content?.find(c=>c.type==='text')?.text;

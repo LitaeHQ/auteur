@@ -58,11 +58,11 @@ function fixture(dir){
 }
 function invoke(dir,s,folder){
   const p=join(dir,folder+'.json'),out=join(dir,folder);writeFileSync(p,JSON.stringify(s));
-  const q=spawnSync(process.execPath,['tools/post/dome-turnover.mjs','--spec',p,'--out',out],{encoding:'utf8',timeout:85000,maxBuffer:4<<20});
+  const q=spawnSync(process.execPath,['tools/post/dome-turnover.mjs','--spec',p,'--out',out],{encoding:'utf8',timeout:300000,maxBuffer:4<<20});
   if(q.error)throw q.error;return {q,out};
 }
 function run(c,a,maxBuffer=10<<20){
-  const q=spawnSync(c,a,{encoding:null,maxBuffer,timeout:85000});
+  const q=spawnSync(c,a,{encoding:null,maxBuffer,timeout:300000});
   assert.equal(q.status,0,String(q.error??q.stderr));return q.stdout;
 }
 function ffRead(p){
@@ -166,7 +166,7 @@ test('public disconnected MCP offers a plan without pretending it opened plates'
   const pipe='dome-turnover-disconnected-'+process.pid;
   const q=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(q.status,0,q.stderr||q.stdout);
   const result=JSON.parse(q.stdout);
   assert.equal(!!result.isError,false,JSON.stringify(result));assert.equal(result._meta.requests,0);

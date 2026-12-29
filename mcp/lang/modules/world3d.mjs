@@ -12,15 +12,11 @@ export const api = [
     tags: ['street', 'road', 'on this street', 'this street', 'this road', 'traffic', 'cars on the street', 'carriageway', 'road node', 'street name'],
     summary: 'The road a place is on, from the game\'s road data. id is the street\'s name as the game gives it (a hash, not text: there is no readable street name on this build); two places are on the same street when their ids are equal, and named is false where there is no street (a field, a track infield). onRoad says the point is on the carriageway; node is the nearest road node with the road\'s direction there, lateralM how far the point lies from the road line through it. With lineM the street is followed that far both ways through its road nodes and returned as line (bends included; it ends where the street does). world.vehicles(radius, { street: true }) keeps the vehicles within marginM of that line (on the carriageway or parked at the kerb; a lot beside the street does not count, raise marginM to take those in; a car on a crossing street counts only at the junction). It throws where the player is on no street. Cars come and go: a result is the street at that moment.',
     example: 'await me.teleport([-2548.4, -3213.3]); await sleep(4000); const st = await world.street(); const cars = await world.vehicles(150, { street: true }); for (const c of cars) await c.paint("hot pink"); return { street: st.id, painted: cars.length }' },
-  { name: 'me.teleport', sig: 'me.teleport([x, y, z?], { layer = "auto", near, exact = false, air = false, watchMs = 2000, holdMs = 3000, rollback = true, minRoom = 2500 } = {})',
+  { name: 'me.teleport', sig: 'me.teleport([x, y, z?], { layer = "auto", near, spotM = 0, way = false, exact = false, air = false, watchMs = 2000, holdMs = 3000, rollback = true, minRoom = 2500 } = {})',
     returns: '{ pos, surface: { z, kind, material, interior, headroomM }, chosenBy, surfaces: { count, layers: [{ z, kind }] }, collision, watch: { ms, droppedM }, outcome: "landed", timings: { tookMs, findMs, interiorMs, streetMs, holdMs, watchMs }, drawnRoom?: { start, left, lowest }, streetZ?, interior?, water? } | air: { pos, air: true, outcome: "placed in the air" | "placed", aboveSurfaceM, surfaceBelow: { z, water }, collision, rolledBack: false }',
     tags: ['player', 'teleport', 'coordinates', 'roof', 'floor', 'street', 'inside', 'interior', 'fall', 'height'],
-    summary: 'Go to coordinates (metres, world frame; a vehicle you are in comes along). Over one (x, y) there can be several walkable layers (a roof, a floor inside an interior, the street): the engine probes them all and lands on one. With z (or near: z) it picks the layer nearest that height; without, the street: the open ground when nothing one can stand on lies under the top layer, else the layer at the height of the street around the point (streetZ, measured from the surfaces in rings 15 to 120 m out; where that has not loaded yet it waits for it, streetMs, and warns if it never came). layer picks by name instead: "ground" / "street", "inside" (a floor of an interior: the interior is pinned and waited for), "roof" / "top", "water", "nearest". exact: true puts you at [x, y, z] itself. Either way you are held until the game has loaded the collision there (or a probe finds the floor), then released and watched (unless air: true; it ends once you have stood still on a floor for 0.5 s, at most watchMs): if you sink more than 3 m it throws "fell ... ended at [...]" and takes you back to where you started (held there until that has loaded too; rollback: false leaves you where you fell). The result names the surface chosen and every layer found, and timings says where the time went (findMs, interiorMs, holdMs, watchMs). air: true puts you at [x, y, z] in the air on purpose (a drop, a skydive, a fixed test point): held only until the world around has loaded, then released, not watched and not rolled back; the answer says outcome "placed in the air" and aboveSurfaceM, the height above the surface (or water) under it. After placing you the gameplay camera is put behind you, level (camera says so). A floor blocked right over the point (a pillar, a desk) is landed on up to 5 m to the side (surface.standAt, chosenBy says so). A layer that is not there throws with the layers that are. The game keeps what it draws in a store of 25,000 places and ends itself when that is full: with fewer than minRoom left on the way it throws and takes you back; drawnRoom says how many were left.',
+    summary: 'Go to coordinates (metres, world frame; a vehicle you are in comes along). Over one (x, y) there can be several walkable layers (a roof, a floor inside an interior, the street): the engine probes them all and lands on one. With z (or near: z) it picks the layer nearest that height; without, the street: the open ground when nothing one can stand on lies under the top layer, else the layer at the height of the street around the point (streetZ, measured from the surfaces in rings 15 to 120 m out; where that has not loaded yet it waits for it, streetMs, and warns if it never came). layer picks by name instead: "ground" / "street", "inside" (a floor of an interior: the interior is pinned and waited for), "roof" / "top", "water", "nearest", "under" (the lowest layer with another over it: below a bridge or a pier). spotM: 1 to 200 looks that far around for a good spot to stand (level, headroom, off the road, dry, clear of walls and vehicles) and says it in spot; way: true also says how one walks away from it (way: null when no way was found). exact: true puts you at [x, y, z] itself. Either way you are held until the game has loaded the collision there (or a probe finds the floor), then released and watched (unless air: true; it ends once you have stood still on a floor for 0.5 s, at most watchMs): if you sink more than 3 m it throws "fell ... ended at [...]" and takes you back to where you started (held there until that has loaded too; rollback: false leaves you where you fell). The result names the surface chosen and every layer found, and timings says where the time went (findMs, interiorMs, holdMs, watchMs). air: true puts you at [x, y, z] in the air on purpose (a drop, a skydive, a fixed test point): held only until the world around has loaded, then released, not watched and not rolled back; the answer says outcome "placed in the air" and aboveSurfaceM, the height above the surface (or water) under it. After placing you the gameplay camera is put behind you, level (camera says so). A floor blocked right over the point (a pillar, a desk) is landed on up to 5 m to the side (surface.standAt, chosenBy says so). A layer that is not there throws with the layers that are. The game keeps what it draws in a store of 25,000 places and ends itself when that is full: with fewer than minRoom left on the way it throws and takes you back; drawnRoom says how many were left.',
     example: 'const r = await me.teleport([-2337.4, -763.5], { layer: "street" }); return [r.surface.kind, r.pos, r.surfaces.layers]' },
-  { name: 'me.goto', sig: 'me.goto(place | [x, y, z] | entity, { arrive = "auto", exact = false } = {})', returns: '{ place, kind, pos, surface, surfaceZ, chosenBy, surfaces, arrivedBy, layers }',
-    tags: ['player', 'teleport', 'place', 'go', 'travel', 'interior', 'entrance', 'inside', 'roof', 'street'],
-    summary: 'Teleport to a named place: a map location, an interior or an area (coordinates or an entity work too: beside it). Where it lands (arrive "auto"): the record\'s entrance when the knowledge base has one (outside a door, at its floor height; arrivedBy says so and whether it is an estimate), else its inside point, else (no entrance known, only its map label) the street under the label, saying so; an interior record\'s position is used as a height hint, so the surface nearest that height is chosen (not the roof above it); an interior record with no points lands on a floor inside it (the interior is pinned and loaded first), falling back to the nearest surface. arrive: "auto", "entrance", "inside", "street" / "ground", "roof", "nearest". The result says which surface it chose (surface: "interior" | "ground" | "roof" | "level" | "water"), at what height, and how many layers there were. A place record\'s point is usually an interior\'s anchor, not a door: check surface, and use arrive to choose. A name that fits several places about equally is an error that lists them. arrivalOffM: how far the arrival point lies from the place\'s own point; over 100 m the answer is "partial" with a warning (an entrance of something else with the same name, perhaps). camera: the game\'s camera is put behind you, level, after a teleport.',
-    example: 'const r = await me.goto("VCIA Central Terminal"); return [r.surface, r.surfaceZ, r.layers]' },
   { name: 'world.surfaces', sig: 'world.surfaces([x, y, z?], { near, load = false, waitMs = 3000, top = 800, bottom = -200, visit = false } = {})',
     returns: '{ layers: [{ z, kind, standable, headroomM, material, interior, interiorReady, normal }] top first, count, interiors: [{ id, ready, anchor, nameHash }], collisionLoaded, nearestToHint?, waterZ?, probe: { probes, capped }, state, warnings }',
     tags: ['world', 'ground', 'floor', 'roof', 'street', 'layers', 'height', 'surface', 'interior', 'storey', 'level'],
@@ -134,7 +130,8 @@ return out.infield.named === false && out.infield.node === null && /not on or be
       const back = await me.distance(start); log(why, back);
       await expect("refused, with the reason", /store for what it draws/.test(why));
       await expect("and back where it started: " + back.toFixed(1) + " m", back < 3);
-      await sleep(1500); const other = await me.teleport([2700, 2400]); log(JSON.stringify(other.drawnRoom));
+      // The simulator's store fills up again by a step for each reading: full first, however fast the landing is.
+      await until(async () => (await world.drawnRoom()).left > 20000, { timeout: 10000 }); const other = await me.teleport([2700, 2400]); log(JSON.stringify(other.drawnRoom));
       await expect("300 m further it lands", other.outcome === "landed" && other.drawnRoom.left > 15000);
       const without = await me.teleport([2400, 2400], { minRoom: 0 }); log(JSON.stringify(without.drawnRoom), without.warnings);
       await expect("without the guard it stays there, with nothing left and a warning", without.outcome === "landed" && without.drawnRoom.lowest < 2500 && without.warnings.some(w => /do not stay/.test(w)));
@@ -162,7 +159,7 @@ return out.infield.named === false && out.infield.node === null && /not on or be
 ];
 
 const KINDS = ['all', 'peds', 'vehicles', 'objects'];
-const LAYERS = ['auto', 'nearest', 'ground', 'street', 'inside', 'roof', 'top', 'water'];
+const LAYERS = ['auto', 'nearest', 'ground', 'street', 'inside', 'roof', 'top', 'water', 'under'];
 
 // joaat of a lower-cased name: interior records are matched to the game's interior name hashes with it.
 function joaat(text) {
@@ -222,7 +219,7 @@ export function install(ctx) {
   ctx.arrivedAt = () => arrivedAt;
   async function teleport(p, opts = {}) {
     if (!Array.isArray(p) || p.length < 2 || p.length > 3 || p.some(n => typeof n !== 'number' || !Number.isFinite(n))) throw new GtaError('me.teleport([x, y]) or me.teleport([x, y, z]): metres, world frame.');
-    const { exact = false, air = false, layer, near, watchMs, holdMs, rollback, timeoutMs, minRoom } = opts;
+    const { exact = false, air = false, layer, near, watchMs, holdMs, rollback, timeoutMs, minRoom, spotM, way, off, entity, openSky } = opts;
     if (minRoom !== undefined && !(minRoom >= 0 && minRoom <= 25000)) throw new GtaError('me.teleport: minRoom is 0 to 25000 places.');
     if (exact && p.length !== 3) throw new GtaError('me.teleport(..., { exact: true }) needs [x, y, z].');
     if (air && p.length !== 3) throw new GtaError('me.teleport(..., { air: true }) needs [x, y, z]: the point to be put at (and fall from).');
@@ -239,113 +236,16 @@ export function install(ctx) {
     if (rollback !== undefined) body.rollback = !!rollback;
     if (timeoutMs !== undefined) body.timeoutMs = timeoutMs;
     if (minRoom !== undefined) body.minRoom = minRoom;
+    if (spotM) body.spotM = spotM;
+    if (way) body.way = true;
+    if (openSky) body.openSky = true;
+    if (off?.length) body.off = off;
+    if (entity) body.entity = await handleOf(entity);
     const r = await req('world.teleport', body, { timeout: 45000 });
     if (!r || !r.ok || !r.value || !Array.isArray(r.value.pos)) throw fail(`Teleport to [${p.map(n => round(n, 1)).join(', ')}]`, r || { state: 'failed' });
     const v = r.value;
-    arrivedAt = Date.now();
+    if (!entity) arrivedAt = Date.now();
     return { ...v, pos: v.pos, state: r.state, ...((r.warnings || []).length ? { warnings: r.warnings } : {}) };
-  }
-
-  // The arrival points a record carries (assets.mjs adds them from the game files): entrance (outside a door, at
-  // feet height), inside (1 m in from a door), arrival (the one it recommends, with arrivalKind). An arrival that is
-  // only the record's own label or centre is not an arrival: the position is then a height hint.
-  const arrivals = rec => {
-    const out = [];
-    const same = (p, q) => Array.isArray(p) && Array.isArray(q) && p.length === q.length && p.every((n, i) => n === q[i]);
-    const add = (kind, p, note) => { try { if (p && !out.some(o => same(o.raw, p))) out.push({ kind, pos: vec(p), raw: p, note }); } catch { /* not a point */ } };
-    const estimate = /estimate/.test(String(rec.entranceKind || rec.arrivalKind || ''));
-    if (rec.entrance) add('entrance', rec.entrance, estimate ? 'estimated' : rec.entranceKind || undefined);
-    if (rec.streetSide) add('street', rec.streetSide, 'the street side of the entrance');
-    if (rec.inside) add('inside', rec.inside, rec.insideSource ? 'at the elevator door' : undefined);
-    const a = rec.arrival ?? rec.arrivals;
-    const ak = String(rec.arrivalKind || '');
-    if (/^(map label|location centre)/.test(ak)) { /* the record's own point, not an arrival */ }
-    else if (Array.isArray(a) && a.length && typeof a[0] === 'number') add(/^inside/.test(ak) ? 'inside' : /^entrance/.test(ak) ? 'entrance' : 'arrival', a, ak || undefined);
-    else if (Array.isArray(a)) for (const x of a) add(String((x && (x.kind || x.type)) || 'arrival'), x && (x.pos || x.at || x));
-    else if (a && typeof a === 'object' && !Array.isArray(a.pos) && typeof a.x !== 'number') for (const [k, x] of Object.entries(a)) add(k, x);
-    else if (a) add('arrival', a);
-    return out;
-  };
-  const recPoint = rec => (Array.isArray(rec.pos) ? vec(rec.pos) : Array.isArray(rec.coords) ? vec(rec.coords) : typeof rec.x === 'number' ? [rec.x, rec.y, rec.z ?? 0] : null);
-  async function goto(place, { arrive = 'auto', exact = false } = {}) {
-    const ARRIVE = ['auto', 'entrance', 'inside', 'street', 'ground', 'roof', 'nearest'];
-    if (!ARRIVE.includes(arrive)) throw new GtaError(`me.goto: arrive ${JSON.stringify(arrive)} is not one of ${ARRIVE.join(', ')}.`);
-    // A point or a thing in the world instead of a name: next to it.
-    const thing = place instanceof Entity && place !== me;
-    if (thing || (Array.isArray(place) && place.every(Number.isFinite))) {
-      const at = thing ? await place.pos() : place, deg = thing ? (await place.heading()) * Math.PI / 180 : 0;
-      const r = await teleport(thing ? [at[0] - 2.5 * Math.sin(deg), at[1] + 2.5 * Math.cos(deg), at[2]] : at, { exact });
-      return { place: thing ? place.label || place.handle : null, kind: thing ? 'entity' : 'point', arrivedBy: thing ? '2.5 m in front of it' : 'the coordinates given', ...r, surface: r.surface?.kind ?? 'exact point', surfaceZ: r.surface?.z, layers: r.surfaces?.count };
-    }
-    const rec = await E.resolve('place', place, { strict: true, kinds: ['place', 'interior', 'area'] });
-    // What the survey of this game build found here (knowledge/arrivals.mjs): a proven point, or why there is none.
-    const surveyed = rec.arrivalBuild && String(rec.arrivalBuild) === String(s.h?.game_build);
-    const points = arrivals(rec);
-    const own = recPoint(rec);
-    // Some interiors do not stand on the map but high above it (the Malibu Club at 300 m), entered through a door that
-    // moves the player. Under their point is only what the map has there: go inside, to the middle of the first room.
-    const apart = own?.[2] >= 250 && /estimate/.test(rec.arrivalKind || '') && (arrive === 'auto' || arrive === 'inside' || arrive === 'entrance');
-    if (apart) {
-      const room = rec.kind === 'interior' ? rec : (await E.know()).all('interior', {}).find(x => x.id === rec.interiors?.[0]), c = room?.roomPoints?.[0]?.centre;
-      if (c) {
-        const r = await teleport([c[0], c[1], c[2] + 1], { exact: true }).catch(() => { throw new GtaError(`"${rec.name}" is not in the world now: its files put it at a stand-in point ${Math.round(own[2])} m up, and the game has no room there outside the missions that use it. You are where you were. A building that looks like it: facts.query("building", ...) or spawn what you need with prefab.build.`); });
-        return { place: rec.name, kind: rec.kind, pos: r.pos.map(n => round(n, 1)), surface: 'exact point', arrivedBy: `inside, the middle of ${room.roomPoints[0].name}: this interior stands apart from the map, high above it`, collision: r.collision, ...(r.interior ? { interior: r.interior } : {}), state: r.state };
-      }
-    }
-    const pick = kinds => points.find(x => kinds.includes(x.kind.toLowerCase()));
-    let target, arrivedBy, layer;
-    const typed = arrive === 'inside' ? pick(['inside', 'floor', 'interior']) : arrive === 'street' || arrive === 'ground' ? pick(['street', 'ground', 'outside']) : arrive === 'entrance' ? pick(['entrance', 'door']) : arrive === 'auto' ? pick(['entrance', 'door']) || pick(['inside']) || pick(['arrival']) : null;
-    if (surveyed && rec.arrivalSource && arrive === 'auto') { target = vec(rec.arrival); layer = /^inside/.test(rec.arrivalKind) ? 'inside' : 'nearest'; arrivedBy = `a point proven on this build: ${rec.arrivalKind} (${rec.arrivalSource})`; }
-    else if (typed) { target = typed.pos; arrivedBy = `the record's ${typed.kind} point${typed.note ? ` (${typed.note})` : ''}, the surface nearest its height`; layer = typed.kind === 'inside' ? 'inside' : 'nearest'; }
-    else {
-      if (!own) throw new GtaError(`"${rec.name}" has no coordinates on file: pass [x, y, z] to me.teleport.`);
-      if (arrive === 'entrance') throw new GtaError(`"${rec.name}" has no entrance point on file. me.goto("${rec.name}", { arrive: "street" }) lands on the street under its position, { arrive: "inside" } on a floor inside.`);
-      target = own;
-      const labelOnly = /^map label/.test(String(rec.arrivalKind || ''));
-      if (arrive === 'auto' && rec.kind !== 'interior' && labelOnly) {
-        // Only the map label is known: it is a point on the map, not a door, and its height says little. The street.
-        layer = 'street';
-        arrivedBy = 'no entrance is known for this place: the street under its map label';
-      } else {
-        arrivedBy = `the record's position, its height ${round(own[2], 1)} used as a hint`;
-        layer = arrive === 'auto' ? (rec.kind === 'interior' ? 'inside' : 'nearest') : arrive;
-      }
-    }
-    let r;
-    if (exact) r = await teleport(target, { exact: true });
-    else {
-      // Streets that were never near take longer than a hop in the neighbourhood: wait for them as long as the addon will.
-      try { r = await teleport(target, { layer, timeoutMs: 15000 }); }
-      catch (e) {
-        if (surveyed && rec.arrivalException) throw new GtaError(`"${rec.name}" cannot be arrived at on this build: ${rec.arrivalException}. You are where you were. (${e.message.slice(0, 200)})`);
-        if (/store for what it draws/.test(e.message) || !(layer === 'inside' && (arrive === 'auto' || typed))) throw e;
-        r = await teleport(target, { layer: 'nearest', timeoutMs: 15000 });  // the interior had no floor to stand on here
-        arrivedBy += '; no floor inside the interior was found, so the surface nearest that height';
-      }
-    }
-    const surf = r.surface || null;
-    // An arrival point far from the place's own point may belong to something else of the same name: say so.
-    const offM = own && target ? Math.round(Math.hypot(target[0] - own[0], target[1] - own[1])) : 0;
-    const far = offM > 100;
-    const warnings = [...(r.warnings || [])];
-    // A door or a room on file at a height where nothing is now (an interior that a mission brings in): the nearest
-    // surface is then something else, and landing there is not an arrival.
-    const pointed = !exact && !!surf && target.length === 3 && (!!typed || (surveyed && !!rec.arrivalSource && arrive === 'auto'));
-    const missedM = pointed ? round(surf.z - target[2], 1) : 0, missed = Math.abs(missedM) > 3;
-    if (missed) warnings.push(`landed ${Math.abs(missedM)} m ${missedM < 0 ? 'below' : 'above'} the point of "${rec.name}" (its height on file is ${round(target[2], 1)}): there is nothing to stand on at that height now, so this is not the place itself`);
-    if (surveyed && rec.arrivalException) warnings.push(`the survey of this build found no good arrival here: ${rec.arrivalException}. Check with world.footing()`);
-    if (far) warnings.push(`the arrival point is ${offM} m from "${rec.name}"'s own point [${own.map(n => round(n, 1)).join(', ')}]: check it is the place meant (me.teleport([${round(own[0], 1)}, ${round(own[1], 1)}], { layer: "street" }) lands at the place's own point)`);
-    return {
-      place: rec.name, kind: rec.kind, pos: r.pos.map(n => round(n, 1)),
-      surface: surf ? surf.kind : exact ? 'exact point' : null, surfaceZ: surf ? surf.z : undefined, ...(r.streetZ !== undefined ? { streetZ: r.streetZ } : {}),
-      chosenBy: r.chosenBy || (exact ? 'exact: the point itself' : undefined), arrivedBy,
-      surfaces: r.surfaces ? r.surfaces.count : undefined, layers: r.surfaces ? r.surfaces.layers.map(l => `${l.kind} ${round(l.z, 1)}`) : [],
-      collision: r.collision, ...(r.drawnRoom ? { drawnRoom: r.drawnRoom } : {}), ...(r.timings ? { timings: r.timings } : {}), ...(r.interior ? { interior: r.interior } : {}), ...(r.camera ? { camera: r.camera } : {}),
-      ...(surveyed && rec.arrivalProven && arrive === 'auto' ? { proven: rec.arrivalProven } : {}),
-      ...(own ? { arrivalOffM: offM } : {}), state: (far || missed) && r.state === 'verified' ? 'partial' : r.state,
-      ...(warnings.length ? { warnings } : {}),
-      ...(rec.kind !== 'interior' && !points.length ? { note: 'this record has one point and no entrance on file; check surface, or choose with arrive' } : {}),
-    };
   }
 
   // ---- surfaces, raycast, interior, ground, blips ----
@@ -601,7 +501,6 @@ export function install(ctx) {
     into: {
       Player: {
         async teleport(p, opts) { return await teleport(p, opts); },
-        async goto(place, opts) { return await goto(place, opts); },
       },
       world: { scan, pools: poolsCall, ground, surfaces, raycast, interior, listBlips, street, vehicles: vehiclesNear },
     },

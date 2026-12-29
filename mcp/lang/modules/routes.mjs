@@ -82,7 +82,7 @@ export function install({ globals, know, GtaError }) {
     if (!commands.length && !recipes.length) gaps.push('No command or local recipe matched. Search shorter phrases separately.');
     if (mode === 'commands') return { paths, commands, recipes, natives: [], scripts: [], gaps };
     const { native, scripts } = globals;
-    const matches = native.find(query, limit);
+    const matches = native.find(query, limit).filter(n => !n.missing);  // a route fits every word
     const natives = matches.map(({ name, signature, trust, preferred, examples, params }) => ({
       name, signature, trust, preferred, example: examples?.[0],
       inputs: params?.map(({ type, name, struct, common }) => ({ type, name, struct, often: common?.[0]?.value })),

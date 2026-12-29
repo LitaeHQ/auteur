@@ -26,7 +26,7 @@ export const GAME = gameFilesDir();
 
 export function openVicerpf({ game = GAME, out } = {}) {
   if (!game) throw new Error('Where are the game\'s own files? Set AUTEUR_GAME_DIR to the folder with its .rpf archives, or put "gameFiles": "<that folder>" in auteur.local.json.');
-  const proc = spawn(VICERPF, ['mcp', game, ...(out ? ['--out', out] : [])], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const proc = spawn(VICERPF, ['mcp', game, ...(out ? ['--out', out] : [])], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   const waiting = new Map();
   let next = 1, buf = '', stderr = '';
   proc.stderr.on('data', d => { stderr = (stderr + d).slice(-4000); });

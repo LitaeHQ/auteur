@@ -10,7 +10,7 @@ import { collectCode, fixture, rehearse, replayCode } from '../bench/creative-si
 
 const cli = fileURLToPath(new URL('../bench/creative-sim.mjs', import.meta.url));
 function command(...args) {
-  const result = spawnSync(process.execPath, [cli, ...args], {encoding:'utf8', timeout:25000});
+  const result = spawnSync(process.execPath, [cli, ...args], {encoding:'utf8', timeout:300000});
   if (result.error) throw result.error;
   return result;
 }

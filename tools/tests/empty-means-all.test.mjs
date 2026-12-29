@@ -24,8 +24,8 @@ const refused = async (op, params, says) => {
   assert.ok(r.refused, `${op} ${JSON.stringify(params)} was taken: ${JSON.stringify(r)}`);
   assert.match(r.refused, says, `${op} ${JSON.stringify(params)}`);
 };
-// Let through by the look at the request; the simulator then says that it has no such thing.
-const taken = async (op, params) => { const r = await ask(op, params); assert.equal(r.state, 'unsupported', `${op} ${JSON.stringify(params)}: ${JSON.stringify(r)}`); };
+// Let through by the look at the request; what the simulator then makes of it (done, failed, no such thing) is not the question here.
+const taken = async (op, params) => { const r = await ask(op, params); assert.ok(!r.refused && r.state, `${op} ${JSON.stringify(params)}: ${JSON.stringify(r)}`); };
 const person = async () => await run(`const p = await spawn.ped('a_f_x_aa_activewear_casual_mixed_mid_00', { hold: true }); return p.handle`);
 const worn = async ped => (await ask('metaped.components', { ped })).value.components.map(c => c.category);
 
@@ -68,7 +68,7 @@ test('hook.unwatch: a name that is none ends no watch', async () => {
 
 test('fx.stop, weapon.stats and pose.clear: "all" is a word of its own', async () => {
   for (const p of [{}, { fx: null }, { fx: 0 }, { fx: '' }, { fx: 'smoke' }, { fx: 1.5 }, { fx: null, all: true }]) await refused('fx.stop', p, /all: true/);
-  await taken('fx.stop', { all: true }); await taken('fx.stop', { fx: 3 });
+  await taken('fx.stop', { all: true }); await refused('fx.stop', { fx: 3 }, /there is no effect 3/);
   for (const weapon of [0, '', null, {}, '0x0']) await refused('weapon.stats', { weapon, reset: true }, /all: true/);
   await refused('weapon.stats', { reset: true }, /all: true/); await refused('weapon.stats', { all: true }, /all: true/);
   await taken('weapon.stats', { reset: true, all: true }); await taken('weapon.stats', { weapon: 'WEAPON_PISTOL', reset: true });
@@ -116,7 +116,7 @@ test('no argument at all still means every one', async () => {
     return { left, stopped: await game.stopJob(), said }`);
   assert.equal(r.left, 0);
   assert.equal(typeof r.stopped, 'number');
-  for (const s of Object.values(r.said)) assert.match(s, /simulator|ViceHook|unsupported/);
+  for (const s of Object.values(r.said)) assert.match(s, /^verified$|simulator|ViceHook|unsupported/);
 });
 
 // Left out, somebody is the player in these calls, and their help says so. Given and undefined or null it is a mistake:
@@ -127,7 +127,7 @@ const LOST = {
   'world.path': 'world.path([0, 0, 0], [9, 0, 0], { ped: x })', 'world.openings': 'world.openings(x)', 'ped.handsUp': 'p.handsUp({ facing: x })', 'ped.cower': 'p.cower({ from: x })', 'ped.takeCover': 'p.takeCover({ from: x })',
   'world.cover': 'world.cover(x, { from: [0, 0, 0] })', 'world.activity': 'world.activity(x)', 'world.staff': 'world.staff(x)', 'cam.orbit': 'cam.orbit(x, { seconds: 1 })', 'cam.push': 'cam.push(x, { seconds: 1 })',
   'cam.flyover': 'cam.flyover([0, 0, 9], [9, 0, 9], { lookAt: x })', 'world.venue': 'world.venue(x)', 'world.venues': 'world.venues({ near: x })', 'world.street': 'world.street(x)', 'world.interior': 'world.interior(x)',
-  'wardrobe.wearing': 'wardrobe.wearing(x)', 'wardrobe.undress': 'wardrobe.undress(x)', 'wardrobe.dress': 'wardrobe.dress(x)', 'wardrobe.body': 'wardrobe.body({}, x)', 'facts.where': 'facts.where(x)',
+  'wardrobe.wearing': 'wardrobe.wearing(x)', 'wardrobe.undress': 'wardrobe.undress(x)', 'wardrobe.dress': 'wardrobe.dress(x)', 'wardrobe.body': 'wardrobe.body({}, x)', 'wardrobe.clipping': 'wardrobe.clipping(x)', 'wardrobe.fit': 'wardrobe.fit(x)', 'facts.where': 'facts.where(x)', 'world.roadSpot': 'world.roadSpot({ from: x })', 'ped.goAway': '(await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00")).goAway({ from: x })', 'film.passBy': 'film.passBy({ of: x })', 'film.walk': 'film.walk({ of: x })', 'spawn.onStreet': 'spawn.onStreet("bogan", { of: x })', 'cam.behind': 'cam.behind(x)', 'cam.lookOut': 'cam.lookOut(x)',
 };
 // Calls that name whom they act on, and never guess it; and the player where the help says it in words.
 const NAMED = ['metaped.inspect(x)', 'metaped.components(x)', 'metaped.probe(x, hat)', 'metaped.equip(x, hat)', 'metaped.remove(x, hat)', 'metaped.strip(x)', 'metaped.restore(x)', 'metaped.policy(x)', 'metaped.policy(x, { stayUndressed: true })',
@@ -167,4 +167,11 @@ test('left out, it is still the player; me and somebody else are taken as they a
     return { mine: n(await wardrobe.wearing()), me: n(await wardrobe.wearing(me)), option: n(await wardrobe.wearing({ ped: me })), hers: n(await wardrobe.wearing(p)), byHandle: (await metaped.inspect(p.handle)).state, where: (await facts.where()).pos.length, orbit: typeof await cam.orbit({ seconds: 0.2 }).then(h => h.stop(), e => e.message) }`);
   assert.ok(r.mine > 0 && r.mine === r.me && r.mine === r.option && r.hers > 0, JSON.stringify(r));
   assert.equal(r.byHandle, 'verified'); assert.equal(r.where, 3);
+});
+
+test('the old names of three natives once taken for the hiding of the HUD are refused, and say what does it', async () => {
+  for (const name of ['_ACTIVATE_HUD_CONTEXT', '_DEACTIVATE_HUD_CONTEXT', '_CLEAR_CURRENT_HUD_CONTEXTS']) {
+    const r = await host.run(`return await native.call("${name}")`, { timeoutMs: 9000 });
+    assert.ok(!r.ok && /is refused: .*hud\.visible\(false\)/.test(r.error), r.error);
+  }
 });

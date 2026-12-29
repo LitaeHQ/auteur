@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/av_slate.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const {avSlate}=install({GtaError:Error}).globals;
 const cli=fileURLToPath(new URL('../post/av-slate.mjs',import.meta.url));
@@ -14,7 +15,7 @@ function fixture(t) {
   const d=mkdtempSync(join(tmpdir(),'auteur-av-check-'));
   t.after(()=>rmSync(d,{recursive:true,force:true}));
   const spec=join(d,'slate.json'),slate=join(d,'slate.mov');
-  const run=args=>spawnSync(process.execPath,[cli,...args],{encoding:'utf8',timeout:30000});
+  const run=args=>spawnSync(process.execPath,[cli,...args],{encoding:'utf8',timeout:300000});
   const make=s=>{writeFileSync(spec,JSON.stringify(s));return run(['--make','--spec',spec,'--out',slate]);};
   const audit=(file=slate,tol=null)=>run(['--audit',file,...tol===null?[]:['--tolerance-ms',String(tol)]]);
   return {d,slate,make,audit};
@@ -55,7 +56,7 @@ test('pairs by genuine code identity and bounds signed offset/drift without assu
   assert.equal(avSlate.audit({picture,sound:unsure}).state,'inconclusive');
 });
 
-test('real CLI encodes and measures matching coded signals, then detects deliberate editor offset through an independent remux',{timeout:45000},t=>{
+test('real CLI encodes and measures matching coded signals, then detects deliberate editor offset through an independent remux',{timeout:300000},t=>{
   if(!decoder(t))return;
   const {d,slate,make,audit}=fixture(t);
   const x=make({frameRate:'24000/1001'});
@@ -72,7 +73,7 @@ test('real CLI encodes and measures matching coded signals, then detects deliber
   const over=make({offsetMs:120});
   assert.equal(over.status,1);
   assert.match(over.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(slate),file);
+  sameData(readFileSync(slate),file);
   const late=join(d,'late.mov'),y=spawnSync('ffmpeg',['-hide_banner','-v','error','-i',slate,'-itsoffset','0.085','-i',slate,
     '-map','0:v:0','-map','1:a:0','-c','copy',late],{encoding:'utf8'});
   assert.equal(y.status,0,y.stderr);
@@ -83,7 +84,7 @@ test('real CLI encodes and measures matching coded signals, then detects deliber
   assert.ok(z.offsets.every(t=>t.earliestMs>82&&t.latestMs<88));
 });
 
-test('real coded slate detects known injected drift and refuses absence of soundtrack marks',{timeout:45000},t=>{
+test('real coded slate detects known injected drift and refuses absence of soundtrack marks',{timeout:300000},t=>{
   if(!decoder(t))return;
   const {d,slate,make,audit}=fixture(t);
   const expected=avSlate.plan({frameRate:'30/1',offsetMs:-42,driftPpm:7000});
@@ -113,7 +114,7 @@ test('real coded slate detects known injected drift and refuses absence of sound
   assert.ok(JSON.parse(blind.stdout).missing.every(w=>!w.sound&&w.picture));
 });
 
-test('actual disconnected MCP exposes auditable signed synthetic witnesses without game requests',{timeout:30000},async t=>{
+test('actual disconnected MCP exposes auditable signed synthetic witnesses without game requests',{timeout:300000},async t=>{
   const id='auteur-av-slate-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

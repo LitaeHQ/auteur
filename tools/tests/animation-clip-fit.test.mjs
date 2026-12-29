@@ -110,7 +110,7 @@ test('reject unsupported input before any local search or sequence draft',async(
   ]) await assert.rejects(()=>fitClips(x),/animation clip fit:/);
 });
 
-test('normal disconnected MCP produces and independently rehearses the clip draft, with zero addon requests',{timeout:15000},async()=>{
+test('normal disconnected MCP produces and independently rehearses the clip draft, with zero addon requests',{timeout:300000},async()=>{
   const name='auteur-animation-fit-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

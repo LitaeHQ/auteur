@@ -17,6 +17,7 @@ namespace ks {
 #define NEED(feature, id)
 #define READS(feature, id)
 #define MAY(feature, id)
+#define HOOK(id, count, registers, from, to)
 #define FIELD(id, from, what)
 #define ADDRESS(id, kind, skip, what) id,
 enum class Addr : uint16_t {
@@ -77,6 +78,7 @@ namespace fld {
 #undef NEED
 #undef READS
 #undef MAY
+#undef HOOK
 
 // Is this a build there is a description of? why: the timestamp, and what that means.
 bool checkBuild(std::string* why = nullptr);
@@ -87,5 +89,9 @@ bool buildKnows(GamePart p, std::string* why = nullptr);
 // The same, and the code at each of them is what the description says. Looked at once; a part that patches the code itself
 // asks buildKnows() and compares what it is about to change.
 bool buildHas(GamePart p, std::string* why = nullptr);
+// A part whose numbers no search in the exe can confirm (byhand in needs.h) shows itself that they hold in the game that runs:
+// 1 they do, -1 they do not, 0 it cannot be seen yet. Asked where the description of the build says "unchecked".
+using PartProof = int (*)(std::string* why);
+bool provePart(GamePart p, PartProof f);
 
 }  // namespace ks

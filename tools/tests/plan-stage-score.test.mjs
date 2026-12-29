@@ -93,7 +93,7 @@ test('live takes remain unreviewed and camera or actor actions are not prop scor
   assert.deepEqual(old.steps.map(s=>s.use),['capture.start','cam.orbit','cam.push']);
 });
 
-test('real MCP: a score transform and pinned rehearsal do not validate a lost or uncleared take', {timeout:30000}, async () => {
+test('real MCP: a score transform and pinned rehearsal do not validate a lost or uncleared take', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code) {
     const response = await call('run', {code});

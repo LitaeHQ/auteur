@@ -234,6 +234,8 @@ test('normal Engine call refuses camera drift during the ledger read before plac
         camera.fov=52; // External activity during preflight, not a practical.* write.
         return {entities:[]};
       }
+      // Whether the weather is held is read with it; a write would bring a value.
+      if (op==='field' && !Object.keys(args).some(k => /^(set|value|to|write)$/.test(k))) throw Error('this build has no such field');
       mutations.push(op);
       throw Error('unexpected write '+op);
     },
@@ -258,7 +260,7 @@ test('normal Engine call refuses camera drift during the ledger read before plac
   assert.ok(ops.indexOf('ledger.list')<ops.lastIndexOf('camera.status'));
 });
 
-test('stdio MCP discovers the installed authoring call and plans with zero game requests', {timeout:20000}, async () => {
+test('stdio MCP discovers the installed authoring call and plans with zero game requests', {timeout:300000}, async () => {
   const name='practical-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

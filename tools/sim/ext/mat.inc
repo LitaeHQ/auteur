@@ -235,7 +235,7 @@ int inspectEntity(uint64_t a, uint64_t b, uint64_t* drawableOut, uint64_t* sgOut
     return n;
 }
 
-int inspectShader(uint64_t shaderPtr, MatParam* paramsOut, int maxParams) {
+int inspectShader(uint64_t shaderPtr, MatParam* paramsOut, int maxParams) { ::truth::cannot("shaders");
     auto it = shaderStates().find(shaderPtr);
     if (it == shaderStates().end()) return -1;
     const auto& ps = it->second.params;

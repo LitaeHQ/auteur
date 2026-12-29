@@ -3,6 +3,7 @@
 // The game keeps a record of every door that is loaded (addon/src/engine/doors.cpp reads them). Its own rules move a door
 // for whoever walks up to it and shut it two seconds later; a door that was opened here stays as it was put until
 // door.release() or until the addon unloads.
+import { tidy } from '../check_tidy.mjs';
 import { onOff } from '../onoff.mjs';
 import { noLostOptions } from '../given.mjs';
 const tags = ['door', 'doors', 'building', 'house', 'room', 'gate', 'garage door', 'front door', 'entrance', 'open the door', 'close the door', 'shut', 'lock the door', 'unlock', 'locked', 'locked in', 'keep out', 'let me in', 'get in', 'slam'];
@@ -113,21 +114,21 @@ export function install(ctx) {
 
 const AT = `await me.goto([-2352.7, -5522.4, 7.0]); await until(async () => (await world.doors(me, { radius: 25 })).length > 1, { timeout: 15000 });`;
 export const checks = [
-  { name: 'a door opens, stays open, shuts and is given back', in: ['game'], changes: true, code: `
+  { name: 'a door opens, stays open, shuts and is given back', in: ['game'], changes: true, code: tidy(`
       ${AT} const door = await world.door(), out = [door.name];
       try {
         const a = await door.open(); await sleep(2600); const kept = await door.state(); const half = await door.open({ share: 0.5, instant: true }); const b = await door.close();
         out.push(a, kept.open, half, b); await expect(JSON.stringify(out), a.state === 'verified' && kept.open > 0.95 && half.open > 0.45 && half.open < 0.55 && b.state === 'verified' && b.open < 0.05);
-      } finally { out.push(await door.release()); } log(JSON.stringify(out)); return true` },
-  { name: 'a locked door stops the player, an open one lets him through', in: ['game'], changes: true, code: `
+      } finally { out.push(await door.release()); } log(JSON.stringify(out)); return true`) },
+  { name: 'a locked door stops the player, an open one lets him through', in: ['game'], changes: true, code: tidy(`
       ${AT} const door = await world.door(), out = []; await door.close({ instant: true });
       const [x, y] = door.pos, walk = async () => { await me.teleport([x, y + 1.7, 7.0], { exact: true }); await me.setHeading(180); await sleep(250); await me.press("forward", { seconds: 2 }); return (await me.pos())[1] - y; };
       try {
         const r = await door.lock(), shut = await walk(); const listed = await world.doors(me, { radius: 25, locked: true });
         const u = await door.unlock(); await door.lock(); const o = await door.open({ instant: true }), through = await walk();
         out.push(r, shut, u, o, through); await expect(JSON.stringify(out), r.state === 'verified' && r.locked && listed.some(d => d.id === door.id) && shut > 0.15 && u.state === 'verified' && !u.locked && o.wasLocked && o.open > 0.95 && through < -0.3);
-      } finally { await door.release(); } log(JSON.stringify(out)); return true` },
-  { name: 'a door that is not there, and a wrong share, are refused', in: ['game'], changes: true, code: `
+      } finally { await door.release(); } log(JSON.stringify(out)); return true`) },
+  { name: 'a door that is not there, and a wrong share, are refused', in: ['game'], changes: true, code: tidy(`
       let n = 0; for (const f of [() => world.door([-2822.85, -281.13, 3.7], { radius: 2 }), () => world.door("0x1234567890"), () => world.doors(me, { radius: 0 }), async () => { ${AT} return (await world.door()).open({ share: 40 }); }]) { try { await f(); } catch { n++; } }
-      await expect(JSON.stringify(n), n === 4); return true` },
+      await expect(JSON.stringify(n), n === 4); return true`) },
 ];

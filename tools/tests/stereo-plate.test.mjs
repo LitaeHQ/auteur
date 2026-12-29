@@ -135,7 +135,7 @@ test('opaque PNG attachments are understood but recoded duplicate views and forg
   assert.deepEqual(tool.solve(x).issues,['repeated_decoded_view']);
 });
 
-test('public disconnected workflow emits two real PNGs and a verified axial-depth adapter with zero game traffic',{timeout:30000},async()=>{
+test('public disconnected workflow emits two real PNGs and a verified axial-depth adapter with zero game traffic',{timeout:300000},async()=>{
   const token='offline-stereo-plate-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

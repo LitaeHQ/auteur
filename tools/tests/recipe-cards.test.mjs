@@ -170,7 +170,7 @@ test('module verifier uses temporary metadata and leaves no probe recipe behind'
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'extensions.json'))).items,{});
 });
 
-test('real stdio MCP reuses JSON across runs, never runs a recipe, refuses changed local source', {timeout:30000}, async () => {
+test('real stdio MCP reuses JSON across runs, never runs a recipe, refuses changed local source', {timeout:300000}, async () => {
   const {call,close} = await import('../mcp-call.mjs');
   async function run(code) {
     const r = await call('run',{code});

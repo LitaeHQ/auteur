@@ -22,7 +22,7 @@ class Reject extends Error{
 const gate=(ok,reason,details)=>{if(!ok)throw new Reject(reason,details);};
 
 function proc(which,args,label){
-  const r=spawnSync(which,args,{timeout:85000,maxBuffer:4<<20,windowsHide:true});
+  const r=spawnSync(which,args,{timeout:300000,maxBuffer:4<<20,windowsHide:true});
   need(!r.error&&r.status===0,label+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function boundedFile(path,max,label){

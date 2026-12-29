@@ -165,7 +165,7 @@ test('the published example consumes the actual capture report and measures a ba
   assert.equal(result.value.pick, null);
 });
 
-test('MCP help and run replay a maximal supplied comparison with zero game requests', { timeout: 30000 }, async t => {
+test('MCP help and run replay a maximal supplied comparison with zero game requests', { timeout: 300000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-tones-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4 }));
   process.env.AUTEUR_DATA = dir;

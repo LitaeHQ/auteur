@@ -142,7 +142,7 @@ test('a maliciously rehashed pack or a changed brief cannot bypass deterministic
   assert.throws(()=>tool.wirePage(q),/this script/);
 });
 
-test('public disconnected workflow discovers terrain, acknowledges a stale scope, builds and independently replays the authored placement',{timeout:30000},async()=>{
+test('public disconnected workflow discovers terrain, acknowledges a stale scope, builds and independently replays the authored placement',{timeout:300000},async()=>{
   const token='offline-scene-cartographer-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

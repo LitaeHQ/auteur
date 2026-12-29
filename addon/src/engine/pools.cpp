@@ -552,9 +552,10 @@ struct SimEnt {
     uint64_t model = 0;
 };
 
-uint32_t simMatched[3] = {}, simFilteredOut = 0, simUnknown = 0;  // of the last simCollect
+uint32_t simLive[3] = {}, simMatched[3] = {}, simFilteredOut = 0, simUnknown = 0;  // of the last simCollect
 void simCollect(const WalkOptions& o, std::vector<SimEnt>& peds, std::vector<SimEnt>& vehicles, std::vector<SimEnt>& objects) {
     simMatched[0] = simMatched[1] = simMatched[2] = 0;
+    simLive[0] = simLive[1] = simLive[2] = 0;
     simFilteredOut = simUnknown = 0;
     std::set<Ent> seen;
     std::vector<Ent> all;
@@ -564,6 +565,10 @@ void simCollect(const WalkOptions& o, std::vector<SimEnt>& peds, std::vector<Sim
     Ent me{};
     if (callEnt(nat::kPlayerPedId, nullptr, 0, &me) && me.valid()) {
         add(me);
+        // Everything the simulated game holds, as the pools of the game give it (tools/sim/truth/ops.h).
+        static const auto every = reinterpret_cast<int (*)(uint64_t*, int)>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "auteurSimEntities")));
+        std::vector<uint64_t> cells(every ? size_t(8192) : 0);
+        for (int i = 0, n = every ? every(cells.data(), int(cells.size() / 2)) : 0; i < n; ++i) add(Ent{cells[size_t(i) * 2], cells[size_t(i) * 2 + 1]});
         std::vector<Ent> nearby;
         simNearby(true, me, nearby);
         simNearby(false, me, nearby);
@@ -573,6 +578,7 @@ void simCollect(const WalkOptions& o, std::vector<SimEnt>& peds, std::vector<Sim
     for (Ent e : all) {
         if (!entityExists(e)) continue;
         const std::string kind = entityKind(e);
+        if (kind == "ped" || kind == "vehicle" || kind == "object") ++simLive[kind == "ped" ? 0 : kind == "vehicle" ? 1 : 2];
         std::vector<SimEnt>* into = kind == "ped" ? (o.peds ? &peds : nullptr)
                                     : kind == "vehicle" ? (o.vehicles ? &vehicles : nullptr)
                                     : kind == "object" ? (o.objects ? &objects : nullptr) : nullptr;
@@ -903,7 +909,7 @@ Json opPoolsWalk(const Json& req, std::string& err) {
         const bool simTruncated = simMatched[0] > peds.size() || simMatched[1] > vehicles.size() || simMatched[2] > objects.size();
         Json matchedJ = Json::object().set("peds", double(simMatched[0])).set("vehicles", double(simMatched[1])).set("objects", double(simMatched[2]));
         if (simTruncated) warnings.push_back("more entities matched than limit: the nearest are returned (counts.matched says how many)");
-        warnings.push_back("simulator: no engine pools; entities come from the player, the ledger and the nearby lists");
+        warnings.push_back("simulator: no engine pools; the entities are those of the simulated world");
         return envelope("verified", "engine.pools", "pools",
                         Json::object()
                             .set("peds", std::move(pArr))
@@ -911,6 +917,7 @@ Json opPoolsWalk(const Json& req, std::string& err) {
                             .set("objects", std::move(oArr))
                             .set("counts", std::move(counts))
                             .set("matched", std::move(matchedJ))
+                            .set("live", Json::object().set("peds", double(simLive[0])).set("vehicles", double(simLive[1])).set("objects", double(simLive[2])))
                             .set("filteredOut", double(simFilteredOut))
                             .set("unknownState", double(simUnknown))
                             .set("truncated", simTruncated)

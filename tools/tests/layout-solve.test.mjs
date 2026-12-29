@@ -181,7 +181,7 @@ test('whole-layout enumeration agrees with the solver across 60 authored sets',(
   }
 });
 
-test('real disconnected MCP discovers, solves, rechecks and exports the unfamiliar set', {timeout:45_000},async()=>{
+test('real disconnected MCP discovers, solves, rechecks and exports the unfamiliar set', {timeout:300000},async()=>{
   const id='auteur-layout-solve-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');

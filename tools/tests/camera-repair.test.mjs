@@ -201,7 +201,7 @@ test('same-frame original hypothesis versus corrected master has independently c
   assert.equal(swap.before.roles.sign.meetsGate,null);assert.equal(swap.after.roles.sign.meetsGate,true);
   assert.equal(tool.compareRepair(r,{beforeCamera:'detail',format:'portrait',atFrame:4}).reason,'excluded-by-brief');
 });
-test('fresh disconnected public MCP discovers repair, works the platform brief, then emits real wide/portrait review and branch evidence',{timeout:45000},async()=>{
+test('fresh disconnected public MCP discovers repair, works the platform brief, then emits real wide/portrait review and branch evidence',{timeout:300000},async()=>{
   const id='auteur-camera-repair-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

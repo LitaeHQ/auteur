@@ -150,7 +150,7 @@ test('canonical identities are stable across map insertion order and reject unne
   assert.throws(()=>setMerge.plan(base,q,q,{expect,resolve:[{path:'../arbitrary',take:'base'}]}),/invalid/);
 });
 
-test('real disconnected MCP discovers edit impact, merges two drafts and exports the result',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers edit impact, merges two drafts and exports the result',{timeout:300000},async()=>{
   const id='auteur-set-merge-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

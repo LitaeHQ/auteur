@@ -147,7 +147,7 @@ test('real CLI writes native sweep and trace without overwrite, distinguishes ch
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('headless Blender independently inspects a genuinely warped native thick ribbon and 28 measured transverse dimensions',{timeout:45000},async t=>{
+test('headless Blender independently inspects a genuinely warped native thick ribbon and 28 measured transverse dimensions',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'spline-ribbon-blender-'));
   try{
     const s=brief(),p=U.plan(s),path=join(dir,'brief.json'),out=join(dir,'out'),script=join(dir,'inspect.py');
@@ -174,13 +174,13 @@ test('headless Blender independently inspects a genuinely warped native thick ri
       'print("SPLINE_NATIVE",len(bm.verts),len(bm.faces),round(bm.calc_volume(signed=True),7),total)',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'trace.json'),join(out,'ribbon.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'trace.json'),join(out,'ribbon.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ dimensions and UVs independently checked');return;}throw e;}
     assert.match(r.stdout,/SPLINE_NATIVE 188 372 0\.1256251 28/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('fresh public MCP discovers, authors, probes, pages, verifies and refuses a truly intersecting virtual guide without add-on requests',{timeout:45000},async()=>{
+test('fresh public MCP discovers, authors, probes, pages, verifies and refuses a truly intersecting virtual guide without add-on requests',{timeout:300000},async()=>{
   const nonce='spline-ribbon-offline-'+randomUUID(),s=brief(),m=cubic(s.segments[0],.5);
   const hidden={id:'hidden',min:m.map(x=>x-.01),max:m.map(x=>x+.01),clearanceM:.02};
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);

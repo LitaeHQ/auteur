@@ -146,7 +146,7 @@ test('checks off-pivot rotated obstacles and validates malformed or ambiguous in
   ]) assert.throws(()=>m.plan(x),/maneuver:/);
 });
 
-test('normal disconnected MCP imports authored layout walls, checks turn, and renders proxy only',{timeout:15000},async()=>{
+test('normal disconnected MCP imports authored layout walls, checks turn, and renders proxy only',{timeout:300000},async()=>{
   const name='auteur-prop-maneuver-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

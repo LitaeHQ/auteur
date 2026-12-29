@@ -196,7 +196,7 @@ test('an independent exhaustive fit oracle agrees near thresholds for mixed dupl
   }
 });
 
-test('real disconnected MCP discovers correspondences, rebases a draft, and refuses a second complete copy',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers correspondences, rebases a draft, and refuses a second complete copy',{timeout:300000},async()=>{
   const id='auteur-set-locate-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

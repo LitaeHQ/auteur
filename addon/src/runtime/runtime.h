@@ -39,6 +39,13 @@ std::string runtimeConnClient(int connId, uint64_t connGen);
 // Who a connection is, for the answer to somebody who wants to end its work: client "name", or the number of one without.
 std::string runtimeWho(int connId, uint64_t connGen);
 const std::string& runtimeRequestClient();  // the label of the client whose request is being answered now ("" for none)
+// What stays in the game without an agent (mcp/resident/): its connections are named "stay:...", and may say in their hello
+// what they run ("stays"). While such a connection is there, what it made is not deleted or stopped by somebody else in
+// passing. runtimeStaysFor: what `owner` runs, when that is another than who asks now; "" when nothing stands in the way.
+void runtimeStays(int connId, uint64_t connGen, const std::string& title);
+void runtimeStaysGone(int connId, uint64_t connGen);
+std::string runtimeStaysFor(const std::string& owner);
+std::vector<std::string> runtimeStaying();  // the titles, for hello
 // The entities a named client's requests addressed by handle. What a client created is in the ledger; this is what
 // it acted on that it did not create (a passer-by it moved and animated). A handle counts when a request that
 // is not a plain listing carries it as text; the newest 512 per client are kept.
@@ -78,12 +85,16 @@ struct LedgerView {
     const std::vector<std::string>& tags;
     bool alive;
     double createdAtMs;
+    const std::string& client;
 };
 void ledgerForEach(const std::function<void(const LedgerView&)>& fn);
 // The ledger's file (Auteur.ledger): kept across a reload of the plugins, for the same game process.
 void ledgerRestore();
 void ledgerTick();
 void ledgerFlush();
+
+// A request of a client that went well: the last of each kind about an entity is kept (engine/scene_state.cpp).
+void sceneNote(const Json& req);
 
 // ---- Resource Leases & Appearance Policies --------------------------------------------------
 bool leaseAcquire(const std::string& key, int connId, uint64_t connGen, const std::string& ownerLabel, std::string& conflictErr);
@@ -132,6 +143,15 @@ bool finishOperation(AsyncOp& self, Json env);
 // request meanwhile; nothing else waits.
 Json settleLater(const std::string& op, const std::string& provider, const std::string& target, int connId, uint64_t connGen,
                  int frames, std::function<Json()> verify);
+// The same for an effect that may be there sooner: looked at in every frame, answered as soon as it is verified, after `frames` in any case.
+Json settleSoon(const std::string& op, const std::string& provider, const std::string& target, int connId, uint64_t connGen,
+                int frames, std::function<Json()> verify);
+// Something that was answered as done and did not last: told to every client with its next answer.
+void lateNotice(const std::string& text);
+// Somebody who stood at `at` when a call answered: watched for `ms` more, and a fall from there is told the same way. 0 ms ends the watch.
+void lateFall(Ent e, Vec3 at, double ms);
+// The conditions of `holder` ("conds", as in an "until") now: `missing` is the first that does not hold, -1 when all do. false: they cannot be read.
+bool condsHold(const Json& holder, int& missing, std::string& err);
 Json operationGet(const std::string& id, std::string& err);
 Json operationCancel(const std::string& id, std::string& err);
 Json operationList();
@@ -181,6 +201,8 @@ bool startRuntimeOp(const std::string& op, const Json& req, int connId, uint64_t
 bool pollRuntimeOp(const std::string& opId, Json& resultOut, std::string& errOut);
 void cancelRuntimeOp(const std::string& opId);
 Json dispatchRuntimeOp(const std::string& op, const Json& req, int connId, uint64_t connGen, std::string& err);
+// What the simulator's ViceHook.dll answers in place of the game's memory. false: it has no answer, or this is the game.
+bool simAnswers(const std::string& op, const Json& req, Json& res, std::string& err);
 
 // ---- Subsystem Handlers (implemented in engine/*.cpp & runtime/*.cpp) -----------------------
 // Capabilities
@@ -339,6 +361,10 @@ Json opObjectMethods(const Json& req, std::string& err);
 // Calls an engine method of the managed object at obj (this is added in front of args). method: a name ("SetEntity"),
 // its hash ("0x..."), or a slot number. out16 receives the result cells; info describes the method that ran.
 bool engineMethodCall(uint64_t obj, const Json& method, const uint64_t* args, size_t nargs, uint64_t* out16, Json& info, std::string& err);
+// An object that a native without arguments makes, kept alive for a module: made, where it is on this frame (0: nowhere), let go.
+bool heldMake(uint64_t native, uint64_t (&holder)[4], std::string& why);
+uint64_t heldAt(const uint64_t (&holder)[4]);
+void heldDrop(uint64_t (&holder)[4]);
 Json opAnimDictionary(const Json& req, std::string& err);
 Json opAnimPlay(const Json& req, std::string& err);
 Json opAnimState(const Json& req, std::string& err);

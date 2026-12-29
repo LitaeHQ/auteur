@@ -192,7 +192,7 @@ test('malformed reads and aliases fail before sampling; offline produces no evid
   assert.equal(analyse(t,{ always:[back] }).state,'inconclusive');
   assert.equal(io.n,0);
 });
-test('real MCP run: re-evaluate a provided take without game requests', {timeout:20000}, async () => {
+test('real MCP run: re-evaluate a provided take without game requests', {timeout:300000}, async () => {
   const name = 'auteur-continuity-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');

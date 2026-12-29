@@ -59,8 +59,11 @@ return r
 
 ## Which materials take a colour
 
-The game's 36,457 props carry 220 kinds of material. `entity.setMaterial({ color })` gives 215 of them any RGB. On 189
-that was seen in a picture of their own; for the other 26 it follows from the same rule and was not seen:
+This is about the solid colour of `setMaterial`. To keep grain, weave, holes and gloss, use [`entity.color`](color.md).
+
+The game's 36,457 props carry 220 kinds of material. `entity.setMaterial({ color })` gives 214 of them any RGB. On 207
+that was seen in a picture. The other seven follow the same rule, but the game drew nothing of them to see it on (the glass of
+mirrors, fish and duckweed in swarms, some stand-ins for far away):
 
 | Material | How | What to know |
 |---|---|---|
@@ -74,7 +77,7 @@ that was seen in a picture of their own; for the other 26 it follows from the sa
 
 Not possible: numbers that the game prints (`signs`, `signs_emissive`: 97 props) and icons of the map (`radar`: 12). Their colour
 lies in the points of the model, or they have no material that can be drawn. Woven clothes on a person are refused as well:
-another material makes them lose their shape. `materials.palette` takes the textures and lights; use `setMaterial` for the
+another material makes them lose their shape. `person.color` dyes them. `materials.palette` takes the textures and lights; use `setMaterial` for the
 others.
 
 `node tools/data/material-families.mjs <folder>` writes the table of all 220 again, from lists of the game's files and of what

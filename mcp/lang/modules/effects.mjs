@@ -28,7 +28,7 @@ export function install(ctx) {
     if (typeof effect !== 'string' || !effect.trim()) throw new GtaError(`fx.play: the effect is a word (${WORDS.slice(0, 12).join(', ')}...) or a name from fx.list("words").`);
     const e = effectOf(effect);
     if (!e) {
-      const near = findEffects(effect, { max: 5 }).map(x => x.name);
+      const near = findEffects(effect, { max: 3 }).map(x => x.name);
       throw new GtaError(`fx.play: no effect fits "${effect}". ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/data/extract-assets.mjs effects.'}`);
     }
     noLostOptions(arguments[1], ['at', 'on'], 'fx.play', GtaError);
@@ -83,7 +83,7 @@ export const checks = [
       await expect(JSON.stringify([a, b, c, on, later, s, left]), a.state === "verified" && a.kind === "lasting" && b.kind === "burst" && b.state === "dispatched" && c.entity && on.length === 3 && !later.find(f => f.fx === a.fx)?.playing && later.find(f => f.fx === c.fx).playing && s.stopped === 1 && !left.length); return true` },
   { name: 'black smoke shows in the picture and is gone at once with now: true', in: ['game'], changes: true, code: `
       const p = await me.pos(), at = [p[0], p[1] + 5, p[2] - 0.9], box = [0.3, 0.5, 0.7, 0.85], pics = {}, dir = (await capture.status()).outDir;
-      await cam.lookAt([at[0], at[1], at[2] + 0.3], { distance: 3, height: 7 }); await sleep(700); // from above, and only the grass of it: a car can pass behind
+      await cam.lookAt([at[0], at[1], at[2] + 0.3], { distance: 3, height: 7 }); await cam.steady({ box }); // from above, and only the grass of it: a car can pass behind
       const pic = async n => { pics[n] = (await shot({ format: "png", maxWidth: 480, overlay: false, fresh: true, attach: false, save: dir + "/check-fx-" + n + ".png" })).saved; };
       let s; try { await pic("before"); const f = await fx.play("black smoke", { at, seconds: 0, scale: 2.5 }); await sleep(1800); await pic("during"); s = await fx.stop(f, { now: true }); await sleep(300); await pic("after"); } finally { await fx.stop("all", { now: true }); await cam.release(); }
       const d = vision.diff(pics.before, pics.during, box).fraction, e = vision.diff(pics.before, pics.after, box).fraction; log(d, e); await expect(JSON.stringify([d, e, s]), d > 0.05 && e < 0.01 && s.state === "verified" && s.stopped === 1); return true` },
@@ -96,6 +96,7 @@ export const checks = [
         await expect("only the one named stopped", s.stopped === 1 && one.includes(a.fx) && !one.includes(b.fx)); return true;
       } finally { await fx.stop(a, { now: true }); await fx.stop(b, { now: true }).catch(() => {}); }` },
   { name: 'effects are found by words, and what is none is refused', in: ['game', 'offline'], code: `
+      if (!fx.list("water splash", { max: 200 }).length) return { notApplicable: "the names of the game's effects are not on this computer: node tools/data/extract-assets.mjs effects reads them" };
       let n = 0; for (const f of [() => fx.play("qzxv nothing"), () => fx.play("smoke", { seconds: -1 }), () => fx.play("smoke", { at: [0, 0, 0], on: me }), () => fx.play("smoke", { scale: 0 })]) { try { await f(); } catch { n++; } }
       const l = fx.list("water splash"); await expect(JSON.stringify([n, l.length]), n === 4 && l.length > 5 && l[0].effect.includes("/") && fx.list().length > 40); return true` },
 ];

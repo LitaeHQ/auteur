@@ -244,7 +244,7 @@ export const checks = [{
       try {
         await car.put(driver, "driver"); await car.put(me, "passenger");
         const r = await journey.drive(driver, car, stops.map(at => ({ at, radiusM: 20 })), { passenger: me, speedKmh: 45, timeoutMs: 150000, stallMs: 30000 });
-        log(r.reached, r.reason, r.elapsedMs);
+        log(r.reached, r.reason, r.elapsedMs, r.legs.map(l => [Math.round(l.startM), Math.round(l.nearestM), l.last && [l.last.pos.map(v => Math.round(v * 10) / 10), Math.round(l.last.distanceM), Math.round(l.last.headingDeg)], l.task]), stops);
         return r.arrived && r.reached === 3;
       } finally { await me.leave().catch(() => {}); await driver.delete(); await car.delete(); await me.teleport(home); }` },
 ];

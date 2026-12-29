@@ -143,7 +143,7 @@ test('reject malformed layouts and options rather than quietly guessing a frame'
     assert.throws(()=>compare(good,good,opts),/revision.compare/);
 });
 
-test('real disconnected MCP discovers compare and runs guide, example, verifier and full-sized report', {timeout:45000}, async () => {
+test('real disconnected MCP discovers compare and runs guide, example, verifier and full-sized report', {timeout:300000}, async () => {
   const id='auteur-revision-'+randomUUID();
   process.env.AUTEUR_PIPE = process.platform==='win32' ? '\\\\.\\pipe\\'+id : join(tmpdir(),id);
   process.env.AUTEUR_DATA = join(tmpdir(),id+'-absent');

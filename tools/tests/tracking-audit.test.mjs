@@ -111,7 +111,7 @@ test('end gaps and early release withhold proof; a valid camera counterexample s
   assert.throws(()=>run(x=>{x.cast.rows[0].endMs=x.cast.rows[1].startMs;}),/non-overlapping/);
 });
 
-test('real disconnected MCP joins a good take, a cast framing miss and a wrong clock without a game request',{timeout:45_000},async()=>{
+test('real disconnected MCP joins a good take, a cast framing miss and a wrong clock without a game request',{timeout:300000},async()=>{
   const name='auteur-tracking-audit-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

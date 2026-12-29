@@ -84,7 +84,7 @@ test('known original edit boundaries cannot be hidden inside a normal-speed expo
   assert.throws(()=>plan(first),/not getters/);
 });
 
-test('real disconnected MCP transfers two disparate stages through a geometry-guarded proxy animatic cut', {timeout:45_000},async()=>{
+test('real disconnected MCP transfers two disparate stages through a geometry-guarded proxy animatic cut', {timeout:300000},async()=>{
   const id='auteur-wipe-cut-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

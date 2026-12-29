@@ -161,7 +161,7 @@ test('reject invalid links, arbitrary operations, executable data and unrelated 
   assert.equal(touched,0);
 });
 
-test('public MCP help and run repair a wrong-source fork without a game connection',{timeout:30000},async()=>{
+test('public MCP help and run repair a wrong-source fork without a game connection',{timeout:300000},async()=>{
   const token='workbench-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

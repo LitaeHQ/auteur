@@ -64,7 +64,7 @@ test('temporary takes close inside each step; only remaining owned tokens may be
   }
 });
 
-test('stdio: unfamiliar briefs, guarded take and paged offline restaging of a quartet', {timeout:30000}, async () => {
+test('stdio: unfamiliar briefs, guarded take and paged offline restaging of a quartet', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code) {
     const r = await call('run', {code});

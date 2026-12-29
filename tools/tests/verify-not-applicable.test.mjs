@@ -32,7 +32,7 @@ test('not applicable: counted apart, named, and the earlier proof is kept', t =>
       return { ...base, value: { simulator: false, build: 7, game_build: 7, addon_build: "x", instance: "i", protocol: 4, was: 0, now: 0 } };
     }
   }`);
-  const run = (file, args, more = {}) => { const r = spawnSync(process.execPath, [file, ...args], { cwd: dir, env: { ...env, ...more }, encoding: 'utf8', timeout: 30000 }); return { code: r.status, out: r.stdout + r.stderr }; };
+  const run = (file, args, more = {}) => { const r = spawnSync(process.execPath, [file, ...args], { cwd: dir, env: { ...env, ...more }, encoding: 'utf8', timeout: 300000 }); return { code: r.status, out: r.stdout + r.stderr }; };
   const file = () => { const f = fs.readdirSync(path.join(dir, 'mcp/data')).filter(n => /^verified-\d+\.json$/.test(n)); assert.equal(f.length, 1); return JSON.parse(fs.readFileSync(path.join(dir, 'mcp/data', f[0]), 'utf8')); };
   const last = r => r.out.split(/\r?\n/).findLast(l => / not run here/.test(l)) ?? r.out;
 

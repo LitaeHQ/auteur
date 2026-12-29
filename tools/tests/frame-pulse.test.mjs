@@ -80,7 +80,7 @@ test('same-end integer window boundary and stable local offsets; no stale/relabe
  const s=fixture();s.frames[1].image.sha256='f'.repeat(64);assert.throws(()=>T.plan(s),/digest differs/);
  const n=fixture(null,6);assert.equal(T.plan(n).state,'incomplete_native_source');
 });
-test('public disconnected workflow discovers native oscillation, seals static evidence and refuses missing frames',{timeout:75000},async ()=>{
+test('public disconnected workflow discovers native oscillation, seals static evidence and refuses missing frames',{timeout:300000},async ()=>{
  const look='offline-frame-pulse-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

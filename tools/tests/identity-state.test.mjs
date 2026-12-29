@@ -59,7 +59,9 @@ if (process.env.STATE_CLIENT) {
   });
   test('it outlives the client that wrote it, killed in the middle of writing too, and nobody is kept from writing after that', async () => {
     const dir = folder(), [a, b] = await two(dir);
-    await a.set('kept', { n: 7 }); a.burst(['busy'], 'a', 100000).catch(() => {}); await new Promise(r => setTimeout(r, 150)); await a.kill();
+    await a.set('kept', { n: 7 }); a.burst(['busy'], 'a', 100000).catch(() => {});
+    while (!await b.get('busy')) await new Promise(r => setTimeout(r, 20));  // it is writing now
+    await a.kill();
     const late = await client(dir), busy = await late.get('busy');
     assert.deepEqual(await late.get('kept'), { n: 7 }); assert.equal(busy.long, 'a'.repeat(20000));
     await b.set('busy', 1); assert.equal(await late.get('busy'), 1); assert.deepEqual((await late.keys()).sort(), ['busy', 'kept']);

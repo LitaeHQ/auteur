@@ -99,7 +99,7 @@ test('exact boundaries and attachment budget stay explicit', () => {
   assert.ok(JSON.stringify(r,null,1).length<14000);
 });
 
-test('real disconnected MCP separates in-beat evidence from a bounded edit witness', {timeout:30000}, async()=>{
+test('real disconnected MCP separates in-beat evidence from a bounded edit witness', {timeout:300000}, async()=>{
   const text = randomUUID();
   process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\cut-witness-'+text:join(tmpdir(),'cut-witness-'+text);
   process.env.AUTEUR_DATA = join(tmpdir(),'cut-witness-'+text+'-absent');

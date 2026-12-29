@@ -57,7 +57,7 @@ function decode(file,n,count,expectedMask,format){
   const base=['-hide_banner','-v','error','-nostdin','-protocol_whitelist','file,pipe','-f','wav','-i',file];
   const info=spawnSync('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-f','wav','-i',file,
     '-show_entries','stream=codec_name,channels,sample_rate,channel_layout,bits_per_sample,time_base,duration_ts','-of','json'],
-    {encoding:'utf8',timeout:30000,maxBuffer:512*1024,windowsHide:true});
+    {encoding:'utf8',timeout:300000,maxBuffer:512*1024,windowsHide:true});
   need(!info.error&&info.status===0,'independent '+format+' WAVE reader failed: '+String(info.error??info.stderr??'').trim().slice(0,480));
   const result=JSON.parse(info.stdout)?.streams,stream=result?.[0];
   need(result?.length===1&&stream.codec_name==='pcm_s24le'&&stream.channels===n&&Number(stream.sample_rate)===hz&&
@@ -66,7 +66,7 @@ function decode(file,n,count,expectedMask,format){
   const header=readFileSync(file).subarray(0,68);
   need(header.readUInt32LE(40)===expectedMask&&header.subarray(44,60).equals(guid),'written PCM channel mask or subformat differs');
   const raw=spawnSync('ffmpeg',[...base,'-map','0:a:0','-c:a','pcm_s24le','-f','s24le','pipe:1'],
-    {timeout:40000,maxBuffer:17*1024*1024,windowsHide:true});
+    {timeout:300000,maxBuffer:17*1024*1024,windowsHide:true});
   need(!raw.error&&raw.status===0&&raw.stdout.length===3*n*count,'independent '+format+' PCM decoded sample count differs');
   return raw.stdout;
 }

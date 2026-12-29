@@ -2,6 +2,7 @@
 
 # This machine: where the game is, private notes and originals
 auteur.local.json
+auteur.setup.json*
 .local/
 
 # Build output: the simulator, the addon's objects
@@ -16,6 +17,8 @@ addon/build-*/
 *.dll
 *.exe
 *.asi
+# Shapes of our own that a check draws: not what a compiler makes.
+!tools/tests/fixtures/shapes/*.obj
 
 # External tool binaries (OpenRage, vicerpf): downloaded, never committed
 tools/ext/

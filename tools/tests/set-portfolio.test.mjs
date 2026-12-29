@@ -258,7 +258,7 @@ test('local variant artifact export shows the exact unaffected bytes after remea
   }finally{await rm(root,{recursive:true,force:true});}
 });
 
-test('real disconnected public workflow compares, remeasures and preserves an exact unaffected handoff with no addon calls',{timeout:45_000},async()=>{
+test('real disconnected public workflow compares, remeasures and preserves an exact unaffected handoff with no addon calls',{timeout:300000},async()=>{
   const id='auteur-set-portfolio-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

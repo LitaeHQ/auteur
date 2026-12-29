@@ -59,7 +59,8 @@ export function install(ctx) {
   const nameOf = h => { const n = parseInt(h, 16) >>> 0; const w = files.weaponList().find(x => x.hash === n); return w ? w.name : h; };
 
   async function weaponId(weapon) {
-    const rec = await E.resolve('weapon', weapon).catch(() => null);
+    // A word that is no weapon would go to the game as it is, and come back as "could not be given". The game's own names pass.
+    const rec = await E.resolve('weapon', weapon).catch(e => { if (typeof weapon === 'string' && !/^(?:0x|\w*_)/i.test(weapon.trim()) && files.weaponList().length) throw e; return null; });
     const idStr = rec ? String(rec.hash || rec.id || '') : (typeof weapon === 'string' ? weapon.trim() : '');
     let id = null;
     if (/^0x[0-9a-f]{1,8}$/i.test(idStr)) id = parseInt(idStr, 16);
@@ -71,6 +72,7 @@ export function install(ctx) {
   }
 
   async function give(ped, who, weapon, { equip = true, fillAmmo = true, count = 1, fit = 'auto' } = {}) {
+    if (weapon === undefined || weapon === null) throw new GtaError(`${who}.give takes the name of a weapon, and got ${weapon}. facts.weapons() lists them.`);
     const w = await weaponId(weapon);
     if ((s.h.protocol || 3) < 4) throw new GtaError(`${who}.give("${w.name}"): the weapon could not be given (the addon that is running has no ped.giveWeapon operation).`);
     let r, viaItem = false;
@@ -97,8 +99,10 @@ export function install(ctx) {
       throw new GtaError(`${who}.give("${w.name}"): the weapon could not be given (${(r && r.reason) || 'no answer'}).`);
     }
     if (!r.ok) {
-      if (phase === 'land' && who === 'me') r.reason = `${r.reason}. Where the game allows no weapons (bars, shops, homes and their surroundings) it adds none and lets none be drawn: try it in the open`;
-      throw new GtaError(`${who}.give("${w.name}") ${r.state} in phase "${phase || '?'}": ${r.reason || r.state}${r.warnings && r.warnings.length ? ' (' + r.warnings.join('; ') + ')' : ''}${v.task ? '. Gives sent: ' + v.task.issued + ', last fit ' + v.task.fit + (v.task.status !== undefined ? ', last task status ' + v.task.status : '') : ''}${v.phases ? '. Phases (ms): ' + v.phases.map(x => x.phase + ' ' + x.ms).join(', ') : ''}`);
+      if (phase === 'land' && who === 'me' && !v.seated) r.reason = `${r.reason}. Where the game allows no weapons (bars, shops, homes and their surroundings) it adds none and lets none be drawn: try it in the open`;
+      // How it went is for who looks for the cause: in the log, so that the error itself stays short enough to read.
+      if (v.task || v.phases) s.logs.push(`${who}.give("${w.name}"):${v.task ? ` gives sent ${v.task.issued}, last fit ${v.task.fit}${v.task.status !== undefined ? `, last task status ${v.task.status}` : ''};` : ''}${v.phases ? ` phases (ms) ${v.phases.map(x => x.phase + ' ' + x.ms).join(', ')}` : ''}`);
+      throw new GtaError(`${who}.give("${w.name}") ${r.state} in phase "${phase || '?'}": ${r.reason || r.state}${r.warnings && r.warnings.length ? ' (' + r.warnings.join('; ') + ')' : ''}`);
     }
     const out = {
       weapon: w.name, hash: v.weapon, kind: v.kind, carried: !!v.carried, has: !!v.has, equipped: !!v.equipped, current: v.current,
@@ -170,7 +174,7 @@ export function install(ctx) {
 }
 
 // ---- checks ------------------------------------------------------------------------------------------------------
-// In the simulator the player starts with a Klose K17 (40 of 250), Sticky Bombs (2 of 25), a Combat Knife and Flash
+// In the simulator the player starts with a Klose K17 (40 of 100), Sticky Bombs (2 of 5), a Combat Knife and Flash
 // Grenades whose maximum the game "does not report" (tools/sim/ext/w2.inc). The grant itself cannot run there.
 const SIM_PISTOL = '"0x5875B5DC"', SIM_STICKY = '"0x25EAE03C"', SIM_KNIFE = '"0x4969611C"', SIM_FLASH = '"0x82ACE2D4"', SIM_RIFLE = '"0xD20C3144"';
 const ammoIndependent = 'const ind = async (h, type) => { const a = await me.ammo(h); const n = await native.GET_PED_AMMO_BY_TYPE(me, parseInt(type, 16)); return { a, n } };';
@@ -190,9 +194,9 @@ export const checks = [
   { name: 'game: ammo without a name is about the weapon in the hand', in: ['game'], changes: true,
     code: `const [x, y, z] = await me.pos(), p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { at: [x + 3, y, z] }); try { const none = await p.ammo(), g = await p.give("pistol"); await sleep(600); const some = await p.ammo(), same = await p.ammo("pistol"); log(none, some, same); return none.weapon === null && none.count === 0 && none.state === "verified" && some.weapon === g.hash && some.count === same.count && some.count > 0 && some.equipped; } finally { await p.delete(); }` },
   { name: 'a carried gun: ammo told, equipped read from the game', in: ['sim'], changes: true,
-    code: `${ammoIndependent} const g = await me.give(${SIM_PISTOL}); const { a, n } = await ind(${SIM_PISTOL}, g.ammo.type); log(g.state, JSON.stringify(g.ammo), JSON.stringify(g.settle)); return g.state === "verified" && g.alreadyCarried && g.ammo.before === 40 && g.ammo.after === 250 && g.ammo.max === 250 && g.ammo.filled && a.count === 250 && n === 250 && g.equipped && g.current === "0x5875B5DC" && a.equipped && g.settle.by === "current-weapon+weapon-object"` },
+    code: `${ammoIndependent} const g = await me.give(${SIM_PISTOL}); const { a, n } = await ind(${SIM_PISTOL}, g.ammo.type); log(g.state, JSON.stringify(g.ammo), JSON.stringify(g.settle)); return g.state === "verified" && g.alreadyCarried && g.ammo.before === 40 && g.ammo.after === 100 && g.ammo.max === 100 && g.ammo.filled && a.count === 100 && n === 100 && g.equipped && g.current === "0x5875B5DC" && a.equipped && g.settle.by === "current-weapon+weapon-object"` },
   { name: 'a carried throwable: ammo and equip without a weapon object', in: ['sim'], changes: true,
-    code: `${ammoIndependent} const g = await me.give(${SIM_STICKY}); const { a, n } = await ind(${SIM_STICKY}, g.ammo.type); log(g.kind, JSON.stringify(g.ammo), JSON.stringify(g.settle)); return g.state === "verified" && g.kind === "throwable" && g.ammo.after === 25 && a.count === 25 && n === 25 && g.equipped && g.settle.by === "current-weapon"` },
+    code: `${ammoIndependent} const g = await me.give(${SIM_STICKY}); const { a, n } = await ind(${SIM_STICKY}, g.ammo.type); log(g.kind, JSON.stringify(g.ammo), JSON.stringify(g.settle)); return g.state === "verified" && g.kind === "throwable" && g.ammo.after === 5 && a.count === 5 && n === 5 && g.equipped && g.settle.by === "current-weapon"` },
   { name: 'a melee weapon says it has no ammo', in: ['sim'], changes: true,
     code: `const g = await me.give(${SIM_KNIFE}); log(JSON.stringify(g.ammo)); return g.state === "verified" && g.kind === "melee" && /no ammo type/.test(g.ammo.skipped) && g.ammo.filled === false && g.equipped` },
   { name: 'an unknown maximum is said, with what was written and kept', in: ['sim'], changes: true,
@@ -201,18 +205,18 @@ export const checks = [
     code: `const before = (await me.ammo(${SIM_PISTOL})).count; await native.SET_PED_AMMO_BY_TYPE(me, parseInt((await me.ammo(${SIM_PISTOL})).type, 16), 12, 0); const g = await me.give(${SIM_PISTOL}, { fillAmmo: false }); log(before, JSON.stringify(g.ammo)); return /not asked/.test(g.ammo.skipped) && g.ammo.before === 12 && g.ammo.after === 12 && (await me.ammo(${SIM_PISTOL})).count === 12` },
   { name: 'two grants to one ped at once run one after the other', in: ['sim'], changes: true,
     code: `const [x, y] = await Promise.all([me.give(${SIM_PISTOL}), me.give(${SIM_STICKY})]); const cur = (await me.ammo(${SIM_STICKY})).current; log(x.elapsedMs, y.elapsedMs, JSON.stringify(y.warnings)); return x.state === "verified" && y.state === "verified" && (y.warnings || []).some(w => /waited/.test(w)) && cur === "0x25EAE03C"` },
-  { name: 'a grant the simulator cannot make says why, not that it worked', in: ['sim'], changes: true,
-    code: `try { await me.give("0xC24E18BF"); return "it claimed a grant" } catch (e) { log(e.message); return /could not be given/.test(e.message) && /simulator/.test(e.message) }` },
-  { name: 'another ped: ammo read for a weapon it lacks, and a grant the simulator cannot make', in: ['sim'], changes: true,
-    code: `const p = await spawn.ped("cs_mandy"); let a, why = ""; try { a = await p.ammo(${SIM_PISTOL}); try { await p.give(${SIM_PISTOL}); why = "it claimed a grant"; } catch (e) { why = e.message; } } finally { await p.delete(); } log(JSON.stringify(a), why); return a.carried === false && a.has === false && a.equipped === false && a.kind === "gun" && /^ped\\.give/.test(why) && /could not be given/.test(why) && /simulator/.test(why)` },
+  { name: 'a grant that cannot be made says why, not that it worked', in: ['sim'], changes: true,
+    code: `try { await me.give("0x12345678"); return "it claimed a grant" } catch (e) { log(e.message); return /could not be given|no weapon|is not a weapon/.test(e.message) && (await me.ammo("0x12345678").catch(() => null))?.carried !== true }` },
+  { name: 'another ped: ammo read for a weapon it lacks, and there once it was given', in: ['sim'], changes: true,
+    code: `const p = await spawn.ped("cs_mandy"); try { const a = await p.ammo(${SIM_PISTOL}), g = await p.give(${SIM_PISTOL}), b = await p.ammo(${SIM_PISTOL}); log(JSON.stringify([a, g.state, b])); return a.carried === false && a.has === false && a.equipped === false && a.kind === "gun" && g.carried === true && b.carried === true && b.count > 0 } finally { await p.delete(); }` },
   { name: 'Ped.give on a ped reference (the player, typed as a Ped) fills a carried weapon', in: ['sim'], changes: true,
-    code: `const p = await entity(await me.ref()); const g = await p.give(${SIM_PISTOL}); log(p.constructor.name, g.state, JSON.stringify(g.ammo)); return p.constructor.name === "Ped" && g.alreadyCarried && g.carried && g.ammo.after === 250 && g.state === "verified"` },
+    code: `const p = await entity(await me.ref()); const g = await p.give(${SIM_PISTOL}); log(p.constructor.name, g.state, JSON.stringify(g.ammo)); return p.constructor.name === "Ped" && g.alreadyCarried && g.carried && g.ammo.after === 100 && g.state === "verified"` },
   { name: 'seated in a vehicle: a long gun is carried, not drawn, and the answer says why', in: ['sim'], changes: true,
     code: `await me.give(${SIM_KNIFE}); const v = await spawn.vehicle("emerus", { inside: true }); let g, h; try { g = await me.give(${SIM_RIFLE}); h = await me.give(${SIM_PISTOL}); } finally { await me.leave(); await v.delete(); } log(g.state, g.seated, JSON.stringify(g.unconfirmed), "|", h.state, JSON.stringify(h.unconfirmed)); return g.state === "partial" && g.seated && g.carried && !g.equipped && !g.equipRequests && (g.unconfirmed || []).some(u => /seated in a vehicle/.test(u)) && h.state === "partial" && !h.equipped && h.equipRequests === 3 && (h.unconfirmed || []).some(u => /ignored 3 equip requests/.test(u) && /seated/.test(u))` },
   { name: 'on foot again: the long gun is drawn and verified', in: ['sim'], changes: true,
     code: `await me.give(${SIM_KNIFE}); const g = await me.give(${SIM_RIFLE}); log(g.state, g.seated, JSON.stringify(g.settle)); return g.state === "verified" && !g.seated && g.equipped && g.ammo.after === 300` },
   { name: 'ped tasks answer what they read back', in: ['sim'], changes: true,
-    code: `const p = await spawn.ped("cs_mandy"); const h = await p.hold(); const b = await p.behavior({ movement: 2, range: 0 }); const b2 = await p.behavior({ ability: 2 }); const rel = await p.release(); const st = await p.stop(); const c = await p.calm(); await p.delete(); log(h.state, JSON.stringify(h.verification.unconfirmed.map(u => u.what)), b.state, b2.state, rel.state, st.state, c.state); return h.state === "partial" && h.value.observed.frozen === true && h.value.observed.eventsBlocked === true && h.verification.unconfirmed.some(u => u.what === "keepTask") && b.state === "verified" && b2.state === "dispatched" && rel.value.observed.unfrozen === true && st.state === "verified" && c.value.observed.notFleeing === true && c.state === "partial"` },
+    code: `const p = await spawn.ped("cs_mandy"); const h = await p.hold(); const b = await p.behavior({ movement: 2, range: 0 }); const b2 = await p.behavior({ ability: 2 }); const rel = await p.release(); const st = await p.stop(); const c = await p.calm(); await p.delete(); log(h.state, JSON.stringify(h.verification.unconfirmed.map(u => u.what)), b.state, b2.state, rel.state, st.state, c.state); return h.state === "verified" && h.value.observed.frozen === true && h.value.observed.eventsBlocked === true && !h.verification.unconfirmed.length && b.state === "verified" && b2.state === "verified" && rel.value.observed.unfrozen === true && st.state === "verified" && c.value.observed.notFleeing === true && c.state === "verified"` },
 
   // ---- in the game (the coordinator runs these one at a time; each grant is logged before it is sent) ----
   { name: 'game: grant a gun', in: ['game'], changes: true, code: liveGrant('gun', '"0x5875B5DC"') },

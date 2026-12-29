@@ -185,7 +185,7 @@ bool Mp4Writer::tryOpen(const std::wstring& path, int fps, bool hw, std::string&
     HRESULT hr = MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.get(), w.put());
     if (FAILED(hr)) { why = "cannot create " + narrow(path) + ": " + hresultText(hr); return false; }
     // About 0.1 bit per pixel per frame: clean enough for a person to judge a scene, a few MB a minute at 720p.
-    bitrate = std::clamp(int(double(W) * H * fps * 0.1), 1500000, 20000000);
+    bitrate = askBitrate ? askBitrate : std::clamp(int(double(W) * H * fps * 0.1), 1500000, 20000000);
     winrt::com_ptr<IMFMediaType> vo, vi, ao, ai;
     MFCreateMediaType(vo.put());
     vo->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);

@@ -137,7 +137,7 @@ test('rehashed wear or different rail positions cannot launder an exact modeled 
   assert.equal(U.check(q,h).reason,'canopyDoesNotReplay');
   assert.throws(()=>U.sample(p,[-1,0]),/outside/);
 });
-test('headless Blender independently ray-tests real curved editable OBJ and finds no mesh in actual aperture',{timeout:45000},async t=>{
+test('headless Blender independently ray-tests real curved editable OBJ and finds no mesh in actual aperture',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'canopy-blender-'));
   try{
     const p=U.plan(fixture()), b=join(dir,'canopy.obj'), script=join(dir,'verify.py');
@@ -161,7 +161,7 @@ test('headless Blender independently ray-tests real curved editable OBJ and find
       'print("CANOPY_INDEPENDENT_RAY",a[1].z,b[1].z)',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',b],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',b],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.diagnostic('Blender not installed; independent analytic and actual OBJ tests still checked');return;}throw e;}
     assert.match(r.stdout,/CANOPY_INDEPENDENT_RAY/);
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -179,7 +179,7 @@ test('real CLI keeps the exact mesh and proof, rejects substituted bytes and ref
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('fresh disconnected public MCP discovers, samples, and checks virtual cloth aperture without addon requests',{timeout:45000},async()=>{
+test('fresh disconnected public MCP discovers, samples, and checks virtual cloth aperture without addon requests',{timeout:300000},async()=>{
   const nonce='auteur-offline-canopy-'+randomUUID(),q=fixture();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';

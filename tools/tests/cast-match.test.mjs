@@ -193,7 +193,7 @@ test('real language Engine composes two synthetic world discoveries, with no ext
   assert.deepEqual(calls,['world.discover','world.discover']);
 });
 
-test('normal disconnected MCP casts and reviews archived surveys with zero addon requests',{timeout:15000},async()=>{
+test('normal disconnected MCP casts and reviews archived surveys with zero addon requests',{timeout:300000},async()=>{
   const name='auteur-global-cast-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

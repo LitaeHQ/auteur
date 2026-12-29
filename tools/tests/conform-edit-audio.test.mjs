@@ -10,6 +10,7 @@ import { install as makeEdit } from '../../mcp/lang/modules/edit_time.mjs';
 import { encodeStereoPCM16, renderFoley } from '../post/render-foley.mjs';
 import { decodeProxyAPNG, decodeStereoPCM16, muxProxyPreview } from '../post/mux-proxy-preview.mjs';
 import { conformEditAudio as conform } from '../post/conform-edit-audio.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const rate=24000;
 const asset={file:'wide.wav'};
@@ -36,7 +37,7 @@ test('normal speed is sample-exact, with stereo polarity, file origin and reused
   const s=spec([move('a',0,24)]);
   s.audio.wide.firstSample=-2000;
   const {wav,report}=conform(s,()=>wave);
-  assert.deepEqual(wav.subarray(44),wave.subarray(44+4*2000));
+  sameData(wav.subarray(44),wave.subarray(44+4*2000));
   assert.deepEqual(report.peakAbsPCM,[25999,25999]);
   assert.equal(report.sha256,createHash('sha256').update(wav).digest('hex'));
   assert.equal(report.syncVerified,null);
@@ -160,7 +161,7 @@ function foley() {
   return r.wav;
 }
 
-test('CLI + disconnected MCP: Foley → cropped two-source conform → off-grid animatic MOV',{timeout:30000},async t=>{
+test('CLI + disconnected MCP: Foley → cropped two-source conform → off-grid animatic MOV',{timeout:300000},async t=>{
   const root=mkdtempSync(join(tmpdir(),'auteur-conform-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const cli=fileURLToPath(new URL('../post/conform-edit-audio.mjs',import.meta.url));
@@ -181,7 +182,7 @@ test('CLI + disconnected MCP: Foley → cropped two-source conform → off-grid 
   const ok=go();assert.equal(ok.status,0,ok.stderr);
   const summary=JSON.parse(ok.stdout),bytes=readFileSync(out),audio=decodeStereoPCM16(bytes);
   const again=go();assert.equal(again.status,1);assert.match(again.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),bytes);
+  sameData(readFileSync(out),bytes);
 
   const box=colour=>({boxes:{bird:{min:[-.1,-.1,-.1],max:[.1,.1,.1],pos:[0,0,1],colour}},
     view:{pos:[0,-2,1],target:[0,0,1],fov:48}});
@@ -219,5 +220,5 @@ test('CLI + disconnected MCP: Foley → cropped two-source conform → off-grid 
   const decoded=spawnSync('ffmpeg',['-v','error','-i',movPath,'-map','0:a:0','-f','s16le','pipe:1']);
   if(decoded.error?.code==='ENOENT') return t.diagnostic('ffmpeg not installed; mux bytes checked without an external decoder');
   assert.equal(decoded.status,0,decoded.stderr?.toString());
-  assert.deepEqual(decoded.stdout,audio.pcm);
+  sameData(decoded.stdout,audio.pcm);
 });

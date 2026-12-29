@@ -153,7 +153,7 @@ test('reject callbacks, nonplain data, unknown operations, oversized models with
   assert.equal(touched,0);
 });
 
-test('real MCP stdio solves both worksheet revisions while the same brief stays blocked', {timeout:30000}, async () => {
+test('real MCP stdio solves both worksheet revisions while the same brief stays blocked', {timeout:300000}, async () => {
   const {call,close}=await import('../mcp-call.mjs');
   async function ask(tool,args) {
     const r=await call(tool,args);

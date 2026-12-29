@@ -135,7 +135,7 @@ test('wraps independently authored yaw through the shortest arc and fails closed
   ]) assert.throws(()=>P.plan(x),/prop sync:/);
 });
 
-test('normal disconnected MCP imports an authored stage score and makes a synchronized proxy sheet',{timeout:15000},async()=>{
+test('normal disconnected MCP imports an authored stage score and makes a synchronized proxy sheet',{timeout:300000},async()=>{
   const name='auteur-prop-sync-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

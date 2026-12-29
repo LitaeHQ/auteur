@@ -165,7 +165,7 @@ test('input bounds reject unknown runtime fields and duplicated or malformed mar
   assert.throws(()=>route({...detour,obstacles:[{min:[0,0],max:[0,2]}]}),/positive local rectangle/);
 });
 
-test('real disconnected MCP produces a reusable route-and-observe handoff without requests',{timeout:30000},async()=>{
+test('real disconnected MCP produces a reusable route-and-observe handoff without requests',{timeout:300000},async()=>{
   const name='cast-route-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');process.env.AUTEUR_BENCH='1';

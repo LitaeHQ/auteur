@@ -229,7 +229,7 @@ bool ledgerTag(Ent e, const std::vector<std::string>& add, const std::vector<std
 void ledgerForEach(const std::function<void(const LedgerView&)>& fn) {
     for (const auto& kv : g_byEnt) {
         const LedgerEntry& e = kv.second;
-        fn(LedgerView{e.id, e.ent, e.kind, e.model, e.source, e.owner, e.name, e.tags, e.alive, e.createdAt});
+        fn(LedgerView{e.id, e.ent, e.kind, e.model, e.source, e.owner, e.name, e.tags, e.alive, e.createdAt, e.client});
     }
 }
 
@@ -527,6 +527,10 @@ Json opEntityDelete(const Json& req, std::string& err) {
         return envelope("refused", "engine.ledger", ledgerIdOf(e), Json::object().set("deleted", false),
                         {}, {}, "refusing to delete ambient entity without force: true");
     }
+    if (!forceAmbient && it != g_byEnt.end() && entityExists(e))
+        if (const std::string stays = runtimeStaysFor(it->second.client); !stays.empty())
+            return envelope("refused", "engine.ledger", ledgerIdOf(e), Json::object().set("deleted", false), {}, {},
+                            "it belongs to " + stays + ", which stays in the game without an agent. routines.stop(name) ends that and takes back what it made; force: true deletes only this");
     std::string why;
     const bool gone = deleteEntitySafe(e, why);
     return envelope(gone ? "verified" : "failed", "engine.ledger", ledgerIdOf(e),
@@ -551,18 +555,18 @@ static std::string whyKept(Ent e) {
 }
 
 // What a client gets: the game removes an entity a frame or two after it is asked to, so asking "does it exist" in
-// the same frame says "it does" of something that is already going. The answer comes three frames later.
+// the same frame says "it does" of something that is already going. The answer comes as soon as it is gone, three frames later at most.
 Json opEntityDeleteSettled(const Json& req, int connId, uint64_t connGen, std::string& err) {
     Ent e{};
     if (!parseReqEnt(req, "entity", e, err)) return {};
     Json first = opEntityDelete(req, err);
     if (!err.empty() || !first.isObj() || first.str("state") != "failed") return first;  // gone at once, refused, or an error
     const std::string target = ledgerIdOf(e);
-    return settleLater("entity.delete", "engine.ledger", target, connId, connGen, 3, [e, target] {
+    return settleSoon("entity.delete", "engine.ledger", target, connId, connGen, 3, [e, target] {
         const bool gone = !entityExists(e);
         if (gone) ledgerMarkGone(e, "deleted");
         return envelope(gone ? "verified" : "failed", "engine.ledger", target, Json::object().set("deleted", gone),
-                        Json::object().set("method", "DOES_ENTITY_EXIST three frames after DELETE_*"), {},
+                        Json::object().set("method", "DOES_ENTITY_EXIST in the frames after DELETE_*"), {},
                         gone ? "" : "still in the world three frames after it was deleted: " + whyKept(e));
     });
 }
@@ -625,7 +629,38 @@ Json opEntityMove(const Json& req, std::string& err) {
 Json opEntityMoveSettled(const Json& req, int connId, uint64_t connGen, std::string& err) {
     MoveAsked m;
     Json early;
+    const bool vehicle = !simAdapter() && parseReqEnt(req, "entity", m.e, err) && entityExists(m.e) && entityKind(m.e) == "vehicle";
+    err.clear();
+    const auto speedOf = [](Ent e, float& v) { const uint64_t a[2] = {e.a, e.b}; return callFloat(b1794606036::nat::kGetEntitySpeed, a, 2, &v); };
+    float had = 0;
+    const bool knows = vehicle && speedOf(m.e, had);
     if (!moveApply(req, m, early, err)) return early;
+    if (knows && had < 1.0f) {
+        // A car that sleeps where it was made gets the speed of its own jump from the game: 24 m in a frame were 150 m/s, and it
+        // shot off its mark after the answer (2026-12-29). It stood before, so it stands after: put there again and stopped.
+        AsyncOp a;
+        a.op = "entity.move"; a.provider = "engine.ledger"; a.target = ledgerIdOf(m.e); a.connId = connId; a.connGen = connGen;
+        a.step = [m, speedOf, frames = 0, stopped = 0](AsyncOp& self, double) mutable -> bool {
+            if (++frames < 2) return false;  // the first runs in the frame that asked
+            float now = 0;
+            if (entityExists(m.e) && speedOf(m.e, now) && now > 6.0f && stopped < 3) {
+                uint64_t c0 = 0, c1 = 0, z0 = 0, z1 = 0;
+                packVec3(m.pos, c0, c1);
+                packVec3(Vec3{}, z0, z1);
+                uint64_t to[8] = {m.e.a, m.e.b, c0, c1, 0, 0, 0, fCell(-1.0f)}, v[4] = {m.e.a, m.e.b, z0, z1};
+                callVoid(b1794606036::nat::kSetEntityCoordsNoOffset, to, 8);
+                if (m.wantHeading) { uint64_t h[3] = {m.e.a, m.e.b, fCell(m.wantDeg * kDegToRad)}; callVoid(b1794606036::nat::kSetEntityHeading, h, 3); }
+                callVoid(b1794606036::nat::kSetEntityVelocity, v, 4);
+                ++stopped;
+                frames = 1;
+                return false;
+            }
+            if (frames < 3) return false;
+            Json answer = moveVerify(m, "position and heading read back two frames later, when it has no speed of the jump");
+            return finishOperation(self, std::move(answer));
+        };
+        return Json::object().set("_asyncOpId", operationStart(std::move(a)));
+    }
     return settleLater("entity.move", "engine.ledger", ledgerIdOf(m.e), connId, connGen, 1,
                        [m] { return moveVerify(m, "position and heading read back one frame later"); });
 }

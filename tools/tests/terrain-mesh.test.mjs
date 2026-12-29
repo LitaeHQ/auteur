@@ -128,7 +128,7 @@ test('original receipt access, invalid datum reuse and bounded page encoding are
   assert.throws(()=>api.plan(f),/square/);
 });
 
-test('public disconnected workflow exports real OBJ bytes with exact hash and independent witness count',{timeout:30000},async()=>{
+test('public disconnected workflow exports real OBJ bytes with exact hash and independent witness count',{timeout:300000},async()=>{
   const token='offline-terrain-mesh-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

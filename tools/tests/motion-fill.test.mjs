@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {createMotionFill} from '../../mcp/lang/modules/motion_fill.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 import {cameraFixture} from './motion-fill-fixture.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const make=()=>{const s={images:[]};return {s,...createMotionFill({GtaError:Error,s})};};
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -36,7 +37,7 @@ test('three actual endpoints and two independent intermediate frames support a b
   assert.deepEqual(h.frameBindings.filter(f=>f.kind==='actual_anchor').map(f=>f.sourceFrame),[100,104,108]);
   assert.deepEqual(h.frameBindings.filter(f=>f.kind==='generated_with_independent_witness').map(f=>f.sourceFrame),[101,105]);
   assert.deepEqual(h.frameBindings.filter(f=>f.kind==='generated_unobserved').map(f=>f.sourceFrame),[102,103,106,107]);
-  assert.deepEqual(picture(p),x.native.map(f=>f.rgb));
+  sameData(picture(p),x.native.map(f=>f.rgb));
   const f=api.frame(p,101);
   assert.equal(f.witness.meanDelta8,0);assert.equal(f.witness.changedPixels,0);assert.ok(f.support.one_endpoint>=100);
   assert.equal(f.origins[0][0],41.5);
@@ -119,7 +120,7 @@ test('fresh disconnected public MCP emits independently verified real PNG eviden
       const images=r.content.filter(c=>c.type==='image');
       assert.equal(images.length,mode?2:3);
       if(mode)assert.deepEqual(PNG(Buffer.from(images[0].data,'base64')).pixel(48,31),[0,0,0,0]);
-      else assert.deepEqual(PNG(Buffer.from(images[0].data,'base64')).out,PNG(Buffer.from(images[2].data,'base64')).out);
+      else sameData(PNG(Buffer.from(images[0].data,'base64')).out,PNG(Buffer.from(images[2].data,'base64')).out);
     }
   }finally{close();}
 });
@@ -151,7 +152,7 @@ test('lossless native QuickTime matches independent all-frame rendering and diag
     const movie=join(out,'witnessed-motion-fill.mov');
     const read=spawnSync('ffmpeg',['-v','error','-i',movie,'-pix_fmt','rgb24','-threads','1','-f','rawvideo','-'],{maxBuffer:2**21});
     assert.equal(read.status,0,read.stderr.toString());
-    assert.deepEqual(read.stdout,Buffer.concat(good.x.native.map(f=>f.rgb)));
+    sameData(read.stdout,Buffer.concat(good.x.native.map(f=>f.rgb)));
     const b=spawnSync('ffprobe',['-v','error','-show_entries','stream=codec_name,pix_fmt,time_base,r_frame_rate,nb_frames:frame=pts','-of','json',movie],{encoding:'utf8'});
     assert.equal(b.status,0,b.stderr);
     assert.deepEqual(JSON.parse(b.stdout).frames.map(f=>f.pts),[0,1001,2002,3003,4004,5005,6006,7007,8008]);

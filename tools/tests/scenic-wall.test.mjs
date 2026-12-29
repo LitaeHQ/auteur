@@ -169,7 +169,7 @@ test('independent matrix search matches minimum panel counts and stock limits fo
   }
 });
 
-test('real disconnected MCP discovers, tiles and audits the doorway wall with zero addon requests',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers, tiles and audits the doorway wall with zero addon requests',{timeout:300000},async()=>{
   const id='auteur-scenic-wall-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

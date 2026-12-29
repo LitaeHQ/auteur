@@ -151,7 +151,8 @@ test('repeated or invalidated evidence is reported, not counted as zero change',
     [r => { delete r.hdr; }, 'unknown-hdr'],
   ];
   for (const [change, issue] of cases) {
-    const r = await fixture([null, change]).observe();
+    // A picture that is only late is taken again, twice at most: here all three are.
+    const r = await fixture([null, change, ...(issue === 'camera-status-too-old' ? [change, change] : [])]).observe();
     assert.equal(r.state, 'partial', issue);
     assert.equal(r.attached, 2);
     assert.ok(r.frames[1].issues.includes(issue), issue);
@@ -161,6 +162,13 @@ test('repeated or invalidated evidence is reported, not counted as zero change',
   const stale = await fixture().observe({ maxAgeMs: 5 });
   assert.equal(stale.state, 'partial');  // 2 ms at the helper, 6 ms at receipt
   assert.ok(stale.frames.every(f => !f.fresh));
+});
+
+test('a picture that came late on a busy computer is taken again, with the camera of its own moment', async () => {
+  const r = await fixture([null, (p, s, delay) => { delay(1000); p.frame.clockMs += 1000; }]).observe();
+  assert.equal(r.state, 'captured', JSON.stringify(r.frames.map(f => f.issues)));
+  assert.equal(r.attached, 2);
+  assert.ok(r.frames.every(f => f.fresh && !f.issues.length));
 });
 
 test('unavailable camera or a nonrendering director prevents an unqualified comparison', async () => {

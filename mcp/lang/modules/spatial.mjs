@@ -679,7 +679,7 @@ export function install({ globals, GtaError, s, req, op, handleOf, sleep }) {
 }
 
 // The picture checks stage themselves on open ground with no traffic, at noon (shadows short, the picture bright).
-const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); await sleep(5000); } const was = await game.clock(); await game.setClock(12, 0); await sleep(2500); return was; };`;
+const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); } const was = await game.clock(); await game.setClock(12, 0); await cam.steady({ timeout: 8 }); return was; };`;
 export const checks = [{
   name: 'camera estimate and whole-model fallback are explicit', in: ['sim'],
   code: `const view = await spatial.view();

@@ -10,6 +10,7 @@ import {createSplitEdit} from '../../mcp/lang/modules/split_edit.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 import {encodeStereoPCM16} from '../post/render-foley.mjs';
 import {cameraFixture} from './split-edit-fixture.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const make=()=>{const s={images:[]};return {s,...createSplitEdit({GtaError:Error,s})};};
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -57,8 +58,8 @@ test('J and L splices keep exact nonintegral native picture clock and copy every
     assert.deepEqual(h.sound.spans.map(a=>a.output),[[0,seam],[seam,24024]]);
     assert.equal(h.picture[5].side,'out');assert.equal(h.picture[6].side,'in');assert.equal(h.picture[6].sourceFrame,206);
     assert.equal(h.rateNoConversion,true);assert.equal(p.lipSyncVerified,null);assert.equal(p.executed,false);
-    const media=payload(p);assert.deepEqual(media.picture,expectPicture(x));assert.deepEqual(media.pcm,expectSound(x,seam));
-    assert.deepEqual(rgbPng(Buffer.from(s.images[0].data,'base64')),expectPicture(x)[6]);
+    const media=payload(p);sameData(media.picture,expectPicture(x));sameData(media.pcm,expectSound(x,seam));
+    sameData(rgbPng(Buffer.from(s.images[0].data,'base64')),expectPicture(x)[6]);
     assert.deepEqual(media.otio.tracks.children.map(x=>[x.kind,x.children.length]),[['Video',2],['Audio',2]]);
     assert.equal(media.otio.tracks.children[1].children[1].source_range.duration.value,24024-seam);
     assert.equal(media.otio.tracks.children[0].markers[0].marked_range.start_time.value,6);
@@ -75,7 +76,7 @@ test('held-out delayed room step changes real PCM, but near seam and fit winner 
   assert.equal(q.independent.firstFailure,'withheld_room_level_delta');
   assert.equal(q.state,'blocked');assert.equal(api.handoff(q).state,'blocked');assert.throws(()=>payload(q),/independently checked/);
   const changed=expectSound(b,7809),original=expectSound(a,7809);
-  assert.deepEqual(changed.subarray(0,7860*4),original.subarray(0,7860*4));
+  sameData(changed.subarray(0,7860*4),original.subarray(0,7860*4));
   assert.notDeepEqual(changed.subarray(7860*4,7947*4),original.subarray(7860*4,7947*4));
   assert.equal(api.plan({...b.spec,options:[b.spec.options[2]]}).state,'checked');
 });
@@ -132,7 +133,7 @@ test('fresh disconnected public MCP shows exact original visible frame for both 
       assert.equal(r._meta.requests,0);
       assert.match(r.content.find(c=>c.type==='text').text,mode?/blocked[\s\S]*frozen_splice_failed_independent_witnesses[\s\S]*blocked[\s\S]*7809/:/checked[\s\S]*verified[\s\S]*7809/);
       const images=r.content.filter(c=>c.type==='image');
-      assert.equal(images.length,1);assert.deepEqual(rgbPng(Buffer.from(images[0].data,'base64')),expectPicture(x)[6]);
+      assert.equal(images.length,1);sameData(rgbPng(Buffer.from(images[0].data,'base64')),expectPicture(x)[6]);
     }
   }finally{close();}
 });
@@ -169,8 +170,8 @@ test('independent tool decode and separate linked native picture/audio cuts reco
     assert.deepEqual(info,[{codec_name:'png',codec_type:'video',time_base:'1/30000',start_pts:0,duration_ts:15015},
       {codec_name:'pcm_s16le',codec_type:'audio',sample_rate:'48000',channels:2,time_base:'1/48000',start_pts:0,duration_ts:24024}]);
     const v=movie(p,'v'),pcm=movie(p,'a');
-    assert.deepEqual(v,Buffer.concat(expectPicture(good.x)));assert.deepEqual(pcm,expectSound(good.x,7809));
-    assert.deepEqual(movie(join(out,'split-stereo.wav'),'a'),pcm);
+    sameData(v,Buffer.concat(expectPicture(good.x)));sameData(pcm,expectSound(good.x,7809));
+    sameData(movie(join(out,'split-stereo.wav'),'a'),pcm);
     assert.equal(report.review.pcmDecodeSha256,sha(pcm));
     for(const [k,stride] of [['Video',120*80*3],['Audio',4]]){
       const samples=[];
@@ -179,7 +180,7 @@ test('independent tool decode and separate linked native picture/audio cuts reco
           start=row.source_range.start_time.value,count=row.source_range.duration.value;
         samples.push(f.subarray(start*stride,(start+count)*stride));
       }
-      assert.deepEqual(Buffer.concat(samples),k==='Video'?v:pcm);
+      sameData(Buffer.concat(samples),k==='Video'?v:pcm);
     }
     assert.equal(invoke(good.spec,out).status,2);
     const bad=disk(home,'room'),bin=join(home,'diagnostic'),n=invoke(bad.spec,bin);

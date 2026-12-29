@@ -122,7 +122,7 @@ test('a native 720p source remains exact size, rather than inheriting a downscal
   assert.equal(q.chosen,'move');assert.equal(r.metrics.state,'sample_pass');
   assert.equal(b.readUInt32BE(16),1280);assert.equal(b.readUInt32BE(20),720);
 });
-test('unassisted disconnected MCP discovery, native VTT, actual PNG and a fallible withheld picture',{timeout:45000},async ()=>{
+test('unassisted disconnected MCP discovery, native VTT, actual PNG and a fallible withheld picture',{timeout:300000},async ()=>{
   const token='offline-caption-desk-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

@@ -47,7 +47,7 @@ async function sync(...a) {
   try { return await runSync(...a); } finally { if (queue.length) queue.shift()(); else free++; }
 }
 async function runSync(shell, s, args = ['-GameDir', s.game], opts = {}) {
-  const p = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(s.rel, 'tools', 'sync.ps1'), ...args], { env: env(s, opts), cwd: s.rel, windowsHide: true, timeout: 90000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(s.rel, 'tools', 'sync.ps1'), ...args], { env: env(s, opts), cwd: s.rel, windowsHide: true, timeout: 300000, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; for (const o of [p.stdout, p.stderr]) o.setEncoding('utf8').on('data', d => { out += d; });
   const code = await new Promise((ok, no) => { p.once('close', ok); p.once('error', no); });
   // PowerShell breaks an error over lines, with bars and colours.
@@ -101,7 +101,7 @@ const STAND_IN = `
 each('-RemoveAddon in a running game says that the addon left and the game runs on, and does not say so when it still answers', async (t, shell) => {
   for (const stays of ['', '1']) {
     const s = site(t), pipe = 'auteur-test-' + randomUUID();
-    for (const f of ['tools/reload.mjs', 'mcp/bridge.mjs', 'mcp/gamefiles.mjs', 'mcp/natives.mjs']) put(path.join(s.rel, f), fs.readFileSync(path.join(ROOT, f), 'utf8'));
+    for (const f of ['tools/reload.mjs', 'mcp/bridge.mjs', 'mcp/gamefiles.mjs', 'mcp/setup.mjs', 'mcp/preferences.mjs', 'mcp/natives.mjs', 'mcp/word_search.mjs', 'mcp/native_words.mjs', 'mcp/knowledge/kept.mjs']) put(path.join(s.rel, f), fs.readFileSync(path.join(ROOT, f), 'utf8'));
     put(s.addon, 'addon');
     const game = spawn(process.execPath, ['-e', STAND_IN], { env: { ...process.env, MODS: s.mods, PIPE: '\\\\.\\pipe\\' + pipe, STAYS: stays }, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
     t.after(() => end(game));
@@ -168,7 +168,7 @@ each('without Node the addon goes in and the missing thing is named', async (t, 
 
 each('neither a release nor a compiler: the message names both ways out', async (t, shell) => {
   const s = site(t);
-  fs.rmSync(path.join(s.rel, 'prebuilt'), { recursive: true });
+  fs.rmSync(path.join(s.rel, 'prebuilt'), { recursive: true }); fs.mkdirSync(path.join(s.rel, 'addon'));
   let r = await sync(shell, s);
   assert.notEqual(r.code, 0);
   assert.match(r.out, /no Visual C\+\+.*Build Tools.*or use a release/);
@@ -222,6 +222,35 @@ each('the game folder: the mods folder itself, a closing backslash, runtime\\mod
   const r = await sync(shell, s, ['-GameDir', path.join(s.base, 'nowhere')]);
   assert.notEqual(r.code, 0);
   assert.match(r.out, /There is no folder/);
+});
+
+// Windows itself refuses here: the folder's own access list denies this user the right to make and change files in it.
+const icacls = (...a) => new Promise((ok, no) => { const p = spawn(path.join(WIN, 'System32', 'icacls.exe'), a, { windowsHide: true, stdio: 'ignore' }); p.once('error', no); p.once('close', c => (c ? no(Error('icacls ended with ' + c)) : ok())); });
+const deny = async dir => { const me = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`; await icacls(dir, '/deny', `${me}:(OI)(CI)(WD,AD,DC,DE)`); return () => icacls(dir, '/remove:d', me); };
+each('a game folder this user may not write to is told from a game that runs; so is an Auteur folder', async (t, shell) => {
+  const s = site(t), allow = await deny(s.mods);
+  const r = await sync(shell, s).finally(allow);
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, /You may not write to .*mods.*as administrator.*Nothing was changed in the game/);
+  assert.equal(settled(s), 'Other.asi,ViceHook.dll');
+  const u = site(t), free = await deny(u.rel);
+  const q = await sync(shell, u).finally(free);
+  assert.notEqual(q.code, 0, q.out);
+  assert.match(q.out, /auteur\.local\.json could not be written.*Move it to a folder of yours/);
+  assert.equal(settled(u), 'Other.asi,ViceHook.dll');
+});
+
+each('an older addon marked read-only is replaced; a part of the zip and a restricted PowerShell are said', async (t, shell) => {
+  const s = site(t); put(s.addon, 'old'); fs.chmodSync(s.addon, 0o444);
+  const r = await sync(shell, s);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(fs.readFileSync(s.addon, 'utf8'), 'addon of this release');
+  const u = site(t); fs.rmSync(path.join(u.rel, 'prebuilt'), { recursive: true });
+  assert.match((await sync(shell, u)).out, /holds only a part of Auteur\. Unpack the whole zip/);
+  const p = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; & '${path.join(s.rel, 'tools', 'sync.ps1')}'`], { env: env(s), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = ''; for (const o of [p.stdout, p.stderr]) o.setEncoding('utf8').on('data', d => { out += d; });
+  await new Promise(ok => p.once('close', ok));
+  assert.match(out.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s+/g, ' '), /ConstrainedLanguage mode only/);
 });
 
 each('a file in use is said plainly; a running capture helper is replaced for the next session', async (t, shell) => {

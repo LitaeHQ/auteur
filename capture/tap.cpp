@@ -35,7 +35,7 @@ static std::shared_ptr<Gpu> gpuFor(LUID card, std::string& why) {
     static std::map<uint64_t, std::shared_ptr<Gpu>> known;
     std::lock_guard<std::mutex> l(once);
     auto& have = known[(uint64_t(uint32_t(card.HighPart)) << 32) | card.LowPart];
-    if (have && SUCCEEDED(have->dev->GetDeviceRemovedReason())) return have;
+    if (have && !have->lost()) return have;
     winrt::com_ptr<IDXGIFactory4> f;
     winrt::com_ptr<IDXGIAdapter> ad;
     HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(f.put()));
@@ -103,7 +103,7 @@ void Cap::tapTake() {
         }
         if (!dev) return fail("this Windows opens no shared frames");
         std::lock_guard<std::mutex> l(m_);
-        if (gpu_ != gpu) latest_ = nullptr, staging_ = nullptr, mips_ = nullptr, mipsView_ = nullptr;
+        if (gpu_ != gpu) latest_ = nullptr, staging_ = nullptr, stagingRough_ = nullptr, mips_ = nullptr, mipsView_ = nullptr;
         gpu_ = gpu;
         for (int i = 0; i < kTapSlots; ++i) T.tex[i] = tex[i];
         T.generation = g;
@@ -118,7 +118,7 @@ void Cap::tapTake() {
         D3D11_TEXTURE2D_DESC d{};
         T.tex[n % kTapSlots]->GetDesc(&d);
         { std::lock_guard<std::mutex> l(m_); space_ = T.head->space; }
-        keepLatest(T.tex[n % kTapSlots].get(), d, int(d.Width), int(d.Height), at);
+        keepLatest(T.tex[n % kTapSlots].get(), d, int(d.Width), int(d.Height), at, T.head->present[n % kTapSlots]);
         T.seen = n;
         MemoryBarrier();
         // Written over while it was copied (this side was held up for three frames): the newer one is taken instead.
@@ -134,6 +134,8 @@ std::string Cap::tapWhy() {
     if (tap_->head->error[0]) return tap_->head->error;
     return "the game presents none (is it running?)";
 }
+
+FilmDesk* Cap::filmDesk() { return tap_ ? &tap_->head->film : nullptr; }
 
 void Cap::closeTap() {
     if (!tap_->thread.joinable()) return;

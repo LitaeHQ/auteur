@@ -2,6 +2,7 @@
 // Does help(goal) put the right call in front of the agent? Reads the "Calls" and "Plan" parts of the answer to
 // each goal of mcp/knowledge/discovery_goals.mjs, and also runs find(kind: api). Fails when fewer than 95% are named (80% of the
 // goals nobody tuned on).
+import { line } from '../../mcp/lang/card.mjs';
 import * as K from '../../mcp/knowledge/index.mjs';
 import { API } from '../../mcp/lang/api.mjs';
 import { commandEntry } from '../../mcp/lang/scene-routes.mjs';
@@ -18,8 +19,8 @@ for (const [title, set] of [['tuned on', TUNE], ['written with it', HELD], ['fre
     const t = performance.now();
     const { text, sure } = K.orient(goal, {});
     ms += performance.now() - t;
-    const calls = (text.split('Calls (current API')[1] || '').split('\n').slice(1).map(s => s.trim());
-    const at = calls.findIndex(c => wants.some(w => c.startsWith(w.sig.slice(0, 40))));
+    const calls = (text.split('Calls (current API')[1] || '').split('\n').slice(1).filter(l => !l.startsWith('      ')).map(s => s.trim());  // without the texts of the calls
+    const at = calls.findIndex(c => wants.some(w => c.startsWith(w.sig.slice(0, 40)) || c.startsWith(line(w).trim().slice(0, 30))));
     const ok = at >= 0 && at < 7;
     if (ok) hit++;
     else if (!sure) told++;

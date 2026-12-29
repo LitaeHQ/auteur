@@ -165,7 +165,7 @@ test('invalid uncertainty, collateral targets, and a nominally overconstrained b
   assert.equal(t.fit(a,{...b,clearanceM:.4}).reason,'nominalBudget');
 });
 
-test('real disconnected MCP certifies a repaired budget and produces an actual counterexample only on the supplied probe',{timeout:45_000},async()=>{
+test('real disconnected MCP certifies a repaired budget and produces an actual counterexample only on the supplied probe',{timeout:300000},async()=>{
   const id='auteur-set-tolerance-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

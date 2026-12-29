@@ -27,7 +27,7 @@ static int w8Bone(const Ent* e, uint32_t hash) {
 }
 
 // _SET_OBJECT_SCALE: only objects keep it, as only the object component has the field.
-SIM_NATIVE(_0xCC3E4B57B7CE42AB) { if (e && e->kind == 3) e->ext["scale"] = asFloat(a[2]); }
+SIM_NATIVE(_0xCC3E4B57B7CE42AB) { ::truth::cannot("records"); if (e && e->kind == 3) e->ext["scale"] = asFloat(a[2]); }
 SIM_NATIVE(SET_ENTITY_ALPHA) { if (e) e->ext["alpha"] = double(int32_t(a[2]) & 0xFF); }
 SIM_NATIVE(GET_ENTITY_ALPHA) { r[0] = e ? uint64_t(e->ext.count("alpha") ? e->ext["alpha"] : 255) : 0; }
 SIM_NATIVE(RESET_ENTITY_ALPHA) { if (e) e->ext.erase("alpha"); }

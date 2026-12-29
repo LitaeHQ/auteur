@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {createDissolveDesk} from '../../mcp/lang/modules/dissolve_desk.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 import {cameraFixture,badgeShape} from './dissolve-desk-fixture.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const make=()=>{const s={images:[]};return {s,...createDissolveDesk({GtaError:Error,s})};};
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -49,14 +50,14 @@ test('candidate fit selects native aligned action and refuses an early overlap w
   assert.equal(s.images.length,3);
   const decoded=png(Buffer.from(s.images[2].data,'base64'));
   assert.equal(sha(decoded),a.pictureSha256);
-  assert.deepEqual(decoded,mix(x.originals.out[8].rgb,x.originals.in[8].rgb,4/7));
+  sameData(decoded,mix(x.originals.out[8].rgb,x.originals.in[8].rgb,4/7));
   const ghost=api.plan({...x.spec,options:x.spec.options.slice(0,1)}),g=api.frame(ghost,886);
   assert.equal(ghost.state,'blocked');assert.equal(ghost.selected,null);assert.equal(ghost.independent.checked,0);
   assert.equal(g.fit[0].gapPx,12);assert.equal(g.fit[0].maskOverlap,0);
   assert.ok(g.fit[0].first.retention>.58&&g.fit[0].second.retention>.70);
   const bad=png(Buffer.from(s.images[5].data,'base64'));
   assert.notDeepEqual(pixel(bad,40,23),pixel(bad,28,23));
-  assert.deepEqual(bad,mix(x.originals.out[8].rgb,x.originals.in[4].rgb,4/7));
+  sameData(bad,mix(x.originals.out[8].rgb,x.originals.in[4].rgb,4/7));
 });
 test('withheld badge loss leaves fit metrics unchanged and vetoes the locked candidate without falling back',()=>{
   const {api,frames}=make(),x=cameraFixture(),z=cameraFixture('lost'),p=api.plan(x.spec),q=api.plan(z.spec);
@@ -75,11 +76,11 @@ test('exact source/output mapping keeps every native bookend pixel bitwise and e
   for(let i=0;i<12;i++){
     const z=h.bindings[i],j=i-3,a=j<6?x.originals.out[5+j]:null,b=j>=0?x.originals.in[5+j]:null;
     const expect=!a?b.rgb:!b?a.rgb:mix(a.rgb,b.rgb,(j+1)/7);
-    assert.deepEqual(o.picture[i],expect);
+    sameData(o.picture[i],expect);
     assert.deepEqual([z.outputFrame,z.outFrame,z.inFrame],[880+i,a?105+j:null,b?205+j:null]);
     assert.equal(sha(expect),z.pictureSha256);
   }
-  assert.deepEqual(o.mix,o.picture.slice(3,9));
+  sameData(o.mix,o.picture.slice(3,9));
   assert.deepEqual(o.otio.tracks.children[0].children.map(k=>[k.media_references.DEFAULT_MEDIA.target_url,
     k.source_range.start_time.value,k.source_range.duration.value]),
     [['outgoing-handles.mov',2,3],['baked-overlap.mov',0,6],['incoming-handles.mov',11,3]]);
@@ -126,7 +127,7 @@ test('fresh disconnected public MCP emits real before and composed RGB on positi
       assert.match(r.content.find(c=>c.type==='text').text,mode?/blocked[\s\S]*frozen_candidate_failed_holdouts[\s\S]*blocked/:/checked[\s\S]*verified/);
       const images=r.content.filter(c=>c.type==='image');
       assert.equal(images.length,3);
-      assert.deepEqual(png(Buffer.from(images[2].data,'base64')),mix(x.originals.out[8].rgb,x.originals.in[8].rgb,4/7));
+      sameData(png(Buffer.from(images[2].data,'base64')),mix(x.originals.out[8].rgb,x.originals.in[8].rgb,4/7));
     }
   }finally{close();}
 });
@@ -160,8 +161,8 @@ test('independent movie decode and editorial linked clip assembly reproduce ever
       const f=movie(join(out,clip.media_references.DEFAULT_MEDIA.target_url)),s=clip.source_range.start_time.value;
       assembled.push(...f.slice(s,s+clip.source_range.duration.value));
     }
-    assert.deepEqual(assembled,p);
-    assert.equal(p.length,12);assert.deepEqual(p[6],mix(good.x.originals.out[8].rgb,good.x.originals.in[8].rgb,4/7));
+    sameData(assembled,p);
+    assert.equal(p.length,12);sameData(p[6],mix(good.x.originals.out[8].rgb,good.x.originals.in[8].rgb,4/7));
     assert.deepEqual(pixel(p[6],80,52),pixel(p[6],81,52));assert.equal(badgeShape(80,52),true);
     assert.equal(invoke(good.spec,out).status,2);
     const bad=disk(home,'lost'),bin=join(home,'diagnostic'),n=invoke(bad.spec,bin);

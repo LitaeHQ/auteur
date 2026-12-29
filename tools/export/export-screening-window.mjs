@@ -22,7 +22,7 @@ const head=['-hide_banner','-v','error','-nostdin'],
   mov=['-protocol_whitelist','file,pipe','-f','mov','-enable_drefs','0','-use_absolute_path','0'];
 const wantedTransfer={srgb:'iec61966-2-1',rec709:'bt709'};
 function cmd(k,a,why){
-  const v=spawnSync(k,a,{timeout:85000,maxBuffer:8<<20,windowsHide:true});
+  const v=spawnSync(k,a,{timeout:300000,maxBuffer:8<<20,windowsHide:true});
   if(v.error)throw v.error;need(v.status===0,why+' failed: '+String(v.stderr).trim().slice(0,500));return v.stdout;
 }
 function file(p,max){const s=lstatSync(p);need(s.isFile()&&s.size>0&&s.size<=max,'need bounded regular file');

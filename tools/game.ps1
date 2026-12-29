@@ -32,6 +32,7 @@ param(
     [ValidateRange(0, 9)][int]$Lane = 0,          # 0: lane 1, or every lane for stop and status
     [ValidatePattern('^$|^\d+x\d+$')][string]$Resolution = '',
     [ValidateRange(0, 240)][int]$FrameRate = 0,
+    [ValidateSet('', 'on', 'off')][string]$RayTracing = '',   # for one start; empty: what the profile says
     [switch]$Wait,
     [int]$WaitSeconds = 600,
     [int]$NeedCommitGB = 20,     # a native game takes 18.5 GB (look) or 14.8 GB (state), of it 9 to 11 GB in memory
@@ -42,11 +43,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Lanes = Join-Path $Root '.local\lanes'
+# A second checkout can use lanes that are prepared already (3.4 GB each) in place of its own.
+$Lanes = if ($env:AUTEUR_LANES) { $env:AUTEUR_LANES } else { Join-Path $Root '.local\lanes' }
 $TitleId = '7952987A'
 # No ray reconstruction: it carries the light of earlier frames along, and a new colour on a thing that stands still shows for
 # more than three seconds as a mix with the old one. Without it the first picture is right.
-# Ray tracing stays on in both: with LARP_RAY_TRACING=off the native engine of Tequila 0.7.1 ends while it starts.
+# Ray tracing stays on in both. Since Tequila 0.7.2 the native engine starts without it too (-RayTracing off), but at 30 fps that
+# saves nothing that counts, and at night the shadows of lamps are gone.
 $Presets = @{
     look  = @{ console = 'series-x'; resolution = '2560x1440'; fps = 40; mode = 'quality';     rr = 'off'; rays = 'hardware'; draw = '80%'; people = '65%'; workers = 8; card = 12288 }
     state = @{ console = 'series-s'; resolution = '1280x720';  fps = 30; mode = 'performance'; rr = 'off'; rays = 'hardware'; draw = '60%'; people = '40%'; workers = 5; card = 6144 }
@@ -120,14 +123,36 @@ public static class AuteurBg {
 }
 "@
 
+# Every process a lane ever had, by number and start time. A game that is still closing, or that outlived its starter, is the lane's and not the player's.
+function Get-SeenFile([int]$n) { Join-Path (Get-LaneDir $n) 'processes.txt' }
+function Add-Seen([int]$n, $processes) {
+    $file = Get-SeenFile $n; $have = @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)
+    $new = @($processes | Where-Object { $_ } | ForEach-Object { try { "$($_.Id) $($_.StartTime.Ticks)" } catch { } } | Where-Object { $have -notcontains $_ })
+    if ($new) { Set-Content -LiteralPath $file -Encoding ascii -Value @(@($have) + $new | Select-Object -Last 40) }
+}
+# With -Closing also those that have ended and still give their memory back: Windows lists them for up to a minute, and some no longer tell when they began.
+function Get-Seen([int]$n, [switch]$Closing) {
+    foreach ($line in @(Get-Content -LiteralPath (Get-SeenFile $n) -ErrorAction SilentlyContinue)) {
+        $id, $ticks = $line -split ' '
+        $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+        if (-not $p) { continue }
+        try { if ("$($p.StartTime.Ticks)" -eq $ticks -and ($Closing -or -not $p.HasExited)) { $p } } catch { if ($Closing) { $p } }
+    }
+}
+
 function Stop-Lane([int]$n) {
     $l = Get-Lane $n
+    if ($l) { Add-Seen $n @($l.Game, $l.Starter) }
+    $all = @(Get-Seen $n)
+    if ($all) {
+        $all | ForEach-Object { try { [void]$_.CloseMainWindow() } catch { } }
+        try { $all | Wait-Process -Timeout 12 -ErrorAction Stop } catch {
+            $all | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue
+            $all | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+        }
+    }
     Remove-Item -LiteralPath (Join-Path (Get-LaneDir $n) 'game.json') -Force -ErrorAction SilentlyContinue
-    if (-not $l) { "lane ${n}: not running"; return }
-    $all = @($l.Game, $l.Starter) | Where-Object { $_ }
-    $all | ForEach-Object { try { [void]$_.CloseMainWindow() } catch { } }
-    try { $all | Wait-Process -Timeout 12 -ErrorAction Stop } catch { $all | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue }
-    "lane ${n}: stopped"
+    if ($all) { "lane ${n}: stopped" } else { "lane ${n}: not running" }
 }
 
 function Copy-Mods([int]$n) {
@@ -207,7 +232,11 @@ perf_alerts = off
 # Whose games run that no lane started? The player's, most likely.
 function Get-Foreign {
     $mine = @(Get-AllLanes | ForEach-Object { $_.Starter.Id; if ($_.Game) { $_.Game.Id } })
-    Get-Process -Name 'tequila', 'vodka' -ErrorAction SilentlyContinue | Where-Object { $mine -notcontains $_.Id }
+    if (Test-Path -LiteralPath $Lanes) { $mine += @(Get-ChildItem -LiteralPath $Lanes -Directory | Where-Object Name -Match '^\d$' | ForEach-Object { Get-Seen ([int]$_.Name) -Closing } | ForEach-Object Id) }
+    # A lane's program starts others for a moment (it prepares, it compiles). They are the lane's too.
+    $all = @(Get-CimInstance Win32_Process -Filter "Name='tequila.exe' OR Name='vodka.exe'")
+    $ours = @($all | Where-Object { $mine -contains $_.ProcessId -or $mine -contains $_.ParentProcessId } | ForEach-Object ProcessId)
+    Get-Process -Name 'tequila', 'vodka' -ErrorAction SilentlyContinue | Where-Object { $mine -notcontains $_.Id -and $ours -notcontains $_.Id }
 }
 
 # Does this lane's own game answer, through the addon from this lane's folder, with the player in the world?
@@ -224,6 +253,7 @@ function Initialize-Lane([int]$n) {
     $p = $Presets[$Profile].Clone()
     if ($Resolution) { $p.resolution = $Resolution }
     if ($FrameRate) { $p.fps = $FrameRate }
+    if ($RayTracing) { $p.rays = if ($RayTracing -eq 'on') { 'hardware' } else { 'off' } }
     New-Item -ItemType Directory -Force (Get-LaneDir $n) | Out-Null
     $p.cache = Copy-Cache $n
     if (-not (Test-Path -LiteralPath (Join-Path (Get-LaneDir $n) "data\$TitleId\saves"))) { Copy-Saves $n }
@@ -301,6 +331,7 @@ switch ($Action) {
         $gameArgs = "run `"$(Join-Path $Paths.gameDir 'game_scarlett_master.exe')`" --execute --console $($p.console) --card-budget $($p.card)"
         $s = Get-Process -Id ([AuteurBg]::Start($Exe, $gameArgs, $Tequila, (Join-Path $dir 'game.log')))
         @{ pid = $s.Id; started = $s.StartTime.Ticks; profile = $Profile } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'game.json') -Encoding utf8
+        Add-Seen $Lane $s
         "lane ${Lane}: $Profile, pid $($s.Id)"
         if ($Lane -ne 1) { "for its tools: `$env:AUTEUR_PIPE = '$($envs.AUTEUR_PIPE)'; `$env:AUTEUR_DATA = '$(Join-Path $dir 'auteur-data')'" }
         if (-not $Wait) { break }
@@ -308,6 +339,7 @@ switch ($Action) {
         while (((Get-Date) - $began).TotalSeconds -lt $WaitSeconds) {
             if ($s.HasExited) { throw "The game ended with code $($s.ExitCode). See $dir\game.log" }
             $l = Get-Lane $Lane
+            if ($l.Game) { Add-Seen $Lane $l.Game }
             $m = Get-Memory
             # The native game ended while it started: Tequila goes on with the classic engine, which is another test.
             $died = Select-String -LiteralPath (Join-Path $dir 'game.log') -Pattern '^native .*the game ended while starting' -ErrorAction SilentlyContinue | Select-Object -First 1

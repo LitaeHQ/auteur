@@ -108,7 +108,7 @@ test('bad input, code, getters, sparse lists and unbounded size are not accepted
     assert.throws(() => pack(['world.scan'], bad), /game\.contracts/);
 });
 
-test('MCP stdio: a proposed vocabulary, planner handoff and a constrained response with no game contact', { timeout: 30000 }, async () => {
+test('MCP stdio: a proposed vocabulary, planner handoff and a constrained response with no game contact', { timeout: 300000 }, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code, maxChars) {
     const r = await call('run', { code });

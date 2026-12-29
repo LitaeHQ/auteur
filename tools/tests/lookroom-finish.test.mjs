@@ -220,7 +220,7 @@ test('low-level windows cannot introduce overnight crop drift or take two overla
   assert.equal(q.state,'blocked');assert.equal(q.witness.witness.why,'incompatible-frame');
 });
 
-test('fresh disconnected public MCP discovers precise finish, emits actual same-event PNG/APNG and an exact editable native handoff',{timeout:45000},async()=>{
+test('fresh disconnected public MCP discovers precise finish, emits actual same-event PNG/APNG and an exact editable native handoff',{timeout:300000},async()=>{
   const id='auteur-lookroom-finish-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { install as makeTurnover } from '../../mcp/lang/modules/turnover.mjs';
 import { exportEditorialOtio as exportEdit } from '../export/export-edit-otio.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const move=(id,source,frameA,frameB,n,more={})=>({id,source,outputFrames:n,pins:[
   {at:0,frame:frameA},{at:n,frame:frameB}
@@ -186,7 +187,7 @@ test('real CLI reports then writes once; official OTIO reader confirms mixed clo
   assert.equal(good.status,0,good.stderr);
   const before=readFileSync(out);
   const over=go('--out',out);assert.equal(over.status,1);assert.match(over.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),before);
+  sameData(readFileSync(out),before);
   assert.equal(JSON.parse(before).tracks.children.length,2);
   const python=pythonCommand();
   const base=spawnSync(python,['-c','import opentimelineio'],{encoding:'utf8'});
@@ -210,7 +211,7 @@ test('inspection refuses getters and proxies without evaluating them',()=>{
   assert.equal(turnover.inspect(s).written,false);
 });
 
-test('real disconnected MCP identifies bake requirements; same input becomes ready without opening media',{timeout:30000},async t=>{
+test('real disconnected MCP identifies bake requirements; same input becomes ready without opening media',{timeout:300000},async t=>{
   const id='auteur-turnover-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-without-game');

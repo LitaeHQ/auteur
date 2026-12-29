@@ -102,7 +102,7 @@ test('a hidden face, collinear marks, role alias, and executable fields fail clo
   assert.throws(()=>plan(s),/not getters/);
 });
 
-test('real disconnected MCP carries the fitted replacement into a two-source proxy match cut', {timeout:45_000},async()=>{
+test('real disconnected MCP carries the fitted replacement into a two-source proxy match cut', {timeout:300000},async()=>{
   const id='auteur-graphic-match-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

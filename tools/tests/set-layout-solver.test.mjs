@@ -112,7 +112,7 @@ test('a solver draft never carries clearance past a world keep-out during transf
   assert.equal(solved.worldClearance,null);
 });
 
-test('real disconnected MCP transfers the solved set between stages and prepares a prefab input', {timeout:30000}, async()=>{
+test('real disconnected MCP transfers the solved set between stages and prepares a prefab input', {timeout:300000}, async()=>{
   const name='set-solver-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');

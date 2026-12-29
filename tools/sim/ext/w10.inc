@@ -29,9 +29,10 @@ const Item kItems[] = {
     // primary paints
     {0xC1000001u, 0xFDB508CBu, 0xC81414}, {0xC1000002u, 0xFDB508CBu, 0xF5379B}, {0xC1000003u, 0xFDB508CBu, 0x0C0C0E},
     {0xC1000004u, 0xFDB508CBu, 0xF0F0F0}, {0xC1000005u, 0xFDB508CBu, 0x144BE1}, {0xC1000006u, 0xFDB508CBu, 0xFFB6C1},
+    {0xC1000007u, 0xFDB508CBu, 0xE00C0C}, {0xC1000008u, 0xFDB508CBu, 0x101C3C},
     // secondary paints
     {0xC2000001u, 0x96853611u, 0xC81414}, {0xC2000002u, 0x96853611u, 0xF5379B}, {0xC2000003u, 0x96853611u, 0x0C0C0E},
-    {0xC2000004u, 0x96853611u, 0xF0F0F0},
+    {0xC2000004u, 0x96853611u, 0xF0F0F0}, {0xC2000005u, 0x96853611u, 0x101C3C},
     // third (pearlescent) paints
     {0xC3000001u, 0x5A3D8325u, 0xA5AAB2}, {0xC3000002u, 0x5A3D8325u, 0xFFD700},
     // the car's own window tint slot lists numbered tints with no colour data, as the Lowline's do in game
@@ -153,6 +154,7 @@ int slotList(uint64_t a, uint64_t b, uint32_t* out, int maxOut) {
     return n;
 }
 int slotParts(uint64_t a, uint64_t b, uint32_t slot, uint32_t* out, int maxOut) {
+    ::truth::cannot("parts");  // a handful of paints and parts stand in for the thousands of the game
     if (!car(a, b)) return -1;
     int n = 0;
     for (const Item& i : kItems) if (i.slot == slot && listed(i.hash) && n < maxOut) out[n++] = i.hash;
@@ -179,6 +181,7 @@ int catalog(uint32_t* hashes, uint32_t* slots, int maxOut) {
     return n;
 }
 int addPart(uint64_t a, uint64_t b, uint32_t h) {
+    ::truth::cannot("parts");
     Ent* e = car(a, b);
     if (!e || !slotOf(h)) return 0;
     if (const int t = shopTintIndex(h); t >= 0) {
@@ -223,6 +226,7 @@ SIM_NATIVE(_0x5F92584040AFFA8B) {
 }
 // The fit native: the kit check, then the part lands next frame.
 SIM_NATIVE(_0xF8D9720AB9633C40) {
+    ::truth::cannot("parts");
     if (!e || e->kind != 2) return;
     w10::init(*e);
     const uint32_t h = uint32_t(a[2]);

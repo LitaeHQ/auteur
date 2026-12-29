@@ -285,6 +285,9 @@ export function sceneRoutes(goal, plan, api) {
   if (material && !applyPaint) {
     add('Inspect materials', 'Entity.materials', { verify: ['shot'], replaces: ['paint'],
       note: 'Inspect shader roles and instance scope. Parameters alone do not prove visible colour.' });
+  } else if (material && !isolate && !materialWords && !shell && (!panes || /\b(?:see-?through|transparent|stained|keep\w*)\b/.test(q)) && has('Entity.color')) {
+    add('Another colour', 'Entity.color', { verify: ['shot'], undo: 'Entity.restoreMaterials',
+      note: 'Grain, weave, holes and see-through stay; the answer says how for each material. Several things at once with a check on untouched copies: materials.palette.' });
   } else if (material) {
     const palette = has('materials.palette') && has('materials.undoPalette');
     add('Material', palette ? 'materials.palette' : 'Entity.setMaterial', { before: ['Entity.materials'],

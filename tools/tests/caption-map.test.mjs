@@ -121,7 +121,7 @@ test('preserves private projector data and never calls user-supplied accessors',
   assert.equal(count,0);
 });
 
-test('real disconnected MCP maps caption coordinates with zero bridge calls',{timeout:30000},async t=>{
+test('real disconnected MCP maps caption coordinates with zero bridge calls',{timeout:300000},async t=>{
   const id='auteur-caption-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

@@ -2,8 +2,8 @@
 import { noLostOptions } from '../given.mjs';
 
 export const api = [
-  { name: 'Entity.delete', sig: 'entity.delete({ force = false } = {})', returns: '{ deleted, state, reason? }', tags: ['delete', 'remove', 'despawn', 'destroy', 'get rid of'], changes: 'entity',
-    summary: 'Remove one entity from the world. The game takes a frame or two to do it, so the answer comes after that: deleted: true (state "verified") when it is gone, deleted: false (state "failed") with the reason when the game keeps it (the player is in it, someone is driving it, or it belongs to the story or to a running script of the game). The player is never deleted. For many at once use world.clear().',
+  { name: 'Entity.delete', sig: 'entity.delete({ force = false } = {})', returns: '{ deleted, stood: { pos, heading }, state, reason? }', tags: ['delete', 'remove', 'despawn', 'destroy', 'get rid of'], changes: 'entity',
+    summary: 'Remove one entity from the world. The game takes a frame or two to do it, so the answer comes after that: deleted: true (state "verified") when it is gone, deleted: false (state "failed") with the reason when the game keeps it (the player is in it, someone is driving it, or it belongs to the story or to a running script of the game). The player is never deleted. stood: where it was, for what comes in its place: spawn.vehicle(model, { at: r.stood.pos, heading: r.stood.heading }). For many at once use world.clear().',
     example: 'const car = await spawn.vehicle("bogan", { inside: false }); const r = await car.delete(); await check("gone", r.deleted); return r' },
   { name: 'world.clear', sig: 'world.clear({ radius = 100, kinds = "vehicles", center, keepMine = false, keep = [] } = {})', returns: '{ found, deleted, remaining, left: [{ handle, kind, model, distanceM, why }], radiusM, keptMine, state }', tags: ['remove everything', 'clean up', 'everything you spawned', 'everything I spawned', 'world', 'clear', 'despawn', 'delete all', 'remove all', 'wipe', 'empty', 'traffic', 'nearby', 'every car', 'everyone'], changes: 'world',
     required: ['found', 'deleted', 'remaining'],

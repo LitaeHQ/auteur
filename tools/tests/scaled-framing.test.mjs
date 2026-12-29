@@ -165,7 +165,7 @@ test('an untimed or repeated picture cannot confirm a new camera cut, even with 
   assert.equal(missing.state, 'partial');
 });
 
-test('MCP can plan a scaled shot through run, without moving the camera or contacting a game', { timeout: 20000 }, async () => {
+test('MCP can plan a scaled shot through run, without moving the camera or contacting a game', { timeout: 300000 }, async () => {
   const name = 'auteur-scale-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');

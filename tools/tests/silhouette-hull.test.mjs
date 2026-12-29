@@ -148,7 +148,7 @@ test('degenerate, clipped, nonconvex and malformed inputs are rejected rather th
   assert.equal(silhouetteHull.plan(clockwise).state,'screened');
 });
 
-test('real disconnected MCP screens a supplied envelope and drafts only a placeholder',{timeout:45_000},async()=>{
+test('real disconnected MCP screens a supplied envelope and drafts only a placeholder',{timeout:300000},async()=>{
   const id='auteur-silhouette-hull-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

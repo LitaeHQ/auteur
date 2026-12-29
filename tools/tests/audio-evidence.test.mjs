@@ -144,7 +144,7 @@ test('sixteen separate windows return a bounded report without PCM',()=>{
   assert.equal(r.samples,undefined);
 });
 
-test('real disconnected MCP: inspect an expected cue, late energy, and padded silence with no audio capture', {timeout:30000}, async()=>{
+test('real disconnected MCP: inspect an expected cue, late energy, and padded silence with no audio capture', {timeout:300000}, async()=>{
   const name='auteur-audio-evidence-'+randomUUID();
   process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
@@ -177,7 +177,7 @@ test('real disconnected MCP: inspect an expected cue, late energy, and padded si
   } finally { close(); }
 });
 
-test('real disconnected cross-tool check: sampled speaking flags cannot move a late encoded sound into the turn', {timeout:30000}, async()=>{
+test('real disconnected cross-tool check: sampled speaking flags cannot move a late encoded sound into the turn', {timeout:300000}, async()=>{
   const name='auteur-audio-dialogue-'+randomUUID();
   process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

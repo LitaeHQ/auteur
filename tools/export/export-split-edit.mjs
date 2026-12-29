@@ -62,7 +62,7 @@ function parse(path){
   }
   return {q,encodedAudio};
 }
-const call=(app,args,maxBuffer=2**20)=>spawnSync(app,args,{maxBuffer,timeout:48000,windowsHide:true});
+const call=(app,args,maxBuffer=2**20)=>spawnSync(app,args,{maxBuffer,timeout:300000,windowsHide:true});
 function nativeMux(picture,wav,pictureBytes,pcm,h){
   const temp=mkdtempSync(join(tmpdir(),'auteur-native-split-'));
   try{

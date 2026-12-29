@@ -18,7 +18,7 @@ function local(p,max,label){
   const s=statSync(p);need(s.isFile()&&s.size>0&&s.size<=max,label+' file is missing, empty, or too large');return readFileSync(p);
 }
 function command(c,args,name){
-  const r=spawnSync(c,args,{timeout:85000,maxBuffer:6<<20,windowsHide:true});
+  const r=spawnSync(c,args,{timeout:300000,maxBuffer:6<<20,windowsHide:true});
   need(!r.error&&r.status===0,name+' failed: '+String(r.error??r.stderr??'').trim().slice(0,600));return r.stdout;
 }
 function batch(m,fn){

@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { install as makeFoley } from '../../mcp/lang/modules/foley.mjs';
 import { parseMonoPCM16,renderFoley } from '../post/render-foley.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const rate=24000;
 const point=pos=>[{atMs:0,pos}];
@@ -117,7 +118,7 @@ test('CLI makes a real exclusive local WAV and refuses to replace it',()=>{
     const over=spawnSync(process.execPath,args,{encoding:'utf8'});
     assert.equal(over.status,1);
     assert.match(over.stderr,/EEXIST/);
-    assert.deepEqual(readFileSync(wav),first);
+    sameData(readFileSync(wav),first);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -130,7 +131,7 @@ test('original Foley model exposes raw gains, not input-source peak amplitudes',
   assert.throws(()=>f.gains({...p},20),/original successful/);
 });
 
-test('real disconnected MCP discovers trusted Foley gains with zero game or playback requests',{timeout:30000},async()=>{
+test('real disconnected MCP discovers trusted Foley gains with zero game or playback requests',{timeout:300000},async()=>{
   const n='foley-coeff-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';

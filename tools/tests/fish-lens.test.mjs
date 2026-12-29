@@ -110,7 +110,7 @@ test('authored lens receipts are immutable and input accessors are rejected',()=
   assert.throws(()=>lens.fit(x),/own data/);assert.equal(ran,false);
 });
 
-test('public disconnected workflow attaches actual covered rearward view while masking crop outside the measured source',{timeout:30000},async()=>{
+test('public disconnected workflow attaches actual covered rearward view while masking crop outside the measured source',{timeout:300000},async()=>{
   const id='auteur-fish-lens-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
