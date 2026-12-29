@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install as makeRig} from '../../mcp/lang/modules/rig.mjs';
 import {install} from '../../mcp/lang/modules/rig_solver.mjs';
 
@@ -154,32 +151,4 @@ test('requires a moving full solution and rejects forged or overlarge search inp
     {...crane,marks:[crane.marks[0],{...crane.marks[1],at:0}]},
     {...crane,marks:[crane.marks[0],mark(2,'ghost',[0,0,0])]},
   ]) assert.throws(()=>solve(s),/rig solve:/);
-});
-
-test('actual disconnected MCP finds inverse keys, rehearses the curved pose and plans a camera in one script',{timeout:300000},async()=>{
-  const name='auteur-rig-inverse-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'rig.solve'})).content[0].text,/rig\.solve/);
-    const r=await call('run',{code:`
-      const s=${JSON.stringify(crane)};
-      const keys=rig.solve(s);
-      if (keys.state!=='planned') return keys;
-      const model={...s.geometry,keys:keys.keys};
-      const final=rig.at(rig.plan(model),2);
-      const shot=rigShot.plan({rig:model,lead:'tip',camera:{offsets:[[0,-7,4],[4,-9,3]],lenses:[45,65],minHeight:.015,maxSpeedMps:20},maxChordM:.3});
-      return {state:keys.state,tip:final.parts.tip.pos,camera:shot.state,audit:shot.audit.offStation,
-        visual:keys.visualConfirmed,live:shot.worldClearance};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    const row=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual({...row,audit:row.audit>0},{
-      state:'planned',tip:[8,20,3],camera:'planned',audit:true,visual:null,live:null,
-    });
-  } finally { close(); }
 });

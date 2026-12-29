@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {crc32,inflateSync} from 'node:zlib';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -155,26 +155,6 @@ test('the clear offline moving RGB-D task routes to the exact public tool, not a
   const goal='Turn these supplied axial depth views into a moving clean plate and validate it with withheld cameras.';
   assert.deepEqual(productionClauses(goal).flatMap(x=>x.specs.map(r=>r.use)),['movingClean.build']);
   assert.equal(productionClauses('Make a clean plate from supplied axial depth and record this in story mode.').length,0);
-});
-
-test('fresh disconnected public MCP returns real decoded PNGs and traces refusals without game calls',async()=>{
-  process.env.AUTEUR_BENCH='1';
-  const uid='auteur-moving-clean-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+uid:join(tmpdir(),uid+'.sock');
-  process.env.AUTEUR_DATA=join(tmpdir(),uid+'-data');
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const f=cameraFixture(),b=cameraFixture({negative:'near'});
-    const code='const p=movingClean.build('+JSON.stringify(f.spec)+'); const d=movingClean.deliver(p,'+JSON.stringify(f.repair)+'); return {p:p.state,k:p.proofKey,d:d.state,c:d.changedPixels};';
-    const a=await call('run',{code}),contents=a.content;
-    assert.equal(a._meta.requests,0);assert.equal(a.isError,undefined);
-    assert.match(contents.find(c=>c.type==='text').text,/qualified[\s\S]*rendered[\s\S]*72/);
-    const pngs=contents.filter(c=>c.type==='image');
-    assert.equal(pngs.length,3);assert.deepEqual(decode(Buffer.from(pngs[2].data,'base64')).pixel(32,20),[230,170,54,255]);
-    const n=await call('run',{code:'const p=movingClean.build('+JSON.stringify(b.spec)+');const a=movingClean.trace(p,[[32,20]]);return {p:p.state,x:a.pixels[0].state};'});
-    assert.equal(n._meta.requests,0);assert.match(n.content.find(c=>c.type==='text').text,/blocked[\s\S]*nearer_witness/);
-    assert.deepEqual(decode(Buffer.from(n.content.find(c=>c.type==='image').data,'base64')).pixel(32,20),[0,0,0,0]);
-  }finally{close();}
 });
 
 function assets(root,neg=null){

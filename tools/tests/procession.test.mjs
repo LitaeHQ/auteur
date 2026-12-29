@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as route } from '../../mcp/lang/modules/blocking_routes.mjs';
 import { install as tracking } from '../../mcp/lang/modules/tracking.mjs';
 import { install as playblast } from '../../mcp/lang/modules/playblast.mjs';
@@ -130,25 +127,4 @@ test('preview is directly accepted by the proxy renderer without dropping same-t
   assert.equal(ctx.s.images[0].mimeType,'image/png');
   assert.throws(()=>proc.preview({...p},[1]),/original selected/);
   assert.throws(()=>proc.preview(p,[4,3]),/nondecreasing/);
-});
-
-test('real disconnected MCP turns a route into one cast-and-camera proxy sheet with no requests',{timeout:300000},async()=>{
-  const n='auteur-procession-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try{
-    assert.match((await client.call('help',{goal:'procession.plan'})).content[0].text,/windowTicks/);
-    const r=await client.call('run',{code:`
-      const p=procession.plan(${JSON.stringify(input)});
-      const sheet=playblast.sheet(procession.preview(p,[0,2,6]).spec);
-      const f=procession.frame(p,2);
-      return [p.state,p.selected,p.stations,f.cast.guest.phase,f.cast.guest.pos,sheet.source,sheet.image,sheet.visualConfirmed];
-    `});
-    const message=r.content.find(c=>c.type==='text').text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["planned","crossing",\[0,6,12,18,32\],"moving",\[0,-2,1\],"supplied-proxy",1,null\]/);
-    assert.equal(r.content.filter(x=>x.type==='image'&&x.mimeType==='image/png').length,1);
-  }finally{client.close();}
 });

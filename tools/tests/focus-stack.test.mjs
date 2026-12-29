@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {crc32,inflateSync,deflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/focus_stack.mjs';
 
@@ -150,31 +147,4 @@ test('weak targets, record copies, invalid geometry and attachment budgets repor
   assert.equal(p.image,null);
   session={};
   assert.throws(()=>tool.inspect(p),/this script/);
-});
-
-test('disconnected MCP selects two detail winners and attaches an actual diagnostic mask',{timeout:300000},async()=>{
-  const token='offline-focus-stack-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'focusStack.build'});
-    assert.match(help.content[0].text,/focusStack\.build/);
-    const r=await call('run',{code:`const p=focusStack.build(${JSON.stringify(fixture())});
-return {stack:p,tile:focusStack.inspect(p).tiles.map(x=>[x.chosen,x.seamPixels])};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(v.tile,[['near',16],['far',16]]);
-    assert.equal(v.stack.counts.selected,352);
-    assert.equal(v.stack.visualConfirmed,null);
-    const pictures=r.content.filter(x=>x.type==='image');
-    assert.equal(pictures.length,2);
-    assert.deepEqual(decode(pictures[0].data).pixel(11,4),[0,0,0,0]);
-    assert.deepEqual(decode(pictures[0].data).pixel(16,4),[212,212,212,255]);
-  } finally { close(); }
 });

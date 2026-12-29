@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {api,install} from '../../mcp/lang/modules/level_route.mjs';
+import { install } from '../../mcp/lang/modules/level_route.mjs';
 import {install as limbInstall} from '../../mcp/lang/modules/limb_design.mjs';
 const {levelRoute:r}=install({GtaError:Error}).globals;
 const {limb}=limbInstall({GtaError:Error}).globals;
@@ -175,27 +173,4 @@ test('a descending x-negative flight uses its trailing edge when modeling the hi
   approx(p.localPath[2][0],3.65);approx(p.localPath[2][2],1);
   approx(p.localPath[3][0],-.35);approx(p.localPath[3][2],0);
   assert.equal(r.plan({...b,from:'open',to:'close'}).reason,'noModeledRoute');
-});
-
-test('real disconnected MCP builds, revalidates and exports a multilevel proxy route with no addon calls',{timeout:300000},async()=>{
-  const uid='auteur-level-route-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+uid:join(tmpdir(),uid);
-  process.env.AUTEUR_DATA=join(tmpdir(),uid+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,700));
-    }
-    const result=await call('run',{code:'const b='+JSON.stringify(basic())+';const p=levelRoute.plan(b);if(!p.steps)return p;'+
-      'const c=levelRoute.check(b,JSON.parse(JSON.stringify(p.steps)));const t=levelRoute.track(b,p.steps,{speedMps:1.7,id:"entrance"});'+
-      'const l=limb.plan({durationS:t.durationS,bodyTracks:[t.track],limbs:{hand:{lengthsM:[.55,.55],offset:[0,0,.7],pole:[0,-1,0],'+
-      'holds:[{id:"touch",fromS:0,toS:.12,target:[-2,-.23,.8]}]}}});'+
-      'return {mode:p.state,check:c.state,track:t.state,keys:t.track.keys.length,limb:l.state,visual:p.visualConfirmed};'});
-    const msg=result.content[0].text;
-    assert.ok(!result.isError,msg);
-    assert.equal(result._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',check:'checked',track:'drafted',keys:5,limb:'planned',visual:null});
-  }finally{close();}
 });

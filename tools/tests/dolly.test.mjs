@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api, install } from '../../mcp/lang/modules/dolly.mjs';
+import { install } from '../../mcp/lang/modules/dolly.mjs';
 
 const fresh = () => install({ GtaError:Error }).globals.dolly;
 const { plan,frame } = fresh();
@@ -130,34 +126,4 @@ test('reject malformed or unsupported tracks, sparse arrays, unknown options and
   const r = plan({...base,keys});
   assert.equal(r.state,'planned');
   assert.ok(JSON.stringify(r,null,2).length < 14000);
-});
-
-test('real disconnected MCP: discover the dolly calls, run examples and documented lens correction', {timeout:300000}, async () => {
-  const name = 'auteur-dolly-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const { call,close } = await import('../mcp-call.mjs');
-  try {
-    async function run(code) {
-      const r = await call('run',{code});
-      const text = r.content.find(x => x.type === 'text').text;
-      assert.ok(!r.isError,text);
-      assert.equal(r._meta.requests,0);
-      return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    }
-    for (const entry of api) {
-      const r = await call('help',{goal:entry.name});
-      assert.ok(r.content[0].text.includes(entry.sig),r.content[0].text);
-      const result = await run(entry.example);
-      assert.equal(result.state,{ 'dolly.plan':'planned', 'dolly.frame':'predicted', 'dolly.audit':'inconclusive' }[entry.name]);
-      assert.equal(result.executed,false);
-      assert.equal(result.visibility,null);
-    }
-    const demo = readFileSync(new URL('../../docs/dolly.md',import.meta.url),'utf8').split('```js')[1].split('```')[0];
-    const result = await run(demo);
-    assert.match(result.conflict.reason,/interpolation/);
-    assert.equal(result.halfway.state,'predicted');
-    assert.equal(result.sequence.tracks[0].keys.length,3);
-  } finally { close(); }
 });

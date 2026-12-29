@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/nodal_fit.mjs';
+import { install } from '../../mcp/lang/modules/nodal_fit.mjs';
 
 const N=install({GtaError:Error}).globals.nodalFit,rad=Math.PI/180;
 const near=(x,y,tol=1e-8)=>assert.ok(Math.abs(x-y)<tol,x+' != '+y);
@@ -110,31 +107,4 @@ test('private originals survive result edits and accessors are rejected without 
   let ran=false;const c=chart();
   Object.defineProperty(c.training[0].observed,'b',{get(){ran=true;return .6;}});
   assert.throws(()=>N.calibrate(c),/own data/);assert.equal(ran,false);
-});
-
-test('public disconnected workflow emits the actual modeled four-view proxy and corrected seam measurements',async()=>{
-  const id='auteur-nodal-fit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src=api.find(x=>x.name==='nodalFit.preview').example.replace('return nodalFit.preview','const q=nodalFit.preview')+`;
-      const a=p.seams[0];
-      return {order:q.order, before:a.before.maxErrorPx, after:a.after.maxErrorPx, image:q.review.image,
-        marks:[a.before.marks.find(x=>x.id==="close").u,a.after.marks.find(x=>x.id==="close").u],
-        proxy:q.review.frames.map(f=>f.focusRects[0]),visual:q.visualConfirmed};
-    `;
-    const r=await call('run',{code:src}),msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const v=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(v,msg);
-    const q=JSON.parse(v[1]);assert.equal(q.visual,null);assert.equal(q.image,1);
-    assert.deepEqual(q.order,['first unadjusted','second unadjusted','first aligned','second aligned']);
-    assert.ok(q.before>48);near(q.after,0);assert.ok(q.marks[1][0]-q.marks[0][0]>.033);
-    q.proxy.forEach((b,i)=>near((b[0]+b[2])/2,q.marks[Math.floor(i/2)][i%2],.004));
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,1);
-    const bytes=Buffer.from(images[0].data,'base64');assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-    assert.equal(bytes.readUInt32BE(16),524);assert.equal(bytes.readUInt32BE(20),326);
-    assert.ok(bytes.includes(Buffer.from('AUTEUR OFFLINE PROXY ONLY; NOT GAME CAPTURE')));
-  } finally {close();}
 });

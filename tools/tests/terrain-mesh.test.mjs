@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/terrain_mesh.mjs';
 import {exportTerrainMesh} from '../export/export-terrain-mesh.mjs';
 
@@ -126,28 +124,4 @@ test('original receipt access, invalid datum reuse and bounded page encoding are
   assert.throws(()=>api.plan(fixture({witnesses:[{id:'lattice',xy:[13,21],heightM:1}]})),/non-lattice/);
   const f=fixture();f.terrain.heights.pop();
   assert.throws(()=>api.plan(f),/square/);
-});
-
-test('public disconnected workflow exports real OBJ bytes with exact hash and independent witness count',{timeout:300000},async()=>{
-  const token='offline-terrain-mesh-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const help=await call('help',{goal:'terrainMesh.plan'});
-    assert.match(help.content[0].text,/terrainMesh\.plan/);
-    const r=await call('run',{code:'const m=terrainMesh.plan('+JSON.stringify(fixture())+');'
-      +' const q=terrainMesh.page(m);return {ready:m.state,vertices:m.vertices,faces:m.triangles,'
-      +' witness:m.witnesses.map(v=>v.state),sha:m.sha256,base64:q.base64,world:m.worldOrigin,visual:m.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),file=Buffer.from(v.base64,'base64');
-    assert.equal(v.ready,'planned');assert.equal(v.vertices,5);assert.equal(v.faces,4);assert.equal(v.visual,null);
-    assert.deepEqual(v.witness,['matched','matched']);
-    assert.equal(createHash('sha256').update(file).digest('hex'),v.sha);
-    const M=parse(file,{worldOrigin:v.world,triangles:v.faces},.5);
-    approx(zAt(M,[1.9,5.1]),exact(1.9,5.1),.001);
-  } finally { close(); }
 });

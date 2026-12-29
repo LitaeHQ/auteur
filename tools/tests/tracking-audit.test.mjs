@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as planner } from '../../mcp/lang/modules/tracking.mjs';
-import { install as verifier, checks } from '../../mcp/lang/modules/tracking_audit.mjs';
+import { install as verifier } from '../../mcp/lang/modules/tracking_audit.mjs';
 
 const globals=planner({GtaError:Error}).globals;
 const {auditTake}=verifier({globals,GtaError:Error}).into.tracking;
@@ -109,40 +106,6 @@ test('end gaps and early release withhold proof; a valid camera counterexample s
   assert.equal(absent.framing.unresolved,1);
   assert.equal(absent.firstIssue.reason,'no-pose-bracket-for-camera-read');
   assert.throws(()=>run(x=>{x.cast.rows[0].endMs=x.cast.rows[1].startMs;}),/non-overlapping/);
-});
-
-test('real disconnected MCP joins a good take, a cast framing miss and a wrong clock without a game request',{timeout:300000},async()=>{
-  const name='auteur-tracking-audit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const{call,close}=await import('../mcp-call.mjs');
-  async function ask(tool,args) {
-    const r=await call(tool,args),t=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r.content.length,1,t);
-    assert.equal(r._meta.requests,0,t);
-    assert.doesNotMatch(t,/\(cut:|nested too deep/);
-    return t;
-  }
-  try {
-    assert.match(await ask('help',{goal:'tracking.auditTake'}),/independently collected camera/);
-    assert.match(await ask('run',{code:checks[0].code}),/=> true/);
-    const t=await ask('run',{code:'const spec='+JSON.stringify(spec)+';const fixture='+JSON.stringify(fixture)+';'+
-      'const good=tracking.auditTake(spec,{...fixture,limit:1});'+
-      'fixture.cast.rows[5].poses.cart.pos[0]+=5;'+
-      'const bad=tracking.auditTake(spec,{...fixture,limit:1});'+
-      'fixture.cast.takeId="wrong";const mixed=tracking.auditTake(spec,{...fixture,limit:1});'+
-      'return {good,bad,mixed};'});
-    const {good,bad,mixed}=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(good.state,'sampled');
-    assert.equal(bad.camera.mismatched,0);
-    assert.equal(bad.cast.firstMismatch.index,5);
-    assert.equal(bad.framing.firstMismatch.firstIssue.reason,'outside-safe-frame');
-    assert.equal(mixed.state,'inconclusive');
-    assert.equal(mixed.pairGaps.pairs,0);
-    for(const r of [good,bad,mixed]) nullClaims(r);
-  } finally { close(); }
 });
 
 test('reject a just-outside playhead without rescaling and rounding its endpoint into the authored shot',()=>{

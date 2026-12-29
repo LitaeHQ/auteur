@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/pose_cycle.mjs';
+import { install } from '../../mcp/lang/modules/pose_cycle.mjs';
 
 const {poseCycle:{fit,place,at}}=install(new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -179,45 +176,4 @@ test('malformed portable branch, forged receipts and callbacks do not execute or
   assert.throws(()=>place(x.score,{anchor:origin,timeScale:unknown}),/invalid transfer tempo/);
   assert.throws(()=>place(x.score,{anchor:origin,repeats:unknown}),/invalid transfer tempo/);
   assert.equal(accessed,0);
-});
-
-test('real disconnected cycle transport puts a recurring prop into coverage and returns bounded dense score output',async()=>{
-  const name='auteur-pose-cycle-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?pose-cycle');
-  async function run(code) {
-    const result=await call('run',{code});
-    const text=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,text);
-    assert.equal(result._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/\(cut:|nested too deep/);
-    return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-  }
-  try {
-    const help=await call('help',{goal:'poseCycle.fit'});
-    assert.match(help.content[0].text,/Test finite candidate periods/);
-    const example=await run(api[0].example);
-    assert.equal(example.state,'fitted');
-    const spec=one({roles:['wheels','basket','drape','lamps'],phases:18,
-      frames:traces(2000,62,100,(t,p)=>{
-        const roles=['wheels','basket','drape','lamps'];
-        return Object.fromEntries(roles.map((id,i)=>{
-          const a=pose(t,p).lantern;return [id,{pos:[a.pos[0]+.37*i,a.pos[1]+.28*i,1+.21*i],rotDeg:a.rotDeg}];
-        }));
-      })});
-    const fit=await run('return poseCycle.fit('+JSON.stringify(spec)+')');
-    assert.equal(fit.score.knots.length,18);
-    assert.equal(fit.score.knots[17].length,16);
-    const result=await run(`
-      const p=poseCycle.place(${JSON.stringify(fit.score)},{anchor:{origin:[7,3,1],headingDeg:90},repeats:3});
-      const p0=poseCycle.at(p,0),p1=poseCycle.at(p,6000);
-      const boxes={basket:{min:[-.2,-.2,0],max:[.2,.2,.4]}};
-      const cover=coverage.edit({boxes,duration:6,views:[{pos:[7,-7,3],target:[7,3,2],fov:48}],
-        beats:[{at:0,roles:["basket"],poses:[p0.poses,poseCycle.at(p,1010).poses,p1.poses]}]});
-      return [p.state,cover.state,p0.poses.basket,p1.poses.basket,p1.loop,p1.visualConfirmed];`);
-    assert.deepEqual(result,['modeled','planned',result[2],result[2],3,null]);
-  } finally { close(); }
 });

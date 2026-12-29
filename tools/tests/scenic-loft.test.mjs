@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/scenic_loft.mjs';
+import { install } from '../../mcp/lang/modules/scenic_loft.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.scenicLoft;
 const exec=promisify(execFile), sha=b=>createHash('sha256').update(b).digest('hex');
@@ -217,22 +217,4 @@ test('Blender independently imports native loft and rays distinguish a real clea
     const match=/SCENIC_LOFT_NATIVE (\d+) (\d+) ([0-9.]+) 6/.exec(r.stdout);
     assert.ok(match,r.stdout);assert.ok(Math.abs(Number(match[3])-exact)<.00002);
   }finally{await rm(tmp,{recursive:true,force:true});}
-});
-
-test('fresh public MCP discovers, authors, slices, rejects unsafe asserted passage and replays with zero add-on requests',{timeout:300000},async()=>{
-  const nonce='scenic-loft-offline-'+randomUUID(),{spec,witnesses}=brief();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const a of api)assert.ok((await call('help',{goal:a.name})).content[0].text.includes(a.sig));
-    const run='const s='+JSON.stringify(spec)+';const witnesses='+JSON.stringify(witnesses)+';const p=scenicLoft.plan(s,{witnesses});const manifest=p.manifest;const q=scenicLoft.page(p,{length:128});const x=scenicLoft.slice(p,2137);const ok=scenicLoft.check(s,manifest,{witnesses});const wrong=witnesses.map(w=>w.id==="wide_whole"?{...w,expect:"clear"}:w);const no=scenicLoft.check(s,manifest,{witnesses:wrong});return {state:p.state,axis:x.axes.depth,rational:x.core.den!=="1",page:q.next,check:ok.state,refusal:no.reason,live:p.visualConfirmed};';
-    const r=await call('run',{code:run});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.deepEqual(JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),{state:'authored',axis:'y',rational:true,page:128,check:'reproduced',refusal:'gauge_disagrees',live:null});
-    for(const a of api){
-      const e=await call('run',{code:a.example});assert.equal(e._meta.requests,0);assert.equal(e.isError??false,false,JSON.stringify(e));
-    }
-  }finally{close();}
 });

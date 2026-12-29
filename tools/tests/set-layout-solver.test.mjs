@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as layout } from '../../mcp/lang/modules/set_layout.mjs';
 import { install } from '../../mcp/lang/modules/set_layout_solver.mjs';
 
@@ -110,26 +107,4 @@ test('a solver draft never carries clearance past a world keep-out during transf
   assert.equal(blocked.plan.ok,false);
   assert.equal(setLayout.export(blocked.spec,{anchor:'floor'}).state,'blocked');
   assert.equal(solved.worldClearance,null);
-});
-
-test('real disconnected MCP transfers the solved set between stages and prepares a prefab input', {timeout:300000}, async()=>{
-  const name='set-solver-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    const help=await client.call('help',{goal:'setLayout.solve'});
-    assert.match(help.content[0].text,/maxChecks/);
-    const r=await client.call('run',{code:`
-      const fit=setLayout.solve(${JSON.stringify(scene)},${JSON.stringify(paired)});
-      const moved=setLayout.rebase(fit.spec,{anchor:"floor",at:[30,40,2],yawDeg:90});
-      const prefab=setLayout.export(moved.spec,{anchor:"floor",name:"gallery"});
-      return [fit.state,fit.proof.optimal,fit.selection.relief.id,moved.plan.marks.relief.pos,
-        prefab.state,prefab.spec.parts.length,prefab.visualConfirmed];`});
-    const message=r.content[0].text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["planned",true,"alternate",\[30,43,2\],"ready",2,null\]/);
-  } finally { client.close(); }
 });

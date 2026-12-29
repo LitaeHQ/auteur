@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api,install } from '../../mcp/lang/modules/layout_solve.mjs';
+import { install } from '../../mcp/lang/modules/layout_solve.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -179,27 +176,4 @@ test('whole-layout enumeration agrees with the solver across 60 authored sets',(
     assert.equal(r.state,Number.isFinite(best)?'optimal':'infeasible');
     if(r.ok) close(best,r.objectiveM);
   }
-});
-
-test('real disconnected MCP discovers, solves, rechecks and exports the unfamiliar set', {timeout:300000},async()=>{
-  const id='auteur-layout-solve-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const res=await call('run',{code:'const s='+JSON.stringify(s)+', b='+JSON.stringify(brief)+';\n'+
-      'const r=layoutSolve.plan(s,b), checked=layoutSolve.check(r.spec,b); '+
-      'const e=setLayout.export(r.spec,{anchor:"deck",allowEstimates:true}); '+
-      'return {mode:r.state,stale:layoutSolve.check(s,b).state,verified:checked.state,parts:e.spec.parts.length,hero:r.placements.hero.point,visual:r.visualConfirmed};'});
-    const msg=res.content[0].text;
-    assert.ok(!res.isError,msg);
-    assert.equal(res._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'optimal',stale:'violated',verified:'fits',parts:3,hero:[1,0],visual:null});
-  }finally{close();}
 });

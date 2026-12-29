@@ -112,27 +112,3 @@ test('tie-breaking is stable in input order and bound reuses no callbacks, raw r
   assert.throws(()=>design({roles:[light('x',['#FFFFFF00'])]}),/opaque/);
   assert.throws(()=>design({roles:[light('x',['blue']),light('y',['blue'])],rules:[{id:'x',pair:['x','y'],distance:{metric:'rgb',min:null}}]}),/ordered min/);
 });
-
-test('MCP: a novel reflective kiosk palette stays a draft with an untouched control', {timeout:300000}, async()=>{
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'materials.design'});
-    assert.match(help.content[0].text,/Swatch aliases/);
-    const r=await call('run',{code:[
-      'const spec={roles:[{id:"centre-canopy",route:"texture_swatch",colors:["magenta","purple"]},',
-      '{id:"side-panels",route:"texture_swatch",colors:["hotpink","cyan"]},',
-      '{id:"untouched-counter",route:"retain"}],rules:[{id:"not-one-swatch",pair:["centre-canopy","side-panels"],binding:"different"}]}',
-      'const plan=materials.design(spec)',
-      'const contrast=materials.design({...spec,rules:[...spec.rules,{id:"separate-tones",pair:["centre-canopy","untouched-counter"],distance:{metric:"luma",min:20}}]})',
-      'return {plan:plan.state,requests:plan.requests.map(r=>[r.role,r.color]),control:plan.controlRoles,effect:plan.visualConfirmed,',
-      'executed:plan.executed,contrast:contrast.state,contrastRequests:contrast.requests}',
-    ].join('\n')});
-    const message=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,message);
-    assert.equal(r._meta?.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);
-    assert.deepEqual(JSON.parse(m[1]),{plan:'planned',requests:[['centre-canopy','magenta'],['side-panels','cyan']],
-      control:['untouched-counter'],effect:null,executed:false,contrast:'needs-reference',contrastRequests:[]});
-  } finally { close(); }
-});

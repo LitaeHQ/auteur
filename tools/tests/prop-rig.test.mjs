@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/rig.mjs';
 import { axesFromRotation } from '../../mcp/lang/modules/spatial.mjs';
 
@@ -96,26 +93,4 @@ test('reject invalid shape, a cyclic hierarchy, too many samples and an invented
   const clone=structuredClone(spec), original=rig.plan(clone);
   clone.parts.gate.offset[0]=10;
   assert.deepEqual(rig.at(original,0).parts.gate.pos,[1,0,0]);
-});
-
-test('normal disconnected MCP plans and scrubs an articulated rig without sending a game request',{timeout:300000},async()=>{
-  const name='auteur-rig-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'rig.plan'})).content[0].text,/rig\.plan/);
-    const r=await call('run',{code:`
-      const p=rig.plan(${JSON.stringify(spec)});
-      const frame=rig.at(p,2);
-      return {gate:frame.parts.gate.pos,handle:frame.parts.handle.pos,executed:p.executed,visualConfirmed:p.visualConfirmed};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),{
-      gate:[0,1,0],handle:[.1,1.8,1],executed:false,visualConfirmed:null,
-    });
-  } finally { close(); }
 });

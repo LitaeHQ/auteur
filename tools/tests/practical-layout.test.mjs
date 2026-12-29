@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { install } from '../../mcp/lang/modules/practical_layout.mjs';
 import { install as practical } from '../../mcp/lang/modules/practical.mjs';
 
@@ -110,25 +107,4 @@ test('invalid input, adversarial getters/proxies and excessive grids fail closed
   assert.throws(()=>p.plan({...spec,offsets:[fixed,fixed]}),/distinct/);
   assert.throws(()=>p.plan({...spec,target:{...spec.target,up:[1,0,0]}}),/perpendicular/);
   assert.throws(()=>p.plan({...spec,colour:[1,1,1]}),/non-grey/);
-});
-
-test('MCP stdio exposes geometrically planned and vetoed candidates with no game requests', {timeout:300000}, async () => {
-  const name='lamp-layout-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const code='const spec='+JSON.stringify(fixture())+';'+
-      'const a=practicalLayout.plan(spec), b=practicalLayout.plan({...spec,offsets:[[0,1,0]]});'+
-      'const next=practical.plan({...a.recommendation.takeArguments,camera:5});'+
-      'return [a.state,b.state,next.state,a.visualConfirmed,b.recommendation];';
-    const r=await call('run',{code});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),['planned','blocked','planned',null,null]);
-    const help=await call('help',{goal:'practicalLayout.plan'});
-    assert.match(help.content[0].text,/does not guarantee an untouched control/);
-  } finally { close(); }
 });

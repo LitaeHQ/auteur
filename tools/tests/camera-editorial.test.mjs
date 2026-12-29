@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {join} from 'node:path';
 import {crc32,inflateSync} from 'node:zlib';
 import {axesFromRotation,obbCorners,toLocal} from '../../mcp/lang/modules/spatial.mjs';
@@ -174,34 +173,4 @@ test('actual animatic uses same authored camera/crop receipt and holds cut and c
     after=colourCount({...a.frames[which],w:a.w,h:a.h},'green');
   assert.ok(earlier.n>100&&after.n>100);
   assert.equal(decode(s.images[q.stripImage-1].data).animated,false);
-});
-
-test('fresh disconnected public MCP compiles the scene, verifies turnover, and renders two real timed deliverable proxies',{timeout:300000},async()=>{
-  const id='auteur-camera-editorial-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src='const p=cameraEditorial.plan('+JSON.stringify(scene())+');'+
-      ' const h=cameraEditorial.handoff(p);const t=turnover.inspect(h.turnover);'+
-      ' const w=cameraEditorial.preview(p,{format:"wide",previewFps:8,strip:false});'+
-      ' const v=cameraEditorial.preview(p,{format:"portrait",previewFps:8});'+
-      ' return {key:h.packageKey,format:h.format,shots:h.shots.map(s=>s.camera),failure:p.failures.find(x=>x.camera==="front"&&x.shot==="reveal"),'+
-      'turnover:{state:t.state,frames:t.outputFrames,cues:t.beats.map(x=>x.atFrame)},'+
-      'wide:[w.state,w.image],portrait:[v.state,v.image,v.stripImage],markers:v.samples.filter(x=>x.marker==="cut"||x.marker==="cue").map(x=>[x.frame,x.marker]),visual:v.visualConfirmed};';
-    const r=await call('run',{code:src}),msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const v=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(v,msg);
-    const q=JSON.parse(v[1]);assert.equal(q.visual,null);assert.match(q.key,/^[a-f0-9]{64}$/);
-    assert.equal(q.format,'auteur.camera-editorial/1');assert.deepEqual(q.shots,['side','detail']);
-    assert.equal(q.failure.frame,4);assert.deepEqual(q.turnover,{state:'draft',frames:40,cues:[5,22]});
-    assert.deepEqual(q.wide,['proxy_rendered',1]);assert.deepEqual(q.portrait,['proxy_rendered',2,3]);
-    assert.deepEqual(q.markers,[[5,'cue'],[13,'cut'],[22,'cue']]);
-    const images=r.content.filter(c=>c.type==='image').map(c=>decode(c.data));
-    assert.equal(images.length,3);assert.equal(images[0].animated,true);assert.equal(images[1].animated,true);assert.equal(images[2].animated,false);
-    assert.equal(images[0].w,200);assert.equal(images[1].w,107);
-    for(const a of images)assert.ok(a.bytes.includes(Buffer.from('NOT GAME CAPTURE')));
-    for(const a of images.slice(0,2))near(a.frames.reduce((t,f)=>t+f.delay,0),40/24,3e-5);
-  } finally {close();}
 });

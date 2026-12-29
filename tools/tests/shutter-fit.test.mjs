@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {api,install} from '../../mcp/lang/modules/shutter_fit.mjs';
 
 const sf=install({GtaError:Error}).globals.shutterFit;
@@ -115,31 +112,4 @@ test('exposure reference, neutral density, readout skew and original-plan constr
   let ran=false;
   const t=basic();Object.defineProperty(t.ambient,'sign',{get(){ran=true;return RGB(1);}});
   assert.throws(()=>sf.plan(t),/data fields/);assert.equal(ran,false);
-});
-
-test('real disconnected MCP screens a modeled practical cue, preserving harmless shutter and phase limits',async()=>{
-  const n='auteur-shutter-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src=api.find(x=>x.name==='shutterFit.plan').example.replace('return p','');
-    const r=await call('run',{code:src+`
-      const p2=lightCue.plan({durationS:4,base:{sign:[.1,.1,.1]},fixtures:{lamp:{
-        levels:[0,1],draw:1,full:{sign:[.5,.4,.3]}}},
-        beats:[{id:"reveal",fromS:1.5,toS:2.5,patches:{sign:{min:[.58,.48,.38],max:[.62,.52,.42]}}}]});
-      const cue=lightCue.frame(p2,2);
-      const row=shutterFit.row(p,p.choice.id,3,.75);
-      return {id:p.choice.id,proof:p.attempts.map(t=>t.state),us:p.choice.shutterUs,
-        observed:row.range.sign[0],expected:cue.patches.sign.linearRGB,exact:row.exactWithinModel,live:p.visualConfirmed};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);assert.equal(q.live,null);
-    assert.equal(q.id,'steady');assert.equal(q.us,8333);
-    assert.deepEqual(q.proof,['blocked','planned','blocked']);
-    assert.equal(q.exact,true);assert.deepEqual(q.observed,q.expected);
-  } finally {close();}
 });

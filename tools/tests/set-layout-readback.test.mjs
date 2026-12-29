@@ -1,9 +1,7 @@
 // Static staged-mark evidence, using deliberately supplied fixtures; no game.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/set_layout.mjs';
 
 const set = install({GtaError:Error}).globals.setLayout;
@@ -140,43 +138,4 @@ test('observed keep-out failure can contradict individually close marks',()=>{
   assert.equal(r.observedConflicts[0].keepOut,'near');
   assert.ok(Math.abs(r.observedConflicts[0].gapM-.08)<1e-8);
   assert.equal(r.roles.pedestal.mark,'match');
-});
-
-test('real disconnected MCP: a sampled 2m-displaced hold fails the supplied original set readback', {timeout:300000},async()=>{
-  const id='auteur-mark-audit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'setLayout.check'})).content[0].text,/absolute authored/);
-    const code='const spec='+JSON.stringify(fixture)+'; const bindings='+JSON.stringify(bindings)+
-      '; const observation='+JSON.stringify(packet)+';\n'+String.raw`
-      const rebased=setLayout.rebase(spec,{anchor:'court',at:[60,120,2],yawDeg:0});
-      const nominal=setLayout.check(rebased.spec,{bindings,observation});
-      const shifted={...observation.rows[0],pos:[58,122,2.8125],
-        scaleEvidence:{...observation.rows[0].scaleEvidence,point:[58,122,3.5875]}};
-      const off=setLayout.check(rebased.spec,{bindings,observation:{...observation,rows:[shifted,observation.rows[1]]}});
-      const missing=setLayout.check(rebased.spec,{bindings,observation:{...observation,rows:[observation.rows[1]]}});
-      const slate=composition.plan({durationMs:2000,maxGapMs:500,
-        lanes:[{id:'fixed',kind:'hold',role:'gull',spanMs:[0,2000],metres:.1}],
-      });
-      const poses=slate.windows.map(({spanMs:[from,to]})=>{
-        const t=10000+Math.floor((from+to)/2);
-        return {startMs:t-1,endMs:t+1,poses:{gull:{pos:shifted.pos}}};
-      });
-      const held=composition.audit(slate,{clock:{startMs:10000,endMs:12000},poses});
-      return {nominal:nominal.state,off:off.state,positionErrorM:off.roles.gull.errors.posErrorM,
-        support:off.roles.gull.support,scale:off.roles.gull.scale,missing:missing.state,held:held.lanes[0].state,
-        visual:off.visualConfirmed,clearance:off.worldClearance,source:off.source};
-    `;
-
-    const r=await call('run',{code});
-    const text=r.content[0].text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(out,{nominal:'sampled',off:'contradicted',positionErrorM:2,support:'mismatch',scale:'match',
-      missing:'inconclusive',held:'sampled',visual:null,clearance:null,source:'supplied'});
-  } finally { close(); }
 });

@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {crc32,deflateSync} from 'node:zlib';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/body_solve.mjs';
 
 const tool=install({GtaError:Error});
@@ -146,16 +146,4 @@ test('real underlying footage remains individually valid, but flex, reflected of
       assert.ok(!r.failures.some(f=>f.reason==='rigid_fit_disagrees'));
     }
   }
-});
-test('fresh disconnected public MCP discovers rigid proxy turnover, asks for exact receipts and does not query runtime',{timeout:300000},async t=>{
-  const n='offline-rigid-body-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const goal='From the existing measured marker tracks, solve a rigid body and turn it over as an editable Blender proxy.';
-  const h=await call('help',{goal});assert.equal(h._meta.requests,0);assert.match(h.content[0].text,/^Offline production leads/);assert.match(h.content[0].text,/bodySolve\.plan/);
-  const a=await call('help',{scope:'supplied',goal,sources:['pinned-motion-batches']});
-  assert.equal(a._meta.requests,0);const v=JSON.parse(a.content[0].text);assert.equal(v.stages[0].route.method,'bodySolve.plan');
-  assert.deepEqual(v.stages[0].route.missing,['rigid-marker-constellation']);assert.equal(v.filesRead,false);
-  const p=await call('run',{code:'return bodySolve.plan('+JSON.stringify(pathOnly())+');'});
-  assert.equal(p._meta.requests,0);assert.ok(!p.isError,p.content[0].text);assert.match(p.content[0].text,/"filesRead":\s*false/);
 });

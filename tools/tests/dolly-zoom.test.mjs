@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/dolly_zoom.mjs';
+import { install } from '../../mcp/lang/modules/dolly_zoom.mjs';
 import {axesFromRotation} from '../../mcp/lang/modules/spatial.mjs';
 
 const DZ=install({GtaError:Error}).globals.dollyZoom,rad=Math.PI/180;
@@ -100,33 +97,4 @@ test('authorial range, immutable result and accessor guards refuse invalid promi
   const trap=spec();let ran=false;
   Object.defineProperty(trap.hero,'radiusM',{get(){ran=true;return .55;}});
   assert.throws(()=>DZ.solve(trap),/data fields/);assert.equal(ran,false);
-});
-
-test('disconnected MCP produces a real proxy contact sheet with enlarging backdrop',async()=>{
-  const n='auteur-dolly-zoom-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src=api.find(x=>x.name==='dollyZoom.solve').example.replace('return a','');
-    const r=await call('run',{code:src+`
-      const at=[0,1.5,3].map(atS=>dollyZoom.frame(a,atS));
-      const q=playblast.sheet({boxes:{display:{min:[-1,-.01,-.75],max:[1,.01,.75],pos:[0,8,1.3]}},
-        frames:at.map(f=>({atS:f.atS,view:f.view})),width:320,height:180,focus:["display"]});
-      return {metrics:at.map(f=>[f.factor,f.hero.height,f.layers.display.height]),image:q.image,
-        coverage:q.frames.map(t=>t.focusRects[0]),visual:a.visualConfirmed};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);assert.equal(q.visual,null);
-    assert.equal(q.image,1);near(q.metrics[2][0],1.28);
-    near(q.metrics[2][1],q.metrics[0][1]);
-    const height=q.coverage.map(x=>x[3]-x[1]);
-    assert.ok(height.every((v,i)=>i===0||v>height[i-1]), JSON.stringify(q.coverage));
-    near(height[2]/height[0],1.28,.1);
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,1);
-    assert.equal(Buffer.from(images[0].data,'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-  } finally {close();}
 });

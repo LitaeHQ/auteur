@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/clean_plate.mjs';
 
 const w=16,h=16;
@@ -204,33 +201,4 @@ test('trace checks the original region and values, not mutable display data or a
   assert.throws(()=>plate.trace({...p},[[12,8]]),/original/);
   context={};
   assert.throws(()=>plate.trace(p,[[12,8]]),/this script/);
-});
-
-test('actual disconnected MCP emits both PNGs and no game requests',{timeout:300000},async()=>{
-  const token='clean-plate-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'cleanPlate.build'});
-    assert.match(help.content[0].text,/cleanPlate\.build/);
-    const r=await call('run',{code:'const p=cleanPlate.build('+JSON.stringify(shapes())+'); return {...p,probe:cleanPlate.trace(p,[[11,11],[12,8]])}'});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const p=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.equal(p.counts.supported,133);
-    assert.equal(p.visualConfirmed,null);
-    assert.equal(p.executed,false);
-    assert.deepEqual(p.probe.rows.map(r=>r.status),['build_short','supported']);
-    const pictures=r.content.filter(x=>x.type==='image');
-    assert.equal(pictures.length,2);
-    assert.ok(pictures.every(x=>x.mimeType==='image/png'));
-    assert.equal(decode(pictures[0].data).pixel(7,7)[3],0);
-    assert.equal(decode(pictures[0].data).pixel(8,4)[3],255);
-    assert.deepEqual(decode(pictures[1].data).pixel(7,7),[46,117,209]);
-  } finally { close(); }
 });

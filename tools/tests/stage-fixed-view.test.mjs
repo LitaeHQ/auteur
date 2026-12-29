@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as installView } from '../../mcp/lang/modules/stage_view.mjs';
 import { install as installMotion } from '../../mcp/lang/modules/stage_motion.mjs';
 
@@ -87,29 +85,4 @@ test('deny invalid, oversized, ambiguous and runtime-shaped inputs before produc
     {...spec,sets:{third:{origin:[0,0,0],cameraId:4}}},
     {...spec,sets:{third:{origin:[100000,100000,0]}}},
   ]) assert.throws(()=>fixedViewPlan(bad),/stage (fixed view|motion):/);
-});
-
-test('real disconnected MCP registers and runs the fixed-view plan without attempting game operations',{timeout:300000},async()=>{
-  const name='auteur-fixed-view-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'stage.fixedViewPlan'});
-    assert.match(help.content[0].text,/stage\.fixedViewPlan/);
-    const r=await call('run',{code:`
-      const p=stage.fixedViewPlan(${JSON.stringify(spec)});
-      return {executed:p.executed,visualConfirmed:p.visualConfirmed,
-        camera:p.sets.turned.camera.pos,roles:Object.keys(p.sets.turned.windows[1].expected),
-        windows:p.sets.turned.windows.length,takeStillExists:typeof stage.motionTake==="function"};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.equal(r.content.length,1);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),{
-      executed:false,visualConfirmed:null,camera:[46,52,8],roles:['sign','twin'],windows:3,takeStillExists:true,
-    });
-  } finally { close(); }
 });

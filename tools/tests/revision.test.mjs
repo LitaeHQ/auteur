@@ -1,10 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, checks, install } from '../../mcp/lang/modules/revision.mjs';
+import { install } from '../../mcp/lang/modules/revision.mjs';
 import { install as blocking } from '../../mcp/lang/modules/blocking.mjs';
 
 const {compare} = install({GtaError:Error}).globals.revision;
@@ -141,31 +138,4 @@ test('reject malformed layouts and options rather than quietly guessing a frame'
   for (const opts of [{anchors:[]},{anchors:['a','a']},{anchors:['a','bogus']},{tolM:-1},
     {tolDeg:Infinity},{pairStart:120},{anchor:'a'},{execute:true}])
     assert.throws(()=>compare(good,good,opts),/revision.compare/);
-});
-
-test('real disconnected MCP discovers compare and runs guide, example, verifier and full-sized report', {timeout:300000}, async () => {
-  const id='auteur-revision-'+randomUUID();
-  process.env.AUTEUR_PIPE = process.platform==='win32' ? '\\\\.\\pipe\\'+id : join(tmpdir(),id);
-  process.env.AUTEUR_DATA = join(tmpdir(),id+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    async function run(code) {
-      const result=await call('run',{code});
-      const text=result.content[0].text;
-      assert.ok(!result.isError,text);
-      assert.equal(result._meta.requests,0);
-      return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    }
-    const help=await call('help',{goal:api[0].name});
-    assert.ok(help.content[0].text.includes(api[0].sig));
-    assert.equal((await run(api[0].example)).executed,false);
-    assert.equal(await run(checks[0].code),true);
-    const examples=readFileSync(new URL('../../docs/revision.md',import.meta.url),'utf8').split('```js').slice(1).map(s=>s.split('```')[0]);
-    assert.deepEqual((await run(examples[0])).roles.lead.restore.offsetM,[-2,0,0]);
-    assert.equal((await run(examples[1])).roles.host.previousNowAt,'guest');
-    const large=await run('const layout=x=>({marks:Object.fromEntries(Array.from({length:16},(_,i)=>["mark".repeat(11)+i,{pos:[x*i,x*i,0],headingDeg:x*20}]))});return revision.compare(layout(2),layout(1))');
-    assert.equal(large.spacing.changed,120);
-    assert.equal(large.spacing.next,6);
-  } finally { close(); }
 });

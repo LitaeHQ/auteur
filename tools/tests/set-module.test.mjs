@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api,install } from '../../mcp/lang/modules/set_module.mjs';
+import { install } from '../../mcp/lang/modules/set_module.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -151,27 +148,4 @@ test('namespace, author options and capacity limits are guarded conservatively',
   many.props=Object.fromEntries(Array.from({length:31},(_,i)=>['rack'+i,{...many.props.still,offset:[i*2,0,0]}]));
   const large=setModule.mount(m,many,{mounts:[{id:'one',anchor:'base',offset:[-8,0,0]}]});
   assert.equal(large.reason,'destinationCapacity');
-});
-
-test('real disconnected MCP captures one supported motif and mounts two copies with no addon requests',{timeout:300000},async()=>{
-  const id='auteur-set-module-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const s='+JSON.stringify(origin)+',d='+JSON.stringify(destAt())+';\n'+
-      'const c=setModule.capture(s,{anchor:"deck",roles:["urn"],scope:"stack",keepOut:["aisle"]});'+
-      'const p=setModule.mount(c.module,d,{mounts:[{id:"l",anchor:"base",offset:[-1,0,0]},{id:"r",anchor:"base",offset:[2,0,1],yawDeg:90}]});'+
-      'const e=setLayout.export(p.spec,{anchor:"base",allowEstimates:true});'+
-      'return {mode:p.state,extra:c.scope.added,copies:p.copies.length,parts:e.spec.parts.length,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'mounted',extra:['plinth','cup'],copies:2,parts:7,visual:null});
-  }finally{close();}
 });

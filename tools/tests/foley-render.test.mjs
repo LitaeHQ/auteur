@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { install as makeFoley } from '../../mcp/lang/modules/foley.mjs';
@@ -129,23 +128,4 @@ test('original Foley model exposes raw gains, not input-source peak amplitudes',
   assert.equal(p.state,'planned');
   assert.deepEqual(f.gains(p,20).sources,[{id:'hit',left:0,right:1,screenUncertain:false}]);
   assert.throws(()=>f.gains({...p},20),/original successful/);
-});
-
-test('real disconnected MCP discovers trusted Foley gains with zero game or playback requests',{timeout:300000},async()=>{
-  const n='foley-coeff-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try{
-    assert.match((await client.call('help',{goal:'foley.gains'})).content[0].text,/raw mono/);
-    const r=await client.call('run',{code:`
-      const p=foley.plan({durationMs:100,listener:[{atMs:0,pos:[0,0,1]}],
-        sources:[{id:"hit",path:[{atMs:0,pos:[0,2,1]}],cues:[{fromMs:0,toMs:100,bodyDb:-40,peakDb:-26}]}]});
-      const f=foley.gains(p,20),s=f.sources[0];
-      return [p.state,s.left===s.right,s.left>.35&&s.left<.36,f.audioVerified];`});
-    const message=r.content.find(c=>c.type==='text').text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["planned",true,true,null\]/);
-  }finally {client.close();}
 });

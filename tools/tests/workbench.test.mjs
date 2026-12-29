@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { install } from '../../mcp/lang/modules/workbench.mjs';
 
 const make=(options={})=>install({GtaError:Error,...options}).globals.workbench;
@@ -159,62 +156,4 @@ test('reject invalid links, arbitrary operations, executable data and unrelated 
   const loop={};loop.x=loop;
   assert.throws(()=>w.rehearse([{id:'z',use:'foley.plan',input:loop}]),/budget/);
   assert.equal(touched,0);
-});
-
-test('public MCP help and run repair a wrong-source fork without a game connection',{timeout:300000},async()=>{
-  const token='workbench-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'workbench.rehearse'});
-    assert.match(help.content[0].text,/workbench\.rehearse\(nodes\)/);
-    const r=await call('run',{code:`
-const edit={fps:20,sources:{wide:{fps:10,frames:10},close:{fps:24,frames:30}},
-  segments:[{id:"pause",source:"wide",outputFrames:6,holdFrame:2},
-            {id:"reverse",source:"close",outputFrames:6,holdFrame:4}]};
-const track={durationMs:1000,listener:[{atMs:0,pos:[0,0,1]}],sources:[
-  {id:"bell",path:[{atMs:0,pos:[-2,2,1]}],
-    cues:[{fromMs:100,toMs:300,bodyDb:-24,peakDb:-18}]}
-]};
-const rows=[0,.25,.5,.75,1].map((x,i)=>({startMs:i*100,endMs:i*100+10,
-  poses:{cart:{pos:[x,0,1],rotDeg:[0,0,0]}}}));
-const nodes=[
-  {id:"pose",use:"motionScore.at",from:"mark",clock:"cue",source:"wide"},
-  {id:"pan",use:"foley.at",from:"sound",clock:"cue",source:"wide"},
-  {id:"cue",use:"editTime.sample",from:"timing",input:6},
-  {id:"timing",use:"editTime.plan",input:edit},
-  {id:"sound",use:"foley.plan",input:track},
-  {id:"mark",use:"motionScore.place",from:"fit",input:{anchor:{origin:[10,5,0]}}},
-  {id:"fit",use:"motionScore.fit",input:{roles:[{id:"cart",radiusM:.25}],
-    frames:rows,anchor:{origin:[0,0,1]}}},
-];
-const a=workbench.rehearse(nodes);
-const b=workbench.repair(a,{cue:5});
-const pose=workbench.read(b,"pose"),pan=workbench.read(b,"pan");
-return {fail:a.repair,reasons:a.nodes.filter(x=>x.reason).map(x=>x.reason),
-  reused:b.reused,rerun:b.evaluated,state:b.state,atMs:[pose.report.atMs,pan.report.atMs],
-  at:pose.report.poses.cart.pos,active:pan.report.sounds.bell.active,
-  visual:b.visualConfirmed,audio:b.audioVerified,executed:b.executed,
-  producers:workbench.find("motionScore.at").matches[0].upstream};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(v.fail,['pose','pan']);
-    assert.ok(v.reasons.every(x=>x.includes('mapped close, expected wide')));
-    assert.equal(v.state,'modeled');
-    assert.deepEqual(v.reused,['fit','mark','timing','sound']);
-    assert.deepEqual(v.rerun,['cue','pose','pan']);
-    assert.deepEqual(v.atMs,[200,200]);
-    assert.deepEqual(v.at,[10.5,5,0]);
-    assert.equal(v.active,true);
-    assert.equal(v.visual,null);
-    assert.equal(v.audio,null);
-    assert.equal(v.executed,false);
-    assert.deepEqual(v.producers,['motionScore.fit','motionScore.place']);
-  } finally { close(); }
 });

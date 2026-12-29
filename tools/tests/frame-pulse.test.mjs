@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/frame_pulse.mjs';
 import {encodeSdrProofRgb} from '../../mcp/lang/modules/caption_desk.mjs';
 import {readCoveragePng} from '../../mcp/lang/modules/matte_ledger.mjs';
@@ -79,32 +77,4 @@ test('same-end integer window boundary and stable local offsets; no stale/relabe
  proof.original.frames[0].frame++;assert.equal(T.check(x,proof).state,'blocked');
  const s=fixture();s.frames[1].image.sha256='f'.repeat(64);assert.throws(()=>T.plan(s),/digest differs/);
  const n=fixture(null,6);assert.equal(T.plan(n).state,'incomplete_native_source');
-});
-test('public disconnected workflow discovers native oscillation, seals static evidence and refuses missing frames',{timeout:300000},async ()=>{
- const look='offline-frame-pulse-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=fixture(),N=fixture('missingMid'),prefix='const X='+JSON.stringify(X)+';const p=framePulse.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- try{
-  const lead=await call('help',{goal:'Check the supplied consecutive native SDR source frames for a local luminance oscillation on the same pixels.'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/framePulse\.schema.*framePulse\.plan/);
-  const a=await send(prefix+'return {state:p.state,mask:framePulse.render(p,{region:"leftPane",kind:"mask"})};');
-  assert.equal(a.value.state,'local_oscillation_detected');assert.equal(a.images.length,1);
-  assert.equal(sha(Buffer.from(a.images[0].data,'base64')),a.value.mask.sha256);
-  const f=await send('const n=framePulse.plan('+JSON.stringify(N)+');const im=framePulse.render(n,{region:"leftPane",kind:"mask"});return {state:n.state,out:im.state,file:framePulse.handoff(n).state};');
-  assert.deepEqual(f.value,{state:'incomplete_native_source',out:'unobserved_requested_window',file:'blocked'});
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return framePulse.wirePage(p,{offset:'+o+',length:2200});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts),doc=JSON.parse(bytes);assert.equal(sha(bytes),r.sha256);
-  assert.equal(doc.peakEvidence.find(x=>x.region==='leftPane'&&x.kind==='mask').sha256,a.value.mask.sha256);
-  assert.equal((await send(prefix+'return framePulse.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

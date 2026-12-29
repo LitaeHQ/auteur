@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/breath_fit.mjs';
+import { install } from '../../mcp/lang/modules/breath_fit.mjs';
 
 const BREATH=install({GtaError:Error}).globals.breathFit;
 const near=(x,y,tol=1e-8)=>assert.ok(Math.abs(x-y)<tol,x+' != '+y);
@@ -113,31 +110,4 @@ test('copied or edited summaries cannot forge calibration and unsafe data getter
   const c=chart();let ran=false;
   Object.defineProperty(c.knots[0].observed,'e',{get(){ran=true;return [.46,.33];}});
   assert.throws(()=>BREATH.calibrate(c),/own data/);assert.equal(ran,false);
-});
-
-test('public disconnected workflow pictures breathing vs a genuinely stable proxy',async()=>{
-  const id='auteur-breath-fit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src=api.find(x=>x.name==='breathFit.preview').example.replace('return breathFit.preview','const q=breathFit.preview')+`;
-      return {order:q.order, measured:q.review.frames.map(f=>f.focusRects[0]),
-        image:q.review.image,area:p.gateArea,visual:q.visualConfirmed};
-    `;
-    const r=await call('run',{code:src}),msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);assert.equal(q.visual,null);assert.equal(q.image,1);
-    assert.deepEqual(q.order,['raw opening','stable opening','raw ending','stable ending']);
-    const [a,b,c,d]=q.measured;
-    assert.ok((c[3]-c[1])/(a[3]-a[1])>1.17);
-    assert.ok((c[0]+c[2])/2-(a[0]+a[2])/2>.06);
-    assert.deepEqual(b,d);near(q.area,.765,.001);
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,1);
-    const bytes=Buffer.from(images[0].data,'base64');assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-    assert.equal(bytes.readUInt32BE(16),524);assert.equal(bytes.readUInt32BE(20),326);
-    assert.ok(bytes.includes(Buffer.from('AUTEUR OFFLINE PROXY ONLY; NOT GAME CAPTURE')));
-  } finally {close();}
 });

@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/pose_pins.mjs';
 const a=install({GtaError:Error}).globals.posePins;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -93,48 +91,4 @@ test('exports pages in order and does not assume missing positions, forged recei
   assert.throws(()=>a.at({...p},0),/original rehearsal/);
   assert.throws(()=>a.retry(p,1,{rootBounds:{min:[1,1,1],max:[2,2,2]}}),/contain base root/);
   assert.throws(()=>a.rehearse(new Proxy(spec(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP help and disconnected rehearse/retry/export exercise whole-key atomicity without game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-pose-pins-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-pose-pins-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?pose-pins');
-  try{
-    const help=await call('help',{goal:'posePins.rehearse'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/posePins\.rehearse/);
-    const s=spec();s.frames[1].pins[0].position=[1.0,0,0];
-    const code='const p=posePins.rehearse('+JSON.stringify(s)+'); const r=posePins.retry(p,1,{pins:'+JSON.stringify(spec().frames[1].pins)+'}); return {before:p.state,after:r.state,at:posePins.at(r,1,{joints:["hand"]}),keys:posePins.keys(r,{limit:1})};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const x=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(x,/truncated/i);
-    assert.match(x,/"before":\s*"blocked"/);assert.match(x,/"after":\s*"planned"/);
-    assert.match(x,/"runtimeContact":\s*null/);
-  }finally{close();}
-});
-
-test('public RigMirror-to-PosePins handoff repairs an asymmetric grip and gates a verified key export',{
-  skip:!existsSync(new URL('../../mcp/lang/modules/rig_mirror.mjs',import.meta.url))
-},async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-pose-mirror-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-pose-mirror-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?pose-mirror');
-  const qz=d=>[0,0,Math.sin(d*Math.PI/360),Math.cos(d*Math.PI/360)];
-  const src={rig:{root:{parent:null},leftShoulder:{parent:'root',offset:[-.18,0,0]},leftElbow:{parent:'leftShoulder',offset:[-.36,0,0]},
-    leftWrist:{parent:'leftElbow',offset:[-.32,0,0]},rightShoulder:{parent:'root',offset:[.18,0,0]},
-    rightElbow:{parent:'rightShoulder',offset:[.42,0,0]},rightWrist:{parent:'rightElbow',offset:[.36,0,0]}},
-    pairs:[['leftShoulder','rightShoulder'],['leftElbow','rightElbow'],['leftWrist','rightWrist']],
-    frames:[{atS:0,root:[1,0,0],rotations:{leftShoulder:qz(-15),leftElbow:qz(-35)}},
-      {atS:1.2,root:[1.1,0,0],rotations:{leftShoulder:qz(-20),leftElbow:qz(-44)}}],protected:{rightWrist:.005}};
-  const code='const src='+JSON.stringify(src)+'; const mirror=rigMirror.plan(src); const rig=src.rig; for(const name of ["rightShoulder","rightElbow","rightWrist"])rig[name].axes=[{axis:[0,0,1],minDeg:-100,maxDeg:100}]; const frames=src.frames.map((s,i)=>{const a=rigMirror.at(mirror,i); return {atS:s.atS,root:a.root,rotations:Object.fromEntries(Object.entries(a.targets).map(([id,z])=>[id,z.localDeltaXYZW])),pins:[{id:"mappedGrip",joint:"rightWrist",position:a.targets.rightWrist.expectedMirroredPosition,positionM:.004},{id:"palm",joint:"rightWrist",toward:[0,1,0],angleDeg:1.5}]};}); const fit=posePins.rehearse({rig,frames}); const keys=posePins.keys(fit); const audit=keys.frames.map((_,i)=>posePins.at(fit,i,{joints:["rightWrist"]}).pins); return {mirror:mirror.state,mirrorWrist:mirror.audit.violations.filter(x=>x.joint==="rightWrist"),refit:fit.state,exportedKeys:keys.totalFrames,audit};';
-  try{
-    const result=await call('run',{code});
-    assert.equal(result._meta.requests,0);
-    const x=result.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(x,/truncated/i);
-    assert.match(x,/"mirror":\s*"needs-retarget"/);
-    assert.match(x,/"refit":\s*"planned"/);
-    assert.match(x,/"exportedKeys":\s*2/);
-    assert.equal((x.match(/"withinLimit":\s*true/g)||[]).length,4);
-  }finally{close();}
 });

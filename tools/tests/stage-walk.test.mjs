@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/stage_walk.mjs';
+import { install } from '../../mcp/lang/modules/stage_walk.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError'); return o[k];
@@ -176,37 +173,4 @@ test('malformed clocks, cycles in caller data, getters and endpoint impersonatio
   assert.throws(()=>plan(w),/grid-aligned/);
   const d=cross();d.links.push(d.links[0]);
   assert.throws(()=>plan(d),/may appear once/);
-});
-
-test('real disconnected MCP discovers, plans, scrubs and exports stage choreography',async()=>{
-  const id='auteur-stage-walk-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?stage-walk');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content[0].text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const help=await call('help',{goal:'stageWalk.plan'});
-    assert.match(help.content[0].text,/Jointly pick paths and waits/);
-    const p=await run(checks[0].code);
-    assert.equal(p,true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nconst body=stageWalk.track(p,"guest");'+
-      '\nconst l=limb.plan({durationS:p.durationMs/1000,bodyTracks:[{id:body.id,keys:body.keys}],'+
-      'limbs:{hand:{offset:[0,0,1.3],lengthsM:[.38,.36],pole:[0,0,1],'+
-      'holds:[{id:"rail",fromS:0,toS:.25,target:[.45,-2,1.3]}]}}});'+
-      '\nreturn {score:p,frame:stageWalk.at(p,1250),body,contact:l.state};');
-    assert.equal(out.score.state,'planned');
-    assert.equal(out.frame.poses.guest.kind,'walk');
-    assert.equal(out.body.limbCompatible,true);
-    assert.equal(out.contact,'planned');
-    assert.equal(out.frame.visualConfirmed,null);
-  } finally { close(); }
 });

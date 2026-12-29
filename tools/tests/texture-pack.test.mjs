@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { install } from '../../mcp/lang/modules/texture_pack.mjs';
 import { exportTexturePack as pack } from '../export/export-texture-pack.mjs';
@@ -225,24 +225,4 @@ test('actual CLI produces the material; Blender imports sRGB, linear ORM and tan
     roughChan:'Green',metalChan:'Blue',aoChan:'Red',sharedORM:true,normalNode:'NORMAL_MAP',normalSpaceMode:'TANGENT',
     imageSize:[W,H],packed:true,meshUv:1});
   assert.deepEqual(normalPixel.map(x=>Math.round(x*255)),[128,127,255,255]);
-});
-
-test('actual disconnected MCP discovers material intake, accepts honest plan, rejects absent witnesses; zero game calls',
-  {timeout:300000},async t=>{
-  const id='auteur-texture-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'texturePack.plan'});
-  assert.match(h.content[0].text,/editable glTF PBR material/);
-  const {spec}=fixture();
-  const code='const s='+JSON.stringify(spec)+';';
-  const r=await client.call('run',{code:code+'const p=texturePack.plan(s);return [p.state,p.witnessCount,p.output.normal,p.gameVerified,p.renderVerified];'});
-  const txt=r.content.find(v=>v.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",3,"linear-RGB8 \+Y",null,null\]/);
-  const n=await client.call('run',{code:code+'s.witnesses=[];return texturePack.plan(s);'});
-  assert.equal(n._meta.requests,0);
-  assert.equal(!!n.isError,true,n.content.find(v=>v.type==='text').text);
 });

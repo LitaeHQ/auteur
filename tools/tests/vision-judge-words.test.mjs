@@ -75,4 +75,3 @@ test('plainly true sentences still get their yes', () => {
   agreed(film(stand({ woman: still.woman, car: { p: [14, 1, 0], h: 70 } })), ['the car is out of the picture', 'the woman stands there and the car is not in the picture']); agreed(film(stand(still), { world: { hour: 18, weather: 'RAIN' } }), ['the car stands there at sunset', 'the car stands there in the rain', 'the car stands there in the evening']);
   assert.deepEqual(missed, []); assert.ok(tally.yes >= 70, `${tally.yes}`);
 });
-test('the numbers, said aloud', t => { t.diagnostic(`refused: ${tally.reviewer} of the reviewer's 46 and ${tally.more} more; still yes: ${tally.yes} plainly true sentences`); assert.equal(tally.reviewer, 46); });

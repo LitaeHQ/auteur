@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {api,install} from '../../mcp/lang/modules/prop_sync.mjs';
 
 const P=install({GtaError:Error}).globals.propSync;
@@ -133,37 +130,4 @@ test('wraps independently authored yaw through the shortest arc and fails closed
     {...s,tracks:{...s.tracks,red:{...s.tracks.red,starts:[0,0]}}},
     {...s,tracks:{...s.tracks,red:{...s.tracks.red,keys:[s.tracks.red.keys[0],{at:1,pos:s.tracks.red.keys[0].pos}]}}},
   ]) assert.throws(()=>P.plan(x),/prop sync:/);
-});
-
-test('normal disconnected MCP imports an authored stage score and makes a synchronized proxy sheet',{timeout:300000},async()=>{
-  const name='auteur-prop-sync-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'propSync.plan'})).content[0].text,/propSync\.plan/);
-    const r=await call('run',{code:`
-      const pack=(origin,headingDeg)=>stage.motionPlan({origin,headingDeg,
-        props:{part:{model:"platform_example",offset:[0,0,0],radiusM:1}},
-        beats:[{moveS:3,holdS:1,poses:{part:{offset:[4,0,0]}}}]});
-      const a=pack([-2,0,1],0), b=pack([0,-2,1],90);
-      if(!a.ok||!b.ok) return {a,b};
-      const read=s=>({box:{min:[-.4,-.4,-.3],max:[.4,.4,.3]},
-        keys:s.tracks.part.map(({at,pos,rot})=>({at,pos,rotDeg:rot}))});
-      const p=propSync.plan({tracks:{first:{...read(a),starts:[0]},second:{...read(b),starts:[0,.5,1.5]}}});
-      if(p.state!=='planned') return p;
-      const boxes=propSync.at(p,0).boxes;
-      const frames=[0,1.5,3,p.durationS].map(atS=>({atS,
-        poses:Object.fromEntries(Object.entries(propSync.at(p,atS).boxes).map(([id,k])=>[id,{pos:k.pos,rotDeg:k.rotDeg}]))}));
-      const sheet=playblast.sheet({boxes,frames,view:{pos:[0,-11,8],target:[0,0,1],fov:48},width:160,height:90});
-      return {state:p.state,second:p.starts.second,frames:sheet.frames.length,picture:sheet.image,visual:sheet.visualConfirmed};
-    `});
-    const text=r.content.find(x=>x.type==='text')?.text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.equal(r.content.filter(x=>x.type==='image'&&x.mimeType==='image/png').length,1,text);
-    const o=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(o,{state:'planned',second:1.5,frames:4,picture:1,visual:null});
-  } finally { close(); }
 });

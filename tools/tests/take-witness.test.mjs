@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install,witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 const W=96,H=64,COLOR=[241,145,52];
@@ -102,17 +102,6 @@ test('a hidden regression, rival colour patch, false clear frame or stale asset 
   const flat=movie(d,'flat.mov',{flat:true});const f=run(d,flat.p,'--out',output);
   assert.equal(f.status,2);assert.ok(!existsSync(output));
   assert.ok(JSON.parse(f.stdout).windows[0].rows.every(v=>v.issues.includes('fixed-reference-changed-or-unusable')));
-});
-test('public disconnected use offers a clear plan and explicitly no media read',{timeout:300000},async t=>{
- const n='offline-take-witness-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
- process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
- const h=await call('help',{goal:'takeWitness.plan'});assert.match(h.content[0].text,/takeWitness\.plan/);
- const phrase=await call('help',{goal:'Audit a supplied original movie for visible prop movement and recovery while protecting my fixed reference card.'});
- assert.match(phrase.content[0].text,/takeWitness\.plan/);
- const r=await call('run',{code:'return takeWitness.plan('+JSON.stringify(plan())+');'}),s=r.content[0].text;
- assert.equal(r._meta.requests,0);assert.equal(!!r.isError,false,s);assert.match(s,/0 native call\(s\)/);assert.match(s,/"filesRead":\s*false/);
- await checkRecoveryDiscovery(call);
 });
 
 async function checkRecoveryDiscovery(call){

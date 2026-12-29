@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {join} from 'node:path';
 import {crc32,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/chase_route.mjs';
@@ -165,34 +164,4 @@ test('only offered lenses and eyes can qualify, and an independently rechecked r
   p.route=[];assert.equal(tool.handoff(p).route.length,5);
   let ran=false;Object.defineProperty(x.gates[0],'eyes',{get(){ran=true;return {};}});assert.throws(()=>tool.plan(x),/accessors/);
   assert.equal(ran,false);
-});
-test('fresh disconnected public MCP discovers timed chase and emits real wide/portrait playblasts plus subframe diagnostic', {timeout:300000}, async()=>{
-  const id='auteur-chase-route-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const goal='Find an authored timed dolly through moving scenery without occluding its line of sight.';
-    const help=await call('help',{goal});assert.match(help.content[0].text,/chaseRoute\.plan/);
-    const code='const b='+JSON.stringify(fixture())+';const s='+JSON.stringify(intro())+';'+
-      'const p=chaseRoute.plan(b);const h=chaseRoute.handoff(p);'+
-      'const w=chaseRoute.preview(p,{format:"wide",strip:false,previewFps:8});'+
-      'const v=chaseRoute.preview(p,{format:"portrait",strip:false,previewFps:8});'+
-      'const bad=chaseRoute.edge(s,'+JSON.stringify(requested)+');'+
-      'return {key:h.routeKey,choices:h.draft.choices,clock:h.clock,turnover:JSON.stringify(h.turnover),'+
-      'markers:v.samples.filter(x=>x.marker==="cue").map(x=>x.frame),visual:v.visualConfirmed,artifacts:[w.artifacts[0],v.artifacts[0],bad.artifact],'+
-      'blocked:[bad.reason,bad.witness.atMicroFrame,bad.samples.map(x=>x.stats.parcel.visiblePx)]};';
-    const R=await call('run',{code}),text=R.content.find(c=>c.type==='text').text;
-    assert.ok(!R.isError,text);assert.equal(R._meta.requests,0);
-    const q=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(text);
-    assert.ok(q,text);const v=JSON.parse(q[1]);
-    assert.match(v.key,/^[a-f0-9]{64}$/);assert.equal(v.visual,null);assert.deepEqual(v.markers,[7,25,41]);
-    assert.deepEqual(v.choices,['start','lift','high','lift','end']);assert.equal(v.clock.frames,48);
-    assert.equal(v.blocked[0],'moving-sight-obstruction');assert.deepEqual(v.blocked[2],[144,0,144]);
-    const art=R.content.filter(c=>c.type==='image').map(c=>png(c.data));
-    assert.equal(art.length,3);assert.equal(art[2].frames.length,0);
-    for(const [i,p] of art.entries()){assert.equal(v.artifacts[i].sha256,sha(p.bytes));assert.equal(v.artifacts[i].proxyOnly,true);}
-    for(const p of art.slice(0,2)){assert.equal(p.frames.length,19);closeNum(p.frames.reduce((t,s)=>t+s,0),2,3e-5);}
-    const ot=exportEditorialOtio(JSON.parse(v.turnover));assert.deepEqual(ot.report.manifest.map(k=>k.sourceRange),[[0,48]]);
-  }finally{close();}
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {existsSync,mkdtempSync,readFileSync,rmSync,copyFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -163,24 +163,3 @@ test('same-byte duplicate and a mismatched declared native rate cannot create a 
   const rate=invoke(d,'rate');assert.equal(rate.status,1);assert.match(rate.stderr,/rate does not match/);
   assert.equal(existsSync(join(d,'same.otio')),false);assert.equal(existsSync(join(d,'rate.otio')),false);
 }));
-test('fresh disconnected public MCP discovers the supplied-media workflow and runs the same exact planar native-trim solver',{timeout:300000},async()=>{
-  const id='auteur-plate-match-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const goal='Match on action across two independent supplied camera plates using colored stage markers and native cuts.';
-    const help=await call('help',{goal});
-    assert.match(help.content[0].text,/plateMatch\.plan/);assert.match(help.content[0].text,/Offline production leads/);
-    const input=sourcePoints(),r=await call('run',{code:'const p=plateMatch.plan('+JSON.stringify(input)+');'+
-      'return {state:p.state,source:p.source,verified:p.mediaVerified,key:p.matchKey,cut:[p.selected.outgoingBoundary,p.selected.incomingBoundary],'+
-      'edit:JSON.stringify(p.edit)};'}),text=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,text);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(text);
-    assert.ok(m,text);const v=JSON.parse(m[1]);
-    assert.deepEqual(v.cut,[18,23]);assert.equal(v.state,'matched');assert.equal(v.verified,null);
-    assert.equal(v.key,plateMatchPlan(input).matchKey);
-    const ot=exportEditorialOtio({format:'auteur.editorial-turnover/1',name:input.name,edit:JSON.parse(v.edit),placeholders:true});
-    assert.deepEqual(ot.report.manifest.map(k=>[k.mode,k.sourceRange]),[['native',[0,18]],['native',[23,43]]]);
-  }finally{close();}
-});

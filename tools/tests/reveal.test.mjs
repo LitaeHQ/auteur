@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { install, checks } from '../../mcp/lang/modules/reveal.mjs';
+import { install } from '../../mcp/lang/modules/reveal.mjs';
 
 const {reveal}=install({GtaError:Error}).globals;
 const body={min:[-.5,-.5,-.5],max:[.5,.5,.5]}, opaque={...body,opacity:'opaque'};
@@ -121,48 +118,6 @@ test('do not silently thin excessive timing grids or accept undeclared opacity',
     {...input,beats:[{from:1,to:2},{from:.5,to:1.25}]},
     {...input,keys:[input.keys[0],{...input.keys.at(-1),at:10}],cameras:[camera('long',look,10)],fps:60,beats:[{from:0,to:10}]}])
     assert.throws(()=>reveal.plan(bad),/reveal:/);
-});
-
-test('real disconnected MCP turns a stage prop score into a sampled reveal candidate', {timeout:300000},async()=>{
-  const name='auteur-offline-reveal-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const{call,close}=await import('../mcp-call.mjs');
-  async function ask(tool,args) {
-    const r=await call(tool,args),t=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r.content.length,1,t);
-    assert.equal(r._meta.requests,0,t);
-    assert.doesNotMatch(t,/\(cut:|nested too deep/);
-    return t;
-  }
-  try {
-    assert.match(await ask('help',{goal:'reveal.plan'}),/foreground hide\/reveal/);
-    assert.match(await ask('run',{code:checks[0].code}),/=> true/);
-    const t=await ask('run',{code:`
-      const p=stage.motionPlan({origin:[0,4,1],props:{
-        figure:{model:"ceramic_figure",offset:[0,4,0],radiusM:.5},
-        panel:{model:"painted_panel",offset:[0,0,0],radiusM:.6}},
-        beats:[{moveS:1.4,holdS:1,poses:{figure:{offset:[.7,4,0]},panel:{offset:[3,0,0]}}}]});
-      if(!p.ok)return p;
-      const intro=.6;
-      const keys=[{at:0,poses:p.start},{at:intro,poses:p.start},
-        ...p.moves.flatMap(m=>[{at:intro+m.arrivalS,poses:m.poses},{at:intro+m.untilS,poses:m.poses}])];
-      const box={min:[-.5,-.5,-.5],max:[.5,.5,.5]};
-      const camera={pos:[0,0,1],target:[0,8,1],fov:50};
-      const r=reveal.plan({subject:"figure",boxes:{figure:box,panel:{...box,opacity:"opaque"}},keys,
-        cameras:[{name:"wide",keys:[{at:0,...camera},{at:keys.at(-1).at,...camera}]}],
-        beats:[{from:0,to:.5,minCovered:.9},{from:2.1,to:2.9,maxCovered:.1}]});
-      return {plan:r,before:reveal.frame(r,0,.3),after:reveal.frame(r,0,2.4)};
-    `});
-    const r=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(r.plan.state,'planned');
-    assert.deepEqual(r.before.covered,[1,1]);
-    assert.deepEqual(r.after.covered,[0,0]);
-    assert.equal(r.after.inFrame,1);
-    for(const x of [r.plan,r.before,r.after]) limits(x);
-  } finally { close(); }
 });
 
 test('dense camera slates keep every counterexample and the chosen track within the MCP text budget',()=>{

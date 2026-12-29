@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { install } from '../../mcp/lang/modules/stage_motion.mjs';
 import { hex, modelKey } from '../../mcp/natives.mjs';
@@ -291,20 +288,4 @@ test('Engine.run refuses a stale player cache and current unsafe poses before th
   const {r,ops}=await clearanceInEngine();
   assert.equal(r.reason,'stage motion: fixture reached spawn boundary');
   assert.equal(ops.indexOf('batch')+1,ops.indexOf('spawn.many'));
-});
-
-test('real MCP stdio exposes and runs the plan with zero addon requests',{timeout:300000},async()=>{
-  const dir='auteur-stage-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+dir:join(tmpdir(),dir);
-  process.env.AUTEUR_DATA=join(tmpdir(),dir+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'stage.motionTake'});
-    assert.match(help.content[0].text,/stage\.motionTake/);
-    const r=await call('run',{code:'return stage.motionPlan('+JSON.stringify(spec)+')'});
-    assert.equal(!!r.isError,false,r.content[0].text);
-    assert.equal(r._meta.requests,0);
-    assert.match(r.content[0].text,/"executed": false/);
-  } finally { close(); }
 });

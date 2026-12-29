@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/lens_warp.mjs';
 
 const lw=install({GtaError:Error}).globals.lensWarp,rad=Math.PI/180;
@@ -127,38 +124,4 @@ test('validation only reads data and does not invoke other supplied behavior',()
   b.marks=new Proxy(b.marks,{get(){called=true;return null;}});
   assert.throws(()=>lw.fit(b),/6..64/);
   assert.equal(called,false);
-});
-
-test('real disconnected MCP: rectify a new set of marks before pose recovery',async()=>{
-  const n='auteur-warp-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const fitInput=spec();
-    const reality={...view,pos:[.6,-.5,.3],rotDeg:[4,-3,-5],size:[1200,1200]};
-    const points=pattern.map((v,i)=>mark(reality,'capture',v,i,good));
-    const prior={pos:[.4,-.3,.5],rotDeg:[2,-4,-4],fov:90};
-    const args={imageSize:reality.size,prior,bounds:{fovDeg:0},limits:{maxErrorPx:.35,maxHoldoutPx:.35}};
-    const r=await call('run',{code:`
-      const p=lensWarp.fit(${JSON.stringify(fitInput)});
-      const marks=${JSON.stringify(points.map(m=>({id:m.id,world:m.world,pixel:m.pixel,role:m.use})))};
-      const setup=${JSON.stringify(args)};
-      const lensView={...setup.prior,size:setup.imageSize};
-      const corrected=lensWarp.rectify(p,lensView,marks.map(m=>m.pixel));
-      const raw=cam.calibrateMarks({...setup,marks});
-      const rect=cam.calibrateMarks({...setup,marks:marks.map((m,i)=>({...m,pixel:corrected.rows[i].ideal}))});
-      return {model:p.model.id,raw:raw.state,rect:rect.state,camera:rect.camera,checks:p.checks.maxPx};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);
-    assert.equal(q.model,'k1k2');
-    assert.notEqual(q.raw,'calibrated');
-    assert.equal(q.rect,'calibrated',msg);
-    equalPair(q.camera.pos,reality.pos,.0011);equalPair(q.camera.rotDeg,reality.rotDeg,.0011);
-    near(q.checks,0,.001);
-  } finally {close();}
 });

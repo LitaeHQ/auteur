@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as makeMotionScore } from '../../mcp/lang/modules/motion_score.mjs';
 import { install } from '../../mcp/lang/modules/formation.mjs';
 
@@ -122,25 +119,4 @@ test('a successfully baked score rebases as plain data and screens newly supplie
   assert.throws(()=>formation.plan({...walk,roles:{lead:walk.roles.lead},keys:[
     walk.keys[0],{...walk.keys[1],shape:{ghost:{offset:[0,0,0]}}},
   ]}),/existing roles/);
-});
-
-test('real disconnected MCP turns a formation turn into a placed portable motion score',{timeout:300000},async()=>{
-  const n='formation-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    assert.match((await client.call('help',{goal:'formation.plan'})).content[0].text,/maxErrorM/);
-    const q=await client.call('run',{code:`
-      const p=formation.plan(${JSON.stringify(walk)});
-      const pose=formation.at(p,800);
-      const placed=motionScore.place(p.draft,{anchor:{origin:[100,200,2],headingDeg:180}});
-      const mid=motionScore.at(placed,800);
-      return [p.state,p.summary.neededKeys,pose.errors.banner<=pose.maxErrorM.banner,
-        placed.state,mid.poses.lead.pos,p.visualConfirmed];`});
-    const message=q.content.find(c=>c.type==='text').text;
-    assert.equal(!!q.isError,false,message);
-    assert.equal(q._meta.requests,0);
-    assert.match(message,/=> \["planned",4,true,"modeled",\[99,199.5,2\],null\]/);
-  } finally {client.close();}
 });

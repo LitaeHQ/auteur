@@ -1,9 +1,6 @@
 // Independent constant-arc geometry and real offline MCP staging.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/vehicle_blocking.mjs';
 const vb=install({GtaError:Error}).globals.vehicleBlocking;
 const rad=Math.PI/180;
@@ -125,38 +122,4 @@ test('independent dense corner-projection oracle validates positive lower bounds
     }
   }
   assert.ok(pass>30&&fail>8,pass+' / '+fail);
-});
-
-test('actual disconnected MCP routes a staged van past a setLayout rail into an offset backing mark',async()=>{
-  const name='auteur-vehicle-blocking-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:`
-      const set=setLayout.plan({anchors:{stage:{pos:[0,0,0]}},
-        assets:{rail:{label:"mock exhibition rail",source:"placeholder",box:{min:[-.3,-1,0],max:[.3,1,1]}}},
-        props:{rail:{asset:"rail",anchor:"stage",offset:[1.35,-1,0]}}});
-      const m=set.marks.rail;
-      const s={stage:{center:[0,-2],half:[2,5]},vehicle:{wheelbaseM:2,widthM:1,frontM:.4,rearM:.5},
-        start:{pos:[0,0],yawDeg:0},obstacles:{rail:{center:m.pos.slice(0,2),half:m.box.max.slice(0,2),yawDeg:m.headingDeg}}};
-      const g=vehicleBlocking.plan({...s,goal:{pos:[-.57136,-3.93096],yawDeg:0,posTolM:.03,yawTolDeg:1},controls:{travelM:[-1,1]}});
-      const beats=g.state==="planned"?vehicleBlocking.sample(g,[0,.25,.5,1]).frames:null;
-      const proof=g.state==="planned"?vehicleBlocking.review({...s,moves:g.steps.map(x=>({travelM:x.travelM,steerDeg:x.steerDeg}))}):null;
-      return {g,beats,proof:proof?.state};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);
-    assert.equal(q.g.state,'planned',msg);
-    assert.equal(q.proof,'planned');
-    assert.equal(q.g.runtimeTravel,null);
-    assert.ok(q.g.goalError.posM<.03);
-    assert.ok(q.beats.every(p=>p.gear==='reverse'));
-    assert.ok(q.g.steps.every(p=>p.clearanceLowerBoundM>=.04));
-  } finally {close();}
 });

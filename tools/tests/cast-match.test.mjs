@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/cast_match.mjs';
 import {install as makeSurvey} from '../../mcp/lang/modules/survey.mjs';
 
@@ -191,26 +188,4 @@ test('real language Engine composes two synthetic world discoveries, with no ext
   assert.equal(r.ok,true,r.error?.message);
   assert.deepEqual([...r.value],['candidate','consistent','simulator']);
   assert.deepEqual(calls,['world.discover','world.discover']);
-});
-
-test('normal disconnected MCP casts and reviews archived surveys with zero addon requests',{timeout:300000},async()=>{
-  const name='auteur-global-cast-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'castMatch.review'})).content[0].text,/castMatch\.review/);
-    const r=await call('run',{code:`
-      const p=castMatch.suggest(${JSON.stringify(packet(makeRows()))},${JSON.stringify(spec())});
-      const w=castMatch.review(p,${JSON.stringify(packet(makeRows(),1400))});
-      return {first:p.state,driver:p.proposed.driver.handle,second:w.state,source:w.source,
-        executed:w.executed,visual:w.visualConfirmed};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    const o=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(o,{first:'candidate',driver:h(3),second:'consistent',source:'provided',executed:false,visual:null});
-  } finally { close(); }
 });

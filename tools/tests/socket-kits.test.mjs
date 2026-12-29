@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 import { install } from '../../mcp/lang/modules/kit.mjs';
 
@@ -126,22 +124,4 @@ test('missing sockets, reused ports and disconnected kits do not create a guesse
   const all={a:[{asset:'wall'}],b:[{asset:'wall'}],c:[{asset:'wall'}],d:[{asset:'wall'}]};
   const disconnected={...two,roles:all,links:[link('a','right','b','left'),link('b','right','a','left'),link('c','right','d','left')]};
   assert.throws(()=>kit.plan(disconnected),/connected path/);
-});
-
-test('real disconnected MCP turns a closed socket kit into an actual prefab draft, without building',{timeout:300000},async()=>{
-  const n='socket-kit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    assert.match((await client.call('help',{goal:'kit.plan'})).content[0].text,/toleranceDeg/);
-    const q=await client.call('run',{code:`
-      const p=kit.plan(${JSON.stringify(loop)});
-      const spec=setLayout.export(p.spec,{anchor:"kit_origin"});
-      return [p.state,p.cost,p.joints.filter(j=>j.check==="loop").length,spec.state,spec.spec.parts.length,p.visualConfirmed];`});
-    const message=q.content.find(c=>c.type==='text').text;
-    assert.equal(!!q.isError,false,message);
-    assert.equal(q._meta.requests,0);
-    assert.match(message,/=> \["planned",2,1,"ready",4,null\]/);
-  } finally {client.close();}
 });

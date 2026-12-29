@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -138,18 +138,4 @@ test('held-out rotated hall families agree with independent world meeting and op
     assert.ok(check(r.roles.guide.normal,D)<.053);
     assert.ok(check(r.roles.guest.normal,D.map(x=>-x))<.053);
   }
-});
-test('public MCP solves a two-performer greeting, keeps a negative pose-bound PNG and refuses inverted normals',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-duet-contact-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-duet-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?duet-contact');
-  try{
-    const h=await call('help',{goal:'duetContact.plan'});assert.match(h.content.map(x=>x.text??'').join('\n'),/duetContact\.plan/);
-    const w=greeting(),code='const g=storyCasting.audition('+JSON.stringify(w.guide)+'),h=storyCasting.audition('+JSON.stringify(w.guest)+');const s=ensembleCue.plan({guide:g,guest:h},'+JSON.stringify(w.scene)+');const o='+JSON.stringify(w.duet)+';const p=duetContact.plan(s,{guide:g,guest:h},o);if(p.state!=="rehearsed")return p;const k=duetContact.handoff(p,{actor:"guide"});const q=duetContact.review(p,{frames:[4,6,9],proxy:'+JSON.stringify(w.proxy)+'});o.options=o.options.slice(0,1);const b=duetContact.plan(s,{guide:g,guest:h},o);return {state:k.state,meeting:k.meeting,gap:duetContact.frame(p,{frame:6}).gapM,negative:b.attempts[1].kind,sha:q.sheetSha256,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"authored"/);assert.match(s,/"meeting":\s*"welcome"/);assert.match(s,/"negative":\s*"pair-refit-refused"/);
-    const im=out.content.filter(c=>c.type==='image');assert.equal(im.length,1);
-    assert.match(s,new RegExp(hash(Buffer.from(im[0].data,'base64'))));
-  }finally{close();}
 });

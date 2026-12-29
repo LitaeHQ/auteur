@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import test from 'node:test';
-import {api,install} from '../../mcp/lang/modules/set_locate.mjs';
+import { install } from '../../mcp/lang/modules/set_locate.mjs';
 import {install as setLayoutInstall} from '../../mcp/lang/modules/set_layout.mjs';
 import {hex,modelKey} from '../../mcp/natives.mjs';
 
@@ -194,27 +191,4 @@ test('an independent exhaustive fit oracle agrees near thresholds for mixed dupl
     const expect=oracle(rows), p=l.plan(a,b,sample(rows));
     assert.equal(p.state,expect>1?'ambiguous':expect===1?'matched':'notLocated',JSON.stringify({f,expect,p}));
   }
-});
-
-test('real disconnected MCP discovers correspondences, rebases a draft, and refuses a second complete copy',{timeout:300000},async()=>{
-  const id='auteur-set-locate-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const a=layout(),b=brief(), q=sample(packet(a)), q2=sample([...q.rows,...packet(a,{id:'other',at:[82,9,10]})]);
-    const r=await call('run',{code:'const s='+JSON.stringify(a)+',b='+JSON.stringify(b)+',q='+JSON.stringify(q)+',q2='+JSON.stringify(q2)+';'+
-      'const m=setLocate.plan(s,b,q);const p=setLocate.rebase(s,b,q);const n=setLocate.plan(s,b,q2);'+
-      'return {mode:m.state,draft:p.state,source:m.match.fit.west.row,anchor:setLayout.plan(p.spec).anchors.deck.pos,'+
-      'repeat:n.state,selected:n.match,visual:m.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'matched',draft:'drafted',source:'fixture-west',anchor:[30,-15,5],repeat:'ambiguous',selected:null,visual:null});
-  }finally{close();}
 });

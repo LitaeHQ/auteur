@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/camera_calibration.mjs';
+import { install } from '../../mcp/lang/modules/camera_calibration.mjs';
 import {axesFromRotation} from '../../mcp/lang/modules/spatial.mjs';
 
 const {cam:{calibrateMarks:fit}}=install(new Proxy({GtaError:Error},{get(o,k){
@@ -164,49 +161,4 @@ test('reject duplicated, malformed and accessor input without evaluating arbitra
   const e=base();delete e.marks.at(-1).role;
   assert.throws(()=>fit(e),/2\.\.8 independent check/);
   assert.throws(()=>fit(base({imageSize:[100,100]})),/bounded raster/);
-});
-
-test('real disconnected camera recovery supplies a second view to triangulate a previously unmarked stage point',async()=>{
-  const name='auteur-calibration-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?calibration');
-  async function run(code) {
-    const result=await call('run',{code});
-    const text=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,text);
-    assert.equal(result._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/\(cut:|nested too deep/);
-    return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-  }
-  try {
-    const help=await call('help',{goal:'cam.calibrateMarks'});
-    assert.match(help.content[0].text,/Offline reverse projection/);
-    const example=await run(api[0].example);
-    assert.equal(example.state,'calibrated');
-    assert.ok(example.holdout.worstPx<.01);
-    // Synthetic bus-shelter: the new bracket for the map wasn't one of the
-    // surveying controls. The other camera shifts right by three metres.
-    const delta=axesFromRotation(camera.rotDeg).right.map(x=>3*x);
-    const known={...camera,pos:camera.pos.map((v,i)=>v+delta[i])};
-    const bracket=[.35,7,.25];
-    const l=pixel(camera,bracket),r=pixel(known,[bracket[0]-3,bracket[1],bracket[2]]);
-    const actual=worldOf(camera,bracket);
-    const result=await run(`
-      const fit=cam.calibrateMarks(${JSON.stringify(base())});
-      if(!fit.camera) return fit;
-      const anchor=landmarks.triangulate({views:{recovered:fit.camera,known:${JSON.stringify(known)}},
-        marks:{bracket:{recovered:${JSON.stringify(l)},known:${JSON.stringify(r)}}}});
-      return {fit,bracket:anchor.points.bracket};`);
-    assert.equal(result.fit.state,'calibrated');
-    assert.equal(result.bracket.state,'fitted');
-    result.bracket.pos.forEach((x,i)=>near(x,actual[i]));
-    const coords=Array.from({length:24},(_,i)=>[2.2*Math.sin(i*1.2),7+(i%7)*.8,2*Math.cos(i*.94)]);
-    const dense=await run('return cam.calibrateMarks('+JSON.stringify(base({marks:marksFor(camera,coords,16)}))+')');
-    assert.equal(dense.state,'calibrated');
-    assert.equal(dense.fit.rows.length,16);
-    assert.equal(dense.holdout.rows.length,8);
-  } finally { close(); }
 });

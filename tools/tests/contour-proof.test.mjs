@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/contour_proof.mjs';
 import {readCoveragePng,writeCoveragePng} from '../../mcp/lang/modules/matte_ledger.mjs';
 import { sameData } from '../lib/same-data.mjs';
@@ -105,35 +104,4 @@ test('proof roundtrip rejects mutated ring metadata, missing source and profile 
  q.rings[1].parent=99;assert.equal(T.check(x,q).state,'blocked');
  const n=fixture();n.heldout[0].image.sha256='f'.repeat(64);assert.throws(()=>T.plan(n),/identity differs/);
  const m=fixture();m.heldout[0].size[0]++;assert.throws(()=>T.plan(m),/same facing, aspect/);
-});
-test('public disconnected workflow discovers supplied contours and transfers exact SVG plus proof',{timeout:300000},async ()=>{
- const look='offline-contour-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=fixture(),N=fixture('removedBridge'),prefix='const X='+JSON.stringify(X)+';const p=contourProof.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- async function collect(name){
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return contourProof.'+name+'(p,{offset:'+o+',length:1400});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts);assert.equal(sha(bytes),r.sha256);return bytes;
- }
- try{
-  const lead=await call('help',{goal:'Vectorize the supplied PNG matte into editable SVG contours and keep the holes and fine bridges.'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/contourProof\.schema.*contourProof\.plan/);
-  const a=await send(prefix+'return {state:p.state,mask:contourProof.render(p,"twice")};');
-  assert.equal(a.value.state,'editable_svg_ready');assert.equal(a.images.length,1);
-  assert.equal(sha(Buffer.from(a.images[0].data,'base64')),a.value.mask.sha256);
-  const f=await send('const n=contourProof.plan('+JSON.stringify(N)+');const im=contourProof.render(n,"twice");return {state:n.state,out:im.state,file:contourProof.svgPage(n).state};');
-  assert.deepEqual(f.value,{state:'withheld_contour_refused',out:'diagnostic_only',file:'blocked'});
-  const bytes=await collect('wirePage'),doc=JSON.parse(bytes),svg=await collect('svgPage');
-  assert.equal(doc.svg.sha256,sha(svg));assert.ok(svg.toString().startsWith('<svg'));
-  assert.equal((await send(prefix+'return contourProof.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

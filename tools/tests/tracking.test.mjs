@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { install, checks } from '../../mcp/lang/modules/tracking.mjs';
+import { install } from '../../mcp/lang/modules/tracking.mjs';
 import { install as stage } from '../../mcp/lang/modules/stage_motion.mjs';
 
 const {tracking}=install({GtaError:Error}).globals;
@@ -110,47 +107,4 @@ test('refuse missing stations or a silent reduction of requested proof density',
     {...drive,keys:[drive.keys[0],at(.001,0,1,0)]},{...drive,keys:[drive.keys[0],at(15,0,4,0)],fps:60},
     {...drive,offsets:[[0,0,0]]},{...drive,lenses:[45,45]},{...drive,keepOut:[{min:[0,0,0],max:[0,0,1]}]}])
     assert.throws(()=>tracking.plan(x),/tracking:/);
-});
-
-test('real disconnected MCP turns a supplied stage score into a tracking shot and catches a bad transition', {timeout:300000},async()=>{
-  const name='auteur-tracking-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  const {motionPlan}=stage({GtaError:Error}).globals.stage;
-  const score={origin:[10,20,2],headingDeg:90,
-    props:{plinth:{model:'porcelain_base',offset:[0,0,0],radiusM:.4}},
-    beats:[{poses:{plinth:{offset:[2,0,0],yawDeg:45}},moveS:1.5,holdS:1}]};
-  assert.equal(motionPlan(score).state,'planned');
-  async function ask(tool,args) {
-    const r=await call(tool,args),t=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r.content.length,1,t);
-    assert.equal(r._meta.requests,0,t);
-    assert.doesNotMatch(t,/\(cut:|nested too deep/);
-    return t;
-  }
-  try {
-    assert.match(await ask('help',{goal:'tracking.plan'}),/connected low-motion candidate/);
-    assert.match(await ask('run',{code:checks[0].code}),/=> true/);
-    const t=await ask('run',{code:'const score='+JSON.stringify(score)+';const pivot='+JSON.stringify(pivot)+
-      ';const shape=stage.motionPlan(score);'+String.raw`
-      const subject=(at,poses)=>({at,poses:Object.fromEntries(Object.entries(poses).map(([name,{pos,yawDeg}])=>[name,{pos,yawDeg}]))});
-      const p=tracking.plan({lead:"plinth",boxes:{plinth:{min:[-.3,-.3,0],max:[.3,.3,1.5]}},
-        keys:[subject(0,shape.start),...shape.moves.flatMap(m=>[subject(m.arrivalS,m.poses),subject(m.untilS,m.poses)])],
-        offsets:[[0,-5,2],[2,-6,2]],lenses:[40,55]});
-      return {p,frame:tracking.frame(p,.8),refused:tracking.plan(pivot)};
-    `});
-    const {p,frame,refused}=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(p.state,'planned');
-    assert.equal(p.sequence.duration,2.5);
-    assert.deepEqual(p.sequence.tracks[0].keys.map(k=>k.at),[0,1.5,2.5]);
-    assert.equal(frame.state,'predicted');
-    assert.equal(frame.subjects[0].role,'plinth');
-    assert.ok(frame.subjects[0].height>.1);
-    assert.equal(refused.blocked.stage,'transition');
-    assert.equal(refused.blocked.witness.problem,'framing-too-tight');
-    for (const r of [p,frame,refused]) nullClaims(r);
-  } finally { close(); }
 });

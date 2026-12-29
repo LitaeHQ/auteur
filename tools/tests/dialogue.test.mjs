@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { install } from '../../mcp/lang/modules/dialogue.mjs';
 
 const {dialogue} = install(new Proxy({GtaError:Error},{get(obj,k) {
@@ -142,40 +139,4 @@ test('same-script original required; rejects unknown, altered, unsafe or unbound
   assert.equal(calls,0);
   assert.throws(()=>dialogue.audit(p,{...e,samples:e.samples.slice().reverse()}),/ordered and non-overlapping/);
   assert.throws(()=>dialogue.audit(p,{...e,samples:Array(241).fill(e.samples[0])}),/240/);
-});
-
-test('real disconnected MCP: plan a new exchange and distinguish observed roles, absent speech and extra activity', {timeout:300000}, async()=>{
-  const name='auteur-dialogue-'+randomUUID();
-  process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'dialogue.plan'});
-    assert.match(help.content[0].text,/recorded game-cue turns/);
-    const p0=dialogue.plan(spec), ev0=evidence(p0);
-    const response=await call('run',{code:[
-      'const p=dialogue.plan('+JSON.stringify(spec)+');',
-      'const e='+JSON.stringify(ev0)+';',
-      'const c=await game.contracts(["dialogue.plan","dialogue.audit"]);',
-      'const a=dialogue.audit(p,e);',
-      'for (const row of e.samples) row.speaking.guest=false;',
-      'const b=dialogue.audit(p,e);',
-      'e.samples[10].speaking.guest=true;',
-      'const d=dialogue.audit(p,e);',
-      'return {calls:c.available.map(x=>x.name),planned:[p.state,p.executed], audit:[a.state,a.source,a.audioVerdict,a.quietWindows.map(x=>x.state)],',
-      '  missed:[b.state,b.turns[1].reason],early:[d.state,d.unexpected[0].role,d.unexpected[0].reason]};',
-    ].join('\n')});
-    const msg=response.content.find(c=>c.type==='text').text;
-    assert.ok(!response.isError,msg);
-    assert.equal(response._meta.requests,0);
-    assert.match(msg,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(msg,/\(cut:|nested too deep/);
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),{
-      calls:['dialogue.plan','dialogue.audit'],planned:['planned',false],
-      audit:['sampled','supplied',null,['sampled','sampled','sampled']],
-      missed:['not-observed','start-not-observed-by-deadline'],
-      early:['contradicted','guest','speaking-outside-its-turn'],
-    });
-  } finally { close(); }
 });

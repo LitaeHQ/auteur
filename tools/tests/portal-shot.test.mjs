@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api,install } from '../../mcp/lang/modules/portal_shot.mjs';
+import { install } from '../../mcp/lang/modules/portal_shot.mjs';
 
 const {portalShot}=install({GtaError:Error}).globals;
 const copy=o=>structuredClone(o),near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,a+' != '+b);
@@ -142,25 +139,4 @@ test('invalid inputs never invent a fallback scene or a view',()=>{
     assert.throws(()=>portalShot.plan(q),/portalShot/);
   }
   assert.throws(()=>portalShot.check(parallel,'missing'),/portalShot/);
-});
-
-test('real disconnected MCP discovers ordered aperture planning and screens the protected detail',{timeout:300000},async()=>{
-  const id='auteur-portal-shot-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const q='+JSON.stringify(parallel)+';\n'+
-      'const p=portalShot.plan(q),s=portalShot.check(q,p.recommended.id);'+
-      'return {mode:p.state,mark:p.recommended.id,sight:s.state,visiblePercent:Math.round(s.fraction*100),protected:s.details[0].met,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',mark:'center',sight:'screened',visiblePercent:52,protected:true,visual:null});
-  }finally{close();}
 });

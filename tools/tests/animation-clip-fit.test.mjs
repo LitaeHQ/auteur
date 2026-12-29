@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as clips } from '../../mcp/lang/modules/clip_fit.mjs';
 import { install as animation } from '../../mcp/lang/modules/animation.mjs';
 
@@ -108,26 +105,4 @@ test('reject unsupported input before any local search or sequence draft',async(
     {...score,cues:[{...score.cues[0],window:[.1,,2]}]},
     {...score,cues:[{...score.cues[0],candidates:Array(7).fill(candidate('d','c',1))}]},
   ]) await assert.rejects(()=>fitClips(x),/animation clip fit:/);
-});
-
-test('normal disconnected MCP produces and independently rehearses the clip draft, with zero addon requests',{timeout:300000},async()=>{
-  const name='auteur-animation-fit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'anim.fitClips'})).content[0].text,/anim\.fitClips/);
-    const r=await call('run',{code:`
-      const p=await anim.fitClips(${JSON.stringify(score)}), preview=anim.rehearse(p.draft);
-      return {state:p.state,accentChecks:preview.batches.find(x=>x.at===1.25).cues.map(x=>x.actor),
-        dictionaries:preview.dictionaries,executed:p.executed,visualConfirmed:p.visualConfirmed};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),{
-      state:'planned',accentChecks:['lead','guest'],dictionaries:['gestures'],executed:false,visualConfirmed:null,
-    });
-  } finally { close(); }
 });

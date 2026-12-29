@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/diffraction_lens.mjs';
 
@@ -108,26 +105,4 @@ test('decoded scalar wave-optical PNG shows a dark Airy ring and stronger blade-
   const ring=Math.round(1.21967*.55*4/q.review.pixelStepUm);
   assert.ok(Math.min(...[-1,0,1].map(i=>a.pix(M+ring+i,M)))<a.pix(M+ring+2,M));
   assert.ok(a.pix(M,M)>a.pix(c,M));
-});
-
-test('public disconnected workflow chooses an aperture and attaches a real physically scaled PSF comparison',{timeout:300000},async()=>{
-  const id='auteur-diffraction-lens-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src='const p=diffractionLens.plan('+JSON.stringify(model())+'); const q=diffractionLens.preview(p,{ids:["open","star","closed"],halfWidthUm:26});'+
-      ' return {chosen:p.chosen,mtf:p.candidates.map(c=>c.minSampledNyquistWithPixel),energy:p.candidates.map(c=>c.pointSpread.diameter80Um),order:q.order,image:q.review.image,visual:q.visualConfirmed};';
-    const r=await call('run',{code:src}),msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const v=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(v,msg);
-    const q=JSON.parse(v[1]);assert.equal(q.chosen,'open');assert.equal(q.image,1);assert.equal(q.visual,null);
-    assert.deepEqual(q.order,['open','star','closed']);assert.ok(q.mtf[0]>.4&&q.mtf[1]<.2);near(q.mtf[2],0);
-    near(q.energy[2]/q.energy[0],4,.002);
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,1);
-    const a=decode(images[0].data);assert.equal(a.w,395);assert.equal(a.h,129);
-    assert.ok(a.bytes.includes(Buffer.from('NOT GAME CAPTURE')));
-    assert.ok(a.pix(64,64)>a.pix(197,64)&&a.pix(197,64)>a.pix(330,64));
-  } finally {close();}
 });

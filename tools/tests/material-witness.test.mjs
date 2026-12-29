@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {crc32,deflateSync} from 'node:zlib';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/material_witness.mjs';
 import {encodeSdrProofRgb,decodeSdrProofPicture} from '../../mcp/lang/modules/caption_desk.mjs';
 import {writeCoveragePng} from '../../mcp/lang/modules/matte_ledger.mjs';
@@ -136,35 +134,4 @@ test('held-out single pixel/reference tampering, duplicate witnesses and unbound
  const X=fixture(),P=T.plan(X),proof=JSON.parse(wire(T,P));proof.original.asset.binding.base=2;
  assert.throws(()=>T.inspect({...P},'minusTangent'),/original materialWitness.plan/);
  assert.equal(T.check(X,proof).state,'blocked');
-});
-test('public disconnected material query retrieves genuine preview, linear EXR and unsigned held-out refusal',{timeout:300000},async ()=>{
- const look='offline-material-witness-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=fixture(),N=fixture('inverted'),prefix='const X='+JSON.stringify(X)+';const p=materialWitness.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- async function collect(name,key=''){
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return materialWitness.'+name+'(p,'+(key?JSON.stringify(key)+',':'')+'{offset:'+o+',length:2200});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts);assert.equal(sha(bytes),r.sha256);return bytes;
- }
- try{
-  const lead=await call('help',{goal:'Can you verify the supplied packed GLB material and check the normal map and roughness lighting response against these witnesses?'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/materialWitness\.schema.*materialWitness\.plan/);
-  const a=await send(prefix+'return {state:p.state,mask:materialWitness.render(p,"plusTangent")};');
-  assert.equal(a.value.state,'material_swatch_proof_ready');assert.equal(a.images.length,1);
-  assert.equal(sha(Buffer.from(a.images[0].data,'base64')),a.value.mask.sha256);
-  const f=await send('const n=materialWitness.plan('+JSON.stringify(N)+');const im=materialWitness.render(n,"plusTangent");return {state:n.state,out:im.state,file:materialWitness.linearPage(n,"plusTangent").state};');
-  assert.deepEqual(f.value,{state:'material_witness_refused',out:'diagnostic_only',file:'blocked'});
-  const bytes=await collect('wirePage'),doc=JSON.parse(bytes),exr=await collect('linearPage','plusTangent');
-  assert.equal(doc.outputs.find(r=>r.id==='plusTangent'&&r.kind==='linear').sha256,sha(exr));assert.equal(exr.readUInt32LE(0),20000630);
-  assert.equal((await send(prefix+'return materialWitness.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

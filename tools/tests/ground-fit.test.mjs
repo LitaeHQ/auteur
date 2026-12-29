@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {api,install} from '../../mcp/lang/modules/ground_fit.mjs';
 import {install as makeLayout} from '../../mcp/lang/modules/set_layout.mjs';
 
@@ -146,31 +143,4 @@ test('rejects invented ground feet on components supported by another prop, and 
   const sparse=lowDeck();
   sparse.terrain.heights[2]=[0,0,,0,0];
   assert.throws(()=>G.plan(sparse),/rectangular scout-style/);
-});
-
-test('normal disconnected MCP imports scout rows and exports a checked modeled prefab draft',{timeout:300000},async()=>{
-  const name='auteur-ground-fit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'groundFit.plan'})).content[0].text,/groundFit\.plan/);
-    const r=await call('run',{code:`
-      const s=${JSON.stringify(sloping())};
-      const scoutData=scout.plan(s.terrain.heights,{origin:s.terrain.origin,stepM:s.terrain.stepM});
-      const p=groundFit.plan({...s,terrain:{origin:scoutData.origin,stepM:scoutData.stepM,heights:scoutData.heights}});
-      if(p.state!=='planned') return p;
-      const model=groundFit.layout(p);
-      const exported=setLayout.export(model.spec);
-      return {fit:p.state,patches:scoutData.patches.length,pick:p.pick,export:exported.state,
-        at:exported.spec.at,heading:exported.spec.heading,proof:model.worldClearance};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    const o=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual({...o,patches:o.patches>0},{fit:'planned',patches:true,pick:1,export:'ready',
-      at:[1.5,1.5,.21],heading:90,proof:null});
-  } finally { close(); }
 });

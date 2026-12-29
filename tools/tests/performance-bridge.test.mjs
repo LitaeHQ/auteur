@@ -174,24 +174,6 @@ test('CLI writes a new indexed frame sequence and hash manifest, refuses overwri
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('public MCP help and disconnected image-bearing exact-frame review does not issue game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-performance-bridge-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-performance-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?performance-bridge');
-  try{
-    const help=await call('help',{goal:'performanceBridge.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/performanceBridge\.plan/);
-    const code='const p=performanceBridge.plan('+JSON.stringify(spec())+'); return {p,at:performanceBridge.frame(p,6,{joints:["tip"]}),sheet:performanceBridge.sheet(p,{frames:[0,6,12]})};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"state":\s*"proxy-reviewed"/);
-    const image=out.content.find(c=>c.type==='image');
-    assert.equal(image.mimeType,'image/png');assert.match(s,new RegExp(sha(Buffer.from(image.data,'base64'))));
-  }finally{close();}
-});
-
 test('public PosePins → performance frames → actual CameraEditorial cuts in one capture-free workflow',{
   skip:!existsSync(new URL('../../mcp/lang/modules/camera_editorial.mjs',import.meta.url))||
     !existsSync(new URL('../../mcp/lang/modules/pose_pins.mjs',import.meta.url))

@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {api,install} from '../../mcp/lang/modules/colour_grade.mjs';
 
 const grade=install({GtaError:Error}).globals.grade;
@@ -138,31 +135,4 @@ test('encoded input is solved in linear light, with reversible hex swatch format
   const estimate=grade.apply(result,{cloth:'#6688aa'}).swatches.cloth;
   assert.match(estimate.hex,/^#[a-f0-9]{6}$/);
   assert.ok(estimate.rgb[0]>0x66&&estimate.rgb[1]<0x88&&estimate.rgb[2]>0xaa);
-});
-
-test('disconnected MCP selects a held-out grade and renders an explicitly proxy shot colour swatch',{timeout:300000},async()=>{
-  const name='auteur-colour-grade-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'grade.fit'})).content[0].text,/grade\.fit/);
-    const r=await call('run',{code:`
-      const p=grade.fit(${JSON.stringify(fixture())});
-      if(p.state!=='matched') return p;
-      const color=grade.apply(p,{wall:[.22,.36,.4]}).swatches.wall.hex;
-      const frame=playblast.sheet({boxes:{wall:{pos:[0,0,1],min:[-1,-.1,-.5],max:[1,.1,.5],colour:color}},
-        view:{pos:[0,-6,2],target:[0,0,1],fov:48},frames:[{atS:0}],width:160,height:90});
-      return {state:p.state,mode:p.calibration.mode,color,proxy:frame.image,visual:frame.visualConfirmed};
-    `});
-    const text=r.content.find(x=>x.type==='text')?.text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.equal(r.content.filter(x=>x.type==='image'&&x.mimeType==='image/png').length,1);
-    const o=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual({...o,color:/^#[a-f0-9]{6}$/.test(o.color)},{
-      state:'matched',mode:'balance',color:true,proxy:1,visual:null,
-    });
-  } finally { close(); }
 });

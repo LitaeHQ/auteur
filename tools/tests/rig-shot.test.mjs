@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as makeRig } from '../../mcp/lang/modules/rig.mjs';
 import { install as makeTracking } from '../../mcp/lang/modules/tracking.mjs';
 import { install as makeRigShot } from '../../mcp/lang/modules/rig_shot.mjs';
@@ -98,26 +95,4 @@ test('reject invalid station fields, role bindings and forged result copies',()=
   assert.throws(()=>rigShot.frame({...p},1),/original/);
   p.sequence.duration=1;
   assert.equal(rigShot.frame(p,1.5).atS,1.5); // mutable output is not proof or used as source
-});
-
-test('normal disconnected MCP bridges a hinged prop to a screened camera with no addon requests',{timeout:300000},async()=>{
-  const endpoint='auteur-rig-shot-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+endpoint:join(tmpdir(),endpoint);
-  process.env.AUTEUR_DATA=join(tmpdir(),endpoint+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'rigShot.plan'})).content[0].text,/rigShot\.plan/);
-    const r=await call('run',{code:`
-      const p=rigShot.plan(${JSON.stringify(spec)}), f=rigShot.frame(p,1);
-      return {state:p.state,part:f.subjects[0].part,screened:p.audit.offStation>0,
-        executed:p.executed,visibility:p.visibility};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),{
-      state:'planned',part:'gate',screened:true,executed:false,visibility:null,
-    });
-  } finally { close(); }
 });

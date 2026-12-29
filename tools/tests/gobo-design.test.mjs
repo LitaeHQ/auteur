@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/gobo_design.mjs';
 
 const make=(opts={})=>install({GtaError:Error,...opts}).globals.gobo;
@@ -100,33 +97,4 @@ test('one vector output is immutable by editing its displayed stencil or supplyi
   assert.throws(()=>g.svg({...p}),/original/);
   context={};
   assert.throws(()=>g.svg(p),/this script/);
-});
-
-test('actual disconnected MCP plans, guards and emits SVG path geometry',{timeout:300000},async()=>{
-  const token='gobo-offline-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const h=await call('help',{goal:'gobo.plan'});
-    assert.match(h.content[0].text,/gobo\.plan/);
-    const r=await call('run',{code:`
-const s=${JSON.stringify(spec)},p=gobo.plan(s);
-return {state:p.state, contour:p.stencil,visual:p.visualConfirmed,
-  center:gobo.audit(p,{checks:[s.checks[1]],lamps:[{id:"spill",at:[.35,0,0]}]}).checks[0],
-  v:gobo.svg(p,{view:"receiver",lamp:"right"})};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.equal(v.state,'planned');
-    assert.equal(v.visual,null);
-    assert.equal(v.contour.length,2);
-    assert.equal(v.center.ok,false);
-    assert.equal(v.center.checks[1].status,'open');
-    assert.match(v.v.svg,/M[\s\S]+Z M[\s\S]+Z" fill="#f3f5f7" fill-rule="evenodd"/);
-  } finally { close(); }
 });

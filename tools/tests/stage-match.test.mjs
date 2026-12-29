@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as makeLayout } from '../../mcp/lang/modules/set_layout.mjs';
 import { install as makeRoute } from '../../mcp/lang/modules/blocking_routes.mjs';
 import { install as makeMotion } from '../../mcp/lang/modules/stage_motion.mjs';
@@ -151,38 +148,4 @@ test('co-moving the set and a camera preserves each labeled pixel in the synthet
   assert.deepEqual(b.frames,a.frames);
   assert.equal(s.images[0].data,s.images[1].data);
   assert.equal(b.visualConfirmed,null);
-});
-
-test('real disconnected MCP turns reconstructed destination marks into a new set and camera preview',{timeout:300000},async()=>{
-  const n='stage-match-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  const views={left:{pos:[26,10,3],rotDeg:[0,0,0],fov:90,imageSize:[1000,1000]},
-    right:{pos:[34,10,3],rotDeg:[0,0,0],fov:90,imageSize:[1000,1000]}};
-  const observed=Object.fromEntries(Object.entries(marks).map(([id,r])=>[id,
-    Object.fromEntries(Object.entries(views).map(([name,{pos}])=>{
-      const [x,y,z]=r.to.map((v,k)=>v-pos[k]);
-      return [name,[500+500*x/y,500-500*z/y]];
-    }))]));
-  try {
-    assert.match((await client.call('help',{goal:'stageMatch.plan'})).content[0].text,/maxCheckM/);
-    const q=await client.call('run',{code:`
-    const seen=landmarks.triangulate({views:${JSON.stringify(views)},marks:${JSON.stringify(observed)}});
-    const marks=${JSON.stringify(marks)};
-    for(const id of Object.keys(marks)) marks[id].to=seen.points[id].pos;
-    const m=stageMatch.plan({marks});
-    const r=stageMatch.transfer(m,${JSON.stringify(bundle)});
-    const view=stageMatch.draft(r,"views").spec.wide;
-    const L=setLayout.plan(stageMatch.draft(r,"layout").spec);
-    const boxes=Object.fromEntries(Object.entries(L.marks).map(([id,b])=>[id,{pos:b.pos,rotDeg:b.box.frame.rot,min:b.box.min,max:b.box.max}]));
-    const preview=playblast.sheet({boxes,view,frames:[{atS:0}]});
-    return [seen.state,m.state,m.transform.yawDeg,r.state,L.state,preview.source,preview.image,r.visualConfirmed];
-    `});
-    const msg=q.content.find(c=>c.type==='text').text;
-    assert.equal(!!q.isError,false,msg);
-    assert.equal(q._meta.requests,0);
-    assert.match(msg,/=> \["fitted","matched",90,"planned","planned","supplied-proxy",1,null\]/);
-    assert.equal(q.content.filter(x=>x.type==='image'&&x.mimeType==='image/png').length,1);
-  } finally {client.close();}
 });

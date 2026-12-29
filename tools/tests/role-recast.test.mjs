@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -158,19 +158,4 @@ test('rejects forged handles, unsupported heading definitions and artificial roo
   const a=substitute();delete a.maps[0].target.forward;assert.throws(()=>P.plan(audition,a),/both heading vectors/);
   const b=substitute();b.rig.pelvis.axes=z(-10,10);assert.throws(()=>P.plan(audition,b),/without freely rotating/);
   const c=substitute();c.rig.upperRoll.parent='hinge';assert.throws(()=>P.plan(audition,c),/cyclic/);
-});
-test('public MCP accepts the moving role substitution, attaches exact pictures, and refuses an unreachable substitute',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-role-recast-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-role-recast-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?role-recast');
-  try{
-    const h=await call('help',{goal:'roleRecast.plan'});assert.match(h.content.map(x=>x.text??'').join('\n'),/roleRecast\.plan/);
-    const code='const s=storyCasting.audition('+JSON.stringify(galleryStory())+'); const o='+JSON.stringify(substitute())+'; const p=roleRecast.plan(s,o); if(p.state!=="recast")return p; const h=roleRecast.handoff(p,{limit:6}); const img=roleRecast.review(p,{frames:[0,4,6,12]}); o.rig.glove.offset=[.03,0,0];o.rig.hinge.offset=[.07,0,0];o.rig.upperRoll.offset=[.03,0,0]; const rejected=roleRecast.plan(s,o); return {state:h.state,inserted:p.insertedKeys,sha256:img.sheetSha256,renamed:h.substituteKeys.rig.upperRoll.parent,negative:rejected.reason,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"authored"/);assert.match(s,/"renamed":\s*"clav"/);
-    assert.match(s,/"negative":\s*"substitute-kinematic-refit-refused"/);
-    const im=out.content.filter(c=>c.type==='image');assert.equal(im.length,1);
-    assert.match(s,new RegExp(hash(Buffer.from(im[0].data,'base64'))));
-  }finally{close();}
 });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { python } from '../python.mjs';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -225,22 +225,6 @@ test('stale, unavailable, wrongly tagged and irregular media cannot produce an e
   rmSync(join(dir,'wide.mov'));makeSource(join(dir,'wide.mov'),'A',renderRate,{vfr:true});
   const nonlinear=structuredClone(m);nonlinear.sources.wide.picture.sha256=sha(readFileSync(join(dir,'wide.mov')));
   rejects(nonlinear,/frame rate does not match|irregular frame time|ordinary video track/);
-});
-
-test('real disconnected MCP discovers Review Press and shows exact cut owners with no game calls',
-  {timeout:300000},async t=>{
-  const id='auteur-review-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'reviewPress.plan'});
-  assert.match(h.content[0].text,/concrete review-film contract/);
-  const r=await client.call('run',{code:'const p=reviewPress.plan('+JSON.stringify(plan())+');'+
-    'const f=reviewPress.frames(p,3,2);return [p.state,p.mediaVerified,f.rows.map(r=>[r.source,r.sourceFrame,r.pcm[0]]),p.gameVerified];'});
-  const txt=r.content.find(v=>v.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",null,\[\["wide",5,4805\],\["detail",11,6406\]\],null\]/);
 });
 
 

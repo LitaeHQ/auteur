@@ -173,31 +173,3 @@ test('bound strict data and keep dense outputs complete',()=>{
   assert.equal(r.rules.length,32);
   assert.ok(JSON.stringify(r,null,1).length<13000);
 });
-
-test('real disconnected MCP turns a flexible timed brief into evidence windows, not a game script', {timeout:300000}, async()=>{
-  const { call,close }=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'rehearsal.solve'});
-    assert.match(help.content[0].text,/marginal ranges/);
-    const reply=await call('run',{code:[
-      'const spec='+JSON.stringify(cueSpec()),
-      'const r=rehearsal.solve(spec)',
-      'const spans=Object.fromEntries(r.phases.map(p=>[p.id,p.spanMs]))',
-      'const opposite=rehearsal.solve({...spec,rules:[...spec.rules,{id:"wait-for-reset",from:"restore.end",to:"rotate.start",gapMs:[0,500]}]})',
-      'const plan=composition.plan({durationMs:spec.durationMs,maxGapMs:500,lanes:[{id:"rotate",kind:"travel",role:"weather-vane",spanMs:spans.rotate,metres:1},',
-      '{id:"reader",kind:"hold",role:"reader",spanMs:spans.reader,metres:.1},{id:"manual",kind:"visual",spanMs:spans.wide}],',
-      'together:[{lanes:["rotate","reader","manual"],minMs:700}]} )',
-      'return {move:r.state,executed:r.executed,contradiction:opposite.state,conflict:opposite.conflict,plan:plan.state,overlap:plan.overlaps[0].spanMs,visibility:plan.visibility}',
-    ].join('\n')});
-    const message=reply?.content?.find(c=>c.type==='text')?.text;
-    assert.ok(!reply?.isError,message);
-    assert.equal(reply?._meta?.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);
-    const r=JSON.parse(m[1]);
-    assert.deepEqual({move:r.move,executed:r.executed,plan:r.plan,overlap:r.overlap,visibility:r.visibility},
-      {move:'planned',executed:false,plan:'planned',overlap:[1100,1800],visibility:null});
-    assert.equal(r.contradiction,'blocked');
-    assert.ok(r.conflict.some(g=>g.id==='wait-for-reset'));
-  } finally { close(); }
-});

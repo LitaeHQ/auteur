@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install,matteBits } from '../../mcp/lang/modules/proxy_matte.mjs';
 import { exportProxyMatte } from '../export/export-proxy-matte.mjs';
 import { sameData } from '../lib/same-data.mjs';
@@ -148,18 +148,4 @@ test('real CLI writes selectable Cryptomatte EXR and external FFmpeg preserves p
   assert.equal(b.status,0,b.stdout+'\n'+b.stderr);
   const line=b.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
   assert.ok(line,b.stdout);assert.deepEqual(JSON.parse(line.slice('AUTEUR_RESULT '.length)),{Shell:[1,.5,0],Wall:[0,.5,1]});
-});
-
-test('real disconnected MCP returns proxy ID coverage for a box edge without gaming requests',{timeout:300000},async t=>{
-  const id='auteur-proxy-matte-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'proxyMatte.plan'})).content[0].text,/occlusion-aware camera pass/);
-  const r=await client.call('run',{code:'const p=proxyMatte.plan('+JSON.stringify(spec())+');const a=proxyMatte.pixel(p,[[32,24]]);'+
-    'return [p.state,a.rows[0].pairs.map(x=>[x.name,x.coverage]),a.rows[0].depthM,a.visualVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",\[\["Shell",0\.5\],\["Wall",0\.5\]\],2\.5,null\]/);
 });

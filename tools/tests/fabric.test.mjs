@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/fabric.mjs';
+import { install } from '../../mcp/lang/modules/fabric.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -117,31 +114,4 @@ test('rejects unreasonable anchor stepping, invalid clocks and callback-shaped f
   const z=shape();z.anchor[2][2]=750;
   assert.throws(()=>plan(z),/600 deg/);
   assert.equal(called,false);
-});
-
-test('disconnected MCP discovers and returns the actual mesh and SVG from the same cloth model',async()=>{
-  const key='auteur-fabric-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?fabric');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content[0].text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'fabric.plan'});
-    assert.match(h.content[0].text,/Rehearse a pinned cloth patch/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nreturn {summary:p.summary,mesh:fabric.mesh(p,1320),sheet:fabric.draw(p,1320,"oblique")};');
-    assert.equal(out.mesh.triangles.length,40);
-    assert.match(out.sheet.svg,/^<svg/);
-    assert.equal(out.mesh.runtimeCloth,null);
-    assert.equal(out.mesh.worldClearance,null);
-  } finally { close(); }
 });

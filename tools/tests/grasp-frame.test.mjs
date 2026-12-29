@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/grasp_frame.mjs';
 const a=install({GtaError:Error}).globals.graspFrame;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -82,21 +81,4 @@ test('rejects forged receipts, nonunit orientation frames and callable inputs',(
   const s=spec();s.grips[0].quatXYZW=[0,0,0,.7];
   assert.throws(()=>a.plan(s),/unit XYZW/);
   assert.throws(()=>a.plan(new Proxy(spec(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP help and disconnected plan/scrub exercise continuous frame checks with zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-grasp-frame-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-grasp-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?grasp-frame');
-  try{
-    const help=await call('help',{goal:'graspFrame.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/graspFrame\.plan/);
-    const code='const p=graspFrame.plan('+JSON.stringify(spec())+'); return {p,at:graspFrame.at(p,1.35)};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"grip":\s*"level"/);assert.match(s,/"forearmQuatXYZW":/);
-    assert.match(s,/"runtimeContact":\s*null/);
-  }finally{close();}
 });

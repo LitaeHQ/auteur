@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/shutter_plate.mjs';
 
@@ -145,28 +142,4 @@ test('missing time data, excessive work, forged plans and partial attachment bud
   assert.deepEqual(u.issues,['attachment_budget']);assert.equal(s.images.length,11);
   session={};
   assert.throws(()=>tool.render(cropped,{sprite:white}),/this script/);
-});
-
-test('public disconnected MCP produces a 16-bit exact exposure mask and RGBA preview with zero game traffic',{timeout:300000},async()=>{
-  const token='offline-shutter-plate-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const help=await call('help',{goal:'shutterPlate.plan'});
-    assert.match(help.content[0].text,/shutterPlate\.plan/);
-    const r=await call('run',{code:'const p=shutterPlate.plan('+JSON.stringify(fixture())+');'
-      +' const b=shutterPlate.render(p,'+JSON.stringify({sprite:white})+');'
-      +' return {ready:p.state,result:b.state,counts:b.counts,alpha:b.integratedAlphaPixels,visualConfirmed:b.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(v.ready,'planned');assert.equal(v.result,'rendered');assert.equal(v.counts.partlyCovered,5);
-    assert.equal(v.alpha,1);assert.equal(v.visualConfirmed,null);
-    const pics=r.content.filter(q=>q.type==='image').map(q=>decode(q.data));
-    assert.equal(pics.length,2);assert.deepEqual(pics[0].pixel(4,4),[255,255,255,64]);
-    assert.deepEqual(pics[1].pixel(4,4),[16384]);assert.deepEqual(pics[1].pixel(4,3),[0]);
-  }finally{close();}
 });

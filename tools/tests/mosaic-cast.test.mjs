@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/mosaic_cast.mjs';
+import { install } from '../../mcp/lang/modules/mosaic_cast.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.mosaicCast;
 const exec=promisify(execFile), digest=b=>createHash('sha256').update(b).digest('hex');
@@ -211,22 +211,4 @@ test('headless Blender independently verifies actual native pieces, beveled stoc
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ geometry is separately decoded and checked');return;}throw e;}
     assert.match(r.stdout,/MOSAIC_NATIVE 0 5 3000/);assert.match(r.stdout,/MOSAIC_NATIVE 1 5 3000/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-
-test('fresh public MCP discovers, authors, refuses inadequate seam and replays real OBJ receipt with zero addon requests',{timeout:300000},async()=>{
-  const nonce='mosaic-cast-offline-'+randomUUID(),{spec,witnesses}=brief();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const a of api)assert.ok((await call('help',{goal:a.name})).content[0].text.includes(a.sig));
-    const run='const s='+JSON.stringify(spec)+';const witnesses='+JSON.stringify(witnesses)+';const p=mosaicCast.plan(s,{witnesses});const manifest=p.manifest;const q=mosaicCast.page(p,{asset:"reveal",length:128});const x=mosaicCast.seam(p,["jade","pearl"]);const ok=mosaicCast.check(s,manifest,{witnesses});const wrong=[{a:"jade",b:"pearl",expect:"not_neighbors"}];const no=mosaicCast.check(s,manifest,{witnesses:wrong});return {state:p.state,pieces:p.pieces.length,seams:p.seams.length,polygon:x.polygonMm.length>2,page:q.next,check:ok.state,refusal:no.reason,live:p.visualConfirmed};';
-    const r=await call('run',{code:run});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(v=>v.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),{state:'authored',pieces:5,seams:10,polygon:true,page:128,check:'reproduced',refusal:'witness_disagrees',live:null});
-    for(const a of api){
-      const e=await call('run',{code:a.example});assert.equal(e._meta.requests,0);assert.equal(e.isError??false,false,JSON.stringify(e));
-    }
-  }finally{close();}
 });

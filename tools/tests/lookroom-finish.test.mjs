@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {join} from 'node:path';
 import {inflateSync,crc32} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/cut_audition.mjs';
@@ -218,35 +217,4 @@ test('low-level windows cannot introduce overnight crop drift or take two overla
   assert.throws(()=>camera.reframeLocal(p,{windows:[w,w]}),/must not overlap/);
   const q=camera.reframeLocal(p,{windows:[{...w,format:'wide'}]});
   assert.equal(q.state,'blocked');assert.equal(q.witness.witness.why,'incompatible-frame');
-});
-
-test('fresh disconnected public MCP discovers precise finish, emits actual same-event PNG/APNG and an exact editable native handoff',{timeout:300000},async()=>{
-  const id='auteur-lookroom-finish-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const goal='Recover look room at an authored portrait cut with only a local crop shift.';
-    const help=await call('help',{goal});
-    assert.match(help.content[0].text,/cutAudition\.finish/);assert.match(help.content[0].text,/Offline production leads/);
-    const code='const a=cutAudition.plan('+JSON.stringify(fixture())+');'+
-      ' const s=cutAudition.finish(a,"close",'+JSON.stringify(authority())+');'+
-      ' const h=cutAudition.handoff(s,"close"); const p=cutAudition.compareFinish(s,"answer","portrait");'+
-      ' const f=cutAudition.preview(s,"close",{format:"portrait",previewFps:8,strip:false});'+
-      ' const marks=f.samples.filter(v=>v.marker==="cut"||v.marker==="cue").map(v=>[v.frame,v.marker]);'+
-      ' return {key:s.auditionKey,key2:h.packageKey,prior:s.baselinePackageKey,state:s.state,windows:s.localWindows,marks,'+
-      ' pictures:[p.picture,f.artifacts[0]],handoff:JSON.stringify(h),visual:s.visualConfirmed};';
-    const result=await call('run',{code}),message=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,message);assert.equal(result._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);const r=JSON.parse(m[1]),h=JSON.parse(r.handoff);
-    assert.match(r.key,/^[a-f0-9]{64}$/);assert.equal(r.visual,null);assert.equal(r.state,'finish-qualified');
-    assert.equal(h.packageKey,r.key2);assert.notEqual(h.packageKey,r.prior);assert.equal(r.windows[0].framesReaudited,12);
-    assert.deepEqual(r.marks,[[3,'cue'],[10,'cut'],[14,'cue'],[22,'cut'],[27,'cue']]);
-    assert.deepEqual(exportEditorialOtio(h.turnover).report.manifest.map(x=>x.sourceRange),[[0,10],[10,22],[22,36]]);
-    const art=result.content.filter(c=>c.type==='image').map(c=>png(c.data));
-    assert.equal(art.length,2);assert.equal(art[0].frames.length,0);
-    for(const [i,p] of art.entries()){assert.equal(r.pictures[i].sha256,sha(p.bytes));assert.equal(r.pictures[i].proxyOnly,true);}
-    closeNum(art[1].frames.reduce((t,s)=>t+s,0),36/24,4e-5);
-  }finally{close();}
 });

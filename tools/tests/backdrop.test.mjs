@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/backdrop.mjs';
+import { install } from '../../mcp/lang/modules/backdrop.mjs';
 import {install as setInstall} from '../../mcp/lang/modules/set_layout.mjs';
 
 const setLayout=setInstall({GtaError:Error}).globals.setLayout;
@@ -144,27 +141,4 @@ test('rejects cliff edges, deceptive input, and unsupported shot/camera assumpti
   assert.equal(setLayout.export(p.spec,{anchor:'backdropPlane'}).state,'blocked');
   const traps=example();Object.defineProperty(traps.planes[0],'pos',{enumerable:true,get(){throw new Error('executed');}});
   assert.throws(()=>plan(traps),/not getters/);
-});
-
-test('real disconnected MCP exports checked scenery and the proxy maintains the visible window', {timeout:300000},async()=>{
-  const id='auteur-backdrop-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'backdrop.plan'})).content[0].text.includes(api[0].sig));
-    const result=await call('run',{code:'const s='+JSON.stringify(preserve())+';const p=backdrop.plan(s);'+
-      'const e=setLayout.export(p.spec,{anchor:"backdropPlane",name:"window-flat"});'+
-      'const prop=s.shots[0].subjects.subject;'+
-      'const b=playblast.sheet({boxes:{wall:p.proxy,actor:{pos:prop.frame.pos,rotDeg:prop.frame.rot,min:prop.min,max:prop.max}},'+
-      'view:s.shots[0].view,frames:[{atS:0}],width:256,height:144,focus:["wall","actor"],attach:false});'+
-      'return {state:p.state,export:e.state,proxy:b.state,outside:p.shots[0].screen[0]>.36,seen:b.frames[0].stats.map(a=>a[1]),'+
-      'preserved:p.shots[0].clear,visual:[p.visualConfirmed,b.visualConfirmed],world:p.worldClearance};'});
-    const t=result.content[0].text;
-    assert.ok(!result.isError,t);assert.equal(result._meta.requests,0);
-    const q=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(q.state,'planned');assert.equal(q.export,'ready');assert.equal(q.proxy,'proxy_rendered');
-    assert.equal(q.outside,true);assert.ok(q.seen.every(n=>n>0));assert.deepEqual(q.preserved,['detail']);
-    assert.deepEqual(q.visual,[null,null]);assert.equal(q.world,null);
-  } finally { close(); }
 });

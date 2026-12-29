@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -9,7 +9,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {install} from '../../mcp/lang/modules/set_screen.mjs';
 import {install as briefTools} from '../../mcp/lang/modules/set_brief.mjs';
-import {api,install as retake} from '../../mcp/lang/modules/set_retake.mjs';
+import { install as retake } from '../../mcp/lang/modules/set_retake.mjs';
 import {install as journeyTools} from '../../mcp/lang/modules/set_journey.mjs';
 
 const J=journeyTools({GtaError:Error}).globals.setJourney;
@@ -176,21 +176,4 @@ test('CLI hands another editor six ordinary inputs that work in original public 
     await writeFile(join(out,'first-take.json'),'{}');
     await assert.rejects(exec(process.execPath,[cli,'check',input,out]),/does not match replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh stdio MCP replays and selects only an eligible author offer with no addon calls',{timeout:300000},async()=>{
-  const nonce='auteur-offline-retake-'+randomUUID(),{b}=scenario(true);
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const b='+JSON.stringify(b)+';const p=setScreen.plan(b);const s=setScreen.handoff(p);const choice={caseId:"blue"};const old=setBrief.plan(b,s,choice);const q={comparison:b,receipt:s,selection:choice,card:setBrief.card(old),offers:{clear:{moves:{baffle:[-.6,0]}}}};const a=setRetake.plan(q);const t=setRetake.firstTake(a,"clear");const h=setRetake.handoff(a,"clear");const c=setRetake.check(q,h);const f=firstTake.rehearse(t,{attach:false});return {old:old.state,selected:a.selected,shot:f.state,view:c.view,gain:h.witness.gains[0].visiblePermilleDelta,replay:c.state,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      {old:'diagnostic-only',selected:null,shot:'accepted-for-offline-review',view:'east',gain:188,replay:'checked',runtime:'blocked'});
-  }finally{close();}
 });

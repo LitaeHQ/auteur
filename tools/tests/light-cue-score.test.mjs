@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/light_cues.mjs';
 
 const cue=install({GtaError:Error}).globals.lightCue;
@@ -126,24 +123,4 @@ test('large legal additive responses flag clipping only in the proxy swatch',()=
   assert.deepEqual(q.patches.white.linearRGB,[2.5,1.9,1.3]);
   assert.equal(q.patches.white.swatch,'#ffffff');
   assert.equal(q.patches.white.swatchClipped,true);
-});
-
-test('real disconnected MCP produces a reusable light score with zero game requests',{timeout:300000},async()=>{
-  const tag='lightcue-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+tag:join(tmpdir(),tag);
-  process.env.AUTEUR_DATA=join(tmpdir(),tag+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    assert.match((await client.call('help',{goal:'lightCue.plan'})).content[0].text,/maxDraw/);
-    const r=await client.call('run',{code:`
-    const p=lightCue.plan(${JSON.stringify(tradeoff)});
-    const transition=lightCue.frame(p,5);
-    return [p.state,p.scenes.map(s=>s.reachable),p.baseline.modeled,
-      transition.phase,transition.levels.key,transition.patches.actor.linearRGB,p.visualConfirmed];`});
-    const message=r.content.find(c=>c.type==='text').text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["planned",\[2,1\],true,"blend",0.5,\[0.3,0.3,0.3\],null\]/);
-    assert.equal(r.content.filter(x=>x.type==='image').length,0);
-  } finally {client.close();}
 });

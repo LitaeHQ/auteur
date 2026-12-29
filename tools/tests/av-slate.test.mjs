@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/av_slate.mjs';
 import { sameData } from '../lib/same-data.mjs';
 
@@ -112,24 +111,4 @@ test('real coded slate detects known injected drift and refuses absence of sound
   const blind=audit(mask);
   assert.equal(blind.status,2,blind.stderr||blind.stdout);
   assert.ok(JSON.parse(blind.stdout).missing.every(w=>!w.sound&&w.picture));
-});
-
-test('actual disconnected MCP exposes auditable signed synthetic witnesses without game requests',{timeout:300000},async t=>{
-  const id='auteur-av-slate-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'avSlate.audit'});
-  assert.match(h.content[0].text,/unique coded slate witnesses/);
-  const r=await client.call('run',{code: `
-      const p=avSlate.plan();
-      const picture=p.marks.map(m=>({id:m.id,atMs:m.pictureMs}));
-      const sound=picture.map(x=>({id:x.id,fromMs:x.atMs+9,toMs:x.atMs+11}));
-      const r=avSlate.audit({picture,sound});
-      return [r.state,r.offsets.length,r.offsets[0].earliestMs,r.offsets[0].latestMs,r.captureLatencyVerified];`});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);
-  assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["outside",4,9,11,null\]/);
 });

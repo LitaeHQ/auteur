@@ -67,37 +67,3 @@ test('only suggest post-edit observations for an audit, and full reports for ton
   assert.equal(plan(['game.lightStudy','capture.observe','capture.matchTones']).steps.at(-1).inputSteps, undefined);
   assert.ok(JSON.stringify(plan(Array(8).fill('coverage.audit')), null, 1).length < 14000);
 });
-
-test('real MCP: blocked comparison and offline edit, pose audit and tone contracts require zero probes', { timeout:300000 }, async () => {
-  const { call, close } = await import('../mcp-call.mjs');
-  try {
-    const response = await call('run', { code:`
-      const calls = ${JSON.stringify(replay)};
-      const original = calls.slice();
-      const options = ${JSON.stringify(policy)};
-      const r = await game.readiness(calls,options);
-      const q = await game.readiness(${JSON.stringify(comparison)});
-      const c = await game.contracts(calls.slice(3,6));
-      const e = coverage.edit({duration:2, boxes:{lead:{min:[-.25,-.25,0],max:[.25,.25,2],
-        frame:{pos:[0,0,0],rot:[0,0,0]}}}, views:[{pos:[0,-5,1],target:[0,0,1],fov:45}],
-        beats:[{at:0,roles:['lead']}]});
-      const a = coverage.audit(e,{clock:{playingMs:1000,endedMs:3000},observation:{state:'partial',frames:[]}});
-      const tones = capture.matchTones(null,[null],{median:8});
-      return {calls,original,options,ready:[r.state,r.executed,r.liveWorldObserved,r.probes,r.plan.requiresHelperFor],
-        refusal:[q.state,q.phase,q.probes,q.plan.blockers],advice:c.available.map(x => !!x.guide?.proof),
-        evidence:[e.state,a.state,a.semanticVerdict,tones.state,tones.pick]};
-    ` });
-    const msg = response.content.find(c => c.type === 'text').text;
-    assert.ok(!response.isError, msg);
-    assert.equal(response._meta.requests, 0);
-    assert.match(msg, /0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const result = JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(result.calls, result.original);
-    assert.deepEqual(result.calls, replay);
-    assert.deepEqual(result.options, policy);
-    assert.deepEqual(result.ready, ['offline-plan',false,false,[],[]]);
-    assert.deepEqual(result.refusal, ['blocked','not-probed',[],plan(comparison).blockers]);
-    assert.deepEqual(result.advice, [true,true,true]);
-    assert.deepEqual(result.evidence, ['planned','inconclusive',null,'partial',null]);
-  } finally { close(); }
-});

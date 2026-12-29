@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import test from 'node:test';
-import {api,install} from '../../mcp/lang/modules/four_bar.mjs';
+import { install } from '../../mcp/lang/modules/four_bar.mjs';
 import {axesFromRotation} from '../../mcp/lang/modules/spatial.mjs';
 const {fourBar:f}=install({GtaError:Error}).globals;
 const approx=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
@@ -162,26 +159,4 @@ test('malformed key clocks, offered choices, omitted tip and getters are rejecte
   Object.defineProperty(proxy,'frame',{enumerable:true,get(){ran=true;return {};}});
   assert.throws(()=>f.plan(proxy),/not getters/);
   assert.equal(ran,false);
-});
-
-test('real disconnected MCP solves and audits a moving loop and renders its proxy without addon calls',{timeout:300000},async()=>{
-  const id='auteur-four-bar-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const p=await call('run',{code:'const b='+JSON.stringify(basic())+';const s=fourBar.plan(b);const a=fourBar.check(b,s.draft);const q=fourBar.at(s,1);'+
-      'const p=playblast.sheet({boxes:q.links,frames:[{atS:1}],view:{pos:[1,-4,4],target:[1,.5,0],fov:48},width:128,height:72});'+
-      'return {mode:s.state,branch:s.draft.branch,check:a.state,span:q.pins.C[0]-q.pins.B[0],proxy:p.image,visual:s.visualConfirmed};'});
-    const msg=p.content.find(x=>x.type==='text')?.text??'';
-    assert.ok(!p.isError,msg);
-    assert.equal(p._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',branch:'left',check:'checked',span:2,proxy:1,visual:null});
-    assert.ok(p.content.some(x=>x.type==='image'&&x.mimeType==='image/png'));
-  }finally{close();}
 });

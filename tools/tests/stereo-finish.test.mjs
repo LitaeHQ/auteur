@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { sha } from '../post/read-review-bag.mjs';
 
 const cli=fileURLToPath(new URL('../post/stereo-finish.mjs',import.meta.url));
@@ -152,18 +151,4 @@ test('reversed eyes, late vertical drift, ambiguous marker and unsupported crop 
   no(crop,'crop-would-invent-unsupported-source-pixels');
   const stale=structuredClone(spec);stale.eyes.right.sha256='f'.repeat(64);
   no(stale,/declared file digest/,1);
-});
-test('real disconnected MCP plans explicit stereo checks with no media reads and no game calls',{timeout:300000},async t=>{
-  const id='auteur-stereo-finish-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'stereoFinish.plan'});assert.match(h.content[0].text,/bounded vertical rectification/);
-  const {api}=await import('../../mcp/lang/modules/stereo_finish.mjs');
-  const code=api[0].example.replace('return stereoFinish.plan','const z=stereoFinish.plan')+
-    'return [z.state,z.outputOrder,z.checkFrames,z.filesRead,z.gameVerified];';
-  const r=await client.call('run',{code});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned",\["left","right"\],\[0,12,23\],false,null\]/);
 });

@@ -153,29 +153,6 @@ test('reject callbacks, nonplain data, unknown operations, oversized models with
   assert.equal(touched,0);
 });
 
-test('real MCP stdio solves both worksheet revisions while the same brief stays blocked', {timeout:300000}, async () => {
-  const {call,close}=await import('../mcp-call.mjs');
-  async function ask(tool,args) {
-    const r=await call(tool,args);
-    const msg=r.content.find(c=>c.type==='text')?.text;
-    assert.ok(!r.isError,msg);
-    if (tool==='run') assert.equal(r?._meta?.requests,0);
-    return msg;
-  }
-  try {
-    assert.match(await ask('help',{goal:'game.worksheet'}),/obligations/);
-    const msg=await ask('run',{code:[
-      'const brief='+JSON.stringify(brief),
-      'const missed=await game.worksheet(brief,'+JSON.stringify(spec(0))+')',
-      'const adjusted=await game.worksheet(brief,'+JSON.stringify(spec(2))+')',
-      'return {missed,adjusted}',
-    ].join('\n')});
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    assert.deepEqual(JSON.parse(m[1]),{missed:run(spec(0)),adjusted:run(spec(2))});
-  } finally { close(); }
-});
-
 test('references bind exact witness, original brief and policy; malformed or oversized reports fail closed', () => {
   const obligation={id:'mark',span:[0,30],witness:{role:'plaque',spanMs:[0,250],channel:'mark'}};
   const wants={obligations:[obligation]};

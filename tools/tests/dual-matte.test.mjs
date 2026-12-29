@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {crc32,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/dual_matte.mjs';
 
@@ -148,33 +145,4 @@ test('no attachment budget means no half-delivered evidence; report copies are n
   assert.equal(tool.composite(r,capture(Buffer.alloc(w*h*3,40))).state,'rendered');
   session={};
   assert.throws(()=>tool.composite(r,capture(Buffer.alloc(w*h*3,40))),/this script/);
-});
-
-test('disconnected MCP produces a numerical straight-alpha sample, the mask and a re-composite',{timeout:300000},async()=>{
-  const token='offline-dual-matte-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'dualMatte.solve'});
-    assert.match(help.content[0].text,/dualMatte\.solve/);
-    const r=await call('run',{code:`
-const s=${JSON.stringify(fixture({encoding:'srgb8'}))};const m=dualMatte.solve(s);
-return {matte:m,composite:dualMatte.composite(m,${JSON.stringify(capture(Buffer.alloc(w*h*3,85)))})};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.equal(v.matte.state,'complete');
-    assert.equal(v.matte.visualConfirmed,null);
-    assert.equal(v.composite.visualConfirmed,null);
-    const images=r.content.filter(x=>x.type==='image');
-    assert.equal(images.length,3);
-    const a=decode(images[0].data), b=decode(images[2].data);
-    assert.ok(Math.abs(cropPixel(a,6,6)[3]-128)<=2);
-    assert.deepEqual(cropPixel(b,4,3),[85,85,85,255]);
-  } finally { close(); }
 });

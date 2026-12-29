@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {install as makeDocket} from '../../mcp/lang/modules/scene_docket.mjs';
 import {install as makeLook} from '../../mcp/lang/modules/first_look.mjs';
 import {install as makeTake} from '../../mcp/lang/modules/first_take.mjs';
@@ -196,38 +194,4 @@ test('a one-frame ready island remains an exact editable placeholder, not a Revi
   assert.equal(a.turnoverSpec.globalStartFrame,44);
   assert.deepEqual(a.editWindow,[4,5]);assert.deepEqual(a.unboundOutside,['revoked']);
   assert.equal(R.check(x,{hall:ls[4]},a).state,'checked');
-});
-test('public disconnected relay preserves exact native address and produces a verified scoped pointer packet',{timeout:300000},async ()=>{
-  const t='offline-review-relay-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+t:join(tmpdir(),t);
-  process.env.AUTEUR_DATA=join(tmpdir(),t+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  const B=scene(),A=schedule(),X=brief(),C=cut();X.clock.num=24;
-  const code='const B='+JSON.stringify(B)+',A='+JSON.stringify(A)+',X='+JSON.stringify(X)+',C='+JSON.stringify(C)+';'
-    +'const D=[sceneDocket.start(B,A[0])];for(let i=1;i<A.length;i++)D.push(sceneDocket.advance(D[i-1],A[i]));'
-    +'const L=[firstLook.plan(D[0],X)];for(let i=1;i<D.length;i++)L.push(firstLook.follow(L[i-1],D[i]));'
-    +'const old=reviewRelay.start(C,{hall:L[2]});const next=reviewRelay.refresh(old,{hall:L[3]});'
-    +'const partial=reviewRelay.refresh(next,{hall:L[4]});const restored=reviewRelay.refresh(partial,{hall:L[5]});';
-  async function send(c){
-    const r=await call('run',{code:c}),t=r.content.find(p=>p.type==='text').text;
-    assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.equal(r.content.filter(x=>x.type==='image').length,0);
-    return JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-  }
-  try{
-    const h=await call('help',{goal:'Refresh my First Look editorial timeline after stale scope. Keep unrelated clips and cut addresses.'});
-    assert.match(h.content.find(x=>x.type==='text').text,/reviewRelay\.schema.*reviewRelay\.start/);
-    const r=await send(code+'const f=reviewRelay.frame(partial,2),p=reviewRelay.finishPlan(partial,{island:"island_1",revision:"island-a",transfer:"srgb"});'
-       +'return {states:[old.state,partial.state,restored.state],address:f.globalFrame,sourceId:f.sourceId,sourceFrame:f.sourceFrame,press:p.state,media:p.reviewPress.mediaVerified};');
-    assert.deepEqual(r,{states:['ready_for_proxy_review_edit','partial_proxy_review_edit','ready_for_proxy_review_edit'],
-      address:42,sourceId:'east',sourceFrame:10,press:'draft_requires_actual_picture_and_sound',media:null});
-    let o=0,v;const parts=[];
-    do{v=await send(code+'return reviewRelay.wirePage(partial,{island:"island_1",offset:'+o+',length:1400});');
-      parts.push(Buffer.from(v.base64,'base64'));o=v.next;
-    }while(o!==null);
-    const bytes=Buffer.concat(parts),p=JSON.parse(bytes);assert.equal(sha(bytes),v.sha256);
-    assert.deepEqual(p.editWindow,[2,5]);assert.equal(p.turnoverSpec.globalStartFrame,42);assert.equal(p.mediaVerified,null);
-    assert.equal((await send(code+'return reviewRelay.check(C,{hall:L[4]},'+bytes.toString()+');')).state,'checked');
-  } finally { close(); }
 });

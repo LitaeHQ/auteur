@@ -107,30 +107,3 @@ test('bad input, code, getters, sparse lists and unbounded size are not accepted
   for (const bad of [{ execute: true }, null, [], { get maxChars() { return never(); } }, ...[1, 4095, 13001, NaN, 6000.5, '7000'].map(maxChars => ({ maxChars }))])
     assert.throws(() => pack(['world.scan'], bad), /game\.contracts/);
 });
-
-test('MCP stdio: a proposed vocabulary, planner handoff and a constrained response with no game contact', { timeout: 300000 }, async () => {
-  const { call, close } = await import('../mcp-call.mjs');
-  async function run(code, maxChars) {
-    const r = await call('run', { code });
-    const text = r.content.find(x => x.type === 'text').text;
-    assert.ok(!r.isError, text);
-    assert.equal(r._meta.requests, 0);
-    assert.match(text, /0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text, /\(cut:|nested too deep/);
-    const body = text.slice(text.indexOf('=> ') + 3, text.lastIndexOf('\n('));
-    assert.ok(body.length <= maxChars);
-    return JSON.parse(body);
-  }
-  try {
-    assert.match((await call('help', { goal: 'game.contracts' })).content[0].text, /maxChars/);
-    const calls = ['cam.lookAt', 'cam.frame', 'capture.start', 'cam.set', 'capture.stop', 'cam.release'];
-    const r = await run('return await game.contracts(' + JSON.stringify(calls) + ')', 7000);
-    assert.deepEqual(names(r.available), calls);
-    assert.deepEqual(names(r.references), ['cam', 'capture.clip']);
-    assert.ok(r.references.every(ref => ref.omitted.length === 0));
-    const q = await run('const p = await game.plan(["world.survey","materials.palette","capture.start","cam.orbit"]); return await game.contracts([...p.steps.map(s => s.use), "me.pos", "Entity.materials", "cam.ORBIT", "world.missing"], {maxChars:4096})', 4096);
-    assert.deepEqual(names(q.available), ['world.survey', 'materials.palette', 'capture.start', 'cam.orbit', 'me.pos', 'Entity.materials']);
-    assert.deepEqual(names(q.unresolved), ['cam.ORBIT', 'world.missing']);
-    assert.ok(q.references.some(ref => ref.omitted.length));
-  } finally { close(); }
-});

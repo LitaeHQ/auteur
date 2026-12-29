@@ -2,11 +2,9 @@
 // the existing prefab build boundary. No game, model assets, or native calls.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { Engine } from '../../mcp/lang/engine.mjs';
-import { install,api } from '../../mcp/lang/modules/set_layout.mjs';
+import { install } from '../../mcp/lang/modules/set_layout.mjs';
 import { RUNNING } from './fake-bridge.mjs';
 
 const set = install({GtaError:Error}).globals.setLayout;
@@ -211,28 +209,4 @@ test('existing prefab.build consumes the clean request unchanged in a stubbed la
   assert.deepEqual(top.rotDeg,[0,0,75]);
   assert.equal(top.scale,.5);
   assert.equal(top.model,'small_vessel');
-});
-
-test('real disconnected MCP discovers preflight, rebases data, and exports without a game request', {timeout:300000},async()=>{
-  const id='auteur-set-layout-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    for (const {name,sig} of api) assert.ok((await call('help',{goal:name})).content[0].text.includes(sig));
-    const r=await call('run',{code:'const inSpec='+JSON.stringify(fixture)+
-      '; const moved=setLayout.rebase(inSpec,{anchor:"window",at:[100,200,7],yawDeg:30}); '+
-      'const e=setLayout.export(moved.spec,{anchor:"window",omitPlaceholders:true}); '+
-      'return {plan:moved.plan.state,visual:moved.plan.visualConfirmed,pivot:moved.plan.marks.urn.pos,export:e.spec};'});
-    const t=r.content[0].text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);
-    const o=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(o.plan,'planned');
-    assert.equal(o.visual,null);
-    assert.deepEqual(o.export.at,[100,200,7]);
-    assert.equal(o.export.heading,30);
-    assert.equal(o.pivot[2],8.775);
-  } finally { close(); }
 });

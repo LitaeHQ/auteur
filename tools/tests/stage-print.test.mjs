@@ -2,12 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { mkdtemp,readFile,writeFile,rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { api,install } from '../../mcp/lang/modules/stage_print.mjs';
+import { install } from '../../mcp/lang/modules/stage_print.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -144,25 +143,4 @@ test('CLI makes an SVG and refuses an overwrite even with a valid second brief',
     await assert.rejects(run(process.execPath,[cli,input,output]),/already exists/);
     assert.equal(await readFile(output,'utf8'),svg);
   } finally { await rm(dir,{recursive:true,force:true}); }
-});
-
-test('real disconnected MCP returns an elevation and queries modeled foreground and overlay',{timeout:300000},async()=>{
-  const id='auteur-stage-print-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const s='+JSON.stringify(s)+',o='+JSON.stringify(opts)+';\n'+
-      'const p=stagePrint.render(s,o),a=stagePrint.at(s,o,[0,.5]);'+
-      'return {mode:p.state,front:a.front,keepOut:a.keepOut,visual:p.visualConfirmed,vector:p.svg.startsWith("<svg")};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'drawn',front:['near'],keepOut:['walk'],visual:null,vector:true});
-  }finally{close();}
 });

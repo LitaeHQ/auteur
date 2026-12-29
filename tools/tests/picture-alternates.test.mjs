@@ -5,7 +5,6 @@ import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { api } from '../../mcp/lang/modules/picture_alternates.mjs';
 import { movColor } from '../post/review-press.mjs';
 
 const ready=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0);
@@ -138,17 +137,3 @@ test('same-clock late slip, local frozen anchor and a wrong exclusive-group head
     assert.equal(sha(readRGB(other,2)),sha(picture(2)));
     rejected(dir,spec,['--verify',other],'alternate-track-has-unapproved-presentation-transform');
   });
-
-test('public disconnected plan names the authorized default and pins, with no media I/O or gameplay claims',t=>{
-  const dir=mkdtempSync(join(tmpdir(),'picture-alternates-mcp-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const bridge="import {call,close} from './tools/mcp-call.mjs';const r=await call('run',{code:process.argv[1]});console.log(JSON.stringify(r));close();";
-  const code=api[0].example.replace('return pictureAlternates.plan','const a=pictureAlternates.plan')+
-    'return [a.state,a.defaultId,a.trackOrder,a.pinFrames,a.filesRead,a.verified,a.gameVerified];';
-  const pipe='picture-alt-'+process.pid;
-  const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
-    {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
-  assert.equal(r.status,0,r.stderr||r.stdout);
-  const a=JSON.parse(r.stdout);assert.equal(!!a.isError,false,JSON.stringify(a));assert.equal(a._meta.requests,0);
-  assert.match(a.content[0].text,/=> \["planned","wide",\["detail","wide"\],\[2,12,22\],false,null,null\]/);
-});

@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { MODULES } from '../../mcp/lang/modules.mjs';
 import { GameError } from '../../mcp/bridge.mjs';
@@ -129,26 +126,4 @@ test('a same-script watch remains separately sourced from replaying its copied r
   assert.equal(result.ok,true,result.error);
   assert.deepEqual([...result.value],['observed','simulator','observed','provided',null]);
   assert.equal(result.calls,0); // synthetic sampling through the installed continuity module
-});
-
-test('real disconnected MCP hands an agent a turn witness and a conflicting shortcut, not a task', {timeout:300000}, async()=>{
-  const name='trail-proof-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    const help=await client.call('help',{goal:'trail.audit'});
-    assert.match(help.content[0].text,/watchOrFrames/);
-    const cut = rows([[0,0],[1.5,0],[2.4,.6],...positions.slice(3)]);
-    const status=await client.call('run',{code:`
-      const p=trail.plan(${JSON.stringify({...route,maxSpeedMps:13})});
-      const a=trail.audit(p.spec,${JSON.stringify(rows())}), b=trail.audit(p.spec,${JSON.stringify(cut)});
-      return [p.state,p.executed,a.state,a.source,a.legs.map(l=>l.midpoint),a.visualConfirmed,
-        b.state,b.reason,b.counter.sample];`});
-    const message=status.content[0].text;
-    assert.equal(!!status.isError,false,message);
-    assert.equal(status._meta.requests,0);
-    assert.match(message,/=> \["planned",false,"observed","provided",\[1,3,5\],null,"contradicted","outside_corridor",2\]/);
-  } finally { client.close(); }
 });

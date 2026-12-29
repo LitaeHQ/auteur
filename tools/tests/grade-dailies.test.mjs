@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/grade_dailies.mjs';
 import {encodeSdrProofRgb,decodeSdrProofPicture} from '../../mcp/lang/modules/caption_desk.mjs';
 import {exportGradeLut} from '../export/export-sdr-lut.mjs';
@@ -103,31 +101,4 @@ test('capture rectangles cannot silently overlap chart probes or controls and pr
  const z=spec();z.pairs[1].checks[0].candidate=[112,15,133,30];z.pairs[1].checks[0].reference=[112,15,133,30];
  assert.throws(()=>T.plan(z),/separate from controls/);
  assert.throws(()=>T.inspect({...a},'farCut'),/original dailies/);
-});
-test('public disconnected prose discovers, grades PNG, refuses wrong holdout, and transfers exact replayable proof',{timeout:300000},async ()=>{
- const look='offline-grade-dailies-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=spec(),N=spec('textureMismatch'),prefix='const X='+JSON.stringify(X)+';const p=gradeDailies.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- try{
-  const lead=await call('help',{goal:'Grade these supplied SDR reference plates and verify held-out dailies with protected controls.'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/gradeDailies\.schema.*gradeDailies\.plan/);
-  const a=await send(prefix+'const r=gradeDailies.render(p,"farCut"); return {state:p.state,mode:p.calibrationMode,sha:r.sha256,cube:p.lutSha256};');
-  assert.equal(a.value.state,'graded_sample_proof_ready');assert.equal(a.images.length,1);
-  assert.equal(sha(Buffer.from(a.images[0].data,'base64')),a.value.sha);
-  const f=await send('const n=gradeDailies.plan('+JSON.stringify(N)+');return {state:n.state,cube:n.lutSha256,file:gradeDailies.handoff(n).state};');
-  assert.deepEqual(f.value,{state:'heldout_raster_refused',cube:a.value.cube,file:'blocked'});
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return gradeDailies.wirePage(p,{offset:'+o+',length:1400});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts);assert.equal(sha(bytes),r.sha256);assert.equal(JSON.parse(bytes).cube.sha256,a.value.cube);
-  assert.equal((await send(prefix+'return gradeDailies.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

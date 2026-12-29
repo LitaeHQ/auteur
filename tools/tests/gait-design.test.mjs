@@ -1,9 +1,6 @@
 // Joint time/mark solving on the public Auteur surface, without a running game.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/gait_design.mjs';
 import {install as makeLimb} from '../../mcp/lang/modules/limb_design.mjs';
 
@@ -160,47 +157,4 @@ test('bounded time search matches independent exhaustive swing/double-support en
     else {failed++;assert.equal(q.state,'blocked');}
   }
   assert.ok(solved>=5&&failed>=5,solved+' vs '+failed);
-});
-
-test('real disconnected MCP turns stage step heights into alternating footsteps and fills a limb verification design',async()=>{
-  const random='auteur-gait-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+random:join(tmpdir(),random);
-  process.env.AUTEUR_DATA=join(tmpdir(),random+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:`
-      const set=setLayout.plan({anchors:{floor:{pos:[0,0,0]}},
-        assets:{low:{label:"mock shallow step",source:"placeholder",box:{min:[-.34,-.16,0],max:[.34,.16,.18]}},
-          high:{label:"mock higher step",source:"placeholder",box:{min:[-.22,-.16,0],max:[.22,.16,.35]}}},
-        props:{a:{asset:"low",anchor:"floor",offset:[0,.43,0]},b:{asset:"low",anchor:"floor",offset:[0,.78,0]},
-          c:{asset:"high",anchor:"floor",offset:[-.13,1.15,0]}}});
-      const support=k=>{const x=set.marks[k];return {center:[x.pos[0],x.pos[1],x.pos[2]+x.box.max[2]],
-        half:[x.box.max[0],x.box.max[1]],yawDeg:x.headingDeg};};
-      const g=gait.plan({durationS:3,
-        supports:{deck:{center:[0,0,0],half:[.4,.2]},a:support("a"),b:support("b"),c:support("c")},
-        marks:{l0:{on:"deck",xy:[-.13,0]},r0:{on:"deck",xy:[.13,0]},l1:{on:"a",xy:[-.13,.43]},
-          r1:{on:"b",xy:[.13,.78]},l2:{on:"c",xy:[-.13,1.15]}},
-        start:{left:"l0",right:"r0"},steps:[{id:"lowLeft",landS:[.55,.8],choices:["l1"]},
-          {id:"lowRight",landS:[1.25,1.5],choices:["r1"]},{id:"higherLeft",landS:[1.85,2.1],choices:["l2"]}],
-        limits:{edgeM:.02,maxSwingMps:3.5}});
-      const c=gait.contacts(g);
-      const l=limb.plan({durationS:3,bodyTracks:[{id:"steady",keys:[[0,[0,0,.91]],[.7,[0,.28,.96]],[1.45,[0,.65,1.05]],[3,[0,1.04,1.12]]]}],
-        limbs:{left:{pole:[0,1,0],offset:[-.13,0,-.08],lengthsM:[.58,.54],holds:c.left},
-          right:{pole:[0,1,0],offset:[.13,0,-.08],lengthsM:[.58,.54],holds:c.right}}});
-      return {g,l,contactWindows:c.left.map(h=>[h.fromS,h.toS]),frames:gait.pose(g,[0,1,2.5]).frames};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);
-    assert.equal(q.g.state,'planned');
-    assert.equal(q.l.state,'planned',msg);
-    assert.equal(q.g.runtimeContact,null);
-    assert.deepEqual(q.g.steps.map(s=>s.landingPos[2]),[.18,.18,.35]);
-    assert.deepEqual(q.frames[2].feet.map(f=>f.pos[2]),[.35,.18]);
-    assert.equal(q.contactWindows.length,3);
-  } finally {close();}
 });

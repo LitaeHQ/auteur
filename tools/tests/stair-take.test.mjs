@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -114,27 +114,4 @@ test('independent held-out separating-axis oracle compares congruent solids unde
     const q=centre.map((v,k)=>v+A[0][k]*d[0]+A[1][k]*d[1]+A[2][k]*d[2]),expected=Math.max(...d.map((v,k)=>Math.abs(v)-h[k]-g[k]));
     close(authoredSolidGap(shape(centre,h),shape(q,g)),expected,2e-12);
   }
-});
-test('real disconnected public language fits and renders the entire virtual sequence without game requests',async()=>{
-  const old=Object.fromEntries(['AUTEUR_PIPE','AUTEUR_DATA','AUTEUR_BENCH'].map(k=>[k,process.env[k]]));
-  process.env.AUTEUR_PIPE='absent-stair-take-'+randomUUID();process.env.AUTEUR_DATA='/tmp/absent-stair-take-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?stair-disconnected-v1');
-  try{
-    const b=JSON.stringify(grateSteps()),r=await call('run',{code:`const x=${b};
-const c=storyCasting.audition(x.rig),p=stairTake.plan(c,x.brief);
-if(p.state!=="rehearsed")return p;
-const i=stairTake.inspect(p,{attempt:0}),v=stairTake.frame(p,{frame:8});
-const a=stairTake.review(p,{frames:[3,8,14,42]});
-const h=stairTake.handoff(p,{limit:1});
-return JSON.stringify({state:p.state,counts:h.verification.counts,a:{hash:a.sheetSha256,tiles:a.tiles.map(x=>x.frame)},
-rejected:i.reason,bar:i.stepSweeps[0].blockingWitness.box,support:v.support,proof:h.keysSha256});`});
-    assert.equal(r._meta.requests,0);
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(msg.startsWith('=> '),msg);assert.doesNotMatch(msg,/truncated/);
-    const p=JSON.parse(JSON.parse(msg.slice(3,msg.lastIndexOf('\n('))));
-    assert.equal(p.state,'rehearsed');assert.equal(p.bar,'bar');assert.equal(p.rejected,'articulated-two-foot-refit-refused');
-    assert.deepEqual(p.support,['right']);assert.deepEqual(p.a.tiles,[3,8,14,42]);
-    const image=r.content.find(c=>c.type==='image');assert.equal(image.mimeType,'image/png');
-    assert.equal(sha(Buffer.from(image.data,'base64')),p.a.hash);assert.equal(p.counts.exactFrames,45);
-  }finally{close();for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });

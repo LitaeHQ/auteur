@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {crc32,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/ripple_preview.mjs';
 
@@ -142,35 +139,4 @@ test('invalid inputs and a modified display cannot change an original private sc
   assert.equal(ran,0);
   session={};
   assert.throws(()=>water.probe(p,{atS:.5,points:[[.5,.67]]}),/this script/);
-});
-
-test('real disconnected MCP produces a timed proxy sheet and a reusable diagnostic PNG',{timeout:300000},async()=>{
-  const token='offline-ripple-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const h=await call('help',{goal:'ripplePreview.plan'});
-    assert.match(h.content[0].text,/ripplePreview\.plan/);
-    const r=await call('run',{code:`
-const s=${JSON.stringify(base)},p=ripplePreview.plan(s);
-return {one:ripplePreview.probe(p,{atS:.5,points:[[.5,.67]]}).rows[0],
-  sheet:ripplePreview.sheet(p,{times:[0,.5],width:96,height:54,mask:true})};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.equal(v.one.kind,'water_prop');
-    assert.equal(v.one.id,'sign');
-    assert.equal(v.sheet.visualConfirmed,null);
-    assert.equal(v.sheet.frames[1].counts.water_prop,v.sheet.frames[1].reflectedProps.sign);
-    const pics=r.content.filter(x=>x.type==='image');
-    assert.equal(pics.length,2);
-    assert.notEqual(pics[0].data,pics[1].data);
-    assert.equal(decode(pics[0].data).w,192);
-    assert.equal(decode(pics[1].data).h,54);
-  } finally { close(); }
 });

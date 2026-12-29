@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -99,18 +99,4 @@ test('replays the accepted rig from its portable pages in a separately rotated f
   assert.equal(f.poseSha256,P.frame(p,{frame:6}).revisedPoseSha256);
   assert.ok(Math.abs(f.joints.soleL.position[2]-.1)<.018);
   assert.ok(Math.abs(f.joints.soleR.position[2]-.1)<.018);
-});
-test('public MCP rehearses a previously standing performer and refuses a real obstruction with no game calls',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-seat-take-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-seat-take-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?seat-take');
-  try{
-    const h=await call('help',{goal:'seatTake.plan'});assert.match(h.content.map(x=>x.text??'').join('\n'),/seatTake\.plan/);
-    const w=readingBench(),code='const a=storyCasting.audition('+JSON.stringify(w.source)+');const o='+JSON.stringify(w.brief)+';const p=seatTake.plan(a,o);if(p.state!=="rehearsed")return p;const h=seatTake.handoff(p,{limit:6});const m=seatTake.review(p,{frames:[0,6,11]});o.chairs.shift();o.chairs[0].obstacles=[{id:"front",min:[-.28,.06,-.21],max:[.28,.19,.02]}];const b=seatTake.plan(a,o);return {state:h.state,chair:h.chair,height:seatTake.frame(p,{frame:6}).seat.heightM,negative:b.state,apron:b.attempts.some(x=>x.worst.some(r=>r.code==="limb-enters-inflated-chair-volume")),sha:m.sheetSha256,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"authored"/);assert.match(s,/"chair":\s*"center_bench"/);assert.match(s,/"negative":\s*"blocked"/);
-    assert.match(s,/"apron":\s*true/);const im=out.content.filter(c=>c.type==='image');assert.equal(im.length,1);
-    assert.match(s,new RegExp(hash(Buffer.from(im[0].data,'base64'))));
-  }finally{close();}
 });

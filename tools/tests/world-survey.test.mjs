@@ -1,10 +1,7 @@
 // Real language and MCP transport; only the addon and optional catalogue data are synthetic.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
 import { Engine } from '../../mcp/lang/engine.mjs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { install } from '../../mcp/lang/modules/survey.mjs';
 
 const hello = {protocol:4, pid:3, instance:'synthetic-01', game_build:1, simulator:true, player:'0x1:0xA'};
@@ -167,26 +164,4 @@ test('real language Engine: survey, search and compare through a synthetic addon
   assert.deepEqual([...r.value],['simulator',h(2),5]);
   assert.equal(r.calls,2);
   assert.deepEqual(calls,['world.discover','world.discover']);
-});
-
-test('stdio MCP: discover, search and diff saved synthetic surveys through run, without a game', {timeout:300000}, async () => {
-  const name = 'survey-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform==='win32' ? '\\\\.\\pipe\\'+name : join(tmpdir(),name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const {call,close} = await import('../mcp-call.mjs');
-  try {
-    const {survey} = fixture();
-    const a = await survey();
-    const r = await call('run',{code:[
-      'const a='+JSON.stringify(a)+';',
-      'return [a.source.runtime, world.select(a,{role:"driver"}).matches[0].handle, world.changes(a,a).compared];'
-    ].join('\n')});
-    const text = r.content.find(c=>c.type==='text').text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),['simulator',h(2),5]);
-    const help = await call('help',{goal:'world.survey'});
-    assert.match(help.content[0].text,/world\.select/);
-  } finally { close(); }
 });

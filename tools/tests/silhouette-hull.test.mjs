@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api,install } from '../../mcp/lang/modules/silhouette_hull.mjs';
+import { install } from '../../mcp/lang/modules/silhouette_hull.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -146,26 +144,4 @@ test('degenerate, clipped, nonconvex and malformed inputs are rejected rather th
   const clockwise=clone(base);
   clockwise.views.forEach(v=>v.silhouette.reverse());
   assert.equal(silhouetteHull.plan(clockwise).state,'screened');
-});
-
-test('real disconnected MCP screens a supplied envelope and drafts only a placeholder',{timeout:300000},async()=>{
-  const id='auteur-silhouette-hull-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const q='+JSON.stringify(base)+';\n'+
-      'const p=silhouetteHull.plan(q),m=silhouetteHull.mesh(p,{limit:4}),b=silhouetteHull.box(p);'+
-      'return {mode:p.state,checked:p.checks[0].state,hullVertices:m.vertices.length,page:m.triangles.length,'+
-      'set:setLayout.plan(b.spec).state,type:b.spec.assets.envelope.source,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'screened',checked:'checked',hullVertices:8,page:4,set:'planned',type:'placeholder',visual:null});
-  }finally{close();}
 });

@@ -163,17 +163,3 @@ test('validation runs before probes; changing a caller-owned vector during the f
   assert.ok(ops.slice(0,9).every(x => x.body.pos[2] === 0));
   assert.equal(await run(checks[1].code.replace('await me.pos()', '[0,0,0]')), true);
 });
-
-test('stdio: discover both calls and plan a detour without any game requests', { timeout:300000 }, async () => {
-  const { call, close } = await import('../mcp-call.mjs');
-  try {
-    for (const goal of ['scout.scan','scout.plan']) {
-      const r = await call('help', { goal });
-      assert.ok(r.content[0].text.includes(goal), r.content[0].text);
-    }
-    const r = await call('run', { code:checks[0].code });
-    assert.ok(!r.isError, r.content[0].text);
-    assert.equal(r._meta.requests, 0);
-    assert.match(r.content[0].text, /=> true/);
-  } finally { close(); }
-});

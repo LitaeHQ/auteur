@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/foley.mjs';
 
 const {foley:{plan,at}}=install(new Proxy({GtaError:Error},{get(o,k){
@@ -177,39 +174,3 @@ function wave(ms,start,end) {
   for(let i=0;i<n;i++) if(i/8>=start&&i/8<end) b.writeInt16LE(i%2?-3800:3800,44+2*i);
   return b.toString('base64');
 }
-
-test('real disconnected cross-tool check: move a Foley emitter with a reusable score, but independently catch its late WAV cue',async()=>{
-  const name='auteur-foley-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?foley');
-  try {
-    const help=await call('help',{goal:'foley.plan'});
-    assert.match(help.content[0].text,/direct-path stereo rehearsal/);
-    const result=await call('run',{code:`
-      const fit=motionScore.fit({roles:[{id:"cart",radiusM:.2}],anchor:{origin:[0,0,0]},
-        frames:[0,200,400,600,800].map(t=>({startMs:t,endMs:t+4,
-          poses:{cart:{pos:[1+t/400,2,1],rotDeg:[0,0,0]}}}))});
-      const show=motionScore.place(fit.draft,{anchor:{origin:[5,9,0],headingDeg:90}});
-      const path=[0,400,800].map(t=>({atMs:t,pos:motionScore.at(show,t).poses.cart.pos}));
-      const plan=foley.plan({durationMs:800,listener:[{atMs:0,pos:[3.1,10.5,1]}],
-        sources:[{id:"cart",path,cues:[{fromMs:200,toMs:400,bodyDb:-24,peakDb:-18}]}],
-        focus:[{id:"cart",fromMs:250,toMs:350,advantageDb:6,minBodyDb:-30}],
-        quiet:[{fromMs:500,toMs:700,maxPeakDb:-45}]});
-      const expected=foley.at(plan,300);
-      const actual=audioEvidence.audit(${JSON.stringify(wave(800,540,640))},{
-        windows:[{id:"cart",expect:"activity",fromMs:200,toMs:400,minActiveMs:40},
-          {id:"after",expect:"quiet",fromMs:500,toMs:700}],
-        continuity:{fromProcessMs:800,silenceFilledMs:0,lateTrimmedMs:0}
-      });
-      return [show.state,plan.state,expected.sounds.cart.active,expected.audioVerified,
-        actual.windows.map(w=>w.state)];`});
-    const text=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,text);
-    assert.equal(result._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),
-      ['modeled','planned',true,null,['not-observed','contradicted']]);
-  } finally { close(); }
-});

@@ -28,7 +28,7 @@ const gap = (out, end) => {
   assert.ok(Math.abs(told[1] - off) < 0.25, out);
   if (end) assert.ok(Math.abs(told[2] - on) < 0.25, out);
 };
-test('a recording says from when to when it has nothing of the game', { skip: studio ? false : 'no Visual Studio compiler here' }, async t => {
+test('a recording says from when to when it has nothing of the game', { skip: studio ? false : 'no Visual Studio compiler here', concurrency: true }, async t => {
   assert.equal(built, '', 'it does not build');
   const cases = {
     whole: ['one that has everything says nothing', out => assert.match(out, /lost: \r?\n/)],

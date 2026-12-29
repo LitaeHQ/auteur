@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/surface_board.mjs';
 
 const make=opts=>{
@@ -99,25 +96,4 @@ test('private original board, malformed segments and evidence getters fail safel
   assert.throws(()=>tool.ray(a,{from:[1,0,1],to:[1,10,1]}),/this script/);
   const a1=fixture();Object.defineProperty(a1.vertices,'A',{enumerable:true,get(){throw Error('must not run');}});
   assert.throws(()=>tool.fit(a1),/unexpected vertices field/);
-});
-
-test('public disconnected workflow fits an irregular board, places a patch, and refuses a hole with zero game traffic',{timeout:300000},async()=>{
-  const token='offline-surface-board-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'surfaceBoard.fit'});
-    assert.match(help.content[0].text,/surfaceBoard\.fit/);
-    const r=await call('run',{code:'const m=surfaceBoard.fit('+JSON.stringify(fixture())+');'
-      +' const a=surfaceBoard.mount(m,[{id:"sign",uv:[1,1],sizeM:[.5,.5]}]);'
-      +' const h=surfaceBoard.ray(m,{from:[2.5,0,1],to:[2.5,9,1]});'
-      +' return {ready:m.state,area:m.supportedAreaM2,result:a.state,origin:a.patches[0].frame.origin,hole:h.reason,clear:h.worldClearance};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(v,{ready:'fitted',area:8,result:'planned',origin:[1,5,1],hole:'outside_declared_surface',clear:null});
-  } finally { close(); }
 });

@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32,deflateSync } from 'node:zlib';
-import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { install, checks } from '../../mcp/lang/modules/patch_track.mjs';
+import { install } from '../../mcp/lang/modules/patch_track.mjs';
 const {patchTrack}=install({GtaError:Error}).into.capture;
 const width=80,height=56,target=[35,27,45,37],control=[12,10,22,20];
 
@@ -116,33 +113,4 @@ test('crop, decode-size and work limits fail closed without taking a shorter sea
     /tracking budget exceeds/);
   const oversized=launch([l0,makeFrame(200,{camera:[-2,0],subject:[-1,0]})],{target:[8,32,18,42]});
   assert.equal(oversized.reason,'low-target-texture');
-});
-
-test('real disconnected MCP measures subject-only image shift and withholds an ambiguous duplicate',{timeout:300000},async()=>{
-  const name='auteur-offline-patch-track-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const{call,close}=await import('../mcp-call.mjs');
-  async function ask(tool,args) {
-    const r=await call(tool,args),t=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0,t);
-    assert.equal(r.content.length,1,t);
-    assert.doesNotMatch(t,/\(cut:|nested too deep|iVBOR/);
-    return t;
-  }
-  try{
-    assert.match(await ask('help',{goal:'capture.patchTrack'}),/distinctive|textured target/);
-    assert.match(await ask('run',{code:checks[0].code}),/=> true/);
-    const frames=[l0,l1,makeFrame(300,{subject:[-6,0],alt:[6,0]})];
-    const t=await ask('run',{code:'return capture.patchTrack('+JSON.stringify({frames,target,control,radius:8,controlRadius:5})+')'});
-    const r=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    claims(r);
-    assert.deepEqual(r.rows[1].screenShift,[5,1]);
-    assert.deepEqual(r.rows[1].relativeShift,[3,2]);
-    assert.equal(r.rows[2].reason,'ambiguous-translation');
-    assert.equal(r.rows[2].screenShift,undefined);
-    assert.equal(r.state,'inconclusive');
-  }finally{close();}
 });

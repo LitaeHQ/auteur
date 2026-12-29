@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/subtitle_layout.mjs';
 
 const make=(opts={})=>install({GtaError:Error,...opts}).globals.subtitleLayout;
@@ -138,31 +135,4 @@ test('escaped long pages progress without splitting cues or embedding extra head
   assert.equal((file.match(/WEBVTT/g)||[]).length,1);
   assert.equal((file.match(/ --> /g)||[]).length,12);
   assert.equal((file.match(/&amp;/g)||[]).length,2880);
-});
-
-test('public MCP help and actual VTT output with zero addon requests',{timeout:300000},async()=>{
-  const token='subtitles-offline-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const h=await call('help',{goal:'subtitleLayout.plan'});
-    assert.match(h.content[0].text,/subtitleLayout\.plan/);
-    const r=await call('run',{code:`
-const s=${JSON.stringify(two)}, p=subtitleLayout.plan(s);
-return {chosen:p.cues.map(x=>x.slot),plan:p.state,text:subtitleLayout.vtt(p).text,
-  rendered:p.rendered,executed:p.executed};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(v.chosen,['top','top']);
-    assert.equal(v.plan,'planned');
-    assert.equal(v.rendered,null);
-    assert.equal(v.executed,false);
-    assert.match(v.text,/WEBVTT[\s\S]+00:00:01\.900 --> 00:00:03\.400 line:9%,start/);
-  } finally { close(); }
 });

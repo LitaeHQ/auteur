@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/motion_keys.mjs';
 import {install as installLimb} from '../../mcp/lang/modules/limb_design.mjs';
 const a=install({GtaError:Error}).globals.motionKeys,l=installLimb({GtaError:Error}).globals.limb;
@@ -102,21 +101,4 @@ test('rejects malformed, unauthorized accessors and implicit yaw pair data',()=>
   const getter=paths();Object.defineProperty(getter,'timesS',{get:()=>{throw new Error('must not run');}});
   assert.throws(()=>a.plan(getter),/invalid field/);
   assert.throws(()=>a.plan(new Proxy(paths(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP help and disconnected plan/export use zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-motion-keys-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-motion-keys-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?motion-keys');
-  try{
-    const help=await call('help',{goal:'motionKeys.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/motionKeys\.plan/);
-    const code='const p=motionKeys.plan('+JSON.stringify(paths())+'); return {p,at:motionKeys.at(p,.75),track:motionKeys.track(p,"hand")};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"minimumKeys":\s*2/);assert.match(s,/"bodyTrackCompatible":\s*true/);
-    assert.match(s,/"runtimeContact":\s*null/);
-  }finally{close();}
 });

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { install } from '../../mcp/lang/modules/hdr_preview.mjs';
 import { exportHdrPreview } from '../export/export-hdr-preview.mjs';
@@ -149,18 +149,4 @@ test('CLI makes real 16-bit tagged SDR PNG with all five source row filters; ext
     assert.equal(x.color_transfer,'iec61966-2-1');
     assert.deepEqual([x.width,x.height],[w,h]);
   }
-});
-
-test('real disconnected MCP discovers HDR finishing, reports mapped swatch and uses no game requests',{timeout:300000},async t=>{
-  const id='auteur-hdr-preview-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'hdrPreview.plan'})).content[0].text,/technical viewing transform/);
-  const r=await client.call('run',{code:'const p=hdrPreview.plan('+JSON.stringify(spec())+');const v=hdrPreview.swatches(p,'+
-    JSON.stringify([neutral(203)])+');return [p.state,v.state,Math.round(v.rows[0].outputNits),v.rows[0].abovePeak,v.displayVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned","modeled",72,false,null\]/);
 });

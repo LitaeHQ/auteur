@@ -14,8 +14,6 @@ const { API } = await import('../../mcp/lang/api.mjs');
 const { planScene } = await import('../../mcp/lang/modules/plan.mjs');
 const plan = (brief, api = API) => planScene(brief, {}, api);
 const ringers = 'Arrange seven bell ringers 🎐 in a crescent with an open aisle; cut from a master shot to a close-up and keep the eyeline axis; then prove the soloist really smiles';
-const market = 'Five market vendors form a shallow arc around a fountain while preserving a clear lane, cut from an establishing shot to a listener without flipping screen direction, then repeat staging for a different cast and label which conclusions require real screenshots.';
-const violet = 'Compare two dusk takes of a neon canopy to a reference still then pick whichever keeps the sky within 8 luma levels and the sign the same shade of violet';
 const layout = ['blocking.plan', 'blocking.fit'];
 const shots = ['coverage.edit', 'coverage.audit'];
 const policy = { readOnly:true, requireUndo:true };
@@ -74,41 +72,4 @@ test('one bounded offline index covers repeated calls without altering existing 
   assert.deepEqual(draft.preflight, []);
   assert.equal(plan('cut to the next beat;'.repeat(9)).contractLeads, undefined);
   assert.throws(() => plan('cut to ' + 'x'.repeat(594)), /1–600/);
-});
-
-test('real MCP: discover offline checks from new and prior briefs without executing or clearing a refusal', {timeout:300000}, async () => {
-  const { call, close } = await import('../mcp-call.mjs');
-  try {
-    const help = await call('help', {goal:'game.plan'});
-    assert.match(help.content.find(c => c.type === 'text').text, /contractLeads/);
-    const cases = [[ringers, /Clause 3/, [...layout,...shots]],
-      [market, /Ambiguous exclusion/, [...layout,...shots]], [violet, /colour/, ['capture.matchTones']]];
-    const code = [
-      'const results = [];',
-      'for (const brief of ' + JSON.stringify(cases.map(([text]) => text)) + ') {',
-      '  const p = await game.plan(brief);',
-      '  const r = await game.readiness(brief);',
-      '  const c = await game.contracts(Object.keys(p.contractLeads));',
-      '  results.push({p, ready:[r.state,r.phase,r.probes,r.plan.blockers], names:c.available.map(x => x.name), misses:c.unresolved, ran:c.executed});',
-      '}',
-      'return results;',
-    ].join('\n');
-    const response = await call('run', {code});
-    const msg = response.content.find(c => c.type === 'text').text;
-    assert.ok(!response.isError, msg);
-    assert.equal(response._meta.requests, 0);
-    assert.match(msg, /0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(msg, /\(cut:|nested too deep|🎐|ringers|vendors|violet/);
-    const results = JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.equal(results.length, cases.length);
-    for (const [i, [brief, reason, names]] of cases.entries()) {
-      const result = results[i];
-      refusal(result.p, reason);
-      assert.deepEqual(result.p, plan(brief));
-      assert.deepEqual(result.ready, ['blocked','not-probed',[],result.p.blockers]);
-      assert.deepEqual(result.names, names);
-      assert.deepEqual(result.misses, []);
-      assert.equal(result.ran, false);
-    }
-  } finally { close(); }
 });

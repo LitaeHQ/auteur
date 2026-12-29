@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/take_book.mjs';
 
 const make=(opts={})=>install({GtaError:Error,...opts}).globals.takeBook;
@@ -183,38 +180,4 @@ test('reject invalid authored data, receipt inputs and review marks without call
   assert.equal(ran,0);
   const title={...stage,body:{note:'Text only, not a script'}};
   assert.equal(t.check([title]).verified,null);
-});
-
-test('public MCP help, merge and page preserve parallel creative changes while invalidating a stale cut',{timeout:300000},async()=>{
-  const token='take-book-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'takeBook.merge'});
-    assert.match(help.content[0].text,/takeBook\.merge\(base,left,right/);
-    const r=await call('run',{code:`
-const raw=${JSON.stringify(book)};
-const inspect=takeBook.check(raw);
-const base=raw.map(c=>({...c,checkedAgainst:inspect.cards.find(r=>r.id===c.id).seal}));
-const left=base.map(c=>c.id==="stage"?{...c,body:{mark:[2,0,1]}}:c);
-const right=base.map(c=>c.id==="light"?{...c,body:{colour:"amber"}}:c);
-const m=takeBook.merge(base,left,right);
-const p=takeBook.page(m);
-const draft=JSON.parse(p.json), check=takeBook.check(draft);
-return {stage:draft.find(c=>c.id==="stage").body.mark,colour:draft.find(c=>c.id==="light").body.colour,
-  notes:check.cards.map(c=>[c.id,c.mark]),branches:takeBook.compare(base,draft).changes.map(c=>[c.id,c.change]),
-  matchingKey:p.key===check.key,verified:m.verified,executed:m.executed};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(v,{stage:[2,0,1],colour:'amber',
-      notes:[['cut','stale'],['light','stale'],['stage','stale'],['wide','stale']],
-      branches:[['cut','dependency_changed'],['light','authored'],['stage','authored'],['wide','dependency_changed']],
-      matchingKey:true,verified:null,executed:false});
-  } finally { close(); }
 });

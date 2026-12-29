@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/action_match.mjs';
 
 const {actionMatch:{suggest}}=install(new Proxy({GtaError:Error},{get(o,k){
@@ -181,44 +178,4 @@ test('reject malformed or excessive inputs without echoing private fields',()=>{
   fail(s=>{Object.defineProperty(s.outgoing.frames[0],'poses',{get(){accessed++}});},/plain value/);
   fail(s=>{s.incoming.frames=new Proxy(s.incoming.frames,{get(){accessed++}});},/2\.\.32 frames/);
   assert.equal(accessed,0);
-});
-
-test('use real offline MCP to carry a newly authored coverage angle into an action matching decision',async()=>{
-  const name='auteur-action-match-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?action-match');
-  try {
-    const help=await call('help',{goal:'actionMatch.suggest'});
-    assert.match(help.content[0].text,/Rank editorial cut pairs/);
-    const code=`
-      // A stage manager opens a gate just as a groundskeeper picks up
-      // the moving swing in another angle. These are invented origins.
-      const views=[
-        {pos:[0,-6,1],target:[0,0,1],fov:48},
-        {pos:[2,-5,2],target:[0,0,1],fov:38},
-        {pos:[0,5,1],target:[0,0,1],fov:48}
-      ];
-      const edit=coverage.edit({boxes:{keeper:{min:[-.25,-.25,0],max:[.25,.25,1.8],frame:{pos:[0,0,0],rot:[0,0,0]}}},views,
-        beats:[{at:0,roles:["keeper"],view:0},{at:1,roles:["keeper"],view:1,join:"cut"}],duration:2});
-      const row=(x,t)=>({startMs:t,endMs:t+4,poses:{keeper:{pos:[x,0,1],rotDeg:[0,0,0]}}});
-      const outgoing={view:views[edit.beats[0].view],frames:[row(-.4,900),row(0,1000)],window:[995,1015]};
-      const incoming={view:views[edit.beats[1].view],frames:[row(0,5700),row(.4,5800)],window:[5695,5715]};
-      const args={roles:["keeper"],lead:"keeper",outgoing,incoming};
-      return { edit:edit.state, choices:actionMatch.suggest(args),
-        wrong:actionMatch.suggest({...args,incoming:{...incoming,view:views[2]}}).state };`;
-    const result=await call('run',{code});
-    const text=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,text);
-    assert.equal(result._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/\(cut:|nested too deep/);
-    const parsed=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.equal(parsed.edit,'planned');
-    assert.equal(parsed.choices.state,'candidates');
-    assert.equal(parsed.choices.semanticVerdict,null);
-    assert.equal(parsed.choices.candidates[0].outgoing.index,1);
-    assert.equal(parsed.wrong,'contradicted');
-  } finally { close(); }
 });

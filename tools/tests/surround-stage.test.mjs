@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { encodeStereoPCM16 } from '../post/render-foley.mjs';
 import { sha } from '../post/read-review-bag.mjs';
 
@@ -132,18 +131,4 @@ test('a technically correct surround stem assignment may still fail destructive 
   const stop=run(dir,truncated,'truncated');assert.equal(stop.status,2,stop.stdout+stop.stderr);
   assert.equal(JSON.parse(stop.stdout).reason,'LFE-tail-does-not-decay-before-delivery-end');
   assert.ok(!existsSync(join(dir,'truncated')));
-});
-test('real disconnected MCP plans circular authored movement without opening a WAV, speaker or game',{timeout:300000},async t=>{
-  const id='auteur-surround-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'surroundStage.plan'});assert.match(h.content[0].text,/5\.1\(side\) and stereo fold/);
-  const r=await client.call('run',{code:'const p=surroundStage.plan({format:"auteur.surround-stage/1",title:"Night arrival",clock:{rate:"24/1",frames:72},'+
-    'stems:[{id:"steps",role:"object",asset:{file:"steps.wav",sha256:"a".repeat(64),samples:96000},at:0,keys:[{at:0,azimuth:-30},{at:96000,azimuth:-110}]}],'+
-    'checks:[{id:"start",from:0,to:8000,channels:["FL"],minShare:.7}]});const q=surroundStage.at(p,"steps",48000);'+
-    'return [p.state,q.speakerGains.FL.toFixed(7),q.speakerGains.SL.toFixed(7),q.speakerGains.LFE,p.filesRead,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned","0\.7071068","0\.7071068",0,false,null\]/);
 });

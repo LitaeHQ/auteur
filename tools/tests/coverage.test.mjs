@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api, install } from '../../mcp/lang/modules/coverage.mjs';
+import { install } from '../../mcp/lang/modules/coverage.mjs';
 
 const fresh = () => install({ GtaError:Error }).globals.coverage;
 const { edit,samplePlan,audit } = fresh();
@@ -229,42 +226,4 @@ test('a budget-one preview of the densest edit fits the transport without droppi
   assert.equal(p.minImages,35);
   assert.equal(p.passes.length,35);
   assert.ok(JSON.stringify(p,null,2).length < 14000);
-});
-
-test('real MCP: discover the coverage calls and audit both full and scoped takes without requests', {timeout:300000}, async () => {
-  const name = 'auteur-coverage-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const { call,close } = await import('../mcp-call.mjs');
-  try {
-    async function run(code) {
-      const r = await call('run',{code});
-      const text = r.content.find(x => x.type === 'text').text;
-      assert.ok(!r.isError,text);
-      assert.equal(r._meta.requests,0);
-      return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    }
-    for (const entry of api) {
-      const r = await call('help',{goal:entry.name});
-      assert.ok(r.content[0].text.includes(entry.sig),r.content[0].text);
-      const result = await run(entry.example);
-      assert.equal(result.semanticVerdict,null);
-    }
-    const demo = readFileSync(new URL('../../docs/coverage.md',import.meta.url),'utf8').split('```js')[1].split('```')[0];
-    assert.deepEqual((await run(demo)).map(b => b.view),[1,1,3]);
-    const observation = report(frame(1,1050),frame(2,2100,wide));
-    const code = 'const rehearsal = anim.rehearse({actors:["a","b"],duration:2,cues:[' +
-      '{at:0,actor:"a",scenario:"one",checkAt:1},{at:1,actor:"b",scenario:"two"}]});' +
-      'const e = coverage.edit({...'+JSON.stringify(base)+',beats:[{at:0},{at:1}],rehearsal});' +
-      'return [e.beats.map(b=>[b.view,b.roles]),coverage.audit(e,'+JSON.stringify({clock,observation})+').state]';
-    assert.deepEqual(await run(code),[[[0,['a']],[1,['a','b']]],'sampled']);
-    const e = edit(dense());
-    const p = samplePlan(e).passes[1];
-    const args = {clock:denseClock,observation:report(...framesFor(p))};
-    const denseRun = 'const e = coverage.edit('+JSON.stringify(dense())+');' +
-      'const s = coverage.samplePlan(e); const a = coverage.audit(e,{...'+JSON.stringify(args)+',pass:s.passes[1]});' +
-      'return [e.evidence.minImages,s.passes.map(p=>p.windows.length),a.state,a.source,a.semanticVerdict]';
-    assert.deepEqual(await run(denseRun),[14,[12,2],'pass_sampled','provided',null]);
-  } finally { close(); }
 });

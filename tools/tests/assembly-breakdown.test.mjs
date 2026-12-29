@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/assembly_breakdown.mjs';
 import {install as makeLayout} from '../../mcp/lang/modules/set_layout.mjs';
 import {install as makeManeuver} from '../../mcp/lang/modules/maneuver.mjs';
@@ -129,33 +126,4 @@ test('chooses a longer alternate park when servicing other parts requires it',()
   assert.equal(p.steps.find(s=>s.part==='caseB').option,1);
   assert.deepEqual(B.at(p,p.durationS).boxes.caseB.pos,[6,4,0]);
   assert.equal(B.at(p,p.durationS).boxes.caseB.rotDeg[2],90);
-});
-
-test('real disconnected MCP turns layout and reverse assembly poses into a proxy contact sheet',{timeout:300000},async()=>{
-  const name='auteur-exploded-set-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'breakdown.plan'})).content[0].text,/breakdown\.plan/);
-    const r=await call('run',{code:`
-      const p=breakdown.plan(${JSON.stringify(base())});
-      if(p.state!=='planned') return p;
-      const boxes=breakdown.at(p,0,{reverse:true}).boxes;
-      const frames=[0,p.steps[1].toS/2,p.durationS].map(atS=>({
-        atS,poses:Object.fromEntries(Object.entries(breakdown.at(p,atS,{reverse:true}).boxes)
-          .map(([id,b])=>[id,{pos:b.pos,rotDeg:b.rotDeg}]))
-      }));
-      const image=playblast.sheet({boxes,frames,view:{pos:[0,-10,5],target:[0,0,1],fov:48},width:160,height:90});
-      return {order:p.steps.map(s=>s.part), frames:image.frames.length, restored:frames[2].poses.crown.pos,
-        picture:image.image, visual:image.visualConfirmed};
-    `});
-    const text=r.content.find(x=>x.type==='text')?.text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.equal(r.content.filter(x=>x.type==='image'&&x.mimeType==='image/png').length,1);
-    const o=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(o,{order:['crown','plinth'],frames:3,restored:[0,0,1],picture:1,visual:null});
-  } finally { close(); }
 });

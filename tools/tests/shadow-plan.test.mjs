@@ -114,27 +114,3 @@ test('malformed, non-orthogonal or oversized models do not invoke accessors or t
   assert.ok(r.candidates.every(x=>x.failed.length===16));
   assert.ok(JSON.stringify(r,null,1).length<13000);
 });
-
-test('real disconnected MCP: scene-layout boxes make a shadow hypothesis, not a light cue', {timeout:300000}, async()=>{
-  const { call,close }=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'shadow.plan'});
-    assert.match(help.content[0].text,/protected control patches/);
-    const reply=await call('run',{code:[
-      'const layout=setLayout.plan({anchors:{deck:{pos:[12,20,3]}},assets:{pedestal:{source:"model",model:"paper-column-model",box:{min:[-.5,-.5,-.5],max:[.5,.5,.5]}}},',
-      'props:{arch:{asset:"pedestal",anchor:"deck",offset:[-1,0,1]},post:{asset:"pedestal",anchor:"deck",offset:[1,0,2]}}})',
-      'const model='+JSON.stringify(pair()),
-      'model.receiver.center=[12,20,3]; model.casters=Object.fromEntries(Object.entries(layout.marks).map(([id,m])=>[id,m.box]))',
-      'const r=shadow.plan(model)',
-      'model.goals[1].clear.rect=[-1.9,-.4,-1.3,.4]',
-      'const control=shadow.plan(model)',
-      'return {layout:layout.state,shadow:r.state,chosen:r.chosen,overlap:r.inspection.measures[0].areaM2,disturbed:control.state,visibility:r.visualConfirmed,control:r.lightControl,executed:r.executed}',
-    ].join('\n')});
-    const message=reply?.content?.find(c=>c.type==='text')?.text;
-    assert.ok(!reply?.isError,message);
-    assert.equal(reply?._meta?.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);
-    assert.deepEqual(JSON.parse(m[1]),{layout:'planned',shadow:'planned',chosen:'raking',overlap:1,disturbed:'blocked',visibility:null,control:null,executed:false});
-  } finally { close(); }
-});

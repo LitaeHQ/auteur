@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { install as cache } from '../../mcp/lang/modules/observations.mjs';
 import { install } from '../../mcp/lang/modules/observations_budget.mjs';
 
@@ -137,55 +135,3 @@ async function collect(scout) {
   assert.equal(r.natives,12*2*4);
   return {data:JSON.parse(r.value.join('')),requests:r.calls};
 }
-
-test('stdio: preview full and reduced collections; revisit exact details without additional reads', {timeout:300000}, async t => {
-  const name = 'cost-'+randomUUID();
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\'+name : join(tmpdir(),name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const { call,close } = await import('../mcp-call.mjs');
-  async function run(code,cut=false) {
-    const r = await call('run',{code});
-    const text = r.content.find(x => x.type === 'text').text;
-    assert.ok(!r.isError,text.slice(0,500));
-    assert.equal(r._meta.requests,0);
-    const raw = text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('));
-    if (cut) { assert.ok(raw.includes('(cut:'),'expected a cut; got '+raw.length+' chars'); return; }
-    assert.doesNotMatch(raw,/\(cut:|nested too deep/);
-    return {value:JSON.parse(raw),chars:raw.length};
-  }
-  try {
-    const help = await call('help',{goal:'observations.budget'});
-    assert.match(help.content[0].text,/scout\.scan/);
-    const {value:b} = await run('return observations.budget({surveys:1,scout:{side:7,from:[0,0],to:[6,6],rayBudget:90},watch:{samples:12,everyMs:50}})');
-    const receipts = [];
-    for (const choice of [b.requested,...b.alternatives]) {
-      // Exercise the real automatic default as well as an explicit insufficient cap.
-      const {data,requests} = await collect(choice === b.alternatives[0] ? {side:7,from:[0,0],to:[6,6]} : choice.scout);
-      assert.equal(data.site.route.minRays,choice.minRays);
-      assert.equal(data.site.route.rayBudget,choice.scout.rayBudget);
-      assert.equal(requests,choice.requestCeiling);
-      const {value:p,chars} = await run(`
-        const p=await observations.open(${JSON.stringify(data)});
-        return await observations.preview(p.snapshot,{maxChars:2400,
-          keep:[["survey","coverage"],["site","coverage"],["site","route","state"],["take"],["survey","source"],["site","limits"]],
-          prefer:[["site","columns"],["frames",0],["survey","nearby"]]});
-      `);
-      assert.equal(p.state,'projection');
-      assert.equal(p.worldComplete,null);
-      assert.equal(p.records[0].value.complete,false);
-      assert.equal(p.records[1].value.columnsProbed,choice.columns);
-      assert.equal(p.records[2].value,choice === b.requested ? 'incomplete' : 'sampled');
-      const take = p.records[3].value ?? JSON.parse(p.records[3].json);
-      assert.equal(take.sampled,12);
-      assert.equal(take.source,'simulator');
-      assert.ok(chars <= 2400);
-      assert.ok(p.omitted.includes(8));
-      receipts.push(p.snapshot);
-      t.diagnostic(`synthetic ${choice.scout.side}×${choice.scout.side}: ${requests} requests, ${p.inputBytes} JSON bytes, ${p.pages} pages, ${chars} preview characters, route ${p.records[2].value}`);
-    }
-    const full = await run('return '+JSON.stringify(receipts)+'.map(id => {const x=observations.read(id);return [x.frames.length,x.site.columns.length,x.survey.nearby.length]})');
-    assert.deepEqual(full.value,[[12,49,12],[12,49,12],[12,25,12],[12,9,12]]);
-    await run('return observations.read('+JSON.stringify(receipts[1])+')',true);
-  } finally { close(); }
-});

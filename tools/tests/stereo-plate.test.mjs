@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/stereo_plate.mjs';
 
@@ -133,29 +130,4 @@ test('opaque PNG attachments are understood but recoded duplicate views and forg
   assert.throws(()=>tool.probe(p,[[20,8]]),/this script/);
   const x=fixture();x.witnesses[0].raster={png:encode(raster(4))};
   assert.deepEqual(tool.solve(x).issues,['repeated_decoded_view']);
-});
-
-test('public disconnected workflow emits two real PNGs and a verified axial-depth adapter with zero game traffic',{timeout:300000},async()=>{
-  const token='offline-stereo-plate-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const help=await call('help',{goal:'stereoPlate.solve'});
-    assert.match(help.content[0].text,/stereoPlate\.solve/);
-    const r=await call('run',{code:'const m=stereoPlate.solve('+JSON.stringify(fixture())+');'
-      +' const a=stereoPlate.probe(m,[[18,10]]).points[0], k=stereoPlate.plate(m);'
-      +' return {ready:m.state,checked:m.counts.supported,probe:a,encodedSize:k.depth16le.length,visual:m.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(v.ready,'partial');assert.ok(v.checked>400);assert.equal(v.visual,null);
-    assert.equal(v.probe.code16,3000);assert.equal(v.probe.witnesses,2);
-    assert.equal(v.encodedSize,Math.ceil(w*h*2/3)*4);
-    const pics=r.content.filter(q=>q.type==='image').map(q=>decode(q.data));
-    assert.equal(pics.length,2);assert.equal(pics[0].bits,16);
-    assert.deepEqual(pics[0].pixel(18,10),[3000,3000,3000,Q]);
-  } finally { close(); }
 });

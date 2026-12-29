@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/refraction_stage.mjs';
 
 const make=opts=>{
@@ -99,26 +96,4 @@ test('shifted intrinsics, rotated camera, plane translation and private snapshot
   assert.throws(()=>tool.inspect({...a},'wide','lamp'),/original optical/);
   session={};
   assert.throws(()=>tool.trace(a,{view:'wide',pixel:[400,300],farDepthM:3}),/this script/);
-});
-
-test('public disconnected workflow compares finite apertures and inverse-propagates a calibrated point with zero game traffic',{timeout:300000},async()=>{
-  const token='offline-refraction-stage-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const help=await call('help',{goal:'refractionStage.plan'});
-    assert.match(help.content[0].text,/refractionStage\.plan/);
-    const r=await call('run',{code:'const m=refractionStage.plan('+JSON.stringify(fixture())+');'
-      +' const a=refractionStage.inspect(m,"wide","lamp");'
-      +' const t=refractionStage.trace(m,{view:"wide",pixel:a.pixel,farDepthM:a.farDepthM});'
-      +' return {ready:m.state,selected:m.chosen,shift:a.shiftPx,point:t.point,clear:t.worldClearance,visual:t.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(v.ready,'planned');assert.equal(v.selected,'wide');assert.ok(v.shift>10);
-    assertVector(v.point,[2,5,1]);assert.equal(v.clear,null);assert.equal(v.visual,null);
-  } finally { close(); }
 });

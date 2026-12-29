@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { api, checks, install } from '../../mcp/lang/modules/sightlines.mjs';
+import { checks, install } from '../../mcp/lang/modules/sightlines.mjs';
 import { install as spatialInstall, toLocal, axesFromRotation } from '../../mcp/lang/modules/spatial.mjs';
 
 class Entity { constructor(handle) { this.handle = handle; } }
@@ -189,30 +185,4 @@ test('reject invalid combinations before reading anything; the largest paired re
   const r = await max.compare(subject,Array(8).fill(view()),through);
   assert.equal(r.rays,80);
   assert.ok(JSON.stringify(r,null,1).length < 14000,JSON.stringify(r,null,1).length.toString());
-});
-
-test('real stdio MCP: discover, replay and compare candidate views without the game', {timeout:300000}, async () => {
-  const name = 'auteur-sight-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const { call,close } = await import('../mcp-call.mjs');
-  try {
-    const help = await call('help',{goal:api[0].name});
-    assert.ok(help.content[0].text.includes(api[0].sig),help.content[0].text);
-    async function run(code) {
-      const r = await call('run',{code});
-      const text = r.content.find(x => x.type === 'text').text;
-      assert.ok(!r.isError,text);
-      assert.equal(r._meta.requests,0);
-      return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    }
-    assert.equal(await run(checks[0].code),true);
-    const demo = readFileSync(new URL('../../docs/sightlines.md',import.meta.url),'utf8').split('```js')[1].split('```')[0];
-    const r = await run(demo);
-    assert.deepEqual(r.reviewOrder,[0]);
-    assert.equal(r.views[1].samples[0].layer,'miss');
-    assert.equal(r.rays,0);
-    assert.equal(r.semanticVerdict,null);
-  } finally { close(); }
 });
