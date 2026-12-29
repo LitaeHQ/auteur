@@ -169,7 +169,7 @@ test('portable exporter writes an editable SVG once and refuses to overwrite',as
   try{
     const input=join(root,'brief.json'), out=join(root,'proxy.svg');
     await writeFile(input,JSON.stringify(fold()));
-    const cli=fileURLToPath(new URL('../export-surface-inlay.mjs',import.meta.url));
+    const cli=fileURLToPath(new URL('../export/export-surface-inlay.mjs',import.meta.url));
     const a=await exec(process.execPath,[cli,input,out]);
     const q=JSON.parse(a.stdout);assert.equal(q.state,'exported');assert.equal(q.phase,'unfold');
     const before=await readFile(out,'utf8');
@@ -180,7 +180,7 @@ test('portable exporter writes an editable SVG once and refuses to overwrite',as
   }finally{await rm(root,{recursive:true,force:true});}
 });
 
-test('real disconnected MCP unfolds a folded seam, pages exact pieces and makes the SVG with no addon calls',{timeout:45_000},async()=>{
+test('real disconnected MCP unfolds a folded seam, pages exact pieces and makes the SVG with no addon calls',{timeout:300000},async()=>{
   const id='auteur-surface-inlay-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

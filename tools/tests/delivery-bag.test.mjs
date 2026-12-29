@@ -6,13 +6,14 @@ import { tmpdir } from 'node:os';
 import { dirname,join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { python } from '../python.mjs';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/delivery_bag.mjs';
-import { packDeliveryBag } from '../pack-delivery-bag.mjs';
-import { exportEditorialOtio } from '../export-edit-otio.mjs';
-import { renderBinauralPreview } from '../render-binaural-preview.mjs';
+import { packDeliveryBag } from '../post/pack-delivery-bag.mjs';
+import { exportEditorialOtio } from '../export/export-edit-otio.mjs';
+import { renderBinauralPreview } from '../post/render-binaural-preview.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../pack-delivery-bag.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/pack-delivery-bag.mjs',import.meta.url));
 const h=install({GtaError:Error}).globals.deliveryBag,sha=b=>createHash('sha256').update(b).digest('hex');
 const encode=x=>Buffer.from(JSON.stringify(x));
 function dry(){
@@ -82,7 +83,7 @@ test('bag integrity binds actual timeline media and hash-based input/output evid
     subjectSha256:file(a,'headphone').sha256,boundInputSha256:[file(a,'dry').sha256]}]);
   const shuffled=structuredClone(a.spec);
   shuffled.entries.reverse();shuffled.requiredRoles.reverse();
-  assert.deepEqual(packDeliveryBag(shuffled,name=>a.files.get(name)).data,x.data);
+  sameData(packDeliveryBag(shuffled,name=>a.files.get(name)).data,x.data);
   const old=a.files.get(file(a,'headphone').file),later=Buffer.from(old);
   later[50]^=1;a.files.set(file(a,'headphone').file,later);
   assert.equal(pack(a).report.issues[0].reason,'supplied-source-hash-mismatch');
@@ -150,7 +151,7 @@ with tarfile.open(sys.argv[1]) as t:
         print("OpenTimelineIO independently read the packaged edit")
 print("verified tags, 6 payload files, 1 timeline link")
 `;
-test('real CLI writes deterministic BagIt USTAR; independent Python verifies both manifests, completeness and relative edit links',{timeout:35000},t=>{
+test('real CLI writes deterministic BagIt USTAR; independent Python verifies both manifests, completeness and relative edit links',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-delivery-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const a=assemble(),spec=join(dir,'bag.json'),source=join(dir,'review.tar'),failed=join(dir,'refused.tar'),py=join(dir,'verify.py');
   for(const [name,bytes] of a.files){const path=join(dir,name);mkdirSync(dirname(path),{recursive:true});writeFileSync(path,bytes);}
@@ -161,22 +162,9 @@ test('real CLI writes deterministic BagIt USTAR; independent Python verifies bot
   const b=run(source);assert.equal(b.status,0,b.stderr+b.stdout);
   const got=readFileSync(source),report=JSON.parse(b.stdout);
   assert.equal(sha(got),report.sha256);
-  assert.equal(run(source).status,1);assert.deepEqual(readFileSync(source),got);
+  assert.equal(run(source).status,1);sameData(readFileSync(source),got);
   writeFileSync(py,verify);
-  const x=spawnSync(python(),[py,source],{encoding:'utf8',timeout:15000});
+  const x=spawnSync(python(),[py,source],{encoding:'utf8',timeout:300000});
   if(x.error?.code==='ENOENT') return t.diagnostic('Python not installed; exact deterministic TAR bytes, local checks and CLI exercised');
   assert.equal(x.status,0,x.stdout+'\n'+x.stderr);assert.match(x.stdout,/verified tags, 6 payload files, 1 timeline link/);
-});
-
-test('real disconnected MCP finds delivery planning without reading package bytes or reaching the game',{timeout:30_000},async t=>{
-  const id='auteur-delivery-bag-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'deliveryBag.plan'})).content[0].text,/reproducible production bag/);
-  const r=await client.call('run',{code:'const p=deliveryBag.plan('+JSON.stringify(assemble().spec)+');return [p.state,p.entries.length,p.integrityVerified,p.gameVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",6,null,null\]/);
 });

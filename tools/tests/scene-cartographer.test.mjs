@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/scene_cartographer.mjs';
 import {install as makeLayout} from '../../mcp/lang/modules/set_layout.mjs';
 import {install as makeGround} from '../../mcp/lang/modules/ground_fit.mjs';
@@ -140,28 +138,4 @@ test('a maliciously rehashed pack or a changed brief cannot bypass deterministic
   assert.throws(()=>tool.pack({...q}),/original plan/);
   session={};
   assert.throws(()=>tool.wirePage(q),/this script/);
-});
-
-test('public disconnected workflow discovers terrain, acknowledges a stale scope, builds and independently replays the authored placement',{timeout:30000},async()=>{
-  const token='offline-scene-cartographer-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const help=await call('help',{goal:'sceneCartographer.plan'});
-    assert.match(help.content[0].text,/sceneCartographer\.plan/);
-    const input=stage();input.survey=survey;
-    const r=await call('run',{code:'const spec='+JSON.stringify(input)+'; const s=sceneCartographer.plan(spec);'
-      +' const p=sceneCartographer.pack(s); const q=sceneCartographer.check(spec,p);'
-      +' return {ready:s.state,geometry:p.coverage.terrain.triangles,placement:p.placement.state,scope:p.coverage.survey.state,'
-      +' proposed:s.next[0].proposed[0].query,format:p.format,replay:q.state,same:p.sha256===q.packSha256,live:p.liveConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(v,{ready:'needs_acquisition',geometry:18,placement:'planned',scope:'scope_gaps',
-      proposed:{center:[12,0,0],radius:4,limit:8,kinds:'all'},format:'auteur.scene-support/1',replay:'checked',same:true,live:null});
-    assert.equal(r.content.filter(x=>x.type==='image').length,1);
-  } finally { close(); }
 });

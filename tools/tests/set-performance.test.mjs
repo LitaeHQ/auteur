@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as poses} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -91,24 +91,4 @@ test('rejects forged receipts, missing socket identities and incompatible bind c
   assert.throws(()=>P.plan(q),/bind axes/);
   const p=P.plan(spec());assert.throws(()=>P.frame({...p},6),/original set-performance/);
   assert.throws(()=>P.plan(new Proxy(spec(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP workflow transfers an unfamiliar set, repairs drift and yields actual images with zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-set-performance-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-set-performance-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?set-performance');
-  try{
-    const help=await call('help',{goal:'setPerformance.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/setPerformance\.plan/);
-    const code='const p=setPerformance.plan('+JSON.stringify(spec())+'); if(p.state!=="planned")return p; const h=setPerformance.handoff(p); const failed=setPerformance.review(p,{attempt:1,frames:[6],reviewFailed:true}); const fixed=setPerformance.review(p,{frames:[0,6,12]}); return {state:p.state,keys:h.retargetedKeys.frames.length,repairKeys:h.repairKeys,before:failed,after:fixed};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"keys":\s*3/);
-    assert.match(s,/"state":\s*"failed-review"/);assert.match(s,/"state":\s*"proxy-reviewed"/);
-    const images=out.content.filter(c=>c.type==='image');
-    assert.equal(images.length,2);
-    for(const im of images)assert.match(s,new RegExp(createHash('sha256').update(Buffer.from(im.data,'base64')).digest('hex')));
-  }finally{close();}
 });

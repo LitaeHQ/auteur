@@ -138,7 +138,7 @@ test('bad pose numbers or flipped view cannot be treated as surface evidence',()
   assert.throws(()=>tool.solve(bad),/invalid \[fx/);
 });
 
-test('public disconnected workflow discovers two real-world-coordinate proxy patches and emits a valid evidence PNG',{timeout:30000},async()=>{
+test('public disconnected workflow discovers two real-world-coordinate proxy patches and emits a valid evidence PNG',{timeout:300000},async()=>{
   const token='offline-depth-survey-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');

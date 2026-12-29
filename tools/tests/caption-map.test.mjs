@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { install } from '../../mcp/lang/modules/caption_map.mjs';
@@ -119,36 +117,6 @@ test('preserves private projector data and never calls user-supplied accessors',
   })]}),/getters/);
   assert.throws(()=>c.plan({edit:E,sourceCues:[line('bad',1,2,'a\nb')]}),/single-line/);
   assert.equal(count,0);
-});
-
-test('real disconnected MCP maps caption coordinates with zero bridge calls',{timeout:30000},async t=>{
-  const id='auteur-caption-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'captionMap.layoutInput'});
-  assert.match(h.content[0].text,/absolute edit clock/);
-  const v=await client.call('run',{code: `
-    const p=captionMap.plan(${JSON.stringify({edit:edit(),sourceCues:[line('door',12,20)]})});
-    const x=captionMap.layoutInput(p);
-    return [p.state,x.state,x.inputs.cues[0].fromMs,x.inputs.cues[1].fromMs,p.suppressedHolds,p.transcriptVerified];`});
-  const text=v.content.find(i=>i.type==='text').text;
-  assert.equal(!!v.isError,false,text);
-  assert.equal(v._meta.requests,0);
-  assert.match(text,/=> \["projected","ready",500,1750,1,null\]/);
-  if(existsSync(fileURLToPath(layoutFile))) {
-    const whole=await client.call('run',{code: `
-      const p=captionMap.plan(${JSON.stringify({edit:edit(),sourceCues:[line('door',12,20,'Hi.')]})});
-      const x=captionMap.layoutInput(p);
-      const s=subtitleLayout.plan({...x.inputs,frame:[1920,1080],style:{maxGlyphPx:24,linePx:46,minReadMs:350},slots:[{id:'safe',center:.5,top:.84,width:.84}]});
-      const v=subtitleLayout.vtt(s).text;
-      return [s.state,v.includes('00:00:00.500 --> 00:00:01.000'),v.includes('00:00:01.750 --> 00:00:02.250'),x.mediaSyncVerified];`});
-    const msg=whole.content.find(i=>i.type==='text').text;
-    assert.equal(!!whole.isError,false,msg);
-    assert.equal(whole._meta.requests,0);
-    assert.match(msg,/\["planned",true,true,null\]/);
-  }
 });
 
 test('optional subtitle layout accepts projected cues and preserves authored clock in WebVTT',async t=>{

@@ -94,8 +94,8 @@ export function install({GtaError}){
       sha256:'independently expected PNG file bytes',pos:['camera X','Y','Z'],rotDeg:['pitch X','roll Y','yaw Z'],
       marks:[{id:'name within plate',role:'fit or check',world:['surveyed X','Y','Z'],rgb:['sRGB8 red','green','blue']}]}],
     detector:detectorDefaults,gates:gateDefaults,requires:'3–4 plates at distinct surveyed positions; at least two calibration plates and one wholly withheld viewpoint, nonoverlapping colors per plate, checks in all four image quadrants.',
-    local:{build:'node tools/export-lens-turnover.mjs --spec LENS.json --out NEW-directory',
-      reopen:'node tools/export-lens-turnover.mjs --spec LENS.json --verify EXISTING-directory'},scope};}
+    local:{build:'node tools/export/export-lens-turnover.mjs --spec LENS.json --out NEW-directory',
+      reopen:'node tools/export/export-lens-turnover.mjs --spec LENS.json --verify EXISTING-directory'},scope};}
   function local(out){const x=values.get(out);need(x,'use original lensTurnover plan');return structuredClone(x);}
   return {globals:{lensTurnover:{plan,schema:()=>structuredClone(schema())}},local};
 }

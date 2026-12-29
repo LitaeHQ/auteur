@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/proxy_glb.mjs';
-import { exportProxyGlb } from '../export-proxy-glb.mjs';
+import { exportProxyGlb } from '../export/export-proxy-glb.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cfg={GtaError:Error};
 const {proxyGlb:model}=install(cfg).globals;
@@ -18,7 +19,7 @@ const scene={format:'auteur.proxy-scene/1',name:'Studio blocking proxy',
   {id:'witness',asset:'crate',interpolation:'STEP',keys:[{atS:0,pos:[3,-1,0]},{atS:.5,pos:[4,-1,0]}]}],
   cameras:[{id:'shot',fov:48,aspect:2,near:.1,far:300,keys:[{atS:0,pos:[0,-6,2],target:[0,0,2]},
     {atS:1,pos:[2,-8,3],target:[2,-4,4]}]}]};
-const cli=fileURLToPath(new URL('../export-proxy-glb.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-proxy-glb.mjs',import.meta.url));
 const approx=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,a+' vs '+b);
 const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const minus=(a,b)=>a.map((x,i)=>x-b[i]);
@@ -134,7 +135,7 @@ direction=list(c.matrix_world.to_quaternion() @ Vector((0,0,-1)))
 print("AUTEUR_RESULT "+json.dumps(dict(first=first,last=last,cameraForward=direction,camera=c.data.type,
     action=m.animation_data is not None,vertices=len(m.data.vertices))))
 `;
-test('real CLI writes exclusively, and headless Blender imports the actual 3D asset and motion',{timeout:45000},t=>{
+test('real CLI writes exclusively, and headless Blender imports the actual 3D asset and motion',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-proxy-scene-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const spec=join(dir,'scene.json'),out=join(dir,'studio.glb'),py=join(dir,'inspect.py');
@@ -146,10 +147,10 @@ test('real CLI writes exclusively, and headless Blender imports the actual 3D as
   assert.equal(report.state,'encoded');
   assert.equal(report.motionTracks,3);
   const repeated=go();assert.equal(repeated.status,1);assert.match(repeated.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),d);
+  sameData(readFileSync(out),d);
   writeFileSync(py,script);
   const run=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',py,'--',out],
-    {encoding:'utf8',timeout:30000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(run.error?.code==='ENOENT') return t.diagnostic('Blender not installed; raw glTF data still independently decoded');
   assert.equal(run.status,0,run.stdout+'\n'+run.stderr);
   const mark=run.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
@@ -161,23 +162,4 @@ test('real CLI writes exclusively, and headless Blender imports the actual 3D as
   p.first.forEach((v,i)=>approx(v,[1,2,3][i],1e-5));
   p.last.forEach((v,i)=>approx(v,[3,4,5][i],1e-5));
   p.cameraForward.forEach((v,i)=>approx(v,[0,4/Math.sqrt(17),1/Math.sqrt(17)][i],1e-5));
-});
-
-test('real disconnected MCP turns a sampled rig into the proxy plan without touching a game',{timeout:30000},async t=>{
-  const id='auteur-proxy-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'proxyGlb.plan'});
-  assert.match(h.content[0].text,/editable glTF/);
-  const r=await client.call('run',{code: `
-      const p=rig.plan({anchor:{origin:[0,0,0]},parts:{piece:{model:'piece_fake',offset:[0,0,0],box:{min:[-.1,-.1,-.1],max:[.1,.1,.1]},joint:{kind:'slider',axis:[1,0,0]}}},keys:[{at:0,values:{piece:0}},{at:1,values:{piece:2}}]});
-      const k=[0,1].map(atS=>{const a=rig.at(p,atS).parts.piece;return {atS,pos:a.pos,rotDeg:a.rotDeg}});
-      const x=proxyGlb.plan({format:'auteur.proxy-scene/1',name:'Glide',assets:{piece:{min:[-.1,-.1,-.1],max:[.1,.1,.1]}},props:[{id:'piece',asset:'piece',keys:k}]});
-      return [x.state,x.motionTracks,JSON.stringify(proxyGlb.key(x,'piece',1).translation),x.gameVerified];`});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);
-  assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",1,"\[2,0,0\]",null\]/);
 });

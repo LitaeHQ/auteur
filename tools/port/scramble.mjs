@@ -2,7 +2,8 @@
 // read, not a game to be started, and NOT another build of the game: how a real update changes the code is a guess here.
 // Every function gets another place, order and padding, every global another address, and all that points at them is
 // written again. On top of that some functions are changed: other numbers, other registers, other field offsets,
-// instructions put in or taken out, whole functions gone. truth() says where a thing of the old exe stands now.
+// instructions put in or taken out, whole functions gone. truth() says where a thing of the old exe stands now,
+// swapped() whether the registers rsi and rdi were exchanged in the function it is in.
 import { decode, ins, s32, s8 } from './x86.mjs';
 
 export function random(seed) { let s = seed >>> 0 || 1; const next = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 2 ** 32; }; next(); next(); return next; }
@@ -42,7 +43,7 @@ export function scramble(img, how) {
         return d + grown.get(part);
     };
 
-    const out = Buffer.alloc(Math.floor(text.raw * 1.35) + 0x200000, 0xCC), newStart = new Uint32Array(n), moved = new Map();
+    const out = Buffer.alloc(Math.floor(text.raw * 1.35) + 0x200000, 0xCC), newStart = new Uint32Array(n), moved = new Map(), swapped = new Set();
     let cursor = 0, fixes = 0;
     let fixAt = new Uint32Array(1 << 23), fixEnd = new Uint32Array(1 << 23), fixTo = new Uint32Array(1 << 23);
     const fix = (at, next, to) => {
@@ -105,6 +106,7 @@ export function scramble(img, how) {
             }
             if (grow) moved.set(k, [olds, news.map(x => x - cut)]);
             if (edit) ++changed;
+            if (swap) swapped.add(k); else swapped.delete(k);
             return w;
         };
         let w = tryBlock(edit, grow);
@@ -198,5 +200,5 @@ export function scramble(img, how) {
     head.writeUInt32LE(0, dir(5)); head.writeUInt32LE(0, dir(5) + 4);
     head.writeUInt32LE(how.stamp ?? 1, img.pe + 8);
     head.writeUInt32LE(next, img.pe + 24 + 56);
-    return { exe: Buffer.concat(bodies), truth: a => removed.has(from[bound(from, a)]) && a < textEnd ? null : where(a), field, changed, blocks: n };
+    return { exe: Buffer.concat(bodies), truth: a => removed.has(from[bound(from, a)]) && a < textEnd ? null : where(a), swapped: a => swapped.has(bound(from, a)), field, changed, blocks: n };
 }

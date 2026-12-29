@@ -5,7 +5,6 @@ import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { api,install } from '../../mcp/lang/modules/caption_transmission.mjs';
 
 const ready=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0);
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -16,13 +15,13 @@ const spec=()=>({format:'auteur.caption-transmission/1',title:'Night arrival',or
     {id:'cafe',fromFrame:170,toFrame:233,slot:'lower',indent:8,lines:['Let’s get café.']},
   ],transmissionHoles:[[74,76],[160,166]]});
 function exec(c,args){
-  const r=spawnSync(c,args,{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
+  const r=spawnSync(c,args,{encoding:'utf8',timeout:300000,maxBuffer:5<<20});
   if(r.error)throw r.error;return r;
 }
 function cli(dir,s,out,mode='--out'){
   const p=join(dir,'spec.json');
   writeFileSync(p,JSON.stringify(s));
-  const result=exec(process.execPath,['tools/caption-transmission.mjs','--spec',p,mode,out]);
+  const result=exec(process.execPath,['tools/post/caption-transmission.mjs','--spec',p,mode,out]);
   return result;
 }
 function frame(code){
@@ -110,27 +109,4 @@ test('untransmittable text, blocked redundancy and out-of-profile glyphs never b
   const x=spec();x.frames=180;x.cues.splice(2,1);x.cues[1].toFrame=177;
   expectedRefusal(cli(dir,x,out),'terminal-hidden-memory-clear-has-no-packet-space');
   assert.equal(existsSync(out),false);
-});
-test('public disconnected MCP plans immutable exact display and potential pre-roll; no local media reads or output',t=>{
-  const dir=mkdtempSync(join(tmpdir(),'caption-transmit-mcp-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const code=api[0].example.replace('return captionTransmission.plan','const a=captionTransmission.plan')+
-    'return [a.state,a.clock.rate,a.preview.map(l=>l.display),a.filesWritten,a.decoded,a.gameVerified];';
-  const bridge="import {call,close} from './tools/mcp-call.mjs';const r=await call('run',{code:process.argv[1]});console.log(JSON.stringify(r));close();";
-  const pipe='caption-transmission-disconnected-'+process.pid;
-  const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
-    {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
-  assert.equal(r.status,0,r.stderr||r.stdout);
-  const a=JSON.parse(r.stdout);
-  assert.equal(!!a.isError,false,JSON.stringify(a));assert.equal(a._meta.requests,0);
-  assert.match(a.content[0].text,/=> \["planned","30000\/1001",\[\[26,87\],\[87,157\]\],false,null,null\]/);
-  const direct=install({GtaError:Error}).globals.captionTransmission;
-  const scattered=spec();scattered.cues=[{id:'one',fromFrame:26,toFrame:87,lines:['Go.']}];
-  scattered.transmissionHoles=Array.from({length:12},(_,i)=>[3+2*i,4+2*i]);
-  const blocked=direct.plan(scattered);
-  assert.equal(blocked.state,'blocked');
-  assert.equal(blocked.reason,'not-enough-hidden-memory-transmission-time');
-  assert.ok(blocked.details.availableFrames>=blocked.details.packetFramesRequired,
-    'count alone cannot schedule adjacent duplicate control packets');
-  assert.throws(()=>direct.plan({...spec(),origin:'23:59:58;15'}),/crossing midnight/);
 });

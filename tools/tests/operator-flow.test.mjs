@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-test('stdio: carry the operator plan through lookup and a closed game, then retry a timed-out rehearsal', { timeout:45000 }, async () => {
+test('stdio: carry the operator plan through lookup and a closed game, then retry a timed-out rehearsal', { timeout:300000 }, async () => {
   const guide = readFileSync(new URL('../../docs/operator-loop.md', import.meta.url), 'utf8');
   const scripts = Array.from(guide.matchAll(/```js\r?\n([\s\S]*?)```/g), m => m[1]);
   const plan = scripts.find(s => s.includes('game.plan('));

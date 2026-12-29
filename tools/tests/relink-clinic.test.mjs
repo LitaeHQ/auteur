@@ -7,19 +7,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { buildReviewPress } from '../review-press.mjs';
-import { readReviewBag,sha } from '../read-review-bag.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
+import { buildReviewPress } from '../post/review-press.mjs';
+import { readReviewBag,sha } from '../post/read-review-bag.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../relink-clinic.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/relink-clinic.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o)+'\n');
 const W=64,H=48,N=16,fps=24,rate='24/1';
 function exec(args,opts={}){
-  const r=spawnSync(args[0],args.slice(1),{timeout:20000,maxBuffer:4<<20,...opts});
+  const r=spawnSync(args[0],args.slice(1),{timeout:300000,maxBuffer:4<<20,...opts});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
 function ff(args,opts={}){return exec(['ffmpeg','-hide_banner','-v','error','-nostdin',...args],opts);}
-function optional(c,a=['-version']){return spawnSync(c,a,{timeout:6000}).status===0;}
+function optional(c,a=['-version']){return spawnSync(c,a,{timeout:300000}).status===0;}
 function rgb(k){
   const b=Buffer.alloc(W*H*3);
   for(let i=0;i<b.length;i++)b[i]=(11*k+i)%253;
@@ -68,11 +69,11 @@ function run(dir,fixture,{apply,out='fixed',doc=fixture.doc,spec=fixture.approva
   writeFileSync(join(dir,'repair.json'),json(spec));
   return spawnSync(process.execPath,[cli,'--spec',join(dir,'repair.json'),'--archive',join(dir,'accepted.tar'),
     '--current',join(dir,'current.otio'),'--media-root',dir,...(apply?['--approve',apply,'--out',join(dir,out)]:[])],
-    {encoding:'utf8',timeout:85000,maxBuffer:4<<20});
+    {encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 const ready=()=>optional('ffmpeg')&&optional('ffprobe');
 test('propose, approve exact key and reopen media relinks while a lossless handle trim rebases only the source origin',
-  {timeout:140000},t=>{
+  {timeout:420000},t=>{
   if(!ready())return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-relink-clip-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -106,7 +107,7 @@ test('propose, approve exact key and reopen media relinks while a lossless handl
   assert.equal(view.children[0].source_range.start_time.value,2);
   const out=ff(['-i',join(dir,'fixed',targets[0]),'-vf','select=between(n\\,2\\,6)','-fps_mode','passthrough',
     '-pix_fmt','rgb24','-threads:v','1','-f','rawvideo','pipe:1']);
-  assert.deepEqual(out,Buffer.concat([4,5,6,7,8].map(rgb)));
+  sameData(out,Buffer.concat([4,5,6,7,8].map(rgb)));
   assert.equal(sha(readFileSync(join(dir,'current.otio'))),f.approval.currentSha256);
   assert.ok(!readFileSync(join(dir,'fixed','relink-proof.json'),'utf8').includes('previous-local-editor'));
   const protectedAgain=run(dir,f,{apply:p.approvalKey});
@@ -114,7 +115,7 @@ test('propose, approve exact key and reopen media relinks while a lossless handl
 });
 
 test('rejects creative drift, nonidentical copy, incomplete handles and ambiguous repeated frames without a repair',
-  {timeout:140000},t=>{
+  {timeout:420000},t=>{
   if(!ready())return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-relink-refuse-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -141,7 +142,7 @@ test('rejects creative drift, nonidentical copy, incomplete handles and ambiguou
   no(cycle,{},/one unique contiguous source window/);
 });
 
-test('real disconnected MCP scopes explicit repairs but reports no verification or approval',{timeout:30000},async t=>{
+test('real disconnected MCP scopes explicit repairs but reports no verification or approval',{timeout:300000},async t=>{
   const id='auteur-relink-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

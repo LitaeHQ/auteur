@@ -15,7 +15,7 @@ export const api=[
     example:sample+'const p=basinTake.plan(spec);return {state:p.state,shots:p.shots,manifest:p.manifest};'},
   {name:'basinTake.page',sig:'basinTake.page(original,{frame,offset=0,length=4608})',tags,
     returns:'{state,frame,offset,next,total,sha256,base64,executed:false,visualConfirmed:null}',
-    summary:'Read exact OBJ windows of a wet authored frame; concatenate decoded windows and verify the digest. For complete local files use tools/export-basin-take.mjs.',
+    summary:'Read exact OBJ windows of a wet authored frame; concatenate decoded windows and verify the digest. For complete local files use tools/export/export-basin-take.mjs.',
     example:sample+'const p=basinTake.plan(spec);return basinTake.page(p,{frame:24,length:96});'},
   {name:'basinTake.check',sig:'basinTake.check(spec,manifest)',tags,
     returns:'{state,reason?,shots?,witnesses?,manifest?,executed:false,visualConfirmed:null}',

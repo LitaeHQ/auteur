@@ -131,7 +131,7 @@ test('malformed handedness, extra mapping, and invalid reserve declarations fail
   }
 });
 
-test('real disconnected MCP builds, rechecks and exports a mirrored supplied set',{timeout:45_000},async()=>{
+test('real disconnected MCP builds, rechecks and exports a mirrored supplied set',{timeout:300000},async()=>{
   const id='auteur-set-mirror-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

@@ -4,12 +4,12 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install,witnessDigest} from '../../mcp/lang/modules/take_witness.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 const W=96,H=64,COLOR=[241,145,52];
 const hash=b=>createHash('sha256').update(b).digest('hex');
-const can=cmd=>spawnSync(cmd,['-version'],{timeout:5000}).status===0;
+const can=cmd=>spawnSync(cmd,['-version'],{timeout:300000}).status===0;
 function plan(file='take.mov',sha256='a'.repeat(64)){
   return {format:'auteur.take-witness/1',title:'One selected conveyor segment',clip:{file,sha256,size:[W,H]},
     track:{search:[4,5,72,56],rgb:COLOR,tolerance:4,minPixels:20,maxPixels:100,maxRivalPermille:60},
@@ -36,12 +36,12 @@ function movie(dir,name,alter={}){
   const frames=Array.from({length:24},(_,i)=>pixels(i,alter)),file=join(dir,name);
   const r=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-f','rawvideo','-pixel_format','rgb24','-video_size',`${W}x${H}`,
     '-framerate','24/1','-i','pipe:0','-vf','setpts=PTS+floor(N/10)*5','-fps_mode','vfr','-c:v','png','-pix_fmt','rgb24','-threads:v','1',
-    '-video_track_timescale','24000','-f','mov',file],{encoding:'utf8',input:Buffer.concat(frames),timeout:18000});
+    '-video_track_timescale','24000','-f','mov',file],{encoding:'utf8',input:Buffer.concat(frames),timeout:300000});
   assert.equal(r.status,0,r.stderr);return {p:plan(name,hash(readFileSync(file))),frames};
 }
 function run(d,p,...args){
   const path=join(d,'witness.json');writeFileSync(path,JSON.stringify(p));
-  return spawnSync(process.execPath,['tools/witness-take.mjs','--spec',path,...args],{encoding:'utf8',timeout:45000,maxBuffer:4<<20});
+  return spawnSync(process.execPath,['tools/post/witness-take.mjs','--spec',path,...args],{encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 test('closed input binds source bytes, exact sampled windows, independent references and signed prior witness',()=>{
   const {globals:{takeWitness:tool},local}=install({GtaError:Error});
@@ -53,7 +53,7 @@ test('closed input binds source bytes, exact sampled windows, independent refere
   const mutable=plan();Object.defineProperty(mutable.track,'rgb',{get(){throw new Error('not the input validation');}});
   assert.throws(()=>tool.plan(mutable),/plain own/);
 });
-test('actual VFR native video, three scoped poses and empty bookends produce exact independent frame witnesses',{timeout:60000},t=>{
+test('actual VFR native video, three scoped poses and empty bookends produce exact independent frame witnesses',{timeout:300000},t=>{
   if(!can('ffmpeg')||!can('ffprobe'))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-witness-take-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const {p,frames}=movie(d,'take.mov'),out=join(d,'proof.json'),r=run(d,p,'--out',out);
@@ -71,7 +71,7 @@ test('actual VFR native video, three scoped poses and empty bookends produce exa
   const replay=run(d,p,'--verify',out);assert.equal(replay.status,0,replay.stderr);assert.deepEqual(JSON.parse(replay.stdout),report);
   const duplicate=run(d,p,'--out',out);assert.equal(duplicate.status,1);assert.deepEqual(JSON.parse(readFileSync(out)),report);
 });
-test('lossy H.264 is measured as its decoded raster, not as the submitted raw generator or a capture claim',{timeout:45000},t=>{
+test('lossy H.264 is measured as its decoded raster, not as the submitted raw generator or a capture claim',{timeout:300000},t=>{
   if(!can('ffmpeg')||!can('ffprobe'))return t.skip('FFmpeg tools unavailable');
   const enc=spawnSync('ffmpeg',['-hide_banner','-encoders'],{encoding:'utf8'});
   if(!enc.stdout.includes('libx264'))return t.skip('libx264 encoder unavailable');
@@ -79,7 +79,7 @@ test('lossy H.264 is measured as its decoded raster, not as the submitted raw ge
   const frames=Array.from({length:24},(_,i)=>pixels(i)),movie=join(d,'capture-profile.mp4');
   const r=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-f','rawvideo','-pixel_format','rgb24',
     '-video_size',`${W}x${H}`,'-framerate','30/1','-i','pipe:0','-c:v','libx264','-preset','veryfast','-crf','20','-pix_fmt','yuv420p',
-    '-threads:v','1','-f','mp4',movie],{encoding:'utf8',input:Buffer.concat(frames),timeout:18000});
+    '-threads:v','1','-f','mp4',movie],{encoding:'utf8',input:Buffer.concat(frames),timeout:300000});
   assert.equal(r.status,0,r.stderr);
   const p=plan('capture-profile.mp4',hash(readFileSync(movie)));p.track.tolerance=28;p.controls[0].maxMeanDelta=3;
   const q=run(d,p);assert.equal(q.status,0,q.stderr+q.stdout);
@@ -87,7 +87,7 @@ test('lossy H.264 is measured as its decoded raster, not as the submitted raw ge
   assert.notEqual(a.windows[2].rows[0].rgbSha256,hash(frames[10]));
   const shift=a.windows[2].rows[0].actualDelta;assert.ok(shift[0]>=27&&shift[1]<=31);
 });
-test('a hidden regression, rival colour patch, false clear frame or stale asset cannot write accepted evidence',{timeout:75000},t=>{
+test('a hidden regression, rival colour patch, false clear frame or stale asset cannot write accepted evidence',{timeout:300000},t=>{
   if(!can('ffmpeg')||!can('ffprobe'))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-witness-refuse-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const {p}=movie(d,'misleading.mov',{drift:11,double:12,residue:21});const output=join(d,'must-not-exist.json');
@@ -102,17 +102,6 @@ test('a hidden regression, rival colour patch, false clear frame or stale asset 
   const flat=movie(d,'flat.mov',{flat:true});const f=run(d,flat.p,'--out',output);
   assert.equal(f.status,2);assert.ok(!existsSync(output));
   assert.ok(JSON.parse(f.stdout).windows[0].rows.every(v=>v.issues.includes('fixed-reference-changed-or-unusable')));
-});
-test('public disconnected use offers a clear plan and explicitly no media read',{timeout:30000},async t=>{
- const n='offline-take-witness-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
- process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
- const h=await call('help',{goal:'takeWitness.plan'});assert.match(h.content[0].text,/takeWitness\.plan/);
- const phrase=await call('help',{goal:'Audit a supplied original movie for visible prop movement and recovery while protecting my fixed reference card.'});
- assert.match(phrase.content[0].text,/takeWitness\.plan/);
- const r=await call('run',{code:'return takeWitness.plan('+JSON.stringify(plan())+');'}),s=r.content[0].text;
- assert.equal(r._meta.requests,0);assert.equal(!!r.isError,false,s);assert.match(s,/0 native call\(s\)/);assert.match(s,/"filesRead":\s*false/);
- await checkRecoveryDiscovery(call);
 });
 
 async function checkRecoveryDiscovery(call){

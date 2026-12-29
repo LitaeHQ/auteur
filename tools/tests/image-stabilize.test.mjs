@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/image_stabilize.mjs';
+import { install } from '../../mcp/lang/modules/image_stabilize.mjs';
 
 const I=install({GtaError:Error}).globals.imageStabilize;
 const marks={top:'fit',left:'fit',right:'fit',low:'check',control:'check'};
@@ -104,28 +101,4 @@ test('defensive evidence gates use the original plan, safe records and distinct 
   const trap=rect();trap.keys[0]={...trap.keys[0]};
   Object.defineProperty(trap.keys[0],'target',{get(){ran=true;return {};}});
   assert.throws(()=>I.plan(trap),/data fields/);assert.equal(ran,false);
-});
-
-test('disconnected MCP preserves the requested drift and returns stable portable transform integers',async()=>{
-  const n='auteur-stabilize-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src=api.find(x=>x.name==='imageStabilize.plan').example.replace('return p','');
-    const r=await call('run',{code:src+`
-      const eye=imageStabilize.frame(p,8);
-      return {state:p.state,crop:p.crop,wire:p.keys.at(-1).fixed,safe:p.safeMicroPx,
-        angle:eye.matrix,visual:eye.visualConfirmed};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);assert.equal(q.state,'planned');assert.equal(q.visual,null);
-    near(q.crop.retained,.92);
-    assert.deepEqual(q.wire,[1000000000,0,-40000000,-40000000]);
-    assert.deepEqual(q.angle,[1,0,-20,0,1,-20,0,0,1]);
-    assert.ok(q.safe[0]>39999999&&q.safe[2]<960000001);
-  } finally {close();}
 });

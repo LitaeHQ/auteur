@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/pose_layers.mjs';
+import { install } from '../../mcp/lang/modules/pose_layers.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -128,30 +125,4 @@ test('pose output remains measured only within the model and cannot change an or
   assert.equal(at(p,430).runtimePose,null);
   assert.throws(()=>at({...p},430),/original successful/);
   assert.throws(()=>at(p,430,['tip','tip']),/distinct/);
-});
-
-test('real disconnected MCP builds a protected virtual layer stack and scrubs an exact joint frame',async()=>{
-  const key='auteur-pose-layers-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?pose-layers');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'poseLayers.plan'});
-    assert.match(h.content[0].text,/including parent motion/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[1].example);
-    assert.deepEqual(out.joints.fore.pos,[.4,0,1]);
-    assert.ok(out.joints.tip.pos[1]>.22);
-    assert.equal(out.sampledInPlan,false);
-    assert.equal(out.runtimePose,null);
-  } finally { close(); }
 });

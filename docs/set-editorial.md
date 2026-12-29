@@ -62,9 +62,9 @@ raster and proxy visibility minima rather than assuming a faithful rebase.
 
 ## Transfer
 
-    node tools/export-set-editorial.mjs plan INPUT.json new-editorial-folder
-    node tools/export-set-editorial.mjs check INPUT.json new-editorial-folder
-    node tools/export-edit-otio.mjs --spec new-editorial-folder/repaired.master.turnover.json --out hold.otio
+    node tools/export/export-set-editorial.mjs plan INPUT.json new-editorial-folder
+    node tools/export/export-set-editorial.mjs check INPUT.json new-editorial-folder
+    node tools/export/export-edit-otio.mjs --spec new-editorial-folder/repaired.master.turnover.json --out hold.otio
 
 Keep **handoff.json** next to the explicit per-side **.camera.json**,
 **.turnover.json** and **.frame-map.json** files. **check** locally regenerates

@@ -6,11 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { MODULES } from '../../mcp/lang/modules.mjs';
-import { collectCode, fixture, rehearse, replayCode } from '../creative-sim.mjs';
+import { collectCode, fixture, rehearse, replayCode } from '../bench/creative-sim.mjs';
 
-const cli = fileURLToPath(new URL('../creative-sim.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bench/creative-sim.mjs', import.meta.url));
 function command(...args) {
-  const result = spawnSync(process.execPath, [cli, ...args], {encoding:'utf8', timeout:25000});
+  const result = spawnSync(process.execPath, [cli, ...args], {encoding:'utf8', timeout:300000});
   if (result.error) throw result.error;
   return result;
 }

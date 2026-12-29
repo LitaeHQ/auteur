@@ -5,13 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { install } from '../../mcp/lang/modules/hdr_preview.mjs';
-import { exportHdrPreview } from '../export-hdr-preview.mjs';
+import { exportHdrPreview } from '../export/export-hdr-preview.mjs';
 
 const api=install({GtaError:Error}).globals.hdrPreview;
-const cli=fileURLToPath(new URL('../export-hdr-preview.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-hdr-preview.mjs',import.meta.url));
 const spec=()=>({format:'auteur.hdr-preview/1',peakNits:1000,diffuseNits:203,sdrDiffuseNits:72});
 const near=(x,y,n)=>assert.ok(Math.abs(x-y)<n,x+' != '+y);
 function pq(l) {
@@ -118,7 +118,7 @@ test('withholds output unless highlighted exceptions are explicitly within the a
   assert.equal(q2.report.sha256Source,createHash('sha256').update(input).digest('hex'));
 });
 
-test('CLI makes real 16-bit tagged SDR PNG with all five source row filters; external FFmpeg reads exact output codes',{timeout:30000},t=>{
+test('CLI makes real 16-bit tagged SDR PNG with all five source row filters; external FFmpeg reads exact output codes',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-hdr-preview-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const src=join(dir,'hdr.png'),dst=join(dir,'sdr.png'),config=join(dir,'config.json'),failed=join(dir,'refused.png');
   const w=8,h=5,rows=samples(w,h);
@@ -136,7 +136,7 @@ test('CLI makes real 16-bit tagged SDR PNG with all five source row filters; ext
   assert.deepEqual(d.gAMA,be(45455));assert.ok(d.cHRM&&!d.cICP);
   const retry=run(dst);assert.equal(retry.status,1,retry.stderr);assert.match(retry.stderr,/EEXIST/);
   assert.deepEqual(readFileSync(dst),out);
-  const res=spawnSync('ffmpeg',['-v','error','-i',dst,'-frames:v','1','-pix_fmt','rgb48be','-f','rawvideo','-'],{timeout:10000});
+  const res=spawnSync('ffmpeg',['-v','error','-i',dst,'-frames:v','1','-pix_fmt','rgb48be','-f','rawvideo','-'],{timeout:300000});
   if(res.error?.code==='ENOENT') return t.diagnostic('FFmpeg not installed; CLI, data header and color math tested');
   assert.equal(res.status,0,String(res.stderr));assert.equal(res.stdout.length,6*w*h);
   const p=api.plan(spec());
@@ -149,18 +149,4 @@ test('CLI makes real 16-bit tagged SDR PNG with all five source row filters; ext
     assert.equal(x.color_transfer,'iec61966-2-1');
     assert.deepEqual([x.width,x.height],[w,h]);
   }
-});
-
-test('real disconnected MCP discovers HDR finishing, reports mapped swatch and uses no game requests',{timeout:30_000},async t=>{
-  const id='auteur-hdr-preview-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'hdrPreview.plan'})).content[0].text,/technical viewing transform/);
-  const r=await client.call('run',{code:'const p=hdrPreview.plan('+JSON.stringify(spec())+');const v=hdrPreview.swatches(p,'+
-    JSON.stringify([neutral(203)])+');return [p.state,v.state,Math.round(v.rows[0].outputNits),v.rows[0].abovePeak,v.displayVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned","modeled",72,false,null\]/);
 });

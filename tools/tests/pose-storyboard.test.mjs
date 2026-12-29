@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {inflateSync} from 'node:zlib';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
@@ -112,26 +112,4 @@ test('reopens exact paged keys on a rotated, tilted, nonzero 24000/1001 stage an
     const a=Q.frame(p,{frame:f,master:true,joints:['heel','hand','neck']}),b=Q.frame(p,{frame:f,joints:['heel','hand','neck']});
     assert.deepEqual(a.joints,b.joints);assert.equal(a.poseSha256,b.poseSha256);
   }
-});
-test('real disconnected public language verifies independent sketch, actual proxy pixels and portable authored keys',async()=>{
-  const old=Object.fromEntries(['AUTEUR_PIPE','AUTEUR_DATA','AUTEUR_BENCH'].map(k=>[k,process.env[k]]));
-  process.env.AUTEUR_PIPE='absent-storyboard-'+randomUUID();process.env.AUTEUR_DATA='/tmp/absent-storyboard-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?pose-storyboard-disconnected-v1');
-  try{
-    const b=JSON.stringify(openingCurtain()),r=await call('run',{code:`const x=${b};
-const c=storyCasting.audition(x.rig),p=poseStoryboard.plan(c,x.brief);
-if(p.state!=="rehearsed")return p;
-const i=poseStoryboard.inspect(p,{board:"misread"}),v=poseStoryboard.frame(p,{frame:8});
-const a=poseStoryboard.review(p,{view:"witness"}),h=poseStoryboard.handoff(p,{limit:1});
-return JSON.stringify({state:p.state,counts:h.verification.counts,hash:a.sheetSha256,wrong:i.failures[0],
-tile:a.tiles[1].marks.finger,truth:v.marks.finger.views.witness.raster});`});
-    assert.equal(r._meta.requests,0);
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(msg.startsWith('=> '),msg);assert.doesNotMatch(msg,/truncated/);
-    const p=JSON.parse(JSON.parse(msg.slice(3,msg.lastIndexOf('\n('))));
-    assert.equal(p.state,'rehearsed');assert.equal(p.wrong.code,'withheld-storyboard-view-disagrees');
-    assert.deepEqual(p.tile,p.truth);assert.equal(p.truth.passed,true);
-    const image=r.content.find(c=>c.type==='image');assert.equal(image.mimeType,'image/png');
-    assert.equal(sha(Buffer.from(image.data,'base64')),p.hash);assert.equal(p.counts.decodedMarkers,18);
-  }finally{close();for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });

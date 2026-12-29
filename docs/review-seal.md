@@ -44,7 +44,7 @@ The unsigned file and exact values are what the independent reviewer must
 inspect. The signing environment is deliberately **outside** this tool.
 
 ~~~sh
-node tools/review-seal.mjs --spec CASE.json --challenge REQUEST.json --out NEW-unsigned.json
+node tools/post/review-seal.mjs --spec CASE.json --challenge REQUEST.json --out NEW-unsigned.json
 ~~~
 
 The signer's authorized tool signs those **exact UTF-8 bytes**, including the
@@ -57,8 +57,8 @@ of envelope properties does not rewrite the signed statement. Do not copy
 an old signature when the edition or agenda changes.
 
 ~~~sh
-node tools/review-seal.mjs --spec CASE.json --out NEW-receipt.json
-node tools/review-seal.mjs --spec CASE.json --verify EXISTING-receipt.json
+node tools/post/review-seal.mjs --spec CASE.json --out NEW-receipt.json
+node tools/post/review-seal.mjs --spec CASE.json --verify EXISTING-receipt.json
 ~~~
 
 Every envelope supplied must be applicable and valid. Expiry, a different

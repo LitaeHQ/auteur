@@ -63,7 +63,7 @@ test('a car stands on its tyres, whatever air there is under its body', () => {
 });
 test('pictures taken too far apart do not show an interface', () => { const f = film(stand(still), { hud: true }); f.T.hud.apartMs = 9000; assert.equal(ask(f, 'the red car').of('clean').verdict, 'cannot tell'); });
 test('what it cannot measure it says, and one picture shows nothing happening', () => {
-  const a = ask(film(stand(still)), 'the sad woman gets into the car'); assert.deepEqual(a.notJudged, ['sad']); assert.equal(a.of('enter').verdict, 'cannot tell'); assert.equal(a.verdict, 'cannot tell');
+  const a = ask(film(stand(still)), 'the elegant woman gets into the car'); assert.deepEqual(a.notJudged, ['elegant']); assert.equal(a.of('enter').verdict, 'cannot tell'); assert.equal(a.verdict, 'cannot tell');
   assert.equal(ask(film(stand(still)), 'the horse stands there').of('present').verdict, 'no');
 });
 test('without the pictures of the empty scene nothing is said to be seen', () => {
@@ -77,7 +77,7 @@ test('a word that turns the meaning round is judged turned round, or left open; 
   for (const [s, v] of [['two people stand there', 'no'], ['fewer than two people', 'yes'], ['at least one person', 'yes'], ['more than one person', 'no'], ['only one person', 'yes']]) assert.equal(of(red, s), v, s);
   // Words nobody counted on: whatever they mean, the answer is neither yes nor its opposite.
   for (const w of ['anything but', 'far from', 'scarcely', 'all but', 'frobnicately un']) for (const f of [red, blue]) assert.equal(of(f, `the car is ${w} red`), 'cannot tell', w);
-  const sad = ask(red, 'the sad woman stands next to the red car'); assert.ok(sad.r.filter(x => !x.assumed).every(x => x.verdict === 'yes')); assert.equal(sad.verdict, 'cannot tell'); assert.ok(sad.unsure.some(x => /sad/.test(x)));
+  const odd = ask(red, 'the elegant woman stands next to the red car'); assert.ok(odd.r.filter(x => !x.assumed).every(x => x.verdict === 'yes')); assert.equal(odd.verdict, 'cannot tell'); assert.ok(odd.unsure.some(x => /elegant/.test(x)));
   // What a request takes for granted does not contradict what it says.
   assert.ok(!expected(CAST, claimsOf('the woman stands behind the car', CAST).claims).some(c => c.kind === 'uncovered' && c.who === 'woman'));
 });
@@ -93,7 +93,7 @@ test('a script that dies during a take leaves nobody invisible', async () => {
   const answer = ({ name, args = [] }) => { const h = args[0]?.handle; if (name === 'SET_ENTITY_VISIBLE') throw Error('hidden past the addon: nobody would show it again if this program were killed'); if (name === 'IS_ENTITY_VISIBLE') return visible[h]; if (name === 'GET_ENTITY_TYPE') return 3; if (name === 'GET_ENTITY_MODEL') return 1; if (name === 'DOES_ENTITY_EXIST') return true;
     if (name === 'GET_MODEL_DIMENSIONS') return { value: null, bufs: [{ floats: [-1, -1, 0] }, { floats: [1, 1, 1] }] }; if (/COORDS?$/.test(name)) return [0, h ? 5 : 0, 0]; if (/ROT/.test(name)) return [0, 0, 0]; if (/FOV/.test(name)) return 50; if (/CLOCK/.test(name)) return 12; if (name.includes('SHAPE_TEST_LOS')) return 1; if (name === 'GET_SHAPE_TEST_RESULT') return { value: 2, bufs: [{ cells: ['0x0'] }, { floats: [0, 0, 0] }, {}, { cells: ['0x0', '0x0'] }] }; return false; };
   const s = { images: [], h: {} }, natives = new Natives(); natives.load?.();
-  // The addon's part of it (engine/unseen.cpp; tools/check-unseen.mjs shows that one): it knows whom it has out of sight.
+  // The addon's part of it (engine/unseen.cpp; tools/check/check-unseen.mjs shows that one): it knows whom it has out of sight.
   const unseen = new Set(), addon = ({ hide = true, entities }) => { const list = entities || [...unseen], shown = []; for (const h of list) if (hide) { unseen.add(h); visible[h] = false; } else if (unseen.delete(h)) { visible[h] = true; shown.push(h); } return { state: 'verified', value: { shown } }; };
   const E = { natives, bridge: { request: async (op, o) => { sent.push(op); assert.equal(op, 'entity.unseen'); return addon(o); } } };
   const png = encodePng(8, 4, Buffer.alloc(96, 90)); let shots = 0;

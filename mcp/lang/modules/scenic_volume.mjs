@@ -11,7 +11,7 @@ export const api=[
     example:sample+'const p=scenicVolume.plan(s,{witnesses}); return {state:p.state,mass:p.mass,voids:p.voids,witnesses:p.witnesses,manifest:p.manifest};'},
   {name:'scenicVolume.page',sig:'scenicVolume.page(original,{id="mesh",offset=0,length=4608}?)',tags,
     returns:'{state,id,format,offset,next,total,sha256,base64,executed:false,visualConfirmed:null}',
-    summary:'Read exact bytes of the editable OBJ or an authored SVG section. Use a produced in-process plan; concatenate decoded pages and verify digest, or use tools/export-scenic-volume.mjs.',
+    summary:'Read exact bytes of the editable OBJ or an authored SVG section. Use a produced in-process plan; concatenate decoded pages and verify digest, or use tools/export/export-scenic-volume.mjs.',
     example:sample+'const p=scenicVolume.plan(s,{witnesses}); return scenicVolume.page(p,{id:"entry_cut",length:128});'},
   {name:'scenicVolume.check',sig:'scenicVolume.check(spec,manifest,{witnesses?}?)',tags,
     returns:'{state,reason?,mass,voids,witnesses,manifest?,executed:false,visualConfirmed:null}',

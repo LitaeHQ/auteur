@@ -30,7 +30,7 @@ Each binding is a clip name from the accepted OTIO, or `@mix` for the one edit m
 ## Propose, inspect, then approve
 
 ~~~sh
-node tools/relink-clinic.mjs --spec relink.json --archive review.tar --current broken.otio --media-root copies
+node tools/post/relink-clinic.mjs --spec relink.json --archive review.tar --current broken.otio --media-root copies
 ~~~
 
 The proposal reopens the archive with Review Desk before trusting its media. It proves that the supplied OTIO is the **same authored edit**, with only the scoped references stale or missing. A different trim, track, effect, cue, metadata edit, alternate source, or unlisted broken link is not silently reconciled. Use the genuine current edit and get a new accepted edit package if you intended a creative change.
@@ -38,7 +38,7 @@ The proposal reopens the archive with Review Desk before trusting its media. It 
 Review the reported `changes`. They show a bounded before/after reference receipt, exact bytes and trim offsets; old absolute paths are never followed or copied into the report. When correct, apply the exact reported `approvalKey`:
 
 ~~~sh
-node tools/relink-clinic.mjs --spec relink.json --archive review.tar --current broken.otio --media-root copies --approve COPY_KEY --out corrected-review
+node tools/post/relink-clinic.mjs --spec relink.json --archive review.tar --current broken.otio --media-root copies --approve COPY_KEY --out corrected-review
 ~~~
 
 Apply reruns the same proposal against the actual files. If the archive, current edit, replacement bytes, approved scope or resulting evidence changed, the key is stale and nothing is written. Open `corrected-review/edit.otio` alongside its relative media. Keep `relink-proof.json` and your original archive, current file, and spec to reproduce the before/after check. The new folder is exclusive; no originals are overwritten. Node, FFmpeg and FFprobe are required.

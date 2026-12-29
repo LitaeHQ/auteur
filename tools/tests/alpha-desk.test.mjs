@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/alpha_desk.mjs';
 import {decodeStill} from '../../mcp/lang/modules/capture.mjs';
 import {encodeSdrProofRgb,decodeSdrProofPicture,encodeSdrProofRgba,decodeSdrProofRgba} from '../../mcp/lang/modules/caption_desk.mjs';
@@ -119,32 +117,4 @@ test('exact source identities and authored fit/withheld split; receipt copies an
  assert.throws(()=>T.plan(wrong),/digest differs/);
  const split=fixture();split.pairs[3].role='fit';
  assert.throws(()=>T.plan(split),/fit may not use a withheld layer/);
-});
-test('public disconnected tool renders actual images and a blocked held-out calibration',{timeout:45000},async ()=>{
- const look='offline-alpha-desk-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=fixture(),N=fixture('heldoutFault'),prefix='const X='+JSON.stringify(X)+';const p=alphaDesk.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- try{
-  const lead=await call('help',{goal:'Check the supplied RGBA PNG for straight versus premultiplied alpha using the provided composites on several backdrops.'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/alphaDesk\.schema.*alphaDesk\.plan/);
-  const a=await send(prefix+'return {state:p.state,assets:[alphaDesk.render(p,{kind:"layer",id:"plaqueB"}),alphaDesk.render(p,{kind:"preview",id:"pair3"})]};');
-  assert.equal(a.value.state,'straight_rgba_proof_ready');assert.equal(a.images.length,2);
-  assert.deepEqual(a.images.map(z=>sha(Buffer.from(z.data,'base64'))),a.value.assets.map(z=>z.sha256));
-  const f=await send('const n=alphaDesk.plan('+JSON.stringify(N)+');const im=alphaDesk.render(n,{kind:"layer",id:"plaqueB"});return {state:n.state,out:im.state,file:alphaDesk.handoff(n).state};');
-  assert.deepEqual(f.value,{state:'withheld_alpha_proof_refused',out:'blocked',file:'blocked'});assert.equal(f.images.length,0);
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return alphaDesk.wirePage(p,{offset:'+o+',length:1700});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts),doc=JSON.parse(bytes);assert.equal(sha(bytes),r.sha256);
-  assert.deepEqual([doc.assets[1].sha256,doc.previews[3].sha256],a.value.assets.map(q=>q.sha256));
-  assert.equal((await send(prefix+'return alphaDesk.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

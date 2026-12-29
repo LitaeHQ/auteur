@@ -71,7 +71,7 @@ original JSON brief with embedded base64 PNGs, not an ephemeral MCP image
 index, and run explicitly from the repository:
 
 ~~~sh
-node tools/export-matte-ledger.mjs --spec MATTE-BRIEF.json   --out NEW-MATTE-DIRECTORY --expect EXPECTED_HANDOFF_SHA256
+node tools/export/export-matte-ledger.mjs --spec MATTE-BRIEF.json   --out NEW-MATTE-DIRECTORY --expect EXPECTED_HANDOFF_SHA256
 ~~~
 
 `--expect` is optional but protects against a different source brief or

@@ -15,7 +15,7 @@ export const api=[
     example:demo+'return scenicLoft.slice(scenicLoft.plan(s,a),750);'},
   {name:'scenicLoft.page',sig:'scenicLoft.page(original,{offset=0,length=4608}?)',tags,
     returns:'{state,offset,next,total,sha256,base64,executed:false,visualConfirmed:null}',
-    summary:'Read original authored mesh in bounded exact OBJ windows. Concatenate decoded pages and verify digest; use tools/export-scenic-loft.mjs for the whole file.',
+    summary:'Read original authored mesh in bounded exact OBJ windows. Concatenate decoded pages and verify digest; use tools/export/export-scenic-loft.mjs for the whole file.',
     example:demo+'return scenicLoft.page(scenicLoft.plan(s,a),{length:128});'},
   {name:'scenicLoft.check',sig:'scenicLoft.check(spec,manifest,{witnesses?}?)',tags,
     returns:'{state,reason?,mesh?,witnesses,manifest?,executed:false,visualConfirmed:null}',

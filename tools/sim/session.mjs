@@ -24,13 +24,16 @@ export function requireProfile(profile, output) {
   return profile;
 }
 
-export async function startSim({profile} = {}) {
+// map: with the real map, as an agent's script needs it (truth/a_map.inc). Without it the world is made up and always the
+// same, which is what the checks of the simulator itself count on.
+export async function startSim({profile, map} = {}) {
   const args = simArguments(profile, slot);
   const exe = path.join(dir, 'auteur-sim.exe');
   if (!fs.statSync(exe, { throwIfNoEntry: false })?.isFile()) throw Error('Run addon\\build.bat then tools\\sim\\build.bat first.');
   Object.assign(process.env, {
     AUTEUR_PIPE: '\\\\.\\pipe\\auteur-sim' + (slot ? '-' + slot : ''),
     AUTEUR_DATA: path.join(dir, 'data'),
+    AUTEUR_SETUP: path.join(dir, 'data'),  // its checks save setups: never among the user's own
   });
   // Tests end the simulator on purpose, as a crash would (verify-regressions kills it inside a wait). The addon of
   // the next one would read that death as "the native it was in stops the game" and refuse the native from then on
@@ -44,7 +47,7 @@ export async function startSim({profile} = {}) {
       if (learned.stopped && Object.keys(learned.stopped).length) { learned.stopped = {}; fs.writeFileSync(path.join(data, f), JSON.stringify(learned)); }
     } catch { /* unreadable: the language starts it afresh */ }
   }
-  const child = spawn(exe, args, { cwd: dir, windowsHide: true, stdio: profile ? ['ignore','pipe','inherit'] : 'ignore' });
+  const child = spawn(exe, args, { cwd: dir, env: { ...process.env, AUTEUR_SIM_MAP: map ? '1' : undefined }, windowsHide: true, stdio: profile ? ['ignore','pipe','inherit'] : 'ignore' });
   let banner = '', childError;
   if (child.stdout) {
     child.stdout.setEncoding('utf8');
@@ -58,7 +61,10 @@ export async function startSim({profile} = {}) {
   process.on('exit', kill);
   let bridge;
   try {
-    await delay(1200);
+    // It answers as soon as its pipe is there, after a tenth of a second, or after ten seconds on a computer that has all its hands full. Looking at
+    // the list of pipes does not take one of its places.
+    const name = process.env.AUTEUR_PIPE.split('\\').at(-1), until = Date.now() + 60000;
+    while (!childError && child.exitCode === null && Date.now() < until && !fs.readdirSync('\\\\.\\pipe\\').includes(name)) await delay(20);
     if (childError || child.exitCode !== null) throw childError || Error('Simulator exited before startup: ' + child.exitCode + '\n' + banner);
     const { Bridge, PIPE } = await import('../../mcp/bridge.mjs');
     if (PIPE !== process.env.AUTEUR_PIPE) throw Error('Import the bridge after starting the simulator.');

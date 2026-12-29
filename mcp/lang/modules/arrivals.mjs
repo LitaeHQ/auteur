@@ -1,16 +1,21 @@
 // Is this a good place to stand: a solid floor under the feet, not in a wall, not sinking, and a way out on foot.
-// tools/survey-arrivals.mjs asks it at every arrival point of the map; an agent can ask it about anybody, anywhere.
+// tools/data/survey-arrivals.mjs asks it at every arrival point of the map; an agent can ask it about anybody, anywhere.
 import { openingsNear } from '../../knowledge/openings.mjs';
 
 export const api = [
   { name: 'world.footing', sig: 'world.footing(who = me, { settleS = 2, way = true } = {})',
     returns: '{ good, problems: string[], pos, floor: { z, feetAboveM, material } | null, movedM, sankM, inWater, interior: { id, name } | null, blockedSides, headroomM, way: { to: "road" | "doorway" | "open ground", lengthM, pos } | null, state }', required: ['good', 'problems', 'state'],
     tags: ['stand', 'standing', 'floor', 'stuck', 'in a wall', 'inside a wall', 'falling', 'sinking', 'reachable', 'way out', 'trapped', 'safe spot', 'arrival'],
-    summary: 'Whether someone stands well where they are, measured: a floor right under the feet, no wall through the body, no sinking or sliding over settleS seconds, and a way out on foot from the game\'s navigation: to a doorway near by, else to the nearest road, else over at least 12 m of ground. It takes about two seconds. problems says in words what is wrong; good is true when there is none. It moves nobody.',
+    summary: 'Whether someone stands well where they are, measured: a floor right under the feet, no wall through the body, no sinking or sliding over settleS seconds, and a way out on foot from the game\'s navigation: to a doorway near by, else to the nearest road, else over at least 12 m of ground. Where the navigation knows no way, the ground is felt out with probes step by step: way.by is then "probes", and jumpDownM a jump down on it. It takes about two seconds. problems says in words what is wrong; good is true when there is none. It moves nobody.',
     example: 'await me.goto("Vice City Beach"); return await world.footing()' },
+  { name: 'world.drawnRoom', sig: 'world.drawnRoom()', returns: '{ left, largest, ranges, of: 25000, state }', required: ['left', 'state'],
+    tags: ['memory', 'store full', 'long session', 'crash', 'how much can the game still draw'],
+    summary: 'How full the store of the game for what it draws is, which ends the game when it overflows: free places, the longest run of them in one piece (a list needs one piece) and in how many pieces they are. The game ends itself when a list finds no room. me.goto and me.teleport watch it on every way.',
+    example: 'return await world.drawnRoom()' },
 ];
 
 const DIRS = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]);
+export const JUMP = 4;  // metres down that a person jumps without coming to harm
 const REACH = 0.25;   // a wall nearer than this to the middle of the body stands in it
 const r2 = v => Math.round(v * 100) / 100;
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -34,9 +39,10 @@ export function judge(m) {
 }
 
 export function install(ctx) {
-  const { globals, me, sleep, calls, GtaError, req, handleOf } = ctx;
+  const { globals, me, sleep, calls, GtaError, req, op, handleOf } = ctx;
 
-  async function wayOut(who, p) {
+  // until: when to stop looking (cut: true then, which is not the same as none).
+  async function wayOut(who, p, until = Infinity) {
     const tries = [];
     const doors = openingsNear(p, 45).filter(o => o.files !== 'window' && Math.abs(o.pos[2] - p[2] + 1) < 12)
       .map(o => ({ to: 'doorway', pos: [o.pos[0] + o.out[0] * 1.3, o.pos[1] + o.out[1] * 1.3, o.pos[2] + 1] })).filter(d => dist(d.pos, p) > 3).slice(0, 3);
@@ -52,21 +58,32 @@ export function install(ctx) {
     // Doorways first, then the road, then ground one can walk over.
     tries.push(...doors, { to: 'road', find: findRoad });
     tries.push(...[0, 2, 4, 6].map(i => ({ to: 'open ground', pos: [p[0] + DIRS[i][0] * 15, p[1] + DIRS[i][1] * 15, p[2]] })));
-    const why = []; let refused = 0;
+    const why = [], room = !!(await calls([{ name: 'GET_INTERIOR_FROM_ENTITY', args: [who] }]))[0]; let refused = 0, about = null;
     for (const step of tries) {
+      if (Date.now() > until) return { way: null, tried: why, refused, cut: true };
       const t = step.find ? await step.find() || { none: 'the game named none within some 150 m' } : step;
       if (t.none) { why.push('road: ' + t.none); continue; }
       const w = await globals.world.path(who, t.pos, { ped: who }).catch(e => ({ reason: e.message }));
       const near = w.points?.length ? dist(w.points.at(-1), [t.pos[0], t.pos[1], t.pos[2] - 1]) : Infinity;
       // The way to a road may end at its kerb, and open ground need only be crossed for 12 m.
       const enough = t.to === 'road' ? near < 8 : t.to === 'doorway' ? near < 2 : w.lengthM >= 12;
+      // Over the floor of a room is no way out of it: something better may come.
+      if (enough && room && t.to === 'open ground') { about ??= { way: { to: t.to, lengthM: w.lengthM, pos: t.pos.map(r2) }, refused }; continue; }
       if (enough) return { way: { to: t.to, lengthM: w.lengthM, pos: t.pos.map(r2), endsShortM: r2(near) }, tried: why.length ? why : undefined, refused };
       if (w.state !== 'verified') refused++;
       why.push(`${t.to}: ${w.points?.length ? `ends ${r2(near)} m short` : w.reason || 'none'}`);
     }
+    // The game's navigation knows no way over many a yard and bank. So the ground is felt out as well, step by step
+    // (engine/arrive.cpp, Stroll); a jump down of up to JUMP metres does a person little harm.
+    const felt = await op('world.stroll', { pos: [p[0], p[1], p[2] - 1], ignore: await handleOf(who), jumpM: JUMP, ...(until < Infinity ? { maxMs: Math.max(300, until - Date.now()) } : {}) }, { timeout: 15000 }).catch(e => ({ error: e.message }));
+    if (felt?.way) return { way: { ...felt.way, path: felt.path }, tried: why, refused };
+    why.push(`felt out: ${felt?.error || (felt?.capped ? 'no end in reach' : `shut in after ${felt?.cells} steps`)}`);
+    if (about) return { ...about, tried: why };
     // A request the game turned down, or a search that failed or did not finish, is not a "no".
     return { way: null, tried: why, refused };
   }
+
+  ctx.wayOut = wayOut;  // goto.mjs asks it where the quick look found none
 
   async function footing(who = me, { settleS = 2, way = true } = {}) {
     if (!(settleS >= 0 && settleS <= 20)) throw new GtaError('world.footing: settleS is 0 to 20 seconds.');
@@ -94,7 +111,7 @@ export function install(ctx) {
       interior: inside && i ? { id: i.id, name: i.name, nameHash: i.nameHash } : null, blockedSides: blocked.filter(Boolean).length, behindSides: behind, headroomM: m.headroomM,
       ...(way ? { way: out.way, ...(out.tried ? { tried: out.tried } : {}) } : {}), watchedS: r2((Date.now() - t0) / 1000), state: 'verified' };
   }
-  return { into: { world: { footing } } };
+  return { into: { world: { footing, async drawnRoom() { return await op('world.drawnRoom', {}); } } } };
 }
 
 export const checks = [
@@ -126,7 +143,7 @@ export const checks = [
         const a = await me.goto(gas).catch(e => ({ error: e.message })), b = await me.goto(ufo).catch(e => ({ error: e.message }));
         log(JSON.stringify([a.state, a.surfaceZ, a.warnings, a.error])); log(JSON.stringify([b.state, b.surfaceZ, b.warnings, b.error]));
         await expect("the door: arrived at its height", a.state === "verified" && Math.abs(a.surfaceZ - gas.arrival[2]) < 1 && !(a.warnings || []).some(w => /landed/.test(w)));
-        await expect("the other: refused with a reason, or partial with the metres it missed by", b.error ? /cannot be arrived at/.test(b.error) : b.state === "partial" && b.warnings.some(w => /landed [0-9.]+ m below/.test(w)));
+        await expect("the other: refused with a reason, or partial with the metres it missed by", b.error ? /cannot be arrived at/.test(b.error) : b.state === "partial" && b.warnings.some(w => /landed [0-9.]+ m below|good place to stand is [0-9.]+ m from the point asked for/.test(w)));
       } finally { await me.teleport(home); } return true` },
   { name: 'game: me.goto lands well at proven places, and says so', in: ['game'], changes: true, code: `
       const home = await me.pos(), build = String((await game.status()).build);

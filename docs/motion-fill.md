@@ -70,7 +70,7 @@ approximate playback times.
 With a full brief, run:
 
 ```sh
-node tools/export-motion-fill.mjs --spec inputs.json --out NEW_review --frame 105
+node tools/export/export-motion-fill.mjs --spec inputs.json --out NEW_review --frame 105
 ```
 
 The optional frame selects exact-address generated picture/support and

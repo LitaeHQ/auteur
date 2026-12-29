@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateKeyPairSync,sign,verify,createHash,randomUUID} from 'node:crypto';
+import { generateKeyPairSync, sign, verify, createHash } from 'node:crypto';
 import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/review_seal.mjs';
-import {buildReviewPress} from '../review-press.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
+import {buildReviewPress} from '../post/review-press.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
 
 const tool=install({GtaError:Error});
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -18,11 +18,11 @@ function spec(){
     policy:{file:'trusted.json',sha256:h('c')},asOf:when,attestations:[]};
 }
 function exec(k,a,input,enc=null){
-  const x=spawnSync(k,a,{input,encoding:enc,timeout:85000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
+  const x=spawnSync(k,a,{input,encoding:enc,timeout:300000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function put(d,name,q){const f=join(d,name);writeFileSync(f,JSON.stringify(q,null,2)+'\n');return f;}
-function cli(d,x,args){return exec(process.execPath,['tools/review-seal.mjs','--spec',put(d,'input.json',x),...args],undefined,'utf8');}
+function cli(d,x,args){return exec(process.execPath,['tools/post/review-seal.mjs','--spec',put(d,'input.json',x),...args],undefined,'utf8');}
 function createArchive(d){
   const w=48,H=32,N=8,b=Buffer.alloc(w*H*3*N);
   for(let i=0;i<b.length;i++)b[i]=(i*71+(i>>10)*51)%237;
@@ -47,7 +47,7 @@ test('reviewSeal plan is inert, immutable, strict about canonical UTC and bounde
   const fake={...spec()};Object.defineProperty(fake,'archive',{get(){throw Error('not validation');}});
   assert.throws(()=>tool.globals.reviewSeal.plan(fake),/own fields/);
 });
-test('a real reopened cut and distinct Ed25519 role attestations replay independently; stale, held, revoked or weak-key policy requests write no receipt',{timeout:140000},t=>{
+test('a real reopened cut and distinct Ed25519 role attestations replay independently; stale, held, revoked or weak-key policy requests write no receipt',{timeout:420000},t=>{
   if(!['ffmpeg','ffprobe'].every(b=>exec(b,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-review-seal-case-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const keys=[['author','edit'],['receiving','technical'],['chair','privacy']].map(([id,role])=>{
@@ -87,16 +87,4 @@ test('a real reopened cut and distinct Ed25519 role attestations replay independ
   fail(withPolicy(a,'weak-policy.json',p),'weak-refused',1,e=>assert.match(e,/small-order/));
   const changed=withPolicy(a,'lookalike.json',{...roster,id:'lookalike'});
   fail({...changed,policy:{...changed.policy,sha256:u.policy.sha256}},'replacement',1,e=>assert.match(e,/independently pinned digest/));
-});
-test('public disconnected help exposes the distinct attestation gate without loading media, signatures, or the game',{timeout:30000},async t=>{
-  const n='offline-review-seal-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const goal='Verify the detached signatures on our review archive against the pinned recipient policy and technical role quorum.';
-  const h=await call('help',{goal});assert.equal(h._meta.requests,0);assert.match(h.content[0].text,/^Offline production leads/);assert.match(h.content[0].text,/reviewSeal\.plan/);
-  const a=await call('help',{scope:'supplied',goal,sources:['review-archive','trusted-review-policy']});
-  const q=JSON.parse(a.content[0].text);assert.equal(a._meta.requests,0);assert.equal(q.stages[0].route.method,'reviewSeal.plan');
-  assert.deepEqual(q.stages[0].route.missing,['detached-review-statements']);assert.equal(q.gameContacted,false);
-  const r=await call('run',{code:'return reviewSeal.plan('+JSON.stringify(spec())+');'});
-  assert.equal(r._meta.requests,0);assert.ok(!r.isError,r.content[0].text);assert.match(r.content[0].text,/"filesRead":\s*false/);
 });

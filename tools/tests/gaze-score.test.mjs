@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/gaze_score.mjs';
 
 const gaze=install({GtaError:Error}).globals.gazeScore;
@@ -115,22 +112,4 @@ test('when both eyes translate the target vector uses both paths, and no fabrica
   assert.deepEqual(gaze.at(p,1).gazes.host.point,[1,2.5,1.6]);
   assert.deepEqual(gaze.at(p,1).gazes.host.direction,[0,1,0]);
   assert.throws(()=>gaze.at({...p},1),/original successful/);
-});
-
-test('real disconnected MCP builds a cast attention slate and scrubs its transition with no addon requests',{timeout:30000},async()=>{
-  const n='gaze-score-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    assert.match((await client.call('help',{goal:'gazeScore.plan'})).content[0].text,/minDistanceM/);
-    const q=await client.call('run',{code:`
-      const p=gazeScore.plan(${JSON.stringify(pair)});
-      const a=gazeScore.at(p,.5),b=gazeScore.at(p,1.4),c=gazeScore.at(p,2);
-      return [p.state,a.gazes.host.target,b.phase,b.gazes.host.turnsToward,c.gazes.guest.target,p.gazeVerdict];`});
-    const message=q.content.find(c=>c.type==='text').text;
-    assert.equal(!!q.isError,false,message);
-    assert.equal(q._meta.requests,0);
-    assert.match(message,/=> \["planned","guest","turn","parcel","parcel",null\]/);
-  } finally {client.close();}
 });

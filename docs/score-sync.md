@@ -59,7 +59,7 @@ the CLI accepts `{"edit":{...},"score":{...}}`, where `edit` is
 the plain input configuration, not a previously returned report.
 
 ```sh
-node tools/export-score-midi.mjs --spec score.json --out night-arrival.mid
+node tools/export/export-score-midi.mjs --spec score.json --out night-arrival.mid
 ```
 
 The exporter prints a timing receipt and SHA-256, never overwrites an existing

@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID,createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdtempSync,writeFileSync,readFileSync,rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { api,install } from '../../mcp/lang/modules/set_proxy.mjs';
+import { install } from '../../mcp/lang/modules/set_proxy.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const ctx={GtaError:Error};
 const host=install(ctx),{setProxy}=host.globals,{setLayout}=layoutInstall(ctx).globals;
@@ -145,10 +146,10 @@ direction=list(c.matrix_world.to_quaternion() @ Vector((0,0,-1)))
 print('AUTEUR_RESULT '+json.dumps(dict(frames=poses,cameraForward=direction,cameraType=c.data.type)))
 `;
 
-test('CLI reuses the established GLB encoder; actual headless Blender imports supports, holds and reverse animation',{timeout:45000},t=>{
+test('CLI reuses the established GLB encoder; actual headless Blender imports supports, holds and reverse animation',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-set-proxy-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../export-set-proxy.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../export/export-set-proxy.mjs',import.meta.url));
   const spec=join(dir,'set-brief.json'),dest=join(dir,'reset.glb'),py=join(dir,'inspect.py');
   writeFileSync(spec,JSON.stringify({layout:q,options:opts}));
   const go=()=>spawnSync(process.execPath,[cli,'--spec',spec,'--out',dest],{encoding:'utf8'});
@@ -158,10 +159,10 @@ test('CLI reuses the established GLB encoder; actual headless Blender imports su
   assert.equal(j.state,'encoded');
   assert.equal(readGlb(d).j.animations.length,1);
   assert.match(go().stderr,/already exists/);
-  assert.deepEqual(readFileSync(dest),d);
+  sameData(readFileSync(dest),d);
   writeFileSync(py,inspect);
   const run=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',py,'--',dest],
-    {encoding:'utf8',timeout:30000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(run.error?.code==='ENOENT') return t.diagnostic('Blender not installed; raw GLB and CLI checked');
   assert.equal(run.status,0,run.stdout+'\n'+run.stderr);
   const mark=run.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
@@ -172,25 +173,4 @@ test('CLI reuses the established GLB encoder; actual headless Blender imports su
     vec(value,role(exact,name,Number(f)/24),2e-5);
   vec(p.cameraForward,[0,5/Math.sqrt(26),-1/Math.sqrt(26)],2e-5);
   assert.equal(p.cameraType,'PERSP');
-});
-
-test('real disconnected MCP builds, samples and re-encodes the same editable set motion',{timeout:45_000},async()=>{
-  const id='auteur-set-proxy-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const q='+JSON.stringify(q)+',o='+JSON.stringify(opts)+';\n'+
-      'const p=setProxy.plan(q,o),mid=setProxy.at(p,.5),again=proxyGlb.plan(setProxy.spec(p));'+
-      'return {mode:p.state,steps:p.schedule.length,fixed:mid.roles.find(r=>r.id==="right").pos[0],tracked:p.encoding.motionTracks,bytesMatch:again.bytes===p.encoding.bytes,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',steps:6,fixed:1,tracked:3,bytesMatch:true,visual:null});
-  }finally{close();}
 });

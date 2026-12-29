@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
         is(!holdsOld(red, red, red), "nor when both are the same colour");
         is(!holdsOld(red, red, red + 1), "or one apart, as the rounding goes");
         is(!holdsOld(0, 0, blue), "an empty place never does");
+        is(near1(0x646464, 0x656365) && !near1(0x646464, 0x646664) && !near1(0x646464, 0x646462) && !near1(0x646464, 0x666464), "one apart is the same colour, two in any channel is not");
     } else if (!std::strcmp(t, "orders")) {
         is(orderEnd(false, 1000, 0, 1000 + kOrderLeaseMs - 1, -1) == OrderEnd::none, "an order has its time");
         is(orderEnd(false, 1000, 0, 1000 + kOrderLeaseMs + 1, -1) == OrderEnd::unconfirmed, "and lapses after it");

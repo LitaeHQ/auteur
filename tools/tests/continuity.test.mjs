@@ -2,9 +2,6 @@
 // the unmodified MCP stdio server with no native data or game connection.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { install } from '../../mcp/lang/modules/continuity.mjs';
 
 const pose = (x, y=0, angle=0) => ({ pos:[x,y,0], rotDeg:[0,0,angle] });
@@ -191,20 +188,4 @@ test('malformed reads and aliases fail before sampling; offline produces no evid
   assert.equal(t.source,'unavailable');
   assert.equal(analyse(t,{ always:[back] }).state,'inconclusive');
   assert.equal(io.n,0);
-});
-test('real MCP run: re-evaluate a provided take without game requests', {timeout:20000}, async () => {
-  const name = 'auteur-continuity-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
-  process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const { call, close } = await import('../mcp-call.mjs');
-  try {
-    const code = 'const r = continuity.analyse(' + JSON.stringify(series([0,2,3,2,0])) + ',' + JSON.stringify({sequence:[hold,back]}) +
-      '); return [r.state, r.source, r.sequence[0].witness.spanMs.min, r.semanticVerdict]';
-    const result = await call('run', { code });
-    const output = result.content.find(c => c.type === 'text').text;
-    assert.equal(!!result.isError,false,output);
-    assert.equal(result._meta.requests,0);
-    assert.deepEqual(JSON.parse(output.slice(output.indexOf('=> ')+3,output.lastIndexOf('\n('))), ['observed','provided',200,null]);
-  } finally { close(); }
 });

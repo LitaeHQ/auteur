@@ -3,6 +3,7 @@
 //
 // The numbers of the orders (GET_SCRIPT_TASK_STATUS) and of the game's inner tasks (GET_IS_TASK_ACTIVE) were found by
 // giving each order to someone and asking which number answers, on build 1794606036.
+import { tidy } from '../check_tidy.mjs';
 import { onOff } from '../onoff.mjs';
 import { childCheck } from './condition.mjs';
 
@@ -441,7 +442,14 @@ export function install(ctx) {
       async wander({ around, radius = 15 } = {}) { return await wander(this, { around, radius }); },
       async patrol(points, { pace = 'walk', pauseS = 2, loop = true } = {}) { return await patrol(this, points, { pace, pauseS, loop }); },
       // The raised arms are a layer of their own, which the game's order to stop leaves up.
-      async stop(...args) { await endLater(this).catch(() => {}); await call1('CLEAR_PED_TASKS', this, true, true).catch(() => {}); return await stop.apply(this, args); },
+      async stop(...args) { await endLater(this).catch(() => {}); await call1('CLEAR_PED_TASKS', this, true, true).catch(() => {});
+        // Without its driver's order a car rolls on, faster and faster: whoever is at the wheel brakes.
+        const car = await this.vehicle?.().catch(() => null), driver = car && await call1('GET_PED_IN_VEHICLE_SEAT', car, -1), held = driver?.handle === await handleOf(this) && !/helicopter|plane/.test(await car.type?.().catch(() => '') ?? '');
+        const r = await stop.apply(this, args); if (!held) return r;
+        await call1('BRING_VEHICLE_TO_HALT', car, 8, 3, false, false);
+        let kmh = await car.speed(); for (const end = Date.now() + 6000; kmh > 2 && Date.now() < end; kmh = await car.speed()) await sleep(200);
+        return { stopped: kmh <= 2, speedKmh: round(kmh, 1), state: kmh <= 2 ? 'verified' : 'partial', ...(kmh <= 2 ? {} : { reason: 'it brakes and still rolls' }) };
+      },
     },
     Vehicle: {
       async trunk(who) { return await trunk(this, who); },
@@ -504,6 +512,7 @@ export const checks = [
         log(c, j, w, r, [...seen], s.state);
         return c.state === "verified" && j.state === "verified" && w.state === "verified" && r.state === "verified" && seen.size >= 3;
       } finally { await p.delete(); await car.delete(); }` },
+  { name: 'a driver who is told to stop stops the car, and it stays', in: ['game'], changes: true, timeoutS: 60, code: tidy('const road = await world.roadSpot({ minM: 5, maxM: 200 }); const car = await spawn.vehicle("bogan", { at: road.pos, heading: road.headingDeg, inside: false }), p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); await car.put(p, "driver"); await p.drive(car, { speedKmh: 40 }); await until(async () => await car.speed() > 15, { timeout: 12000 }).catch(() => {}); const was = await car.speed(), r = await p.stop(); await sleep(2500); const now = await car.speed(); log(was, r, now); return was > 8 && r.state === "verified" && now < 3;') },
   { name: 'game: awake, unconscious and dead people are carried every way there is, and the living stay alive', in: ['game'], changes: true, code: `
       // On the empty speedway: where a run starts is a road, and a car that comes by hurts who lies on it.
       const home = await me.pos(); await me.goto("Boone Speedway"); await sleep(2500); await world.clear({ radius: 60 });
@@ -513,7 +522,8 @@ export const checks = [
           const px = x - 4 - (i % 4) * 4, py = y + Math.floor(i / 4) * 5, [a, b] = await Promise.all([spawn.ped(${M}, { at: [px, py, z] }), spawn.ped(${M}, { at: [px + 1, py + 1, z], hold: true })]); all.push(a, b);
           if (was === "out") await b.knockOut(); if (was === "dead") { await b.$.SET_ENTITY_HEALTH(0, 0); await sleep(1500); }
           const hp = await b.health(), up = await a.carry(b, { how }), over = (await b.bone("SKEL_Pelvis")).pos[2] - (await a.bone("SKEL_Pelvis")).pos[2], down = await a.putDown({ how: way }), c = await b.condition();
-          const ok = up.state === "verified" && over > -0.3 && down.state === "verified" && down.alive === (was !== "dead") && c.knockedOut === (was === "out") && Math.abs(await b.health() - hp) < 12;
+          // Someone limp hangs lower in the arms, 0.32 m below the hips that carry; on the ground it would be 0.8 m.
+          const ok = up.state === "verified" && over > (was === "awake" ? -0.3 : -0.5) && down.state === "verified" && down.alive === (was !== "dead") && c.knockedOut === (was === "out") && Math.abs(await b.health() - hp) < 12;
           return [was, how, way, ok, up.state, up.reason, +over.toFixed(2), down.state, down.reason, down.alive, c.knockedOut, hp, await b.health()];
         }));
         const [a] = all, none = await a.putDown();

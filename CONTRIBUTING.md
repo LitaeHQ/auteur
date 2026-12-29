@@ -22,12 +22,17 @@ the knowledge base. Both write only to ignored folders and to the game's own `mo
 |---|---|
 | `addon/` | `Auteur.asi`: the in-game half (C++17, no dependencies). `build.bat` builds it. `src/auteur.cpp` is the pipe, native calls, jobs and the frame loop; `src/runtime/` the envelopes, ledger, leases, operations and the op registry; `src/engine/` the engine modules, one file each. |
 | `capture/` | The capture helper (`auteur-capture.exe`: pictures, clips and sound of the game window), its own `build.bat`, and `test.mjs`, which checks it against test windows of its own. `mcp/capture.mjs` drives it. |
-| `mcp/` | The MCP server (plain Node, no dependencies, no build step). `server.mjs` holds the tools, `instructions.mjs` what an agent is told on connecting, `bridge.mjs` the pipe, `gamefiles.mjs` what is read from the game's folder. |
+| `mcp/` | The MCP server (plain Node, no dependencies, no build step). `server.mjs` holds the tools, `instructions.mjs` what an agent is told on connecting, `bridge.mjs` the pipe, `gamefiles.mjs` what is read from the game's folder, `setup.mjs` how the user starts the game. |
 | `mcp/lang/` | The GTA language. `api.mjs` is its core reference, `engine.mjs` implements it, `modules.mjs` loads the modules, `card.mjs` prints the language on one screen, `assist.mjs` is what `help`, `find` and `status` answer with, `learned.mjs` and `observed.mjs` keep what the game taught. Scripts run in their own thread. |
 | `mcp/lang/modules/` | Language modules: each adds reference entries, calls and checks (see "Adding capability"). |
 | `mcp/knowledge/` | The knowledge base: `build.mjs` builds it, `index.mjs` is the runtime, `fields.mjs` describes every field once. Its `raw/` and `data/` folders are local. |
 | `mcp/guide/recipes/` | Written example scripts. |
-| `tools/` | Install (`sync.ps1`), the checks (`verify*.mjs`, `replay.mjs`, `bench.mjs`, `bench-perf.mjs`), the simulator (`sim/`), the asset and native miners (`extract-assets.mjs`, `mine-natives.mjs`), and terminal helpers (`gta-run.mjs`, `mcp-call.mjs`). |
+| `tools/` | What is used every day: install (`sync.ps1`), test games (`game.ps1`), the offline tests (`test.mjs`, `preflight.mjs`), and terminal helpers (`gta-run.mjs`, `mcp-call.mjs`, `replay.mjs`). |
+| `tools/check/` | Checks in the game or the simulator (`verify*.mjs`, `check-*.mjs`). |
+| `tools/data/` | What reads the game's files or surveys the game (`extract-*.mjs`, `mine-*.mjs`, `survey-*.mjs`), and the port to a new game build (`port-*.mjs`). |
+| `tools/export/`, `tools/post/` | Exports of scenes, cuts and proofs; work on the pictures, sound and edits that come out. |
+| `tools/bench/` | Speed and quality measurements (`bench.mjs`, `bench-perf.mjs`). |
+| `tools/tests/`, `tools/sim/` | The offline tests; the simulator. |
 | `tools/sim/ext/` | Simulator extensions: natives and per-frame behaviour added without editing `sim.cpp`. |
 | `upstream/vicehook` | ViceHook's source (a git submodule), a read-only reference. |
 | `branding/` | The wordmark. |
@@ -40,11 +45,11 @@ Never in git, and `.gitignore` is set up so that a plain `git add -A` keeps it t
 
 | Kept local | Why |
 |---|---|
-| `auteur.local.json`, `.local/` | This machine's paths and private notes. `auteur.local.example.json` is the shared template. |
+| `auteur.local.json`, `auteur.setup.json`, `.local/` | This machine's paths and private notes. `auteur.local.example.json` is the shared template. |
 | `build/`, `addon/build/`, `*.asi`, `*.dll`, `*.exe`, `*.lib`, `*.obj`, `*.pdb` | Build output. |
 | `mcp/knowledge/raw/`, `mcp/knowledge/data/` | Game data dumps, the wiki mirror, decompiled game scripts, clip and ped catalogues. They are Rockstar's, the wiki's contributors' or unlicensed third parties': not ours to redistribute. |
 | `mcp/data/` | What one machine's game reported, per game build. |
-| `tools/port/fingerprints.json.gz` | Made from the game's exe by `node tools/port-build.mjs <exe> --learn`. |
+| `tools/port/fingerprints.json.gz` | Made from the game's exe by `node tools/data/port-build.mjs <exe> --learn`. |
 | `auteur-shot-*.jpg`, `live-validation-*.json` | Screenshots of the game and reports of runs against it. |
 | `tools/ext/` | Downloaded third-party binaries. |
 | `tools/bench/*.json` | Benchmark reports. |
@@ -78,11 +83,16 @@ runs on the computer, from every checkout and every agent, share one number of p
 `node --test` runs start several times more processes than there are processors, and tests then fail on their own time
 limits.
 
+A test has to be able to fail for a mistake that no other test reports. A new module needs no test that starts a server to see
+that `help` names it, that its checks hold and that its examples run: `tools/tests/modules-offline.test.mjs` does that for every
+module in two servers, and has a table of what people ask. Test the module's numbers, refusals and output by calling it directly,
+and move a clock on instead of waiting.
+
 ## Conventions
 
 - **The language is the interface.** A new call is a reference entry (signature, summary, example), an
   implementation and a check: in a language module (see "Adding capability"), or in `mcp/lang/api.mjs`,
-  `mcp/lang/engine.mjs` and `tools/verify.mjs` for the core. `help` and the coverage check are built from the entry.
+  `mcp/lang/engine.mjs` and `tools/check/verify.mjs` for the core. `help` and the coverage check are built from the entry.
 - **Outcomes, not dispatches.** A call verifies what it did where it can, and throws with the reason and what to
   use instead when the game did not go along. `unsupported` is an answer; a call that pretends is a bug.
 - **Engine internals are tied to a game build.** Addresses and first-byte signatures live in
@@ -103,13 +113,13 @@ New capability is added in new files. Three extension points keep it out of the 
 | What | Where | How |
 |---|---|---|
 | An operation of the addon | a new `.cpp` in `addon/src/engine/` or `addon/src/runtime/` | Declare a static `OpModule` (see `runtime.h`): provider name, an availability check, the operations, and optional per-frame, disconnect and shutdown hooks. `build.bat` compiles every `.cpp` in those folders; the operations appear in `capabilities` and `describe` by themselves. |
-| A call of the language | a new `.mjs` in `mcp/lang/modules/` | Export `api` (reference entries; one with the name of an existing entry replaces it), `install(ctx)` (new globals, or members added to or replacing those of a namespace or entity class) and `checks` (scripts for `tools/verify.mjs`, with `in: ['sim']` or `in: ['game']` where they can only run there, and `changes: true` when they move or spawn things). `mcp/lang/modules.mjs` describes `ctx`. |
+| A call of the language | a new `.mjs` in `mcp/lang/modules/` | Export `api` (reference entries; one with the name of an existing entry replaces it), `install(ctx)` (new globals, or members added to or replacing those of a namespace or entity class) and `checks` (scripts for `tools/check/verify.mjs`, with `in: ['sim']` or `in: ['game']` where they can only run there, and `changes: true` when they move or spawn things). `mcp/lang/modules.mjs` describes `ctx`. |
 | A native or behaviour of the simulator | a new `.inc` in `tools/sim/ext/` | `SIM_NATIVE(NAME) { ... }` and `SIM_FRAME(name) { ... }` (see `sim.cpp`). `gen.mjs` picks the names up. |
 
 Rules that go with them:
 
 - A native id used by a module is declared in that module's file as
-  `constexpr uint64_t kNatSetEntityAlpha = 0xE2618458F20896D4ull;  // SET_ENTITY_ALPHA`. `tools/verify-build.mjs`
+  `constexpr uint64_t kNatSetEntityAlpha = 0xE2618458F20896D4ull;  // SET_ENTITY_ALPHA`. `tools/check/verify-build.mjs`
   checks that the id exists in the build and, where the database names it, that the comment says the same name.
 - `verified` means every effect the operation promises was read back from the game, at least one frame after it was
   asked for. An operation that only sent something answers `dispatched`; one that confirmed part of it answers
@@ -122,6 +132,7 @@ Rules that go with them:
   happens once, beside the call. Say the unit, the axis order and the frame of reference in the reference entry.
 - Set `AUTEUR_SLOT` to build and test beside other work: `addon\build.bat` then writes `addon\build-<slot>`,
   `tools\sim\build.bat` writes `build\sim-<slot>`, and the simulator session uses its own pipe.
+- A build compiles only what changed, by content, and shares objects between worktrees (`tools/build-cpp.mjs`, needs Node.js).
 
 ## Commits and pull requests
 

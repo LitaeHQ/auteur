@@ -7,12 +7,25 @@
 // (things of the game, built by build.mjs into data/facts.json); api (the language, lang/api.mjs); native (the
 // game's script functions, attached by the server); example (the scripts in guide/recipes). Nothing in this file
 // names a vehicle, a weapon or a feature.
+import { wordsOfThings } from './thing_names.mjs';
+import { placeKind, placesOfKind } from './place_words.mjs';
 import fs from 'node:fs';
 import { planFor, withoutActions } from './intents.mjs';
 import { API, operations } from '../lang/api.mjs';
 import { sceneRoutes, routeLines, commandEntry } from '../lang/scene-routes.mjs';
-import { callIndex, rankApi, stem as apiStem } from './api_search.mjs';
+import { asksPlanning, planningFor, rankApi, rankedSteps, stem as apiStem, stepsIn } from './api_search.mjs';
+import { typeOf } from '../lang/recipe/read.mjs';
+import { writeScript } from '../lang/recipe/index.mjs';
+import { ruleOf, useCatalogue } from './everyday.mjs';
+import { cannot } from './cannot.mjs';
+import { keep, keptOf, prepare } from './kept.mjs';
+import { absent } from './absent.mjs';
+import { waysFor } from './ways.mjs';
+import { triggerText } from './triggers.mjs';
+import { AREAS, areaOf, isCore, NO_GAME, worksWithoutGame } from '../lang/areas.mjs';
+import { areaNames, line } from '../lang/card.mjs';
 import { FIELDS, KIND_USE } from './fields.mjs';
+import { alone, askedLook, filterOf, fitting, looksOf, notOne, wearsOf } from './look_parts.mjs';
 import { norm as normText, localSearch, wikiInfo, wikiPage, wikiSearch } from './wiki.mjs';
 // The same as wiki.mjs's norm, faster: plain ASCII (nearly every name, tag and category) skips Unicode
 // decomposition, which gives the same result for it, and answers are remembered. A cold help() normalises the
@@ -28,7 +41,7 @@ const norm = s => {
 };
 import { bounds, NUMBER } from './constraints.mjs';
 import { placements, hasInstances, modelsMatching } from './instances.mjs';
-export { wikiPage, wikiSearch, FIELDS };
+export { wikiPage, wikiSearch, FIELDS, placeKind };
 
 const at = f => new URL(f, import.meta.url);
 const json = f => JSON.parse(fs.readFileSync(at(f), 'utf8'));
@@ -59,10 +72,13 @@ export async function ready() {
     const data = json('data/facts.json');
     for (const r of data.records) (groups[r.kind] ??= []).push(r);
     if (data.meta?.models) for (const r of json(data.meta.models).records) (groups[r.kind] ??= []).push(r);
+    const called = wordsOfThings();
+    for (const r of groups.object ?? []) { const w = called.get(r.name); if (w) r.aliases = [...(r.aliases ?? []), ...w]; }
     for (const r of groups.place) if (!r.pos && Array.isArray(r.coords)) r.pos = r.coords;
     problems.push(...data.problems);
     meta = data.meta || null;
     built = true;
+    prepare();
   });
   attempt(() => { wiki = wikiInfo() ?? wiki; });
   for (const a of API) groups.api.push({ ...a, kind: 'api', id: a.name, aliases: a.tags, use: a.example });
@@ -127,17 +143,27 @@ function fields(r) {
   // not another name for it. Only a word few of them carry counts as a name ("rpg", "private jet").
   const shared = sharedWords(r.kind);
   const api=r.kind==='api'?{family:apiFamily(r.name),call:splitApiWords(r.name)}:null;
-  const entry = { name, id, aliases: aliases.filter(a => (shared.get(a) || 0) <= 12), all: ' ' + all, description: text, api };
+  const entry = { name, id, aliases: aliases.filter(a => (shared.get(a) || 0) <= 12), all: ' ' + all, description: text, api, named: ' ' + name, whole: ' ' + all + text };
   cache.set(r, entry);
   return entry;
 }
 // A word matches when a token starts with it, or with its singular.
-const hasAll = (hay, ws) => ws.every(w => hay.includes(' ' + w) || hay.includes(' ' + stem(w)));
+const starts = new WeakMap();  // of the words of a question: they are looked for in thousands of records
+const hasAll = (hay, ws) => {
+  let of = starts.get(ws);
+  if (!of) starts.set(ws, of = ws.map(w => [' ' + w, stem(w) === w ? null : ' ' + stem(w)]));
+  for (const [w, one] of of) if (!hay.includes(w) && !(one && hay.includes(one))) return false;
+  return true;
+};
 // The records of a large kind that score() can give a nonzero score: those with, for every word, a token that starts
 // with it or its singular (what hasAll tests), and those named by the query's initials. Built once per kind from the
 // same fields() text, so it finds exactly what a scan would; a scan of 24,000 objects per query is what it saves.
 const tokenIndex = new Map();
+// Natives, calls and recipes are not of this folder; the others are kept (kept.mjs).
+const KEPT = new Set(THINGS);
 function* indexing(kind) {
+  const keeps = built && KEPT.has(kind), had = keeps && keptOf('index-' + kind);
+  if (had) { tokenIndex.set(kind, had); return; }
   const rows = groups[kind] || [], post = new Map();
   for (let i = 0; i < rows.length; i++) {
     const f = fields(rows[i]);
@@ -145,7 +171,8 @@ function* indexing(kind) {
     for (const t of new Set((f.all + f.description + (f.api ? ' ' + f.api.call : '')).split(' '))) if (t) (post.get(t) || post.set(t, []).get(t)).push(i);
     if (i % 1500 === 1499) yield;
   }
-  tokenIndex.set(kind, { post, tokens: [...post.keys()].sort() });
+  const made = { post, tokens: [...post.keys()].sort() };
+  tokenIndex.set(kind, keeps ? keep('index-' + kind, made) : made);
 }
 const INDEXED_FROM = 150;  // fewer records than this are looked through as they are
 const underWay = new Map();
@@ -163,6 +190,7 @@ export function* warming() {
     yield* work;
     underWay.delete(kind);
   }
+  yield nativesDb?.index?.();
   yield rankApi('warm up');
   yield orient('drive a car to the beach');
 }
@@ -194,7 +222,7 @@ const ACTED_ON = ['vehicle', 'ped', 'weapon', 'clothing', 'place', 'animation'];
 function score(r, q, ws, acr, apiOnly=false) {
   const f = fields(r);
   let n = f.name === q ? 150 : f.id === q ? 148 : acr && f.name === acr ? 140 : f.aliases.includes(q) ? 135 :
-    hasAll(' ' + f.name, ws) ? 105 : hasAll(f.all, ws) ? 80 : hasAll(f.all + f.description, ws) ? 25 : 0;
+    !hasAll(f.whole, ws) ? 0 : hasAll(f.named, ws) ? 105 : hasAll(f.all, ws) ? 80 : 25;
   if (apiOnly&&f.api) {
     const {call,family}=f.api;
     if(call===q)n=Math.max(n,145);
@@ -230,7 +258,8 @@ function hit(r, s) {
 }
 function nativeHits(q, limit) {
   if (!nativesDb) return [];
-  return nativesDb.search(q, limit).map((n, i) => ({ kind: 'native', id: n.name, name: n.name, aliases: n.also || [], summary: `${nativesDb.signature(n)}${n.desc ? ' — ' + n.desc : ''}`, trust: trustOf(n.name), score: 60 - i, use: `await native.${n.name}(${n.params.map((t, k) => (n.pnames && n.pnames[k]) || t).join(', ')})` }));
+  const asked = q.split(' ');
+  return nativesDb.look(q, { limit }).map(({ item: n, missing }, i) => ({ ...(missing.length ? { partial: true, matched: asked.filter(w => !missing.includes(w)), missing } : {}), kind: 'native', id: n.name, name: n.name, aliases: n.also || [], summary: `${nativesDb.signature(n)}${n.desc ? ' — ' + n.desc : ''}`, trust: trustOf(n.name), score: 60 - i, use: `await native.${n.name}(${n.params.map((t, k) => (n.pnames && n.pnames[k]) || t).join(', ')})` }));
 }
 
 // With no explicit family, equally ranked related methods should not fill
@@ -251,18 +280,21 @@ function rankApiTies(rows,q) {
   }
   return result;
 }
-export function search(query, { kinds: only, limit = 10, game = 'VI', relax = false } = {}) {
+export function search(query, { kinds: only, limit = 10, game = 'VI', relax = false, pages = true } = {}) {
   const q = norm(query).replace(/^(?:give me (?:an? )?|(?:the )?(?:best|fastest|biggest) |spawn (?:an? )?)/, '');
   if (!q || limit <= 0) return [];
   const ws = q.split(' '), results = [];
   const acr = ws.length >= 3 ? ws.map(w => w[0]).join('') : null;
   const selected = only ? [only].flat().map(singular) : [...KINDS.filter(k => k !== 'native'), 'wiki'];
   const apiOnly=selected.length===1&&selected[0]==='api';
+  // A planning tool that only mentions the words, or has the one word asked among its tags, stands behind the calls that act
+  // on the game, unless planning is asked for. One whose name and tags hold all of several words is meant.
+  const behind = selected.includes('api') && !asksPlanning(query) ? r => r.kind === 'api' && !r.dynamic && !isCore(r.name) : () => false;
   for (const k of selected) {
     if (k === 'native') { results.push(...nativeHits(q, limit)); continue; }
     for (const r of candidates(k, ws, acr)) {
       const s = score(r, q, ws, acr, apiOnly);
-      if (s) results.push(hit(r, s));
+      if (s) results.push(hit(r, s < (ws.length > 1 ? 50 : 80) && behind(r) ? s / 100 : s));
     }
   }
   // A full question about an API ("is it visible from the camera") may have no literal
@@ -274,7 +306,7 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
       if (hits.length) return hits;
     }
   }
-  if (selected.includes('wiki') && wiki.mirrored) {
+  if (pages && selected.includes('wiki') && wiki.mirrored) {
     const related = new Map(results.filter(h => h.wikiTitle && h.score >= 135).map(h => [h.wikiTitle, h]));
     const pages = localSearch(q, { limit, game });
     for (const [title, h] of [...related].slice(0, 3)) if (!pages.some(p => p.title === title)) pages.unshift({ title, snippet: h.summary, games: [] });
@@ -313,18 +345,61 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
     }
     for (const h of by.values()) results.push({ ...h, partial: true, matched: h.words, score: Math.round(h.score * 0.5) + h.words.length * 30, words: undefined });
   }
+  if (relax && selected.includes('ped')) results.push(...lookHits(query, only !== undefined, limit));
   const ranked=results.sort((a,b)=>b.score-a.score);
   if(!apiOnly)return ranked.slice(0,limit);
   // Exact and whole-phrase matches first; a request in ordinary words is answered by the calls whose words fit it.
   const list=rankApiTies(ranked,q);
   if(list.length>=limit||!relax)return list.slice(0,limit);
-  const have=new Set(list.map(h=>h.id));
-  for(const x of rankApi(query,{limit}))if(!have.has(x.a.name)&&list.length<limit){
+  const late=list.filter(h=>h.score<1),first=list.filter(h=>h.score>=1);
+  const have=new Set(first.map(h=>h.id));
+  for(const x of rankApi(query,{limit}))if(!have.has(x.a.name)&&first.length<limit){
     const r=groups.api.find(a=>a.id===x.a.name);
-    if(r)list.push({...hit(r,Math.min(60,Math.round(x.score))),partial:true,matched:x.words});
+    if(r){first.push({...hit(r,Math.min(60,Math.round(x.score))),partial:true,matched:x.words});have.add(r.id);}
   }
-  return list;
+  const rest=late.filter(h=>!have.has(h.id));
+  // In a list with room, the last place is kept for a planning tool that the words name: it can still be found by them.
+  const tool=limit<8?null:planningFor(query,1)[0],r=tool&&!have.has(tool.name)&&groups.api.find(a=>a.id===tool.name);
+  if(r){const w=rankApi(query,{limit:400,min:1}).find(x=>x.a===tool);return [...first,...rest.filter(h=>h.id!==r.id)].slice(0,limit-1).concat({...hit(r,1),partial:true,matched:w.words});}
+  return [...first,...rest].slice(0,limit);
 }
+
+// "a woman with a hat and a tie", "which character has a look without glasses": the characters with such a Look, and which.
+// "man" and "woman" are the record's gender, not words to look for in its text.
+const sex = w => (/^(?:man|men|male|males|guy|guys|boy|boys|gentleman|gentlemen)$/.test(w) ? 'male' : /^(?:woman|women|female|females|lady|ladies|girl|girls)$/.test(w) ? 'female' : null);
+function wearers(query, pedsOnly) {
+  const ask = askedLook(query, pedsOnly);
+  if (!ask) return null;
+  const all = filterOf(ask), f = all.none ? all.nearest : all, said = norm(ask.rest).split(' '), gender = said.map(sex).find(Boolean);
+  const rest = said.filter(w => w && !sex(w) && !STOP.test(w) && !/^(?:which|who|character|characters|people|person|ped|peds|somebody|someone|look|looks|outfit|outfits|model|models|one|there)$/.test(w));
+  const pool = rest.length ? candidates('ped', rest, null).filter(r => score(r, rest.join(' '), rest)) : groups.ped, out = [];
+  for (const r of pool) {
+    if (gender && r.gender !== gender) continue;
+    const x = fitting(r.model || r.id, f);
+    if (x.hits.length) out.push({ share: x.share, r, x });
+  }
+  return { ask, all, found: out.sort((a, b) => b.share - a.share) };
+}
+function lookHits(query, pedsOnly, limit) {
+  const w = wearers(query, pedsOnly);
+  if (!w) return [];
+  const { ask, all } = w;
+  const say = JSON.stringify({ ...(ask.has.length && { has: ask.has }), ...(ask.lacks.length && { lacks: ask.lacks }) });
+  return w.found.slice(0, limit).map(({ share, r, x }) => ({ ...hit(r, 240 + share),
+    summary: `${all.none ? `${notOne(all)} ${x.hits.length} of its ${x.of} Looks have that` : `${x.hits.length} of its ${x.of} Looks fit ${say}`}, e.g. Look ${x.hits[0]}: ${Object.values(wearsOf(looksOf(r.model || r.id)[x.hits[0]])).join(', ')}`, looks: x.hits,
+    use: `const p = await spawn.ped(${JSON.stringify(r.model || r.id)}); await p.wearLook(${x.hits[0]});  // all: await looks.find(${say})` }));
+}
+
+// The same question when nobody has such a Look: said, with how many have each piece. null when it is no such question.
+export function noSuchLook(query, pedsOnly = false) {
+  const ask = askedLook(query, pedsOnly);
+  if (!ask || lookHits(query, pedsOnly, 1).length) return null;
+  const f = filterOf(ask);
+  return `By the game's files no character that fits "${query}" has a Look like that (${Object.entries(f.meant).map(([w, m]) => `${w}: ${m}`).join('; ')}). Models with a Look that has each alone: ${Object.entries(alone(ask)).map(([w, n]) => `${w} ${n}`).join(', ')}.`;
+}
+
+// Placed models without a record of their own (most pieces of buildings) whose name holds the words.
+export const placedNamed = (query, limit = 4) => (hasInstances() ? modelsMatching(words(query).map(stem), limit) : []);
 
 // ---- one filter over any kind ---------------------------------------------------------------------------------
 const lc = v => String(v ?? '').toLowerCase();
@@ -339,6 +414,12 @@ function records(kind, f) {
       .filter(r => holds(r, where) && (!f.trust || lc(r.trust).includes(lc(f.trust))));
   }
   if (kind === 'placement') return placementRows(f, where, q);
+  // facts.peds("a woman in a long red coat"): by what the Looks consist of; what nobody wears is said in missing.
+  const worn = kind === 'ped' && q ? wearers(f.query, true) : null;
+  if (worn) return select(kind, { where, near, within, sort, limit, source: worn.found.map(({ r, x }) => ({ ...r, fittingLooks: x.hits, fittingOf: x.of, fittingShare: x.share, ...(worn.all.none && { missing: worn.all.none.flatMap(n => n.missing), nearest: notOne(worn.all) }) })) }).rows;
+  // "gun shop" is a kind of place, not a name: every one of that kind, also those that only the venues know.
+  const sorted = kind === 'place' && q ? placeKind(f.query) : null;
+  if (sorted) { const of = placesOfKind(sorted, groups.place); if (of.length) return select(kind, { where, near, within, sort, limit, source: of }).rows; }
   const source = q ? candidates(kind, ws, null).map(r => [r,score(r,q,ws)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).map(x=>x[0]) : groups[kind];
   return select(kind, { where, near, within, sort, limit, source }).rows;
 }
@@ -380,9 +461,28 @@ export function holds(r, where) {
     return have === v;
   });
 }
+// The records with a value in a field, by that value: a goal is read as a few such questions, each of which else looked
+// through every record of its kind. Only finds which ones to look at; holds() decides.
+const byValue = new WeakMap();
+function withValue(rows, f, v) {
+  let of = byValue.get(rows);
+  if (!of || of.count !== rows.length) byValue.set(rows, of = { count: rows.length, fields: new Map() });
+  let at = of.fields.get(f);
+  if (!at) {
+    of.fields.set(f, at = new Map());
+    for (const r of rows) {
+      const have = f === 'tag' ? r.tags : r[f];
+      for (const k of new Set(Array.isArray(have) ? have.map(x => norm(x)) : [norm(have)])) if (at.has(k)) at.get(k).push(r); else at.set(k, [r]);
+    }
+  }
+  return at.get(norm(v)) ?? [];
+}
 // The records of a kind that satisfy a where, nearest first when asked, ordered, counted: { rows, matched, ranked }.
 export function select(kind, { where = {}, near, within, sort, limit, source, group } = {}) {
-  let rows = (source || groups[singular(kind)] || []).filter(r => holds(r, where));
+  let rows = source || groups[singular(kind)] || [];
+  // Not a name, which a part of it finds too, and not what the running game tells and changes.
+  const plain = !source && Object.keys(where).find(f => typeof where[f] === 'string' && f !== 'name' && !FIELDS[singular(kind)]?.[f]?.live);
+  rows = (plain ? withValue(rows, plain, where[plain]) : rows).filter(r => holds(r, where));
   if (near) {
     rows = rows.filter(r => typeof r.x === 'number').map(r => ({ ...r, distanceM: Math.round(Math.hypot(r.x - near[0], r.y - near[1])) }))
       .filter(r => r.distanceM <= (within ?? Infinity)).sort((a, b) => a.distanceM - b.distanceM);
@@ -688,14 +788,27 @@ export function readQuestion(goal) {
 // ("a giant duck", "with dolphins"), not as something to do ("duck behind the car").
 const MADE_WITH = { ped: 'spawn.ped', vehicle: 'spawn.vehicle', object: 'spawn.model', weapon: 'me.give' };
 let nouns = null;
-export function callsForThings(goal) {
-  if (!nouns) {
-    nouns = new Map();
-    for (const kind of Object.keys(MADE_WITH)) for (const r of groups[kind] || []) for (const w of new Set(words([r.name, ...(kind === 'ped' || kind === 'weapon' ? r.aliases || [] : [])].join(' ').replace(/_/g, ' ')))) {
-      if (w.length < 4 || /\d/.test(w)) continue;
-      const k = stem(w), c = nouns.get(k) || {}; c[kind] = (c[kind] || 0) + 1; nouns.set(k, c);
-    }
+function catalogued() {
+  if (nouns) return nouns;
+  if (built && (nouns = keptOf('nouns'))) return nouns;
+  nouns = new Map();
+  for (const kind of Object.keys(MADE_WITH)) for (const r of groups[kind] || []) for (const w of new Set(words([r.name, ...(kind === 'ped' || kind === 'weapon' ? r.aliases || [] : [])].join(' ').replace(/_/g, ' ')))) {
+    if (w.length < 4 || /\d/.test(w)) continue;
+    const k = stem(w), c = nouns.get(k) || {}; c[kind] = (c[kind] || 0) + 1; nouns.set(k, c);
   }
+  return built ? keep('nouns', nouns) : nouns;
+}
+// A word no list of everyday words has ("cheetah", "wheelbarrow") is the kind of thing the catalogues have most of under it.
+const IDEA_OF = { ped: 'person', vehicle: 'vehicle', object: 'thing', weapon: 'weapon' };
+useCatalogue(w => {
+  if (!built) return null;
+  const c = catalogued().get(stem(w));
+  if (!c) return null;
+  const most = Math.max(...Object.values(c));
+  return Object.entries(c).filter(([k, n]) => n * 3 >= most || (k !== 'object' && n * 12 >= most)).map(([k]) => IDEA_OF[k]);
+});
+export function callsForThings(goal) {
+  catalogued();
   const w = words(goal), out = [];
   w.forEach((x, i) => {
     const known = nouns.get(stem(x));
@@ -721,16 +834,111 @@ function overlap(goalToks, text) {
 // scripts: what the game's decompiled scripts hold about it ({ hits: [{ script, match, via }] } or { missing }) }.
 // Gives { text }: what to call, with what, and what to know first. Every part comes from the records.
 //
-// The answer is at most LIMIT characters, so the order of its parts is a ranking of what an agent must not miss:
+// The calls that lead come in full, as help("name") prints them: fresh agents looked each one up again otherwise, two or three
+// more requests for every goal (tools/check/check-lookups.mjs). The other parts share LIMIT characters, so their order is a
+// ranking of what an agent must not miss:
 //   1. the game as it is now                    2. the plan: every label the goal carries, with the engine call for each
 //   3. the answer itself when the data holds it 4. the things the goal names
 //   5. the language's current calls             6. a written recipe
 //   7. natives and the wiki, when nothing above covers the goal
 const LIMIT = 2450;
+// How much of a call's text comes with it, by its place in the list: the first is nearly always the one that is meant.
+const TEXT = [1600, 900, 600, 350, 350], TEXT_STEPS = 800;
+// What the first call of the plan counts for beside a score of rankApi, where one clear word of a goal gives about ten.
+const PLAN_WORTH = 8;
+// Whole sentences of a text up to n characters; what is left out is said by the dots.
+function sentences(text, n) {
+  if (text.length <= n) return text;
+  const ends = [...text.slice(0, n).matchAll(/[.;:](?= )/g)], at = ends.at(-1)?.index;
+  return (at > n / 3 ? text.slice(0, at + 1) : text.slice(0, n).replace(/\s+\S*$/, '')) + ' ...';
+}
 const cut = (text, n) => (text.length <= n ? text : text.slice(0, Math.max(0, n - 3)).replace(/\s+\S*$/, '') + '...');
 
-export function orient(goal, { limit = 6, now, near, scripts } = {}) {
-  const q = norm(goal);
+// The things a goal names, by the names the game takes: agents looked up "barrel", "diner" or "white sneakers" one by one.
+const NAMED = ['place', 'vehicle', 'ped', 'object', 'weapon', 'radio', 'weather'], NO_NAME = new Set(('car cars truck guy guys man men woman women people person everyone everybody someone friend camera photo picture video clip film shot screen game time day night morning minute second hour street road city town thing stuff way side front back top left right door window light music song sound text line name word story mission money police cop cops star player character jason lucia vice fight ' +
+  'height foot feet use eye eyes minute minutes hour hours second seconds day week end long corner list middle bit radio station off hide change shoes shoe clothes hat hats build drive walk run play save start stop keep turn put set make give take show tell let get come back circle row line crowd smoke fire scene ending game tank level half home house room floor roof wall ' +
+  'air engine sun sea world fit like clear keys kid chase brother wheels neck drive screen camera song radio music photo picture video shot ammo gun weapon head hand face body look color colour red blue green yellow white black pink big small new old fast slow high low little lot good real whole last next first two three four five six seven eight nine ten').split(' '));
+const BEFORE_NOUN = /^(?:an?|the|my|his|her|their|our|your|this|that|these|those|some|any|every|each|one|two|three|four|five|six|seven|eight|nine|ten|dozen|\d+|of|with|like|to|by|near|nearest|as|on|at)$/;
+// The part of a model's name that says what it is: "prop_am_barrel_biohazard_01a" is a barrel, "mint_ut_electricbox_corner_01a" no corner.
+const headOf = name => norm(name.replace(/^(?:cvar_|prefab_|prop_|mint_|am_|ma_|ut_|ic_|ld_|ext_|int_|cr_|by_)+/, '').replace(/_/g, ' ')).split(' ')[0];
+function namesIn(goal) {
+  const q = norm(goal), words = q.split(' '), wear = /\b(?:wear|wears|wearing|dress|put on|clothes|outfit|shirt|shoes?|sneakers|jacket|hats?|glasses|sunglasses|trousers|pants|jeans|suit|coat|boots?|hoodie|cap|tie|raincoats?|socks|gloves|mask)\b/.test(q), out = [], none = [], used = new Set();
+  const usable = w => w && w.length > 2 && !/^(?:him|her|she|his|them|they|you)$/.test(w) && !STOP.test(w), noun = w => usable(w) && !NO_NAME.has(w) && !NO_NAME.has(stem(w));
+  // A noun stands after an article, a number or a word that points, with at most one word between.
+  const pointed = i => words.length < 4 || typeOf(words[i]) === 'animal' || BEFORE_NOUN.test(words[i - 1] || '') || (BEFORE_NOUN.test(words[i - 2] || '') && usable(words[i - 1]));
+  const phrases = [...words.slice(0, -1).map((w, i) => (usable(w) && !/^(?:drive|give|make|put|have|build|drop|throw|take|play|hold|let)$/.test(w) && usable(words[i + 1]) && (noun(words[i + 1]) || noun(w) && typeOf(words[i + 1])) && pointed(i) ? [w, words[i + 1]] : null)), ...words.map((w, i) => (noun(w) && pointed(i) ? [w] : null))].filter(Boolean);
+  for (const p of phrases) {
+    if (out.length >= 5) break;
+    if (p.some(w => used.has(w))) continue;
+    const text = p.join(' '), last = stem(p.at(-1));
+    // "to the beach": a place before the people who are called after it.
+    const goes = new RegExp(`\\b(?:to|at|on|near|over|from|by) (?:the |my |a )?(?:\\w+ )?${text}\\b`).test(q);
+    const hits = [...(goes ? search(text, { kinds: 'place', limit: 40 }) : []), ...search(text, { kinds: wear ? ['clothing', ...NAMED] : NAMED, limit: 12 })].filter(h => {
+      if (h.partial || /^(?:unnamed|0x|mint_widget)/i.test(h.name)) return false;
+      // A couch is no person of that name, and a boat no trailer for one.
+      if (h.kind === 'ped' && /^(?:thing|place|vehicle)$/.test(typeOf(p.at(-1)) ?? '') || h.kind === 'vehicle' && /trailer|dolly/i.test(h.name) && !/trailer|dolly/.test(q)) return false;
+      if (h.score >= 145 || p.length > 1 && h.score >= 90 && h.kind !== 'place') return true;
+      const own = norm(h.name.replace(/_/g, ' ')).split(' ').map(x => stem(x));
+      if (h.kind === 'object') return stem(headOf(h.name)) === stem(p[0]) || stem(headOf(h.name)) === last;
+      if (h.kind === 'place') return own.at(-1) === last;
+      return h.kind === 'vehicle' ? own.includes(last) || h.score >= 90 && !own.some(x => x.startsWith(last)) && (h.aliases || []).some(a => { const l = norm(a).split(' ').map(x => stem(x)); return l.length <= 2 && l.at(-1) === last; }) : p.every(w => own.includes(stem(w)));
+    });
+    // What is to be there and is in none of the lists is said too: agents searched for it to be sure.
+    if (!hits.length) { if (missing(p, text)) { none.push(text); p.forEach(w => used.add(w)); } continue; }
+    const kind = hits[0].kind, same = [...new Map(hits.filter(h => h.kind === kind).map(h => [h.name, h])).values()].slice(0, 3);
+    p.forEach(w => used.add(w));
+    out.push(`${text}: ${kind} ${same.map(h => JSON.stringify(h.name)).join(', ')}${kind === 'object' ? `  await spawn.model(${JSON.stringify(same[0].name)})` : same[0].use ? '  ' + cut(same[0].use.replace(/\s*\/\/.*$/s, ''), 90) : ''}`);
+  }
+  if (none.length) out.push(`${none.slice(0, 4).map(x => JSON.stringify(x)).join(', ')}: nothing in the game goes by that name (its models, vehicles, people, places and clothes were searched). Take what comes near, or build it: prefab.build puts props together, mesh.spawn makes a shape`);
+  return out;
+}
+// A thing that is to be made or put somewhere, and that no list of the game has under a name like it.
+const LOOKS = /^(?:\w+(?:est|ing)|\d+|huge|big|giant|tiny|small|tall|old|new|nice|low|high|red|blue|green|yellow|pink|black|white|orange|purple|gold|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|few|more|our|whole|same|bit|son|people|drive)$/;
+function missing(p, text) {
+  const last = p.at(-1); if (LOOKS.test(last)) return false;
+  const thing = typeOf(last) === 'thing' || p.length > 1 && /^(?:stand|castle|cart|machine|rack|booth|stall|balloon)$/.test(last);
+  return thing && (p.length < 2 || !LOOKS.test(p[0])) && !search(text, { kinds: [...NAMED, 'clothing', 'animation'], limit: 1, relax: false, pages: false }).some(h => h.score >= 65);
+}
+// Calls a request needs besides the ones it asks for: what is there already has to be found, and a rule needs a condition.
+function helpersFor(goal, rule) {
+  const g = norm(goal), out = [];
+  if (rule) out.push('cond', 'until', 'events.next');
+  if (/\b(?:that|those|this|these|every(?:one|body)?|all|nearest|closest|nearby|around|near me|they|him|her|his|guy|guys|npcs?|pedestrians?|crowd|people|cops|traffic)\b/.test(g)) out.push('world.scan');
+  if (/\b(?:lucia|jason)\b/.test(g)) out.unshift('me.switchTo');
+  if (/\b(?:i placed|you (?:placed|made|spawned|put)|last thing|from before|earlier|again)\b/.test(g)) out.push('world.find');
+  if (/\b(?:film|video|record|clip|movie|trailer|shot)\b/.test(g)) out.push('capture.clip');
+  return out.slice(0, 3);
+}
+// Every call by name, area by area. When the words of a goal lead nowhere, whoever asked picks better from this than any guess at
+// the nearest area does ("a baseball bat" shared its letters with doors).
+const allNames = given => 'All calls by name. Pick what does it, then help("one, another") prints those in full, or help("people") lists an area with what each does:\n' +
+  AREAS.map(([id]) => `  [${id}] ${areaNames(id, given)}`).join('\n');
+
+// The request as one script (lang/recipe): { script, calls, unsure, whole? }, or null when it asks for nothing to be done.
+export function recipeOf(goal) {
+  const best = new Map(), look = (words, kind) => { const k = kind + ':' + words; if (!best.has(k)) best.set(k, search(words, { kinds: [kind], limit: 1, pages: false })[0] ?? null); return best.get(k); };
+  const w = writeScript(goal, { ...rankedSteps(goal), search: look });
+  return w && { ...w, open: w.open ?? [] };
+}
+// How a script is given: what it does, what is left to settle, and that nothing else has to be looked up when nothing is.
+function scriptText(w) {
+  return `${w.whole ? `Script: the whole request in one description for ${w.whole}` : 'Script for the whole request'} (written from the reference, not run yet)${w.background ? '. It takes long or waits for something: run it with background: true' : ''}:\n` +
+    w.script.split('\n').map(l => '    ' + l).join('\n') +
+    `\n  Calls in it, in the order of the steps: ${(w.order ?? w.calls).join(', ')}` +
+    (w.unsure.length ? '\n  To settle:\n' + w.unsure.map(u => '    - ' + u).join('\n') : '') +
+    (w.open.length ? '' : `\n  ${w.unsure.length ? 'Everything else is settled' : 'Every step is in it'}: no call in it has to be looked up again.`);
+}
+// Beside a script: what a step that is open could use stands in full, the calls of the script and the next best with a line each.
+function shortCalls(entries, its, script) {
+  const open = new Set(script.open.flatMap(o => o.fits)), full = entries.filter(a => open.has(a.name.split(' ')[0]) && !its.includes(a)).slice(0, 5), row = entries.filter(a => its.includes(a) || full.includes(a)), rest = entries.filter(a => !row.includes(a)).slice(0, 6);
+  const say = (a, n, eg) => `  ${a.sig}${a.returns && !/^(?:void|class)$/.test(a.returns) ? '  -> ' + cut(a.returns, 200) : ''}${worksWithoutGame(a.name) ? ' ' + NO_GAME : ''}\n      ${sentences(a.summary.replace(/\s+/g, ' '), n)}${eg && a.example && a.example.length <= 420 ? '\n      e.g. ' + a.example : ''}`;
+  // Of one step the call that does it leads, not what is made for it.
+  const own = script.order?.length > 1 && !script.whole && !script.open.length && new Set(script.how?.map(h => h[0])).size === 1 && !/^spawn/.test(script.how[0][0]) ? [...row].sort((a, b) => /^spawn/.test(a.name) - /^spawn/.test(b.name)) : row;
+  return `Calls (current API), ${row.length > 1 ? 'in the order of the steps, then others near it' : 'best first'}. With "..." at its end a text goes on in help("name"):\n` + [...own.map(a => (full.includes(a) ? say(a, 500, true) : say(a, 220))), ...rest.map(a => line(a))].join('\n');
+}
+export function orient(asked, { limit = 6, now, near, scripts } = {}) {
+  // What the game does not have is said with the nearest that it has, and the calls are looked up for that.
+  const gone = asksPlanning(asked) || cannot(asked) ? null : absent(asked), goal = gone?.goal ?? asked, q = norm(goal);
   if (!q) return { text: 'No goal supplied.' };
   const toks = [...new Set(q.split(' ').filter(w => !STOP.test(w)).map(stem))];
   const keyQuery = q.split(' ').filter(w => !STOP.test(w)).join(' ') || q;
@@ -741,6 +949,20 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
   const put = (key, text, opts = {}) => { if (text) sections.push({ key, text, ...opts }); };
   let found = 0;  // parts that say something about this goal (the plan and the fallback line do not count)
 
+  // 1b. What cannot be done is said before anything else, with what comes nearest instead of calls that only sound like it.
+  const steps = stepsIn(goal), no = asksPlanning(goal) ? null : cannot(goal) || (steps.length > 1 ? steps.map(cannot).find(Boolean) : null);
+  if (no && steps.length < 2) {
+    const text = `Not possible: ${no.why}.\nWhat comes near: ${no.say}.`, near = no.near.map(n => byName.get(n)).filter(Boolean);
+    return { text: [now, text, 'Calls (current API; help("name") prints one in full), for what comes near:\n  ' + near.map(a => cut(a.sig, 200)).join('\n  ')].filter(Boolean).join('\n'), sure: true, not: no.name };
+  }
+  if (no) put('limit', `Not possible in this: ${no.why}. What comes near: ${no.say}.`);
+
+  const rule = asksPlanning(goal) ? null : ruleOf(goal);
+  if (gone) put('absent', gone.things.map(t => t.say).join('\n'), { whole: true });
+  if (rule) put('rule', triggerText(rule.when, rule.then), { whole: true });
+  const ways = asksPlanning(goal) ? [] : waysFor(goal);
+  if (ways.length) put('ways', ways.map(w => w.say).join('\n') + (ways.some(w => /native\./.test(w.say)) ? '\n(Natives named here are known by their description and not tried yet: read back or look whether it worked, and say so.)' : ''), { whole: true });
+
   // 2. The plan: what the goal asks for, as labels and constraints, each with the call that does it directly.
   const plan = planFor(goal);
   const routes = sceneRoutes(goal, plan, API);
@@ -750,13 +972,17 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
     const c = plan.constraints;
     const said = [c.count ? `count ${c.count}` : null, c.formation ? `formation ${c.formation}` : null, c.spacing ? `spacing ${c.spacing} m` : null,
       c.facing !== undefined ? `facing ${c.facing}` : null, c.calm ? 'stay put and calm' : null, c.look ? `look "${c.look}"` : null, c.who ? `character ${c.who}` : null].filter(Boolean);
-    const remaining = plan.steps.filter(s => !routes.replaced.has(s.tag));
+    // A label is read from single words ("red numbers" for paint): with several steps, or a rule, the ones that no step's own call
+    // speaks for are left out.
+    const spoken = rule || steps.length > 1 ? new Set((rule ? stepsIn(rule.then) : steps).flatMap(s => rankApi(s, { limit: 3 }).map(x => x.a))) : null;
+    const remaining = plan.steps.filter(s => !routes.replaced.has(s.tag) && (!spoken || s.apis.some(n => spoken.has(commandEntry(API, n)))));
+    if (!remaining.length && !routed) plan.tags.length = 0;
     const head = routed ? 'Scene leads (not executed; game.routes(goal) for full paths and local recipes)' :
       'Plan [' + plan.tags.join(' + ') + ']';
     const many = routed || plan.steps.length >= 4 || (plan.sketch && plan.steps.length >= 3);
-    const steps = [...routeLines(routes), ...remaining.map(s => many ? s.brief : s.hint)].slice(0, 7);
-    put('plan', [head + (said.length ? ': ' + said.join(', ') : '') + (routed ? ':' : '. Engine calls, one script:'),
-      ...steps.map(s => '  - ' + s), ...(plan.sketch ? ['  Sketch:\n' + plan.sketch.split('\n').map(l => '    ' + l).join('\n')] : [])].join('\n'));
+    const lines = [...routeLines(routes), ...remaining.map(s => many ? s.brief : s.hint)].slice(0, 7);
+    if (lines.length) put('plan', [head + (said.length ? ': ' + said.join(', ') : '') + (routed ? ':' : '. Engine calls, one script:'),
+      ...lines.map(s => '  - ' + s), ...(plan.sketch ? ['  Sketch:\n' + plan.sketch.split('\n').map(l => '    ' + l).join('\n')] : [])].join('\n'));
     const calls = [...routes.paths.map(p => p.use), ...remaining.flatMap(s => s.apis),
       ...routes.paths.flatMap(p => [...p.before, ...p.verify, p.undo].filter(Boolean))];
     for (const a of calls) wantApi(commandEntry(API, a)?.name || a, 'plan');
@@ -776,6 +1002,8 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
     if (KIND_USE[kind]) wantApi(KIND_USE[kind]({ id: '', name: '' }).replace(/^await /, '').split('(')[0]);
   }
   const named = [];
+  // Read as "all people, minus every word you said": that answers nothing.
+  const empty = Q => Q.unread.length > 0 && (!!rule || Q.unread.length > 5 || !Q.explicit && (Q.unread.length > 3 || !Q.field && !Q.groups && !Object.keys(Q.where).length));
   const rest = String(goal).replace(/[A-Za-z]\w*(?:\.[A-Za-z]\w*)+/g, n => {
     const a = operations.get(n) || byName.get(n) || byName.get(n[0].toUpperCase() + n.slice(1));
     if (a) named.push(a);
@@ -793,6 +1021,7 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
     const unread = queries[0].unread.flatMap(u => norm(u).split(' ')).map(apiStem);
     if (unread.some(w => best.words.includes(w)) && (best.phrase || best.score >= 18)) queries = [];
   }
+  queries = queries.filter(Q => !empty(Q));
   for (const Q of queries) {
     const F = FIELDS[Q.kind] || {};
     const unit = Q.field && F[Q.field] && F[Q.field].unit ? ' ' + F[Q.field].unit : '';
@@ -821,15 +1050,19 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
     const value = same + phrase + (share >= 2 ? share * 2 : share && toks.length <= 2 ? 2 : 0);
     return { r, value };
   }).filter(x => x.value >= 4).sort((a, b) => b.value - a.value);
-  const written = scored[0]?.r;
+  const written = rule ? null : scored[0]?.r;
   const example = written;
   if (written) for (const a of written.api || []) wantApi(a);
 
   // 4. Things the goal names.
   const leftover = acts ? norm(withoutActions(goal, plan.tags)).split(' ').filter(w => w && !STOP.test(w)).join(' ') : '';
   const thingQuery = example?.query && !queries.length ? example.query : leftover || keyQuery;
-  const hits = search(thingQuery, { limit: Math.max(limit, 8) });
-  const whole = search(leftover || q, { limit: 4 }).filter(h => h.score >= 130);
+  // The wiki's pages are no things, and looking there was half the time of an answer. They count where they push a weak match
+  // (68 is what a page about this game gets) or the last ones off the list, and below, where they are shown.
+  const most = Math.max(limit, 8);
+  let hits = search(thingQuery, { limit: most, pages: false });
+  if (hits.some((h, i) => THINGS.includes(h.kind) && h.score >= 65 && (h.score <= 68 || h.score <= 124 && i >= most - 5))) hits = search(thingQuery, { limit: most });
+  const whole = search(leftover || q, { limit: 4, pages: false }).filter(h => h.score >= 130);
   const things = [...whole, ...hits].filter((h, i, l) => l.findIndex(x => x.kind === h.kind && x.id === h.id) === i)
     .filter(h => THINGS.includes(h.kind) && h.score >= (queries.length ? 130 : 65));
   const top = things[0]?.score ?? 0;
@@ -860,29 +1093,78 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
   // The calls whose own words fit the goal (api_search.mjs) are taken in turn with those: a plan's first call leads,
   // and what a half-read query brought in comes after them.
   const best5 = rankApi(goal, { limit: 5, extra }),
+    // A single scene lead that the words themselves do not speak for ("fix me" is no check of a scene) leads nothing.
+    led = routed && (routes.paths.length > 1 || !best5[0]?.core || best5[0].score < 30 || best5.slice(0, 3).some(x => routes.paths.some(p => commandEntry(API, p.use) === x.a))),
     // What a scene lead stands in for (a car built of props has no paint job) is not offered beside it.
     replaced = new Set(plan.steps.filter(s => routes.replaced.has(s.tag)).flatMap(s => s.apis)),
     // Asked for in just these words, with nothing of the goal left over: that call leads, whatever else was made of it.
     exact = best5.filter(x => x.phrase && x.whole && x.said > 1).map(x => x.a),
-    ranked = best5.filter(x => !routed || ((x.phrase || x.whole) && !replaced.has(x.a.name))).map(x => x.a);
+    ranked = best5.filter((x, i) => !led || ((x.phrase || x.whole || (i === 0 && x.core)) && !replaced.has(x.a.name))).map(x => x.a);
   const asEntry = n => operations.get(n) || byName.get(n) || byName.get(n.split('.')[0]) || API.find(a => a.sig.includes('.' + n.split('.').pop() + '('));
   const uncertain = queries.some(Q => Q.unread.length);
   const lead = [], after = [];
   for (const [n, why] of apis) (why === 'plan' || !uncertain ? lead : after).push(asEntry(n));
   const turns = [];
   for (let i = 0; i < Math.max(lead.length, ranked.length); i++) turns.push(lead[i], ranked[i]);
-  const entries = [...named, ...exact.slice(0, 2), ...turns, ...after].filter(Boolean).filter((a, i, l) => l.indexOf(a) === i).slice(0, 8);
-  // A long signature is cut to the room there is, never the list: every call named stays visible, and help(name)
-  // prints one in full.
-  const callsHead = 'Calls (current API; help("name") prints one in full):';
-  const callsFor = room => {
-    const width = Math.max(70, Math.min(260, Math.floor((room - callsHead.length) / entries.length) - 3));
-    return callsHead + '\n  ' + entries.map(a => cut(`${a.sig}${a.returns && a.returns !== 'void' && a.returns !== 'class' ? '  -> ' + a.returns : ''}`, width)).join('\n  ');
-  };
-  if (entries.length) put('calls', callsFor(LIMIT), { fit: callsFor, reserve: Math.min(700, 80 + entries.length * 100) });
+  // A label of the plan names a whole kind of request, the words name the call: what both speak for leads, then what the
+  // words say clearly. A scene lead keeps its order: that is a path, not a list.
+  if (!led && lead.length && ranked.length) {
+    const said = new Map(rankApi(goal, { limit: 60, min: 1, extra }).map(x => [x.a, x.score])), at = new Map();
+    lead.forEach((a, i) => { if (a && !at.has(a)) at.set(a, PLAN_WORTH / (1 + i / 2)); });
+    const worth = a => (said.get(a) || 0) + (at.get(a) || 0);
+    turns.sort((a, b) => (b ? worth(b) : 0) - (a ? worth(a) : 0));
+    // The plan's first two calls stay among the first five, whatever the words weigh.
+    const order = [...new Set(turns.filter(Boolean))], kept = [...new Set(lead.filter(Boolean))].slice(0, 2);
+    for (const a of kept.reverse()) if (order.indexOf(a) > 4) { order.splice(order.indexOf(a), 1); order.splice(3, 0, a); }
+    turns.splice(0, turns.length, ...order);
+  }
+  // A request of several steps: a call for each, in the order they are needed, before anything else that was made of it.
+  const stepped = !routes.gaps.length && best5.some(x => x.step) ? rankApi(goal, { limit: 7, extra }).filter(x => x.step).map(x => x.a) : [];
+  // "Every time X, do Y": what watches for X, then the calls for Y, which the words of X would drown otherwise.
+  if (rule && !routed && !question) {
+    stepped.length = 0;
+    const watch = best5.map(x => x.a).find(a => /^(?:game\.(?:when|every)|events\.next)$/.test(a.name)) || byName.get('game.when'), did = rankApi(rule.then, { limit: 6 }), each = did.filter(x => x.step);
+    // what is done at once comes first, then the watching
+    stepped.push(...(rule.before ? stepsIn(rule.before).slice(0, 2).map(b => rankApi(b, { limit: 1 })[0]?.a).filter(Boolean) : []), watch, ...(each.length ? each : did.slice(0, 2)).map(x => x.a).filter(a => a !== watch).slice(0, 4));
+  }
+  const entries = [...named, ...stepped, ...exact.slice(0, 2), ...turns, ...after].filter(Boolean).filter((a, i, l) => l.indexOf(a) === i).slice(0, 8);
+  // When no call clearly fits, that is said first and all calls are named: a guess from a few shared words sends an agent the wrong
+  // way. Clear is: a call that people ask for in just these words, most of the goal's words in it, a written recipe, or a
+  // question about the data that was read whole.
+  // A plan or a scene lead is one reading of the goal and the words are another: they have to name a call in common.
+  const best0 = best5[0], share = best0 ? best0.words.length / Math.max(1, best0.said) : 0, agree = lead.some(a => best5.slice(0, 3).some(x => x.a === a));
+  const sure0 = named.length || gone || ways.length || rule || stepped.length > 1 || question || example || queries.some(Q => !Q.unread.length) || (best0?.phrase && share >= 0.6) || (best0?.whole && best0.said > 1) || ((acts || routed) && agree);
+  // The request as one script. One of a single step stands only where its call is the first one found: two answers that differ help nobody.
+  const made = question || named.length || (routes.gaps.length || routes.replaced.size) && !rule ? null : recipeOf(goal), its = made ? made.calls.map(asEntry).filter((a, i, l) => a && l.indexOf(a) === i) : [];
+  const script = made && (made.whole || made.background || steps.length > 1 || entries.slice(0, 3).some(e => its.includes(e))) ? made : null;
+  if (script) {
+    // The script stands in for the plan, the rule and the leads; its calls come first, in its order, then those for a step it left open.
+    const row = (script.row ?? script.calls).map(asEntry).filter(Boolean), open = row.filter(a => !its.includes(a));
+    entries.splice(0, entries.length, ...[...row, ...entries].filter((a, i, l) => l.indexOf(a) === i).slice(0, its.length + open.length + 6));
+    for (const key of ['plan', 'rule', ...(script.open.length ? [] : ['query', 'things'])]) { const i = sections.findIndex(x => x.key === key); if (i >= 0) sections.splice(i, 1); }
+    put('script', scriptText(script), { whole: true });
+  }
+  // Those that lead in full: one for each step of a request, else five, or two when they are a guess. The others with a line each.
+  const sure = sure0 || !!script;
+  const whole3 = stepped.length ? Math.min(6, Math.max(4, stepped.length + named.length)) : sure ? 5 : 2;
+  const callsText = script ? shortCalls(entries, its, script) : (sure ? 'Calls (current API), best first.' : 'Calls (current API) that share words with it, perhaps not what is meant: all calls are named at the end.') + ' With "..." at its end a text goes on in help("name"); what has none is complete, do not look it up again:\n' +
+    entries.map((a, i) => {
+      const free = worksWithoutGame(a.name) ? ' ' + NO_GAME : '';
+      if (i >= whole3) return line(a);
+      return `  ${a.sig}${a.returns && a.returns !== 'void' && a.returns !== 'class' ? '  -> ' + cut(a.returns, 320) : ''}${free}\n      ${sentences(a.summary.replace(/\s+/g, ' '), stepped.length ? (i < stepped.length ? TEXT_STEPS : 250) : TEXT[i])}${a.example && a.example.length <= 420 ? '\n      e.g. ' + a.example : ''}`;
+    }).join('\n');
+  if (entries.length) put('calls', callsText, { whole: true });
+
+  const names = question || script && !script.open.length || asksPlanning(goal) ? [] : namesIn(goal);
+  if (names.length) put('names', 'Names the game has for it, ready to use:\n' + names.map(n => '  ' + n).join('\n'), { whole: true });
+  const beside = script ? [] : helpersFor(goal, !!rule).map(n => byName.get(n)).filter(a => a && !entries.slice(0, whole3).includes(a));
+  if (beside.length) put('beside', 'Often needed beside them:\n' + beside.map(a => `  ${cut(a.sig, 420)}${a.returns && a.returns !== 'class' ? '  -> ' + cut(a.returns, 200) : ''}\n      ${sentences(a.summary.replace(/\s+/g, ' '), 220)}`).join('\n'), { whole: true });
+
+  const tools = script ? [] : planningFor(goal).filter(a => !entries.includes(a));
+  if (tools.length) put('tools', `Offline planning tools with these words ${NO_GAME}: ${tools.map(a => a.name).join(', ')}`);
 
   // 6. A written recipe.
-  if (written) {
+  if (written && !script) {
     put('recipe', `Script (written, not a record of a run): ${written.name} — ${written.summary}\n  ${written.use}`);
     found++;
   }
@@ -890,20 +1172,20 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
   // 7. Natives, when nothing above covers the goal well.
   const covered = !!(scripts && scripts.hits && scripts.hits.length);  // the game's own scripts answer it
   const thin = !example && !queries.length && !shown.length && !covered && !question;
-  if (nativesDb && (thin || /\bnative/.test(q))) {
+  if (nativesDb && !(script && !script.open.length) && (thin || /\bnative/.test(q))) {
     const nh = nativesDb.search(toks.join(' '), 5).concat(toks.length > 1 ? nativesDb.search(toks.slice(0, 2).join(' '), 3) : []).filter((n, i, l) => l.indexOf(n) === i).slice(0, 5);
     if (nh.length) { put('natives', 'Natives:\n  ' + nh.map(n => `${nativesDb.signature(n)}  {${trustOf(n.name)}}`).join('\n  ')); found++; }
   }
 
   // The wiki.
-  if (!queries.length && !example && !shown.length && !covered && !question) {
+  if (!queries.length && !example && !shown.length && !covered && !question && !ways.length && /^(?:who|what|when|where|why|how|which|is|are|does|do|did|can|could|was|were|any)\b|\?/.test(String(goal).trim().toLowerCase())) {
     // Pages about GTA VI only: the wiki covers every GTA, and another game's facts are not this game's.
-    const articles = hits.filter(h => h.kind === 'wiki' && h.score >= 60);
+    const articles = search(thingQuery, { limit: most }).filter(h => h.kind === 'wiki' && h.score >= 60);
     if (!articles.length && wiki.mirrored) articles.push(...localSearch(toks.slice(-3).join(' '), { limit: 4 }).filter(w => w.games.includes('VI')).slice(0, 2).map(w => ({ name: w.title, summary: w.snippet })));
     for (const a of articles.slice(0, 2)) { put('wiki', `Wiki ${a.name} — ${String(a.summary).replace(/\s+/g, ' ').slice(0, 175)}  (wiki.page(${JSON.stringify(a.name)}))`); found++; }
   }
 
-  if (!found && !acts && !routed) put('none', 'No direct catalog or script match for those words. That means "not indexed under these words", not "not in the game": try other words with facts.find(), native.find() or wiki.search().');
+  if (entries.length) { /* the calls speak for themselves: told that nothing matched, agents search on */ } else if (!found && !acts && !routed) put('none', 'No direct catalog or script match for those words.' + (/[^\x00-\u024f\u2000-\u2bff\ufe0f\u{1f000}-\u{1ffff}]/u.test(goal) ? ' help reads English: ask again with the request translated.' : '') + ' That means "not indexed under these words", not "not in the game": try other words with facts.find(), native.find() or wiki.search().');
   else if (!found) put('none', 'No catalog record matched the remaining words: the plan above is what the language offers for it; facts.find() / scripts.search() look further.');
 
   // Assemble within the limit: parts in order while they fit; a part that does not fit whole is cut at a word.
@@ -912,23 +1194,16 @@ export function orient(goal, { limit = 6, now, near, scripts } = {}) {
   if (now) out.push(now);
   for (let i = 0; i < sections.length; i++) {
     const part = sections[i];
-    // Room that parts still to come have asked to be kept (the calls), so an earlier part cannot take all of it.
-    const kept = sections.slice(i + 1).reduce((n, p) => n + (p.reserve || 0), 0);
-    const room = LIMIT - used - (part.reserve ? 0 : Math.min(kept, Math.max(0, LIMIT - used - 400)));
-    const all = LIMIT - used;
-    if (all < 80) break;
-    let text = part.text;
-    if (part.fit && text.length > all) text = part.fit(all);
-    if (text.length > (part.fit ? all : room)) text = cut(text, part.fit ? all : room);
+    // The calls are never cut and take nothing from the others.
+    if (part.whole) { out.push(part.text); continue; }
+    const room = LIMIT - 700 - used;
+    if (room < 80) continue;
+    const text = cut(part.text, room);
     out.push(text);
     used += text.length + 1;
   }
-  // The names of all calls are added when no call clearly fits: a guess from a few shared words sends an agent the wrong
-  // way, and the list is short. Clear is: a call that people ask for in just these words, most of the goal's words in it, a
-  // written recipe, or a question about the data that was read whole.
-  // A plan or a scene lead is one reading of the goal and the words are another: they have to name a call in common.
-  const best0 = best5[0], share = best0 ? best0.words.length / Math.max(1, best0.said) : 0, agree = lead.some(a => best5.slice(0, 3).some(x => x.a === a));
-  const sure = named.length || question || example || queries.some(Q => !Q.unread.length) || (best0?.phrase && share >= 0.6) || (best0?.whole && best0.said > 1) || ((acts || routed) && agree);
-  if (!sure) out.push('Not sure these are what is meant. Everything the language does in the running game (help("Name.call") prints one):\n  ' + callIndex());
+  if (!sure) out.push(allNames(entries));
+  // Agents sent two to four lookups side by side for what this leaves open: names to help, things to find.
+  if (entries.length && !question && !(script && !script.open.length && !script.unsure.length)) out.push('If a call or a thing is still missing, one lookup answers all of it, names before the semicolon, words to search for after it: help("Name.one, Name.two; a thing; words for a native").');
   return { text: out.join('\n'), sure: !!sure };
 }

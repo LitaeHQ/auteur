@@ -57,7 +57,7 @@ deterministic topological order, **not** a trusted file/receipt check. The CLI
 then checks actual files against all those digests:
 
 ```sh
-node tools/pack-delivery-bag.mjs --spec delivery.json --out cut-07.tar
+node tools/post/pack-delivery-bag.mjs --spec delivery.json --out cut-07.tar
 ```
 
 The archive has no source absolute paths, current timestamps, links or

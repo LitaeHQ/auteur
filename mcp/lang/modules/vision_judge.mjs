@@ -8,6 +8,7 @@ import { decodePng } from './capture.mjs';
 import { axesFromRotation, obbCorners } from './spatial.mjs';
 import { claimsOf, expected } from '../judge/sentence.mjs';
 import { measure, decide, conclude, bonePoints, viewOf, project, LIMITS } from '../judge/decide.mjs';
+import { stateOf } from '../judge/state.mjs';
 import { joaat } from '../../natives.mjs';
 import { sheet, sharpness, tonesIn, flickers } from '../judge/pixels.mjs';
 
@@ -15,19 +16,21 @@ export const api = [{
   name: 'vision.judge', sig: 'await vision.judge(take | picture | clip, sentence, { cast, look = true, claims, sheet = true } = {})',
   returns: '{ verdict: "yes" | "no" | "cannot tell", claims: [{ kind, claim, verdict, why, basis: ["picture", "game"], frame?, atS?, span?, numbers?, assumed?, fromStateOnly? }], wrong: [text], unsure: [text], notJudged: [words], limits: [text], sheet?: { path, frames } }',
   tags: ['vision', 'judge', 'does it look right', 'check the picture', 'check the clip', 'is it visible', 'verify the scene', 'covered', 'cut off', 'blurred', 'too dark', 'floating', 'facing', 'in order', 'flicker', 'what looks wrong', 'review'],
-  summary: 'Does it show what the sentence says? Takes the sentence apart into claims and decides each: who and what is there and drawn, how many, colours, left, right, middle, near, on, in front of and behind, standing, sitting, lying, walking, running, getting in and out, driving off, stopping, facing, holding hands, hugging, touching, holding a thing, burning, in what order, night or day, nobody else. With look: true it also decides for everybody named what a request takes for granted: not covered, not cut off, sharp, lit, on the ground, not stuck in something, no flicker, no game interface over it. ' +
-    'Best is a take from vision.take: its frames come with what the game knew and with pictures without each one. A plain picture or clip file is judged on its pixels only (sharp, lit, flicker), the rest is "cannot tell". basis says where an answer comes from; one that rests on the game\'s state alone has fromStateOnly with the reason. yes needs every word understood and measured; notJudged lists the others (moods, styles, clothes by name, "slowly"): look at the sheet for those. A cop, a taxi or a sedan is one only when the game\'s data of the model says so. verdict is "no" when any claim is no, "cannot tell" when something the sentence says is open. claims: your own list ({ kind, who, ... }) instead of the sentence\'s. ' +
+  summary: 'Does it show what the sentence says? For the view as it is now use vision.check: it builds the take itself. This one judges a take, picture or clip that is there. Takes the sentence apart into claims and decides each: who and what is there and drawn, how many, colours, left, right, middle, near, on, in front of and behind, standing, sitting, lying, walking, running, getting in and out, driving off, stopping, facing, holding hands, hugging, touching, holding a thing, burning, in what order, night or day, nobody else. With look: true it also decides for everybody named what a request takes for granted: not covered, not cut off, sharp, lit, on the ground, not stuck in something, no flicker, no game interface over it. ' +
+    'Best is a take from vision.take: its frames come with what the game knew and with pictures without each one. A plain picture or clip file is judged on its pixels only (sharp, lit, flicker), the rest is "cannot tell". basis says where an answer comes from; one that rests on the game\'s state alone has fromStateOnly with the reason. yes needs every word understood and measured; notJudged lists the others (styles, brands, "slowly"): look at the sheet for those. A cop, a taxi or a sedan is one only when the game\'s data of the model says so. verdict is "no" when any claim is no, "cannot tell" when something the sentence says is open. claims: your own list ({ kind, who, ... }) instead of the sentence\'s. ' +
     'It measures; it has no taste and recognises nobody: that the thing there is the woman you mean is what the game says about the entity you named.',
   example: 'const p = await me.pos(); const car = await spawn.vehicle("sultan", { inside: false, at: [p[0] + 6, p[1], p[2]] }); await car.paint("red"); await cam.lookAt(car, { distance: 7, angleDeg: 40, height: 1.5 }); await sleep(800); try { const t = await vision.take({ car }); return await vision.judge(t, "a red car, sharp and in the middle") } finally { await cam.release() }',
 }, {
-  name: 'vision.take', sig: 'await vision.take({ name: entity | { entity, colour?, words? } | { fire: [x, y, z], radius } }, { seconds = 0, act, perSecond = 6, maxWidth = 960, film = false, dir, hide = true } = {})',
+  name: 'vision.take', sig: 'await vision.take({ name: entity | { entity, colour?, words? } | { fire: [x, y, z], radius } }, { seconds = 0, act, perSecond = 6, maxWidth = 960, film = false, dir, hide = true, quick = false } = {})',
   returns: '{ path, dir, cast: [name], frames, seconds, cameraStill, film?, notes }',
   tags: ['vision', 'record', 'take', 'picture with state', 'witness', 'mask', 'who is where', 'judge'], changes: 'hides each of the cast for a moment before and after, and shows them again',
-  summary: 'Record what vision.judge needs. With seconds: 0 one picture; with seconds a run of frames, while act (an async function) directs the scene: what happens in it is in the clip. The cast are the things the sentence names, each under the name you use for it. Set the camera first and hold it still (cam.lookAt): then each one is hidden for a moment before and after, and the pixels that change are where it was drawn. With a moving camera, or hide: false, that comparison is left out and more answers rest on the game\'s state. film: true also writes an mp4. Everything goes to dir (take.json and PNG frames); a take can be judged again later from its path.',
+  summary: 'Record what vision.judge needs. With seconds: 0 one picture; with seconds a run of frames, while act (an async function) directs the scene: what happens in it is in the clip. The cast are the things the sentence names, each under the name you use for it. Set the camera first and hold it still (cam.lookAt): then each one is hidden for a moment before and after, and the pixels that change are where it was drawn. With a moving camera, or hide: false, that comparison is left out and more answers rest on the game\'s state. film: true also writes an mp4. quick: true leaves out what costs time and decides little (the look for text over the picture, the second comparison): about a second. Everything goes to dir (take.json and PNG frames); a take can be judged again later from its path.',
   example: 'const p = await me.pos(); const car = await spawn.vehicle("sultan", { inside: false, at: [p[0] + 6, p[1], p[2]] }); const woman = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { at: [p[0] + 6, p[1] - 4, p[2]] }); await cam.lookAt(car, { distance: 10, angleDeg: 60, height: 2 }); await sleep(800); try { const t = await vision.take({ woman, car }, { seconds: 8, act: async () => { await woman.getIn(car) } }); return await vision.judge(t, "the woman gets into the car") } finally { await cam.release() }',
 }];
 
-const BONES = { head: 'skel_head', neck: 'skel_neck_1', chest: 'skel_spine3', pelvis: 'skel_pelvis', lelbow: 'skel_l_forearm', relbow: 'skel_r_forearm', lhand: 'skel_l_hand', rhand: 'skel_r_hand', lknee: 'skel_l_calf', rknee: 'skel_r_calf', lfoot: 'skel_l_foot', rfoot: 'skel_r_foot' };
+const BONES = { head: 'skel_head', neck: 'skel_neck1', chest: 'skel_spine3', pelvis: 'skel_pelvis', lelbow: 'skel_l_forearm', relbow: 'skel_r_forearm', lhand: 'skel_l_hand', rhand: 'skel_r_hand', lknee: 'skel_l_calf', rknee: 'skel_r_calf', lfoot: 'skel_l_foot', rfoot: 'skel_r_foot' };
+// Some skeletons call it by the older name.
+const NECK = 'skel_neck_1';
 const LIMB_NAMES = [['pelvis', 'lknee', 'left thigh'], ['lknee', 'lfoot', 'left shin'], ['pelvis', 'rknee', 'right thigh'], ['rknee', 'rfoot', 'right shin'], ['chest', 'lelbow', 'left arm'], ['lelbow', 'lhand', 'left forearm'], ['chest', 'relbow', 'right arm'], ['relbow', 'rhand', 'right forearm'], ['pelvis', 'chest', 'body'], ['chest', 'head', 'head']];
 const WORLD = 1, VEHICLES = 2, PEDS = 4 | 8, OBJECTS = 16;
 const D2R = Math.PI / 180, round = (v, n = 4) => Array.isArray(v) ? v.map(x => round(x, n)) : typeof v === 'number' ? Number(v.toFixed(n)) : v;
@@ -57,28 +60,32 @@ export function install(ctx) {
   };
 
   // Who is in it: the kind, the size and the words the game's data has for each.
-  async function castOf(given) {
-    if (Object.keys(given).length > 8) throw new GtaError('vision.take: at most 8 in the cast.');
+  // light: only who and what, without bones and rays.
+  async function castOf(given, { many = false, light = false } = {}) {
+    if (!many && Object.keys(given).length > 8) throw new GtaError('vision.take: at most 8 in the cast.');
     const out = {};
     for (const [name, v] of Object.entries(given)) {
       if (!/^[a-z][a-z0-9 _-]*$/i.test(name)) throw new GtaError(`vision.take: "${name}" is no name to use in a sentence.`);
       if (v && Array.isArray(v.fire || v.effect)) { out[name] = { kind: 'effect', at: [...(v.fire || v.effect)], radius: v.radius || 1.5, words: v.words || [] }; continue; }
       const e = v instanceof Entity ? v : v?.entity; if (!(e instanceof Entity)) throw new GtaError(`vision.take: ${name} is not an entity.`);
+      const own = v === e ? {} : v;  // words and a colour are given beside an entity; on the entity itself colour is a call
       const [exists, type, model] = await batch([['DOES_ENTITY_EXIST', e], ['GET_ENTITY_TYPE', e], ['GET_ENTITY_MODEL', e]]); if (!exists) throw new GtaError(`vision.take: ${name} does not exist.`);
       const kind = { 1: 'ped', 2: 'vehicle', 3: 'object' }[type] || 'object', [dim] = await batch([{ name: 'GET_MODEL_DIMENSIONS', args: [model, { buf: 32 }, { buf: 32 }] }]);
-      const id = files?.modelName?.(typeof model === 'number' ? '0x' + (model >>> 0).toString(16).toUpperCase() : model) || '', c = { kind, handle: key(await handleOf(e)), model: id, words: [], called: [...(v.words || []), ...(v.colour ? [v.colour] : [])].map(w => String(w).toLowerCase()), min: dim?.bufs?.[0]?.floats?.slice(0, 3), max: dim?.bufs?.[1]?.floats?.slice(0, 3) };
+      const id = files?.modelName?.(typeof model === 'number' ? '0x' + (model >>> 0).toString(16).toUpperCase() : model) || '', c = { kind, handle: key(await handleOf(e)), model: id, words: [], called: [...(own.words || []), ...(own.colour ? [own.colour] : [])].map(w => String(w).toLowerCase()), min: dim?.bufs?.[0]?.floats?.slice(0, 3), max: dim?.bufs?.[1]?.floats?.slice(0, 3) };
       Object.defineProperty(c, 'entity', { value: e, enumerable: false });
+      if (v?.aside) c.aside = true;
       const parts = String(id).toLowerCase().split('_');
       if (kind === 'ped') {
         if (/^cr/.test(parts[0])) { c.animal = parts[1] || 'animal'; c.words.push(...parts.slice(1).filter(w => w.length > 2)); }
         else { const rec = files?.modelRecord?.(model); c.gender = rec?.gender || (parts.slice(1).includes('f') ? 'female' : parts.slice(1).includes('m') ? 'male' : null); if (!c.gender) { const [male] = await batch([['IS_PED_MALE', e]]).catch(() => [null]); c.gender = male === null ? null : male ? 'male' : 'female'; } }
-        const b = await batch(Object.values(BONES).map(n => ['GET_ENTITY_BONE_INDEX_BY_NAME', e, joaat(n)])); c.bones = Object.fromEntries(Object.keys(BONES).map((k, i) => [k, b[i]]).filter(([, i]) => Number.isInteger(i) && i >= 0));
+        if (!light) { const b = await batch([...Object.values(BONES), NECK].map(n => ['GET_ENTITY_BONE_INDEX_BY_NAME', e, joaat(n)])), other = b.pop(), at = Object.keys(BONES).indexOf('neck'); if (!(b[at] >= 0)) b[at] = other; c.bones = Object.fromEntries(Object.keys(BONES).map((k, i) => [k, b[i]]).filter(([, i]) => Number.isInteger(i) && i >= 0)); }
       } else if (kind === 'vehicle') { const t = await e.type?.().catch(() => null); c.type = t === 'car' ? (/^(bus|coach)/.test(id) ? 'bus' : null) : t; // What the game's data calls it: the only thing that makes a car a sedan, a taxi or a van.
         const f = await e.facts?.().catch(() => null); c.is = [f?.class, f?.wiki?.body_style].flatMap(x => String(x || '').toLowerCase().split(/[^a-z]+/)).filter(w => w.length > 2); if (!c.type) { const [bike, cycle] = await batch([['IS_THIS_MODEL_A_BIKE', model], ['IS_THIS_MODEL_A_BICYCLE', model]]).catch(() => [false, false]); c.type = cycle ? 'bicycle' : bike ? 'motorcycle' : 'car'; } }
       else {
         c.words.push(...parts.filter(w => w.length > 3 && !/^\d/.test(w)));
         // Rays meet some props as objects and others (a table, a sofa, a wall) as part of the world, and a small one, such
         // as a bottle, not at all: 0. Its box has to do then.
+        if (light) { out[name] = c; continue; }
         const [p, rot] = await batch([['GET_ENTITY_COORDS', e, false], ['GET_ENTITY_ROTATION', e, 2]]), f = { pos: p, ...axesFromRotation(degrees(rot)) }, spots = [];
         if (c.min) for (const u of [0.5, 0.3, 0.7, 0.1, 0.9]) for (const v of [0.5, 0.2, 0.8]) { const q = [0, 1].map(k => p[k] + f.right[k] * (c.min[0] + (c.max[0] - c.min[0]) * u) + f.forward[k] * (c.min[1] + (c.max[1] - c.min[1]) * v)); spots.push({ from: [q[0], q[1], p[2] + c.max[2] + 0.3], to: [q[0], q[1], p[2] + c.min[2] - 0.1] }); }
         c.ray = 0; for (const flags of [OBJECTS, WORLD]) if (!c.ray && spots.length && (await rays(spots.map(o => ({ ...o, flags })))).some(h => h?.hit && same(h.entity, cells(c.handle)))) c.ray = flags;
@@ -89,6 +96,8 @@ export function install(ctx) {
   }
 
   // One reading of everything that moves, in one frame of the game.
+  // Which venues of the game's own list are around: that says what kind of place it is. Read from its files, not asked of the game.
+  const venuesAt = async pos => (await Promise.resolve(globals.world.venues?.({ near: pos, radius: 60, limit: 6 })).catch(() => null))?.map?.(({ name, kind, distanceM }) => ({ name, kind, distanceM })) || [];
   async function row(cast) {
     const calls = [['GET_FINAL_RENDERED_CAM_COORD'], ['GET_FINAL_RENDERED_CAM_ROT', 2], ['GET_FINAL_RENDERED_CAM_FOV']], plan = [], byHandle = new Map(Object.entries(cast).map(([n, c]) => [c.handle, n]));
     for (const [n, c] of Object.entries(cast)) {
@@ -178,8 +187,10 @@ export function install(ctx) {
       (out.inside ??= []).push({ a: pair[0].n, b: pair[1].n, m: round(deep, 3) });
     }
     // Rays meet a car's body and not its wheels: what its tyres carry says whether it stands on them.
-    if (extra) for (const n of names) if (cast[n].kind === 'vehicle') { const t = await cast[n].entity.tyres?.().catch(() => null); if (t?.wheels?.length) out.c[n].wheels = [t.wheels.filter(w => w.loadN > 1).length, t.wheels.length]; }
-    if (extra) { const on = names.filter(n => cast[n].kind !== 'object' && !st.c[n].in), r = on.length ? await batch(on.map(n => ({ name: 'IS_POINT_ON_ROAD', args: [st.c[n].p, 'none'] }))).catch(() => []) : []; on.forEach((n, i) => { if (typeof r[i] === 'boolean') out.c[n].road = r[i]; }); }
+    if (extra) for (const n of names) if (cast[n].kind === 'vehicle') { const t = await cast[n].entity.tyres?.().catch(() => null); if (t?.wheels?.length) { out.c[n].wheels = [t.wheels.filter(w => w.loadN > 1).length, t.wheels.length]; out.c[n].spin = round(Math.max(...t.wheels.map(w => Math.abs(w.spinRadS))), 2); } }
+    if (extra) { const on = names.filter(n => cast[n].kind !== 'object' && !st.c[n].in), r = on.length ? await batch(on.map(n => ({ name: 'IS_POINT_ON_ROAD', args: [st.c[n].p, 'none'] }))).catch(() => []) : []; on.forEach((n, i) => { if (typeof r[i] === 'boolean') out.c[n].road = r[i]; });
+      // What it stands on, by the number the game has for what that is made of (../judge/ground.mjs knows some of them).
+      await Promise.all(names.filter(n => st.c[n].p && !st.c[n].in).map(async n => { const p = st.c[n].p, h = await globals.world.raycast?.([p[0], p[1], p[2] + 0.2], [p[0], p[1], p[2] - 2.5], { flags: 'map' }).catch(() => null); if (h?.material) out.c[n].on = h.material; })); }
     if (extra) {
       const w = await globals.world.scan({ radius: 90 }).catch(() => null), mine = new Set(Object.values(cast).map(c => c.handle)), inside = new Set(Object.values(st.c).map(x => x?.in).filter(x => typeof x === 'string'));
       const list = w ? [...w.peds.map(e => ['ped', e]), ...w.vehicles.map(e => ['vehicle', e])].filter(([, e]) => !mine.has(key(e)) && !inside.has(key(e))).slice(0, 60) : [];
@@ -193,7 +204,7 @@ export function install(ctx) {
     return out;
   }
 
-  async function take(given, { seconds = 0, act, perSecond = 6, maxWidth = 960, film = false, dir, hide = true, ...unknown } = {}) {
+  async function take(given, { seconds = 0, act, perSecond = 6, maxWidth = 960, film = false, dir, hide = true, quick = false, ...unknown } = {}, more = null) {
     if (Object.keys(unknown).length) throw new GtaError(`vision.take: no option "${Object.keys(unknown)[0]}".`);
     if (!(seconds >= 0 && seconds <= 40)) throw new GtaError('vision.take: seconds is 0 (one picture) to 40.');
     if (act !== undefined && typeof act !== 'function') throw new GtaError('vision.take: act is an async function that directs the scene.');
@@ -202,9 +213,9 @@ export function install(ctx) {
     if (s.offline || s.h?.simulator) throw new GtaError('vision.take needs the game: the simulator has no picture. A recorded take can be judged without it: vision.judge(path, sentence).');
     const cast = await castOf(given), out = dir ? path.resolve(String(dir)) : path.join((await globals.capture.status()).outDir, `take-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`), notes = [];
     fs.mkdirSync(out, { recursive: true });
-    const names = Object.keys(cast), bodies = names.filter(n => cast[n].entity), T = { format: 'auteur.take/1', still: !seconds, cast, rows: [], probes: [], frames: [], solo: [], quiet: [] };
-    let count = 0;
-    const grab = async (tag, overlay = false) => { const f = `${tag}-${++count}.png`, r = await globals.shot({ format: 'png', maxWidth, overlay, fresh: true, attach: false, save: path.join(out, f) }); if (r.via !== 'helper' && r.via !== 'game') throw new GtaError(`vision.take: no picture of the game (${r.fallbackBecause || r.via}).`); T.width = r.width; T.height = r.height; return { file: f, t: r.frame?.clockMs ?? clock() }; };
+    const names = Object.keys(cast), bodies = names.filter(n => cast[n].entity && !cast[n].aside), T = { format: 'auteur.take/1', still: !seconds, cast, rows: [], probes: [], frames: [], solo: [], quiet: [], ...(more?.plays ? { plays: more.plays } : {}) };
+    let count = 0; const began = performance.now(), took = what => { (T.took ??= {})[what] = round(performance.now() - began, 0); };
+    const grab = async (tag, overlay = false, fresh = 2) => { const f = `${tag}-${++count}.png`, r = await globals.shot({ format: 'png', maxWidth, overlay, fresh, verdict: false, attach: false, save: path.join(out, f) }); if (r.via !== 'helper' && r.via !== 'game') throw new GtaError(`vision.take: no picture of the game (${r.fallbackBecause || r.via}).`); T.width = r.width; T.height = r.height; return { file: f, t: r.frame?.clockMs ?? clock() }; };
     // The addon keeps who is out of sight (engine/unseen.cpp) and shows them again when this program is gone, however it
     // went, or after a few seconds. A script that is stopped sends nothing more itself, but its program lives on: the
     // engine then asks for it, past the ended session.
@@ -214,19 +225,21 @@ export function install(ctx) {
     let holds = null;  // whether this addon can: an older one would leave them invisible, so then nobody is hidden
     const canHide = async () => { if (holds === null) try { await op('entity.unseen', { hide: false }); holds = true; } catch (e) { if (!/unknown op|no SET_ENTITY_VISIBLE/i.test(e.message)) throw e; holds = false; notes.push(`nobody was hidden for a comparison (${e.message}): less rests on the picture`); } return holds; };
     // Pictures with everybody, with each one hidden and with all hidden, close together, so little else has changed.
-    const alone = async () => {
+    // With beside, that is done while the first two pictures are waited for: nobody is hidden yet.
+    const alone = async beside => {
       const was = await batch(bodies.map(n => ['IS_ENTITY_VISIBLE', cast[n].entity])), mine = bodies.filter((_, i) => was[i]), here = await row(cast); T.rows.push(here);
-      const a = await grab('shown'), b = await grab('shown'); T.quiet.push([a.file, b.file]);
+      const other = beside?.(); other?.catch(() => {});
+      const a = await grab('shown', false, quick ? 1 : 2), b = await grab('shown', false, quick ? 1 : 2); T.quiet.push([a.file, b.file]); took('pictures'); await other;
       const rec = { t: b.t, shown: b.file, hidden: {}, empty: null };
       if (hide && mine.length && await canHide()) try {
         // A picture can take ten seconds when the capture helper is held up: the addon has shown them again by then.
-        const without = async (list, tag) => { for (let k = 0; k < 3; k++) { await show(list, false); await sleep(130); const f = (await grab(tag)).file; if ((await show(list, true)).length === list.length) return f; } notes.push(`${list.join(' and ')} was shown again before the picture without it was taken`); return null; };
-        for (const n of mine) { const f = await without([n], 'without'); if (f) rec.hidden[n] = f; if (mine.length > 1) await sleep(60); }
-        if (mine.length > 1) rec.empty = await without(mine, 'empty'); else rec.empty = rec.hidden[mine[0]] || null;
-      } finally { await show(mine, true); await sleep(130); }
-      T.rows.push(await row(cast)); if (rec.empty) T.solo.push(rec); return b;
+        const without = async (list, tag) => { for (let k = 0; k < 3; k++) { await show(list, false); await sleep(quick ? 90 : 130); const f = (await grab(tag)).file; if ((await show(list, true)).length === list.length) return f; } notes.push(`${list.join(' and ')} was shown again before the picture without it was taken`); return null; };
+        for (const n of mine) { const f = await without([n], 'without'); if (f) rec.hidden[n] = f; if (mine.length > 1) await sleep(quick ? 30 : 60); }
+        if (mine.length > 1 && (!quick || seconds)) rec.empty = await without(mine, 'empty'); else rec.empty = rec.hidden[mine[0]] || null;
+      } finally { await show(mine, true); if (!quick || seconds) await sleep(quick ? 280 : 130); }  // a clip begins with everybody drawn again
+      T.rows.push(await row(cast)); if (rec.empty || Object.keys(rec.hidden).length) T.solo.push(rec); return b;
     };
-    const world = async () => { const [H, M] = await batch([['GET_CLOCK_HOURS'], ['GET_CLOCK_MINUTES']]), wx = await globals.game.weather().catch(() => null), cam = T.rows.at(-1).cam.pos, inn = await globals.world.interior(cam).catch(() => null); T.world = { hour: H, minute: M, weather: wx?.name || null, inside: inn ? !!inn.inside : null }; };
+    const world = async () => { const [H, M] = await batch([['GET_CLOCK_HOURS'], ['GET_CLOCK_MINUTES']]), wx = await globals.game.weather().catch(() => null), cam = T.rows.at(-1).cam.pos, [inn, venues] = await Promise.all([globals.world.interior(cam).catch(() => null), venuesAt(cam)]); T.world = { hour: H, minute: M, weather: wx?.name || null, inside: inn ? !!inn.inside : null, venues }; };
     // The overlay of the mod loader is a window of its own: a picture with it and one without differ where it covers the scene.
     // Far apart in time, clouds and leaves have moved too.
     const interfaceOver = async () => { for (let k = 0; k < 3; k++) { const a = await grab('screen', true), b = await grab('plain'); T.hud = { shown: a.file, without: b.file, apartMs: round(b.t - a.t, 0), says: [] }; if (T.hud.apartMs < 1000) return; } };
@@ -240,18 +253,21 @@ export function install(ctx) {
       T.hud.turned = list;
     };
     let film1 = null, failed = null;
-    await world().catch(() => {}); T.rows.length || T.rows.push(await row(cast)); await world().catch(e => notes.push(`time and weather not read: ${e.message}`));
-    await interfaceOver(); await turned().catch(e => { if (s.controller?.signal?.aborted) throw e; notes.push(`the camera was not turned to look for text: ${e.message}`); });
-    if (!seconds) { const st = await row(cast); T.rows.push(st); T.probes.push(await probe(cast, st)); const f = await alone(); T.frames.push({ t: f.t, file: f.file }); T.probes.push(await probe(cast, await row(cast), { extra: false })); }
+    T.rows.push(await row(cast));
+    const known = async () => { await Promise.all([world().catch(e => notes.push(`time and weather not read: ${e.message}`)), (async () => { T.extra = await stateOf(ctx, cast, T.rows.at(-1)).catch(e => { if (s.controller?.signal?.aborted) throw e; notes.push(`moods, clothes, doors and lights not read: ${e.message}`); return {}; }); })()]); took('state'); };
+    if (!quick || seconds) await known(); if (!quick) await interfaceOver(); if (!quick) await turned().catch(e => { if (s.controller?.signal?.aborted) throw e; notes.push(`the camera was not turned to look for text: ${e.message}`); });
+    if (!seconds) { const st = await row(cast), feel = async () => { T.probes.push(await probe(cast, st)); took('rays'); }; T.rows.push(st); if (!quick) await feel(); const f = await alone(quick ? () => Promise.all([known(), feel()]) : null); T.frames.push({ t: f.t, file: f.file }); if (!quick) T.probes.push(await probe(cast, await row(cast), { extra: false })); }
     else {
       await alone(); T.probes.push(await probe(cast, await row(cast)));
       if (film) film1 = await globals.capture.start({ maxSeconds: seconds + 10, maxWidth: 1280, audio: false, overlay: true });
-      const n = Math.min(120, Math.max(2, Math.round(seconds * perSecond) + 1)); let on = true;
+      const n = Math.min(120, Math.max(2, Math.round(seconds * perSecond) + 1)); let on = true; if (more?.during) more.during();
       const burst = globals.capture.burst(n, { everyMs: Math.round(1000 / perSecond), maxWidth, overlay: false, attach: false, format: 'png', dir: out }).finally(() => { on = false; });
       const watch = (async () => { let next = 0; while (on) { const st = await row(cast); T.rows.push(st); if (st.t >= next) { T.probes.push(await probe(cast, st, { extra: T.probes.length % 3 === 0 })); next = st.t + 400; } } })();
       const played = act ? (async () => { await sleep(250); return await act(); })().catch(e => { failed = e; }) : null;
       const b = await burst; await watch; if (film1) film1 = await globals.capture.stop(film1.clip, { sheetFrames: 0 });
       T.frames = b.frames.map(f => ({ t: f.clockMs, file: path.basename(f.path) }));
+      // Beside a film that ended before: what came after its last frame is no part of it.
+      if (more?.until) for (const k of ['rows', 'probes', 'frames']) { const inside = T[k].filter(x => x.t <= more.until); if (inside.length > 1) T[k] = inside; }
       if (played) await Promise.race([played, sleep(1500)]);
       await alone();
     }
@@ -260,7 +276,7 @@ export function install(ctx) {
     T.cameraStill = drift < 1; if (!T.cameraStill) notes.push('the camera moved: the pictures without each one do not fit the frames, so more rests on the game\'s state');
     if (failed) notes.push(`act stopped with: ${failed.message}`);
     if (film1) T.film = path.basename(film1.path) && film1.path;
-    T.notes = notes; const file = path.join(out, 'take.json'); fs.writeFileSync(file, JSON.stringify(T, (k, v) => typeof v === 'bigint' ? String(v) : v));
+    await more?.after?.(); took('all'); T.notes = notes; const file = path.join(out, 'take.json'); fs.writeFileSync(file, JSON.stringify(T, (k, v) => typeof v === 'bigint' ? String(v) : v));
     return { path: file, dir: out, cast: names, frames: T.frames.length, seconds: T.frames.length > 1 ? round((T.frames.at(-1).t - T.frames[0].t) / 1000, 2) : 0, cameraStill: T.cameraStill, ...(T.film ? { film: T.film } : {}), notes };
   }
 
@@ -278,7 +294,7 @@ export function install(ctx) {
     if (draw) { const pic = frameSheet(m, results); out.sheet = { path: path.join(dir, 'judged.png'), frames: pic.frames }; fs.writeFileSync(out.sheet.path, pic.png); attach(pic.png, `The frames that decide it (${pic.frames.map(f => `${f.frame}: ${f.shows}`).join('; ').slice(0, 600)}).`); }
     return out;
   }
-  const LIMITS_SAID = ['It measures, it does not recognise: who somebody is comes from the game. Style, mood, beauty and what clothes are called are not judged.'];
+  const LIMITS_SAID = ['It measures, it does not recognise: who somebody is comes from the game. Style and beauty are not judged.'];
   const attach = (png, note) => { if (s.images.length < 12 && s.images.reduce((n, i) => n + (i.data?.length || 0), 0) + png.length * 1.4 < 8 * 1024 * 1024) s.images.push({ data: png.toString('base64'), mimeType: 'image/png', note }); };
   const TINT = [[255, 210, 0], [0, 210, 255], [255, 90, 200], [120, 255, 90], [255, 130, 40], [170, 130, 255], [255, 255, 255], [90, 160, 255]];
   function frameSheet(m, results) {
@@ -314,6 +330,7 @@ export function install(ctx) {
     for (let i = 0; i < n; i++) { const ox = 4 + (i % cols) * (tw + 4), oy = 4 + Math.floor(i / cols) * (th + 4), top = 30, buf = Buffer.alloc(tw * (th - top) * 3); for (let y = top; y < th; y++) for (let x = 0; x < tw; x++) { const a = ((oy + y) * d.width + ox + x) * d.channels, b = ((y - top) * tw + x) * 3; buf[b] = d.px[a]; buf[b + 1] = d.px[a + 1]; buf[b + 2] = d.px[a + 2]; } out.push({ width: tw, height: th - top, channels: 3, px: buf }); }
     return out;
   }
+  ctx.judging = { row, probe, castOf, rays, attach, joaat, take, venuesAt };  // for vision_verdict.mjs
   return { into: { vision: { take, judge } } };
 }
 
@@ -355,7 +372,7 @@ ${TIDY}`,
   const crate = await spawn.model("prop_am_con_crate_01a", { at: [...xy(2.6, 6), base[2]] }); made.push(crate); crate.off = -(await spatial.box(crate)).min[2]; await crate.freeze(true); await put(crate, 2.2, 6, 20); await crate.setMaterial({ color: "#C01018" }); await sleep(700);
   await both("colour", { crate }, "a red crate", () => crate.setMaterial({ color: "#1838C0" })); await put(crate, 30, -30, 0);
   const kinds = await vision.take({ car }, { dir: dir + "/kinds" }), asked = {}; for (const w of ["a sedan", "a taxi", "a police car", "the car stands on the grass", "the car stands on the road", "the car is out of the picture"]) { const r = await vision.judge(kinds, w, { look: false, sheet: false }); asked[w] = r.verdict + (r.notJudged.length ? " (" + r.notJudged + ")" : ""); } log(asked);
-  await expect("a kind needs its own evidence, and a word without any is named", asked["a sedan"] === "yes" && asked["a taxi"] === "cannot tell (taxi)" && asked["a police car"] === "cannot tell (police)" && /^cannot tell/.test(asked["the car stands on the grass"]) && asked["the car is out of the picture"] === "no");
+  await expect("a kind needs its own evidence, and a word without any is named", asked["a sedan"] === "yes" && asked["a taxi"] === "cannot tell (taxi)" && asked["a police car"] === "cannot tell (police)" && /^(cannot tell|no)/.test(asked["the car stands on the grass"]) && asked["the car is out of the picture"] === "no");
   await both("alone", { car }, "the car with nobody else in the picture", async () => { made.push(await spawn.ped("cs_brian_heder", { at: [...xy(-2.4, 8), base[2]], hold: true })); });
   await made.at(-1).delete(); await both("world", { car }, "a car by day", () => game.setClock(23, 30), { waitMs: 1500 }); await game.setClock(13, 0);
   const table = await spawn.model("mint_kitchen_table_01a", { at: [...xy(-2.6, 6), base[2]] }); made.push(table); table.off = -(await spatial.box(table)).min[2]; await table.freeze(true); await put(table, -2.2, 6, 0); await sleep(700);

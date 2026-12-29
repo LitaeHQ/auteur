@@ -78,7 +78,7 @@ Pixel guards use the actual supplied RGB values inside half-open top-left
 pixel rectangles. No picture detection or motion estimation is performed.
 
 ```sh
-node tools/export-split-edit.mjs --spec inputs.json --out NEW_review --frame 906
+node tools/export/export-split-edit.mjs --spec inputs.json --out NEW_review --frame 906
 ```
 
 File paths are explicit regular PNGs and WAVs under the specification

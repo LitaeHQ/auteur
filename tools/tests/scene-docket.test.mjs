@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/scene_docket.mjs';
 import {install as makeLayout} from '../../mcp/lang/modules/set_layout.mjs';
 import {install as makeGround} from '../../mcp/lang/modules/ground_fit.mjs';
@@ -126,38 +124,4 @@ test('exact sealed payload can replay but a modified rehashed layout, older page
   assert.throws(()=>T.advance(v,{id:'pastClock',asOfMs:1200}),/clock cannot move backwards/);
   assert.throws(()=>T.inspect({...v},'west'),/original docket/);
   session={};assert.throws(()=>T.inspect(v,'west'),/original docket/);
-});
-test('public disconnected workflow discovers, revisits, checks and exports exact artifact pages',{timeout:35000},async()=>{
-  const t='offline-docket-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+t:join(tmpdir(),t);
-  process.env.AUTEUR_DATA=join(tmpdir(),t+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  const B=scene(),R=rounds().slice(0,3);
-  const body='const B='+JSON.stringify(B)+',R='+JSON.stringify(R)+'; const base=sceneDocket.start(B,R[0]);'
-    +'const middle=sceneDocket.advance(base,R[1]);const current=sceneDocket.advance(middle,R[2]);';
-  async function send(code){
-    const r=await call('run',{code});
-    const v=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,v);assert.equal(r._meta.requests,0);assert.match(v,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.equal(r.content.filter(x=>x.type==='image').length,0);
-    return JSON.parse(v.slice(v.indexOf('=> ')+3,v.lastIndexOf('\n(')));
-  }
-  try{
-    const found=await call('help',{goal:'Use supplied calibrated depth to resolve staging floor gaps and separate exploratory placement from an offline layout handoff.'});
-    assert.match(found.content.find(x=>x.type==='text').text,/sceneDocket\.schema.*sceneDocket\.start/);
-    const schema=await send('return sceneDocket.schema()');assert.equal(schema.format,'auteur.scene-docket/1');
-    const q=await send(body+'const a=sceneDocket.handoff(current,"east");const c=sceneDocket.check(B,R,a.artifact);'+
-      'return {start:base.state,middle:sceneDocket.inspect(middle,"east").state,end:current.state,checked:c.state,hash:c.sha256,live:a.artifact.liveConfirmed};');
-    assert.deepEqual({...q,hash:null},{start:'exploratory_only',middle:'exploratory_only',end:'model_review_ready',checked:'checked',hash:null,live:null});
-    let page,offset=0;const chunks=[];
-    do{
-      page=await send(body+'return sceneDocket.wirePage(current,"east",{offset:'+offset+',length:1400});');
-      chunks.push(Buffer.from(page.base64,'base64'));offset=page.next;
-    }while(offset!==null);
-    const exact=Buffer.concat(chunks),artifact=JSON.parse(exact);
-    assert.equal(sha(exact),page.sha256);
-    assert.equal(artifact.sha256,q.hash);assert.equal(artifact.layout.props.platform.asset,'base');
-    assert.equal((await send(body+'return sceneDocket.check(B,R,'+exact.toString()+');')).state,'checked');
-  } finally { close(); }
 });

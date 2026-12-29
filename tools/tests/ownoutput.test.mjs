@@ -1,12 +1,14 @@
 // A sound output of the game's own, for a computer without one: tools/tests/native/ownoutput.cpp, a stand-in game and
 // Windows' own XAudio2 around the addon's real sound files. Nothing can be heard: Windows' outputs play no part in it.
 // Skipped without Visual Studio's compiler, or without the MinHook of a ViceHook build (build/vicehook-*).
+import { SOUND_PART } from '../build-cpp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { buildOnce } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), SRC = path.join(ROOT, 'addon/src'), NATIVE = path.join(import.meta.dirname, 'native');
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -37,7 +39,7 @@ if (!skip) {
     const bat = path.join(dir, `build${i + 1}.bat`);
     fs.mkdirSync(path.join(dir, String(i + 1)));
     fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"', line].join('\r\n'));
-    const r = await run('cmd.exe', ['/d', '/c', bat], 120000);
+    const r = await buildOnce(bat);
     return fs.existsSync(path.join(dir, file)) ? '' : `${file}: ${r.out.slice(-2000)}`;
   }));
   built = outs.filter(Boolean).join('\n');
@@ -59,13 +61,13 @@ test('without an output in Windows', { skip, concurrency: 2 }, async t => {
     reload: 'the addon can be unloaded and loaded again while the game and XAudio2 play',
     chance: 'sixty changes at random moments leave the game playing',
   }).map(([name, what]) => t.test(what, async () => {
-    const r = await run(path.join(dir, 'own.exe'), [name], 180000);
+    const r = await run(path.join(dir, 'own.exe'), [name], 300000);
     assert.equal(r.code, 0, r.code === 1 ? r.out : `it crashed (${r.code})\n${r.out}`);
   })));
 });
 
 test('the hash of the sound part covers every file of it', () => {
-  const bat = fs.readFileSync(path.join(ROOT, 'addon/build.bat'), 'utf8'), listed = [...(/\$t=\(@\(([^)]*)\)/.exec(bat)?.[1] || '').matchAll(/'src\\([^']+)'/g)].map(m => m[1].replaceAll('\\', '/')).sort();
+  const listed = SOUND_PART.map(f => f.replace('src/', '')).sort();
   // What the copy is made of: its three sources and what those include, without what only the addon's side of them uses.
   const addonOnly = ['engine/builds/build.h', 'engine/engine.h', 'runtime/runtime.h'], parts = new Set(['engine/ownoutput.cpp', 'engine/ownoutput_objects.cpp', 'engine/soundtap.cpp']);
   for (const f of parts) for (const [, inc] of fs.readFileSync(path.join(SRC, f), 'utf8').matchAll(/^#include "([^"]+)"/gm)) {

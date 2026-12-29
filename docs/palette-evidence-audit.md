@@ -18,7 +18,7 @@ explicitly named local JPEGs. Use an independently agreed candidate SHA.
    loaded DLL or prior simulator result does not count. If no world is
    visible, record that and stop without classifying the root cause.
 2. **Read-only runtime check.** From the selected checkout run
-   `node tools/verify.mjs --one game --expect $sha --only "readiness: distinguish simulator"`.
+   `node tools/check/verify.mjs --one game --expect $sha --only "readiness: distinguish simulator"`.
    Keep the focused JSON line, exit status, relevant readiness reason and
    actual candidate/add-on/helper identifiers locally. A reachable pipe
    and a simulator or fixture do not pass. If a visibly playable session
@@ -29,7 +29,7 @@ explicitly named local JPEGs. Use an independently agreed candidate SHA.
    `materials.overrides()` and `world.find({model:"ds_13_bglass02"})`.
    Confirm all reads are complete, no active camera or overrides exist, and
    no jobs or other operators are running. Then run once:
-   `node tools/verify.mjs --one game --expect $sha --all --only "palette: game:"`.
+   `node tools/check/verify.mjs --one game --expect $sha --all --only "palette: game:"`.
    Retake the read-only state immediately after in the same session.
    Inspect both panels in the three ordered stills. Verify that only the
    target turned pink, the control stayed unchanged, the target restored,
@@ -39,7 +39,7 @@ explicitly named local JPEGs. Use an independently agreed candidate SHA.
 
 The existing [preview instructions](preview.md#hand-off-one-live-session)
 also describe worktree isolation and evidencing restoration. The older broad
-`tools/verify-live.mjs` is not this narrow palette experiment.
+`tools/check/verify-live.mjs` is not this narrow palette experiment.
 
 ## Store the local packet
 
@@ -75,7 +75,7 @@ The receipts don't carry a session label; the two snapshots add a reported
 identity check, not a cryptographic cross-receipt binding.
 
 ```powershell
-node tools/audit-palette-evidence.mjs $sha evidence.json before.jpg applied.jpg restored.jpg
+node tools/post/audit-palette-evidence.mjs $sha evidence.json before.jpg applied.jpg restored.jpg
 ```
 
 Omit all three image arguments if reporting a blocker before the scene test.

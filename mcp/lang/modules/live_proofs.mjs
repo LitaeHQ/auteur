@@ -1,7 +1,8 @@
 // Checks that need the running game and belong to no single module: things that were only ever shown offline or in
-// the simulator. They add no calls. node tools/verify.mjs --all --only "live_proofs:"
+// the simulator. They add no calls. node tools/check/verify.mjs --all --only "live_proofs:"
+import { tidy } from '../check_tidy.mjs';
 export const checks = [
-  { name: 'game: a second vehicle never takes away a first one that was not made for the player to sit in', in: ['game'], changes: true, code: `
+  { name: 'game: a second vehicle never takes away a first one that was not made for the player to sit in', in: ['game'], changes: true, code: tidy(`
       const made = [];
       try {
         const parked = await spawn.vehicle("dubsta", { inside: false }); made.push(parked);
@@ -12,7 +13,7 @@ export const checks = [
         const there = await Promise.all([parked, mine, other, next].map(v => v.exists()));
         log(there);
         return there.join() === "true,false,true,true";
-      } finally { await me.leave().catch(() => {}); for (const v of made) await v.delete().catch(() => {}); }` },
+      } finally { await me.leave().catch(() => {}); for (const v of made) await v.delete().catch(() => {}); }`) },
   { name: 'game: things made one after the other with no spot given each get room of their own', in: ['game'], changes: true, code: `
       await world.clear({ radius: 60 }); const made = [];
       try {
@@ -66,7 +67,8 @@ export const checks = [
       await expect("the first picture after it is the new pose, field of view and all", cut.jump.offM < 0.35 && Math.abs(cut.jump.fov[0] - 50) < 0.5 && Math.abs(cut.jump.fov[1] - 35) < 0.5);
       await expect("it came at 1.6 s: in the first frame at or after it", cut.said.length === 1 && c.sentAtS >= 1.6 && c.afterMs < c.stepMs + 0.01 && c.frames === 1 && c.offM < 0.05);
       ${slowMs ? 'await expect("the frames were slow", cut.frameMs >= 50 && glide.frameMs >= 50);' : ''}
-      await expect("control: without the cut the camera passes through the space between, in many small steps", glide.jump === null && glide.between >= ${slowMs ? 6 : 10} && glide.biggest < 2.2 && !glide.said?.length);
+      // The way takes 0.8 s, and a third of it at least is far from both ends: how many pictures that is depends on how fast the computer draws.
+      await expect("control: without the cut the camera passes through the space between, in many small steps", glide.jump === null && glide.between >= Math.max(3, Math.floor(280 / glide.frameMs)) && glide.biggest < 2.2 && !glide.said?.length);
       return true;` })),
   { name: 'game: cues fire once, in the first frame at or after their time, and their effect is in the world at most two frames later', in: ['game'], changes: true, code: `
       const p = await me.pos(), box = await spawn.model("prop_am_con_crate_01a", { at: [p[0] - 4, p[1] - 4, p[2]] });
@@ -264,7 +266,7 @@ export const checks = [
         await picture.free(added[0]); await expect("given back it is off the list, and the others are still on it", (await keys()).join() === was.join());
         return true;
       } finally { for (const e of made) await e.delete().catch(() => {}); }` },
-  { name: 'game: every plain setter says what the game holds afterwards', in: ['game'], changes: true, code: `
+  { name: 'game: every plain setter says what the game holds afterwards', in: ['game'], changes: true, code: tidy(`
       // Each call is judged by the game's own answer before and after it, never by its own: the two have to differ, and a
       // man and a car beside them, to which nothing is done, have to stay as they were.
       const [x, y, z] = await me.pos(), people = "a_m_x_aa_activewear_casual_mixed_mid_00", made = [], keep = e => (made.push(e), e), clock = await game.clock();
@@ -305,7 +307,7 @@ export const checks = [
         await expect("every setter changed what the game itself answers, to what was asked", wrong.length === 0);
         await expect("the man and the car beside them stayed as they were", alone.join() === alone2.join());
         return true;
-      } finally { await me.leave().catch(() => {}); await game.setClock(clock.hours, clock.minutes).catch(() => {}); for (const e of made) await e.delete().catch(() => {}); }` },
+      } finally { await me.leave().catch(() => {}); await game.setClock(clock.hours, clock.minutes).catch(() => {}); for (const e of made) await e.delete().catch(() => {}); }`) },
   { name: 'game: what was frozen is still frozen after it was turned, and what was loose is loose', in: ['game'], changes: true, code: `
       const [x, y, z] = await me.pos(), made = [], up = z + 60, seen = {}, wrong = [];
       const read = async e => { const [frozen, h] = await native.batch([{ name: "_IS_ENTITY_FROZEN", args: [e] }, { name: "GET_ENTITY_HEADING", args: [e] }]); return { frozen: !!frozen, deg: (h * 57.29578 + 360) % 360 }; };

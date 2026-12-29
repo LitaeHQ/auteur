@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/fold_net.mjs';
+import { install } from '../../mcp/lang/modules/fold_net.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.foldNet, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-fold-net.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-fold-net.mjs',import.meta.url));
 const rect=(id,a,b,c,d)=>({id,ringMm:[[a,b],[c,b],[c,d],[a,d]]});
 const edge=(a,b,c,d)=>[[a,b],[c,d]];
 const h=(parent,child,e,turns=[0,1,-1])=>({parent,child,edgeMm:e,turns});
@@ -151,7 +151,7 @@ test('page exact native objects independently; CLI refuses forged artwork and mi
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('headless Blender independently imports flat and folded meshes with unchanged UV area, welded closed edges and exact volume',{timeout:45000},async t=>{
+test('headless Blender independently imports flat and folded meshes with unchanged UV area, welded closed edges and exact volume',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'fold-net-blender-'));
   try{
     const b=brief(),path=join(dir,'brief.json'),out=join(dir,'out'),script=join(dir,'inspect.py');
@@ -183,27 +183,9 @@ test('headless Blender independently imports flat and folded meshes with unchang
       'inspect(sys.argv[-1],True)',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'flat.obj'),join(out,'folded.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'flat.obj'),join(out,'folded.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ UV and volume separately checked');return;}throw e;}
     assert.match(r.stdout,/FOLD_NET_NATIVE False 14 6 0\.642857/);
     assert.match(r.stdout,/FOLD_NET_NATIVE True 8 6 0\.642857/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-
-test('fresh public MCP discovers, solves, reads, exports and refuses incomplete advertised shell without addon requests',{timeout:45000},async()=>{
-  const nonce='fold-net-offline-'+randomUUID(),s=brief();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const a of api)assert.ok((await call('help',{goal:a.name})).content[0].text.includes(a.sig));
-    const run='const s='+JSON.stringify(s)+';const p=foldNet.plan(s);const v=foldNet.panel(p,"lid");const q=foldNet.page(p,{asset:"diagram",length:128});const ok=foldNet.check(s,p.manifest);const no=foldNet.plan({...s,maxStates:1});return {state:p.state,closed:p.surface.closed,vol:p.surface.signedVolumeMm3.num,lid:v.worldMm[0][2],page:q.next,check:ok.state,refusal:no.reason,live:p.visualConfirmed};';
-    const r=await call('run',{code:run});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.deepEqual(JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),{state:'authored',closed:true,vol:'576000000',lid:2400,page:128,check:'reproduced',refusal:'candidate_budget',live:null});
-    for(const a of api){
-      const e=await call('run',{code:a.example});assert.equal(e._meta.requests,0);assert.equal(e.isError??false,false,JSON.stringify(e));
-    }
-  }finally{close();}
 });

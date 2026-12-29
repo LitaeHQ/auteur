@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {probeVideo} from '../conform-edit-picture.mjs';
+import {probeVideo} from '../post/conform-edit-picture.mjs';
 const sum=b=>createHash('sha256').update(b).digest('hex');
 function bounded(p){
   const n=statSync(p);
@@ -19,7 +19,7 @@ export function encodeNativeRgbMov(buffers,handoff){
   const temp=mkdtempSync(join(tmpdir(),'auteur-native-rgb-review-'));
   try{
     const [w,h]=handoff.size,{num,den}=handoff.clock,file=join(temp,'insert.mov'),rgb=Buffer.concat(buffers);
-    const call=(cmd,opts,maxBuffer=2**20,input)=>spawnSync(cmd,opts,{maxBuffer,input,timeout:45000,windowsHide:true});
+    const call=(cmd,opts,maxBuffer=2**20,input)=>spawnSync(cmd,opts,{maxBuffer,input,timeout:300000,windowsHide:true});
     const encode=call('ffmpeg',['-hide_banner','-v','error','-nostdin','-protocol_whitelist','file,pipe',
       '-f','rawvideo','-pixel_format','rgb24','-video_size',w+'x'+h,'-framerate',num+'/'+den,'-i','pipe:0',
       '-map','0:v:0','-an','-sn','-dn','-c:v','png','-pix_fmt','rgb24','-threads','1',

@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {decodeStill} from './capture.mjs';
 import {decodeSdrProofPicture,encodeSdrProofRgb} from './caption_desk.mjs';
-import {createFloat32Scanlines} from '../../../tools/float32-openexr.mjs';
+import {createFloat32Scanlines} from '../../../tools/post/float32-openexr.mjs';
 
 const tags=['glTF material','Texture Pack','PBR swatch','ORM','tangent normal','held-out lighting','offline'];
 export const api=[

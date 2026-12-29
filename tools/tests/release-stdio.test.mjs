@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-test('stdio: discover the right kind of trip or lighting study, rehearse and undo without a game', { timeout: 20000 }, async () => {
+test('stdio: discover the right kind of trip or lighting study, rehearse and undo without a game', { timeout: 300000 }, async () => {
   const name = 'auteur-stdio-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
   process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');

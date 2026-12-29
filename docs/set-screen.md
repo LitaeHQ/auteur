@@ -78,8 +78,8 @@ transparent or game-material assumptions are made.
 
 ## Transfer & verify
 
-    node tools/export-set-screen.mjs plan comparison.json new-review-folder
-    node tools/export-set-screen.mjs check comparison.json new-review-folder
+    node tools/export/export-set-screen.mjs plan comparison.json new-review-folder
+    node tools/export/export-set-screen.mjs check comparison.json new-review-folder
 
 Keep comparison.json with the folder. The export writes:
 

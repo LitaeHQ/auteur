@@ -31,7 +31,7 @@ const baseline={samples,final,maxGapMs:1800};
 `;
 
 
-test('actual MCP accepts the archive dolly midpoint and diagnoses stale, held, and out-of-window controls', {timeout:45_000}, async()=>{
+test('actual MCP accepts the archive dolly midpoint and diagnoses stale, held, and out-of-window controls', {timeout:300000}, async()=>{
   const id = 'auteur-dolly-audit-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\'+id : join(tmpdir(),id);
   process.env.AUTEUR_DATA = join(tmpdir(),id+'-absent');

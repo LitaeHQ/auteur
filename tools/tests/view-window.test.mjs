@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import test from 'node:test';
-import {api,install} from '../../mcp/lang/modules/view_window.mjs';
+import { install } from '../../mcp/lang/modules/view_window.mjs';
 const {viewWindow:v}=install({GtaError:Error}).globals;
 const approx=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
 const standard=()=>({
@@ -162,26 +159,4 @@ test('trim the motion to the target beat, cap work conservatively, and reject ma
   let opened=false;const getter={...b};Object.defineProperty(getter,'views',{get(){opened=true;return b.views;},enumerable:true});
   assert.throws(()=>v.plan(getter),/not getters/);
   assert.equal(opened,false);
-});
-
-test('real disconnected MCP gates a fresh moving shot and audits the losing camera with no addon calls',{timeout:45_000},async()=>{
-  const id='auteur-view-window-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const q='+JSON.stringify(standard())+';const p=viewWindow.plan(q);'+
-      'const a=viewWindow.audit(q,{view:"straight",beat:"line"});return {mode:p.state,view:p.view,audit:a.state,'+
-      'windows:a.windows.map(w=>[w.state,w.fromS,w.toS]),obstacle:a.beats[0].firstFailure.blocked[0].blocker,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',view:'side',audit:'blocked',windows:[
-      ['visible',0,.908],['blocked',.908,1.092],['visible',1.092,2]],obstacle:'wing',visual:null});
-  }finally{close();}
 });

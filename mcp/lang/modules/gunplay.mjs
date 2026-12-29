@@ -4,7 +4,7 @@ import { joaatExact } from '../method_names.mjs';
 export const api = [
   { name: 'Ped.shoot', sig: 'ped.shoot(at, { shots = 1, perSecond = 5, friends = false } = {})', returns: '{ asked, fired, hit?, health?: [before, after], dead?, aimed, offDeg?, note?, state }', changes: 'ped', subject: ['ped', 'player'],
     tags: ['shoot', 'fire', 'gun', 'shoot at', 'kill', 'bullet', 'burst', 'target', 'aim', 'warning shot'], required: ['state'],
-    summary: 'Make someone aim at a thing or a place and fire that many shots at it, at that pace; me.shoot(at) does it as the player. They need a gun out (ped.give). at: an entity (followed while it moves) or a position. fired is counted from the ammo left, hit from the target\'s damage. The player\'s bullets pass through friends (story characters, allies) unless friends: true. From a vehicle they shoot out of the window. The police react as they do to any shot (law.release keeps them away).',
+    summary: 'Make someone aim at a thing or a place and fire that many shots at it, at that pace; me.shoot(at) does it as the player. They need a gun out (ped.give). at: an entity (followed while it moves) or a position. fired is counted from the ammo left (null, and the state dispatched, while the magazine is endless), hit from the target\'s damage. The player\'s bullets pass through friends (story characters, allies) unless friends: true. From a vehicle they shoot out of the window. The police react as they do to any shot (law.release keeps them away).',
     example: 'await me.give("pistol"); const [x, y, z] = await me.pos(); return await me.shoot([x + 10, y, z + 3], { shots: 2 })' },
   { name: 'Ped.aim', sig: 'ped.aim(at, { seconds = 5 } = {})', returns: '{ aiming, state }', changes: 'ped', subject: ['ped', 'player'],
     tags: ['aim', 'point a gun', 'threaten', 'hold up', 'gun', 'target', 'cover someone'], required: ['state'],
@@ -74,7 +74,7 @@ export function install({ E, op, call1, handleOf, point, me, sleep, until, cond,
     // A gun that was just given is counted a moment after it is in the hand.
     let guns = await gunOf(ped);
     for (let i = 0; i < 10 && !guns.length; i++) { await sleep(250); guns = await gunOf(ped); }
-    if (!guns.length) throw new GtaError(`${what}: no gun is out. await ped.give("pistol") first (indoors and in vehicles some guns stay away).`);
+    if (!guns.length) throw new GtaError(`${what}: no gun is out. They need one (give), in the open: in and around homes, shops and bars, and in some vehicles, the game lets nobody draw it.`);
     return guns;
   };
   return { into: {
@@ -100,20 +100,32 @@ export function install({ E, op, call1, handleOf, point, me, sleep, until, cond,
         // The game fires one round for each call. Counted and timed inside the game; a target that moves is found anew each time.
         const fire = where => ['_SHOOT_TRIGGER_AT_COORDS', this, where, true, -1, 0, -1];
         const name = 'shoot-' + String(await handleOf(this)).slice(-6);
-        if (shots > first) await globals.game.every(every, t.entity ? [['GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', t.entity, [0, 0, 0.35]], fire('$1')] : [fire(t.pos)], { for: Math.max(1, lasts - first * every), name });
+        const volley = (count) => globals.game.every(every, t.entity ? [['GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', t.entity, [0, 0, 0.35]], fire('$1')] : [fire(t.pos)], { for: Math.max(1, Math.round((count - 0.5) * every)), name });
+        if (shots > first) await volley(shots - first);
         // The camera stays on it while the player fires.
         const end = Date.now() + lasts;
         while (mine && t.entity && Date.now() < end) { await lookOver(t, 1); await sleep(60); }
         await sleep(Math.max(0, end - Date.now()) + 250);
-        const job = shots > first ? await globals.game.job(name) : {}, after = await gunOf(this);
+        const job = shots > first ? await globals.game.job(name) : {};
         // Guns that share a kind of ammo all show the round that left: the largest drop is the gun that fired.
-        const fired = Math.max(0, ...before.map(g => { const now = after.find(x => x.weapon === g.weapon); return now ? Math.max(g.total - now.total, g.rounds - now.rounds) : 0; }));
+        const left = async () => { const after = await gunOf(this); return Math.max(0, ...before.map(g => { const now = after.find(x => x.weapon === g.weapon); return now ? Math.max(g.total - now.total, g.rounds - now.rounds) : 0; })); };
+        let fired = await left();
+        // On a busy computer the game skips a moment, and the shot that was due in it. What is missing is fired after it, never more.
+        for (let more = 0; more < 3 && !job.error && fired > 0 && fired < shots; more++) {
+          await volley(shots - fired); await sleep((shots - fired) * every + 250);
+          const now = await left(); if (now === fired) break; fired = now;
+        }
+        // The gun comes down with the last shot, and nothing of this call goes on after its answer.
+        if (mine) await globals.game.stopJob('me-aim').catch(() => {});
+        // Rounds that never go down count no shots.
+        const endless = !fired && !job.error && aimed && (await this.endless().catch(() => null))?.magazine === true;
+        if (endless) fired = null;
         const now = t.entity ? await t.entity.health().catch(() => null) : null;
         const hit = t.entity ? (await call1('HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY', t.entity, this, true, false).catch(() => null)) === true || (health !== null && now !== null && now < health) : undefined;
         if (group !== null && now) await call1('SET_PED_RELATIONSHIP_GROUP_HASH', t.entity, group);
         const note = spared && !friends ? { note: 'a friend of the player: the game lets the player\'s bullets pass through. { friends: true } lets these hit' } : {};
         return { asked: shots, fired, ...(t.entity ? { hit, health: [health, now], ...(now === 0 || now === null ? { dead: true } : {}) } : {}), aimed, ...(offDeg !== undefined ? { offDeg } : {}), ...note,
-          state: fired >= shots ? 'verified' : fired ? 'partial' : 'failed', ...(job.error ? { reason: job.error } : fired ? {} : { reason: aimed ? 'the gun did not fire: empty, being reloaded, or the game keeps guns quiet here' : 'the gun never came up' }) };
+          state: endless ? 'dispatched' : fired >= shots ? 'verified' : fired ? 'partial' : 'failed', ...(job.error ? { reason: job.error } : endless ? { reason: 'the magazine is endless, so the shots cannot be counted by the rounds that left' } : fired ? {} : { reason: aimed ? 'the gun did not fire: empty, being reloaded, or the game keeps guns quiet here' : 'the gun never came up' }) };
       },
     },
     world: {
@@ -143,7 +155,7 @@ export const checks = [
         const spared = await me.shoot(who, { shots: 1 });
         await who.side("neutral");
         const hit = await me.shoot(who, { shots: 1 });
-        log(spared, hit);
+        log(spared, hit); await game.stopJob("me-aim");
         return spared.fired === 1 && spared.hit === false && /friend/.test(spared.note) && hit.fired === 1 && hit.hit === true && hit.offDeg < 0.5;
       } finally { await who.delete(); await law.ignorePlayer(false); await law.clear(); }` },
   { name: 'game: a guard aims, fires exactly what was asked, and a bullet comes out of nowhere', in: ['game'], changes: true, code: `

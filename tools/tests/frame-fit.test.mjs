@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/frame_fit.mjs';
 
 const ff=install({GtaError:Error}).globals.frameFit;
@@ -164,39 +161,4 @@ test('rotated, off-pivot moving boxes remain protected between keys with arbitra
       testBound(q.formats.wide.bounds.card,seed.formats.wide.targets.card);
     }
   }
-});
-
-test('disconnected MCP: shared moving card from setLayout to master and portrait proxy images',async()=>{
-  const name='auteur-frameFit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:`
-      const set=setLayout.plan({anchors:{stand:{pos:[0,0,0]}},
-        assets:{display:{label:"mock card",source:"placeholder",box:{min:[-.45,-.05,-.3],max:[.45,.05,.3]}}},
-        props:{card:{asset:"display",anchor:"stand",offset:[1,6,1],yawDeg:15}}});
-      const p=frameFit.plan({...${JSON.stringify(seed)},subjects:{card:set.marks.card.box}});
-      const s=frameFit.frame(p,1);
-      const samples=[["wide",256,144],["reel",99,176]].map(([id,width,height])=>{
-        const f=s.formats[id];
-        const proxy=playblast.sheet({boxes:s.boxes,view:f.view,frames:[{atS:1}],focus:["card"],width,height});
-        return {id,bounds:f.bounds.card,pixels:proxy.frames[0].focusRects[0],image:proxy.image};
-      });
-      return {choice:p.choice,live:p.visualConfirmed,samples};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);
-    assert.equal(q.choice.fov,45);assert.equal(q.live,null);
-    const images=r.content.filter(c=>c.type==='image');
-    assert.equal(images.length,2);
-    for(const image of images) assert.equal(Buffer.from(image.data,'base64').readUInt32BE(),0x89504e47);
-    for(const {id,pixels,bounds} of q.samples){
-      testBound(pixels,seed.formats[id].targets.card);
-      bounds.forEach((v,i)=>near(v,pixels[i],.02));
-    }
-  } finally {close();}
 });

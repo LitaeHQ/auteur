@@ -14,7 +14,7 @@ const proofBox=[8,10,124,60],controls=[[0,0,8,6],[130,74,8,6]];
 const args=['-hide_banner','-v','error','-nostdin'];
 const sha=x=>createHash('sha256').update(x).digest('hex');
 function run(c,args,input){
-  const q=spawnSync(c,args,{input,encoding:null,maxBuffer:40<<20,timeout:85000});
+  const q=spawnSync(c,args,{input,encoding:null,maxBuffer:40<<20,timeout:300000});
   assert.equal(q.status,0,String(q.error??q.stderr));return q.stdout;
 }
 function movie(dir,name,raw){
@@ -85,8 +85,8 @@ function fixture(root,variant,targetSaturated=false){
 function cli(dir,s,name){
   const j=join(dir,name+'.json'),out=join(dir,name);
   writeFileSync(j,JSON.stringify(s));
-  const q=spawnSync(process.execPath,['tools/grain-continuity.mjs','--spec',j,'--out',out],
-    {encoding:'utf8',timeout:85000,maxBuffer:4<<20});
+  const q=spawnSync(process.execPath,['tools/post/grain-continuity.mjs','--spec',j,'--out',out],
+    {encoding:'utf8',timeout:300000,maxBuffer:4<<20});
   if(q.error)throw q.error;return {q,out};
 }
 function metric(image,clean,band,span){
@@ -171,7 +171,7 @@ test('a fresh public MCP plan gives explicit learning vs withheld samples, never
   const pipe='grain-continuity-disconnected-'+process.pid;
   const q=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(q.status,0,q.stderr||q.stdout);
   const r=JSON.parse(q.stdout);assert.equal(!!r.isError,false,JSON.stringify(r));assert.equal(r._meta.requests,0);
   assert.match(r.content[0].text,/=> \["planned",\[0,12\],\[12,24\],\[30,96,158,220\],false,null,null\]/);

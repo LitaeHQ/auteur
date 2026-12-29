@@ -1,4 +1,4 @@
-// Arrival points as the running game showed them: tools/survey-arrivals.mjs goes to every place and interior and
+// Arrival points as the running game showed them: tools/data/survey-arrivals.mjs goes to every place and interior and
 // writes what it found to data/arrivals-<build>.json; this lays it over the records.
 //
 //   { v, build, made, sites: { "<kind>:<id>": row } }   row.status: good, weaker, by design, failed or not visited
@@ -45,6 +45,6 @@ export function layArrivals(records, db) {
 // Called by build.mjs --facts, after the points of the files are on the records.
 export function applyArrivals(records, problems) {
   const build = surveyedBuilds().at(-1);
-  if (!build) { problems.push('data/arrivals-<build>.json is missing: arrival points are what the files say, not proven in the game. tools/survey-arrivals.mjs makes it'); return null; }
+  if (!build) { problems.push('data/arrivals-<build>.json is missing: arrival points are what the files say, not proven in the game. tools/data/survey-arrivals.mjs makes it'); return null; }
   return { build, ...layArrivals(records, JSON.parse(fs.readFileSync(arrivalsFile(build), 'utf8'))) };
 }

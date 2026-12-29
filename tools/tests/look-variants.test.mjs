@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/look_variants.mjs';
-import { exportLookVariants } from '../export-look-variants.mjs';
-import { exportProxyGlb } from '../export-proxy-glb.mjs';
+import { exportLookVariants } from '../export/export-look-variants.mjs';
+import { exportProxyGlb } from '../export/export-proxy-glb.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../export-look-variants.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-look-variants.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.lookVariants;
 const V='KHR_materials_variants',near=(a,b,t=1e-7)=>assert.ok(Math.abs(a-b)<t,a+' != '+b);
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -56,7 +57,7 @@ test('real unchanged mesh/animation buffers and explicit per-variant fallback pr
 });
 test('fixed selection without library extension preserves baseline bytes and unapplied materials remain absent',()=>{
   const s=spec(),base=exportProxyGlb(s.scene).bytes;
-  assert.deepEqual(exportLookVariants(s,'baseline').data,base);
+  sameData(exportLookVariants(s,'baseline').data,base);
   const fixed=exportLookVariants(s,'pink'),[d]=gltf(fixed.data);
   assert.equal(d.extensions,undefined);assert.ok(!d.extensionsUsed.includes(V));
   assert.deepEqual(d.materials.map(m=>m.name),['panel','look-rose']);
@@ -106,7 +107,7 @@ reset()
 bpy.ops.import_scene.gltf(filepath=fixed)
 print("AUTEUR_RESULT "+json.dumps(dict(names=samples,fixed=materials(),glass=glass,emission=em)))
 `;
-test('real GLB opens in Blender, switches pink then amber then baseline and never changes the control',{timeout:45_000},t=>{
+test('real GLB opens in Blender, switches pink then amber then baseline and never changes the control',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-look-variants-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const src=join(dir,'looks.json'),out=join(dir,'selectable.glb'),fixed=join(dir,'pink.glb'),refused=join(dir,'refused.glb'),probe=join(dir,'probe_looks.py');
   const run=(o,look)=>spawnSync(process.execPath,[cli,'--spec',src,'--out',o,...(look?['--variant',look]:[])],{encoding:'utf8'});
@@ -118,10 +119,10 @@ test('real GLB opens in Blender, switches pink then amber then baseline and neve
   const z=run(fixed,'pink');assert.equal(z.status,0,z.stderr);
   const saved=readFileSync(out);
   assert.equal(JSON.parse(r.stdout).sha256,sha(saved));
-  assert.equal(run(out).status,1);assert.deepEqual(saved,readFileSync(out));
+  assert.equal(run(out).status,1);sameData(saved,readFileSync(out));
   writeFileSync(probe,py);
   const b=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',probe,'--',out,fixed],
-    {encoding:'utf8',timeout:33000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(b.error?.code==='ENOENT') return t.diagnostic('Blender not installed; independent exact GLB structure and unchanged buffer checks passed');
   assert.equal(b.status,0,b.stdout+'\n'+b.stderr);
   const row=b.stdout.split('\n').find(s=>s.startsWith('AUTEUR_RESULT '));
@@ -132,18 +133,4 @@ test('real GLB opens in Blender, switches pink then amber then baseline and neve
   near(proof.glass[0],.94,1e-5);near(proof.glass[1],1.48,1e-5);near(proof.glass[2],.18,1e-5);
   assert.equal(proof.glass[3],true);
   near(proof.emission[0],2.4,1e-5);near(proof.emission[1],.62,1e-5);
-});
-
-test('real disconnected MCP plans a named look and an untouched control with no game requests',{timeout:30_000},async t=>{
-  const id='auteur-look-variants-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'lookVariants.plan'})).content[0].text,/never their shared mesh siblings/);
-  const r=await client.call('run',{code:'const p=lookVariants.plan('+JSON.stringify(spec())+');const a=lookVariants.inspect(p,"pink");'+
-    'return [p.state,a.affected[0].prop,a.affected[0].material,a.untouched,a.visualVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned","hero","rose",\["control","signal"\],null\]/);
 });

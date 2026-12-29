@@ -59,8 +59,11 @@ return r
 
 ## Which materials take a colour
 
-The game's 36,457 props carry 220 kinds of material. `entity.setMaterial({ color })` gives 215 of them any RGB. On 189
-that was seen in a picture of their own; for the other 26 it follows from the same rule and was not seen:
+This is about the solid colour of `setMaterial`. To keep grain, weave, holes and gloss, use [`entity.color`](color.md).
+
+The game's 36,457 props carry 220 kinds of material. `entity.setMaterial({ color })` gives 214 of them any RGB. On 207
+that was seen in a picture. The other seven follow the same rule, but the game drew nothing of them to see it on (the glass of
+mirrors, fish and duckweed in swarms, some stand-ins for far away):
 
 | Material | How | What to know |
 |---|---|---|
@@ -74,16 +77,16 @@ that was seen in a picture of their own; for the other 26 it follows from the sa
 
 Not possible: numbers that the game prints (`signs`, `signs_emissive`: 97 props) and icons of the map (`radar`: 12). Their colour
 lies in the points of the model, or they have no material that can be drawn. Woven clothes on a person are refused as well:
-another material makes them lose their shape. `materials.palette` takes the textures and lights; use `setMaterial` for the
+another material makes them lose their shape. `person.color` dyes them. `materials.palette` takes the textures and lights; use `setMaterial` for the
 others.
 
-`node tools/material-families.mjs <folder>` writes the table of all 220 again, from lists of the game's files and of what
+`node tools/data/material-families.mjs <folder>` writes the table of all 220 again, from lists of the game's files and of what
 was measured. `entity.setMaterial({ replace: { from: "model" } })` puts another thing's material on this one.
 
 ## Checks
 
 `node --test tools/tests/palette.test.mjs` uses real language scripts with synthetic
-addon replies. On Windows run `node tools/verify.mjs --sim --only palette:` for
+addon replies. On Windows run `node tools/check/verify.mjs --sim --only palette:` for
 mixed colour routes, control checks and undo in the simulator. This [focused check](preview.md)
 passed at `787226c` on Windows. The simulator does not render the panels.
 
@@ -95,7 +98,7 @@ checkout, set `$sha` to the approved full commit. Run the
 [focused verifier](testing.md#one-check-at-an-exact-revision) once:
 
 ```powershell
-node tools/verify.mjs --one game --expect $sha --all --only "palette: game:"
+node tools/check/verify.mjs --one game --expect $sha --all --only "palette: game:"
 ```
 
 This spawns two `ds_13_bglass02` panels 5 m apart, freezes them, previews and

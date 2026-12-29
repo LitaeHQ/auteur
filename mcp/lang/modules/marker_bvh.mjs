@@ -8,7 +8,7 @@ const demo='const p=markerBvh.plan({format:"auteur.marker-bvh/1",name:"Nod rig",
 export const api=[{
   name:'markerBvh.plan',tags,sig:'markerBvh.plan({format:"auteur.marker-bvh/1",name,frameRate,joints,frames,toleranceM?,maxJointStepDeg?,minAxisAngleDeg?})',
   returns:'{state:"planned"|"blocked",joints,frames,frameRate,maxReconstructionErrorM,maxOrientationErrorDeg,unobservedLeafOrientation,gameVerified:null}',
-  summary:'Offline. Recover fixed-length articulated BVH motion from supplied joint centers and labelled secondary axes, then check the quantized export reconstructs every frame. No game actors, raw motion capture extraction or playback. Use tools/export-marker-bvh.mjs to write the actual file.',
+  summary:'Offline. Recover fixed-length articulated BVH motion from supplied joint centers and labelled secondary axes, then check the quantized export reconstructs every frame. No game actors, raw motion capture extraction or playback. Use tools/export/export-marker-bvh.mjs to write the actual file.',
   example:demo+'return p',
 },{
   name:'markerBvh.pose',tags,sig:'markerBvh.pose(originalPlan, frameIndex)',

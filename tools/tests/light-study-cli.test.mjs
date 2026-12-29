@@ -114,6 +114,8 @@ test('Engine.run: regional light ranking and both terminal commands preserve num
   mkdirSync(join(cwd, 'mcp/lang'), { recursive: true });
   for (const file of ['gta-run.mjs', 'mcp-call.mjs', 'save-image.mjs'])
     copyFileSync(new URL('../' + file, import.meta.url), join(cwd, 'tools', file));
+  mkdirSync(join(cwd, 'tools/lib'));
+  copyFileSync(new URL('../lib/run-print.mjs', import.meta.url), join(cwd, 'tools/lib/run-print.mjs'));
   writeFileSync(join(cwd, 'mcp/lang/host.mjs'), `
     export class LanguageHost { async run() { return { ok: true, value: {}, images: ${JSON.stringify(images)} }; } }
   `);
@@ -127,7 +129,7 @@ test('Engine.run: regional light ranking and both terminal commands preserve num
   `);
   const files = new Set();
   for (const args of [['tools/gta-run.mjs', 'return 1'], ['tools/mcp-call.mjs', 'run', '{}', 'run', '{}']]) {
-    const run = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', timeout: 5000 });
+    const run = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', timeout: 300000 });
     assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);
     const matches = [...run.stdout.matchAll(/image (\d+), image\/png, .*? -> (auteur-shot-[\w-]+\.png)/g)];

@@ -1,16 +1,12 @@
-// Runs a GTA-language script from a terminal: node tools/gta-run.mjs "<code>"   (or a file path ending in .js)
-import fs from 'node:fs';
-import { imageWriter } from './save-image.mjs';
+// Runs a GTA-language script from a terminal: node tools/gta-run.mjs "<code>" [seconds] [--out <file>]
+// The simulator's side of it, without a game: tools/sim-run.mjs.
+// The code can also be a file path ending in .js. A result over 6,000 characters is cut on the screen, by this tool and
+// not by the server: the last line then says how long it was and which file has all of it. --out writes the whole
+// result to a file of your choice, whatever its length.
+import { printRun, runArguments } from './lib/run-print.mjs';
 import { LanguageHost } from '../mcp/lang/host.mjs';
-const arg = process.argv[2] || '';
-const code = /\.js$/.test(arg) && fs.existsSync(arg) ? fs.readFileSync(arg, 'utf8') : arg;
+const { code, seconds, out } = runArguments(process.argv.slice(2));
 const host = new LanguageHost();
-const r = await host.run(code, { timeoutMs: Number(process.argv[3] || 60) * 1000 }).catch(e => ({ ok: false, error: e.message, logs: [], said: [], images: [] }));
-for (const l of r.logs || []) console.log('log |', l);
-if (r.ok) console.log('=>', String(JSON.stringify(r.value, null, 1)).slice(0, 6000)); else console.log('ERROR:', r.error);
-if (r.left && r.left.length) console.log('still in the world, made by this script:', r.left.join('; '));
-if (r.said && r.said.length) console.log('said |', r.said.join('\n     | '));
-const save = imageWriter();
-for (const image of r.images || []) console.log(save(image));
-console.log(`(${r.ms} ms, ${r.calls} game calls)`);
+const r = await host.run(code, { timeoutMs: seconds * 1000, whole: true }).catch(e => ({ ok: false, error: e.message, logs: [], said: [], images: [] }));
+await printRun(r, { out });
 process.exit(0);

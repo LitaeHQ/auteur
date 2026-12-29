@@ -1,4 +1,4 @@
-// Rehearsed replays (roadmap item 4): a scripted reference solution per blind task, kept apart from blind trials.
+// Rehearsed replays (docs/bench.md): a scripted reference solution per blind task, kept apart from blind trials.
 //   node tools/bench/rehearsed/run.mjs <task-id> [--timeout-s 90] [--no-check] [--record] [--tasks <file>]
 // Runs tools/bench/rehearsed/<task-id>.js as a named client in a process of its own, the way an agent's server
 // is one, inside the same trial blind.mjs conducts (stage, watcher, check, cleanup), and appends a row with

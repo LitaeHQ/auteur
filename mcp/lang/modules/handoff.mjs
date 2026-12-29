@@ -16,7 +16,7 @@ export const api = [{
   required:['schema','source','records','tests','gaps','next','executed','currentState','cleanupConfirmed','semanticVerdict'],
   tags:['handoff','briefing','evidence','next agent','previous take','unknowns','provenance','test history','results'],
   summary:'Offline. Brief another agent on one previous take. Give 1–8 ordered {method,result} pairs with original results of ' +
-    methods.join(', ') + '. Optional source (game, simulator, fixture or provided), revision (Git hex) and tools/verify format 2 verification object. Keeps numeric inputs, problems, frame links and failed checks, not free text, media, handles or tokens. Return the card alone. No game calls, files, replay, visual judgement or present-state inference.',
+    methods.join(', ') + '. Optional source (game, simulator, fixture or provided), revision (Git hex) and tools/check/verify format 2 verification object. Keeps numeric inputs, problems, frame links and failed checks, not free text, media, handles or tokens. Return the card alone. No game calls, files, replay, visual judgement or present-state inference.',
   example:'const r = await game.readiness("world.survey"); return game.handoff([{method:"game.readiness",result:r}])',
 }];
 
@@ -611,7 +611,7 @@ function project(method,r,ctx,row) {
   }
 }
 
-// tools/verify's entries are success-only credits. Count the checks themselves, and
+// tools/check/verify's entries are success-only credits. Count the checks themselves, and
 // only exact invocations (not method mentions). A failure does not locate a cause.
 function history(v, used, ctx, fail) {
   if (v === undefined) { ctx.gap('no-check-history'); return null; }

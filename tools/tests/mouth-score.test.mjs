@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/mouth_score.mjs';
+import { install } from '../../mcp/lang/modules/mouth_score.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -160,32 +157,4 @@ test('portable precision, forged receipts, and callback-shaped inputs remain bou
   const z=scene();Object.defineProperty(z.roles.speaker[0],'shapes',{get(){called=true;}});
   assert.throws(()=>plan(z),/plain values/);
   assert.equal(called,false);
-});
-
-test('disconnected MCP discovers the tool, preserves a timed closure and returns actual schematic SVG and curve',async()=>{
-  const key='auteur-mouth-score-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?mouth-score');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content[0].text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'mouthScore.plan'});
-    assert.match(h.content[0].text,/preserving every required closure/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nconst t=p.roles.speaker.holds[1].fromFrame;'+
-      '\nreturn {range:mouthScore.curve(p,"speaker",t,t+5),pose:mouthScore.at(p,t),sheet:mouthScore.draw(p,t)};');
-    assert.equal(out.range.sampleRate,24000);
-    assert.equal(out.pose.roles.speaker.pose[0],0);
-    assert.match(out.sheet.svg,/^<svg/);
-    assert.equal(out.sheet.runtimeSpeech,null);
-  } finally { close(); }
 });

@@ -5,7 +5,7 @@
 // against 218 pairs, and one of them fits a pair by accident with a chance of about 218 x 5e12 / 2^96, or 1 in 10^14.
 // The build checks both hashes again (facts.mjs), so a wrong line here is dropped and reported, never believed.
 //
-// Rebuild: data/peds-catalogue-<build>.tsv (tools/ped-kits.mjs) and raw/game/catalogue.json hold the keys; ped_traits.mjs pairs them.
+// Rebuild: data/peds-catalogue-<build>.tsv (tools/data/ped-kits.mjs) and raw/game/catalogue.json hold the keys; ped_traits.mjs pairs them.
 export const RECOVERED = `
 a_f_m_aa_agingraver_nightlife_mixed_mid_00
 a_f_o_aa_wealthyplasticbillionaire_mixed_mixed_high_00

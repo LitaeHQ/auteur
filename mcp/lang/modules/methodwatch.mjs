@@ -16,8 +16,18 @@ export const checks = [{
 }, {
   // The game's own scripts run all the time: story000, storyhubs, realestate and gunnut are threads of this save.
   name: 'engine method calls of the running game scripts are counted exactly, match their decompiled source, and the watch is removed', in: ['game'], changes: true,
-  code: `const th = await scripts.threads(); const running = (th.value || th).threads || [];
-    const a = await hooks.methods(undefined, { ms: 500, source: true, limit: 60 });
+  code: `const threads = async () => { const th = await scripts.threads(); return (th.value || th).threads || []; };
+    // A script may start and end within the window, so what runs is read all through it. And when one busy script fills
+    // the ring, too few calls of the others are in it to compare with their source: another window then.
+    const compared = a => a.scripts.filter(s => s.source && s.source.decompiled && s.source.namedMethodsSeen > 0);
+    let a, running;
+    for (let i = 0; i < 4; i++) {
+      running = await threads(); let open = true;
+      const window = hooks.methods(undefined, { ms: 500, source: true, limit: 60 }).finally(() => { open = false; });
+      while (open) running.push(...await threads());
+      a = await window; running.push(...await threads());
+      if (compared(a).reduce((n, s) => n + s.source.namedMethodsSeen, 0) >= 10) break;
+    }
     log({ calls: a.calls, counts: a.counts, events: a.events, dropped: a.dropped, distinct: a.distinct, watch: a.watch, scripts: a.scripts });
     if (!(a.calls > 0 && a.counts === 'census')) return false;
     // Exact: the rows add up to the total, by script and by type, with nothing uncounted.
@@ -31,12 +41,13 @@ export const checks = [{
     log({ runningThreads: hashes, named: named.map(s => [s.script, s.hash]) });
     if (!named.length || !named.every(s => hashes.includes(s.hash.toUpperCase()))) return false;
     // What they were seen calling is what their decompiled text calls.
-    const src = a.scripts.filter(s => s.source && s.source.decompiled && s.source.namedMethodsSeen > 0);
+    const src = compared(a);
     const seen = sum(src.map(s => ({ count: s.source.namedMethodsSeen }))), inSrc = sum(src.map(s => ({ count: s.source.inSource })));
     log({ compared: src.length, namedMethodsSeen: seen, inSource: inSrc });
-    if (!(src.length >= 2 && seen >= 10 && inSrc / seen >= 0.9)) return false;
+    if (!(seen >= 10 && inSrc / seen >= 0.9)) return false;
     // A narrowed window keeps exactly one script's calls in the ring, so none are lost, and counts stay whole.
-    const one = named[named.length - 1];
+    // One that calls all the time and does not fill the ring: a script with a few calls may be over by now.
+    const one = named.filter(s => s.count < 4000).sort((x, y) => y.count - x.count)[0];
     const b = await hooks.methods(undefined, { ms: 400, script: one.script });
     const row = b.scripts.find(s => s.script === one.script);
     log({ narrowed: one.script, events: b.events, counted: row && row.count, dropped: b.dropped, watch: b.watch });

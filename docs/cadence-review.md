@@ -36,8 +36,8 @@ Use `help({scope:"supplied",goal:"Use original delivery sample addresses after 3
 or `cadenceReview.plan(input)` for the clock map before opening any media.
 
 ```sh
-node tools/export-cadence-review.mjs --spec cadence-review.json --out NEW-review
-node tools/export-cadence-review.mjs --spec cadence-review.json --verify NEW-review
+node tools/export/export-cadence-review.mjs --spec cadence-review.json --out NEW-review
+node tools/export/export-cadence-review.mjs --spec cadence-review.json --verify NEW-review
 ```
 
 The local commands reproduce the exact trusted original recovery receipt and

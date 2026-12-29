@@ -12,6 +12,11 @@ constexpr int kDrawnRoomLow = 2500;
 // The free places now; -1 when that is not known: another build, or the game was changing the store while it was read.
 int drawnRoom();
 
+// The same with the longest run of free places next to each other (a list needs its places in one run) and how many runs
+// there are. room is -1 when nothing could be read; the simulator knows only room, and says it is one run.
+struct DrawnState { int room = -1, largest = -1, ranges = 0; };
+DrawnState drawnState();
+
 // The level over time, a reading a frame. The game moves the free ranges about while others read them, and one caught
 // half-way looks nearly full: only the best of the last five readings counts.
 struct DrawnWatch {

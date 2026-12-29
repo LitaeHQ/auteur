@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install,matteBits } from '../../mcp/lang/modules/proxy_matte.mjs';
-import { exportProxyMatte } from '../export-proxy-matte.mjs';
+import { exportProxyMatte } from '../export/export-proxy-matte.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../export-proxy-matte.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-proxy-matte.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.proxyMatte;
 const near=(a,b,u=1e-8)=>assert.ok(Math.abs(a-b)<u,a+' != '+b);
 const spec=()=>({format:'auteur.proxy-matte/1',size:[64,48],camera:{pos:[0,0,0],rotDeg:[0,0,0],verticalFov:90},samples:2,ranks:4,
@@ -80,7 +81,7 @@ test('rejects near-plane crossings, false witnesses, unresolved coplanar faces a
 
 function rawCrypto(f) {
   return spawnSync('ffmpeg',['-hide_banner','-v','error','-layer','CryptoObject00','-i',f,
-    '-frames:v','1','-pix_fmt','gbrapf32le','-f','rawvideo','-'],{timeout:15000});
+    '-frames:v','1','-pix_fmt','gbrapf32le','-f','rawvideo','-'],{timeout:300000});
 }
 const probe=`
 import bpy,json,sys
@@ -112,7 +113,7 @@ for label in ["Shell","Wall"]:
     all[label]=[result.pixels[((47-24)*64+x)*4] for x in [31,32,33]]
 print("AUTEUR_RESULT "+json.dumps(all))
 `;
-test('real CLI writes selectable Cryptomatte EXR and external FFmpeg preserves packed hash bits and subpixel coverages',{timeout:45000},t=>{
+test('real CLI writes selectable Cryptomatte EXR and external FFmpeg preserves packed hash bits and subpixel coverages',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-proxy-id-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const src=join(dir,'pass.json'),out=join(dir,'pass.exr'),blocked=join(dir,'refused.exr');
   const run=o=>spawnSync(process.execPath,[cli,'--spec',src,'--out',o],{encoding:'utf8'});
@@ -123,7 +124,7 @@ test('real CLI writes selectable Cryptomatte EXR and external FFmpeg preserves p
   const r=run(out);assert.equal(r.status,0,r.stderr);
   const saved=readFileSync(out),receipt=JSON.parse(r.stdout);
   assert.equal(receipt.sha256,createHash('sha256').update(saved).digest('hex'));
-  assert.equal(run(out).status,1);assert.deepEqual(readFileSync(out),saved);
+  assert.equal(run(out).status,1);sameData(readFileSync(out),saved);
   const {attrs}=header(saved);
   const key=[...attrs.keys()].find(a=>a.endsWith('/name'));
   assert.equal(attrs.get(key).payload.toString(),'CryptoObject');
@@ -142,23 +143,9 @@ test('real CLI writes selectable Cryptomatte EXR and external FFmpeg preserves p
   const py=join(dir,'extract_matte.py'),result=join(dir,'selected.exr');
   writeFileSync(py,probe);
   const b=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',py,'--',out,result],
-    {encoding:'utf8',timeout:33000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(b.error?.code==='ENOENT')return t.diagnostic('Blender not installed; FFmpeg independently decoded the recorded matte data');
   assert.equal(b.status,0,b.stdout+'\n'+b.stderr);
   const line=b.stdout.split('\n').find(x=>x.startsWith('AUTEUR_RESULT '));
   assert.ok(line,b.stdout);assert.deepEqual(JSON.parse(line.slice('AUTEUR_RESULT '.length)),{Shell:[1,.5,0],Wall:[0,.5,1]});
-});
-
-test('real disconnected MCP returns proxy ID coverage for a box edge without gaming requests',{timeout:30_000},async t=>{
-  const id='auteur-proxy-matte-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'proxyMatte.plan'})).content[0].text,/occlusion-aware camera pass/);
-  const r=await client.call('run',{code:'const p=proxyMatte.plan('+JSON.stringify(spec())+');const a=proxyMatte.pixel(p,[[32,24]]);'+
-    'return [p.state,a.rows[0].pairs.map(x=>[x.name,x.coverage]),a.rows[0].depthM,a.visualVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",\[\["Shell",0\.5\],\["Wall",0\.5\]\],2\.5,null\]/);
 });

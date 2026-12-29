@@ -80,7 +80,9 @@ const WALK = `
     let o = first;
     const a = o.outDeg * Math.PI / 180, n = [-Math.sin(a), Math.cos(a)], mid = [o.standAt[0] - n[0], o.standAt[1] - n[1]];
     const side = p => (p[0] - mid[0]) * n[0] + (p[1] - mid[1]) * n[1], across = p => (p[1] - mid[1]) * n[0] - (p[0] - mid[0]) * n[1];
-    await me.teleport([mid[0] + n[0] * 2, mid[1] + n[1] * 2, o.standAt[2]], { layer: "nearest" });
+    // The place is loaded and this is a few steps away. A teleport, which watches the landing for two seconds, only where they do not stand at once.
+    const start = [mid[0] + n[0] * 2, mid[1] + n[1] * 2, o.standAt[2]], off = async () => Math.abs((await me.pos())[2] - 1 - start[2]) > 0.3;
+    await me.setPos([start[0], start[1], start[2] + 1]); await sleep(400); if (await off()) await me.teleport(start, { layer: "nearest" });
     await me.setHeading((o.outDeg + 180) % 360); await me.face([mid[0] - n[0] * 3, mid[1] - n[1] * 3, o.standAt[2] + 1]); await sleep(300);
     // Measured again from here: stairs, posts and doors may come in only near by. What it is from here counts.
     const level = (await me.pos())[2] - 1 - o.standAt[2]; if (Math.abs(level) > 0.6) return { kind: o.kind, interior: o.interior, pos: o.pos, skipped: "nothing to stand on in front of it at its level: " + level.toFixed(1) + " m off", cameUp: false };

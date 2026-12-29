@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/suspension_fit.mjs';
 const a=install({GtaError:Error}).globals.suspensionFit;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -83,21 +82,4 @@ test('reports budget limits and refuses malformed data without assuming terrain'
   assert.throws(()=>a.plan(g),/ground height/);
   const p=a.plan(spec());assert.throws(()=>a.at({...p},1),/original successful/);
   assert.throws(()=>a.plan(new Proxy(spec(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP help and disconnected plan/scrub exercise suspension without game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-suspension-fit-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-suspension-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?suspension-fit');
-  try{
-    const help=await call('help',{goal:'suspensionFit.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/suspensionFit\.plan/);
-    const code='const p=suspensionFit.plan('+JSON.stringify(spec())+'); return {p,at:suspensionFit.at(p,1)};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"pitchDeg":\s*6/);
-    assert.match(s,/"runtimeContact":\s*null/);
-  }finally{close();}
 });

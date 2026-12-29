@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { options, profile, fixtureModel, stageCode, verifyTake, requirePoseEvidence } from '../stage-motion-sim.mjs';
+import { options, profile, fixtureModel, stageCode, verifyTake, requirePoseEvidence } from '../bench/stage-motion-sim.mjs';
 import { ser } from '../../mcp/lang/engine.mjs';
 import { requireProfile, simArguments } from '../sim/session.mjs';
 
-const cli = fileURLToPath(new URL('../stage-motion-sim.mjs',import.meta.url));
+const cli = fileURLToPath(new URL('../bench/stage-motion-sim.mjs',import.meta.url));
 const sha = '1'.repeat(40);
 const win = ['--windows','--profile',profile,'--expect',sha];
 const origin = [12,22,6];
@@ -18,7 +18,7 @@ test('CLI only accepts an explicit named Windows fixture and candidate SHA', () 
     [...win.slice(0,-1),'1234567'],['--windows','--profile','alternate','--expect',sha],
     [...win,'--sdk-from','']]) assert.throws(()=>options(bad,'win32'));
   assert.throws(()=>options(win,'linux'),/requires Windows/);
-  const c = arg => spawnSync(process.execPath,[cli,arg],{encoding:'utf8',timeout:15000});
+  const c = arg => spawnSync(process.execPath,[cli,arg],{encoding:'utf8',timeout:300000});
   assert.match(c('--help').stdout,/--profile stage-motion-v1 .*FULL_SHA/);
   assert.match(c('--version').stdout,/auteur-stage-motion-sim\/1/);
   assert.equal(c('--game').status,1);

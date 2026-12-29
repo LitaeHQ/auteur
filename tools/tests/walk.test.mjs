@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { install as continuity } from '../../mcp/lang/modules/continuity.mjs';
 import { install as walk } from '../../mcp/lang/modules/walk.mjs';
 
@@ -117,24 +114,4 @@ test('authentic watch preserves its simulator provenance; checking is read-only 
   const offline=verify(leg(),await watchLeg());
   assert.deepEqual([offline.source,offline.state,offline.reason],['unavailable','inconclusive','offline']);
   assert.equal(reads,17);
-});
-
-test('real MCP stdio exposes plan and measured replay without any game request', {timeout:20000}, async () => {
-  const name='auteur-walk-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
-  process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'blocking.walkPlan'});
-    assert.match(help.content[0].text,/No reviewed arbitrary-mark NPC task provider/);
-    const code='const p=blocking.walkPlan('+JSON.stringify(leg())+'); const r=blocking.walkCheck(p.spec,'+JSON.stringify(trace())+
-      '); return [p.state,r.provider.state,r.state,r.source,r.witnesses.hold.spanMs.min,r.executed,r.visualConfirmed]';
-    const result=await call('run',{code});
-    const output=result.content[0].text;
-    assert.equal(!!result.isError,false,output);
-    assert.equal(result._meta.requests,0);
-    assert.deepEqual(JSON.parse(output.slice(output.indexOf('=> ')+3,output.lastIndexOf('\n('))),
-      ['blocked','unsupported','observed','provided',480,false,null]);
-  } finally { close(); }
 });

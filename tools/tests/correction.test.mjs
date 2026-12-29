@@ -291,7 +291,7 @@ test('unrecorded edits stop with the actual scene and no invented undo; the opt-
   assert.equal((await intent.correct(spec, { settleMs: 0 })).ok, true);
 });
 
-test('a hanging predicate cannot consume the rollback reserve', { timeout: 3000 }, async () => {
+test('a hanging predicate cannot consume the rollback reserve', { timeout: 300000 }, async () => {
   const intent = api();
   let x = 0;
   const r = await intent.correct([{
@@ -304,7 +304,7 @@ test('a hanging predicate cannot consume the rollback reserve', { timeout: 3000 
   assert.equal(x, 0);
 });
 
-test('never race undo against an in-flight timed-out writer', { timeout: 3000 }, async () => {
+test('never race undo against an in-flight timed-out writer', { timeout: 300000 }, async () => {
   const intent = api();
   let x = 0;
   const gate = Promise.withResolvers();

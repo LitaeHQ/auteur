@@ -6,7 +6,7 @@ const sample='return deliveryBag.plan({format:"auteur.delivery-bag/1",title:"Nig
 export const api=[{
   name:'deliveryBag.plan',tags,sig:'deliveryBag.plan({format,title,revision,intent,requiredRoles,entries})',
   returns:'{state:"planned"|"blocked",order,entries,issues,integrityVerified:null,authorshipVerified:null,gameVerified:null,executed:false}',
-  summary:'Offline. Plan a portable, reproducible production bag over separately named artefacts, dependencies and optional role-specific receipts. This function checks only supplied manifest geometry; tools/pack-delivery-bag.mjs verifies actual bytes, references and technical receipts before writing a BagIt tar. No upload, sharing or game readiness claim. See docs/delivery-bag.md.',
+  summary:'Offline. Plan a portable, reproducible production bag over separately named artefacts, dependencies and optional role-specific receipts. This function checks only supplied manifest geometry; tools/post/pack-delivery-bag.mjs verifies actual bytes, references and technical receipts before writing a BagIt tar. No upload, sharing or game readiness claim. See docs/delivery-bag.md.',
   example:sample,
 }];
 export const roles=Object.freeze({

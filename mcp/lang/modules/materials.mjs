@@ -4,17 +4,18 @@
 // Name table policy:
 //   The 860 shader preset names and 76 parameter names from presets.spsdb are NOT tracked in git.
 //   Generate mcp/knowledge/data/material-names.json on your machine with:
-//     node tools/extract-material-names.mjs
+//     node tools/data/extract-material-names.mjs
 //   When present, this module enriches every hash with its name and lets callers select shaders/params by name.
 //   When absent, reading and explicit edits still work by 0xXXXXXXXX hash and core families (glass, emissive, ...). A colour
 //   for a whole material needs the name: it tells car paint, labels and cloth from the rest. Without it that is refused.
 import fs from 'node:fs';
 import path from 'node:path';
 import { noLostOptions } from '../given.mjs';
+import { colourNamed } from '../colour_names.mjs';
 import { fileURLToPath } from 'node:url';
 
 const NAMES_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'knowledge', 'data', 'material-names.json');
-const EXTRACT_HINT = 'material name table not generated yet (showing hashes and core names only) — run: node tools/extract-material-names.mjs';
+const EXTRACT_HINT = 'material name table not generated yet (showing hashes and core names only) — run: node tools/data/extract-material-names.mjs';
 
 let _nameTable = null;
 function loadNameTable() {
@@ -113,7 +114,8 @@ export function parseColour(c, where, GtaError) {
       const a = m[2] ? parseInt(m[2], 16) / 255 : 1.0;
       return { rgba: [r, g, b, a], name: null };
     }
-    throw new GtaError(`${where}: unknown colour "${c}". Give a name (${Object.keys(COLOURS).join(', ')}), "#RRGGBB", or [r, g, b] / [r, g, b, a].`);
+    const named = colourNamed(c); if (named) return { rgba: [...named.map(v => v / 255), 1], name: null };
+    throw new GtaError(`${where}: unknown colour "${c}". Give a name (${Object.keys(COLOURS).join(', ')}, navy, dark green, light blue and the like), "#RRGGBB", or [r, g, b] / [r, g, b, a].`);
   }
   if (Array.isArray(c) && (c.length === 3 || c.length === 4) && c.every(Number.isFinite)) {
     const anyGt1 = c.slice(0, 3).some(x => x > 1);
@@ -158,12 +160,17 @@ const OWN_TEXTURES = '0x5F88DAE9';
 // Kinds that keep their colour where neither a value nor a texture reaches it: in the points of the model, in arrays of
 // textures, in a list of cloths. A copy of the plain material of WHITE_PALETTE's prop takes their place on this one thing.
 const REPLACED = /slod|uber|^ped_standard.*muv/, PLAIN = { base: ['0xC8E8C282'], overlay: [], factor: [] };
+// Kinds that have a picture and never show a change to it: a card's foil, a hair clip (which draws nothing at all away from a
+// head) and flowing water. They get that plain material too; own says where their picture is, for who wants it kept.
+const HIDDEN = /^standard_(fluorescence_alpha|hair_accessory|alpha_water)$/;
+// Fur is drawn with the model's own material, whatever this one thing has: a colour reaches every thing of its model or none.
+const OF_THE_MODEL = /^standard_fur$/, FUR = 'fur is drawn with the material of its model: every thing of this model changes';
 // A liquid is seen through: what it scatters back and what it swallows on a metre of the way, for red, green and blue. The
 // game reads both from the model's own material, never from a copy (a copy replaced altogether changes nothing), so every
 // thing of that model changes with it.
 const LIQUID = { scatter: '0x2C64469D', extinction: '0x701C8911' }, LIQUID_DENSITY = 400;
 const linear = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-const NO_NAME = 'this machine has no list of material names yet, and without the name a car\'s paint or a label cannot be told from a plain surface: run node tools/extract-material-names.mjs once (it reads your own game files; docs/install.md)';
+const NO_NAME = 'this machine has no list of material names yet, and without the name a car\'s paint or a label cannot be told from a plain surface: run node tools/data/extract-material-names.mjs once (it reads your own game files; docs/install.md)';
 const EMISSIVE_RGB = '0X7AB0FD74';
 // What multiplies the colour of a light: its picture, the two that move over it, and its tint palette. A green sign stays green
 // under pink and a yellow tube turns red, until all of them are white. EmissiveTex says where and how bright the light is: with
@@ -184,7 +191,8 @@ export function colourPlan(s, named = loadNameTable().loaded, kind = s.of ?? nul
   // A lit material shows its emissive colour times its pictures, so those become white.
   if (glows) return { via: 'glow', base: (s.textures || []).filter(t => t.bound).map(slotKey).filter(k => GLOW_SLOTS.includes(k)), overlay: [], factor: of('factor'), ...(name === GLOW_GREY.kind ? { grey: GLOW_GREY.slot } : {}) };
   if (base.length && !s.name) return { via: null, why: named ? 'a material whose name is not known: what its textures do was never looked at' : NO_NAME };
-  if (base.length) return { via: 'texture', base, overlay: of('overlay'), factor: of('factor'), ...(has(OWN_TEXTURES) ? { set: [OWN_TEXTURES] } : {}) };
+  if (HIDDEN.test(name) && kind !== 'ped') return { via: 'replace', ...PLAIN, ...(base.length && !/water/.test(name) ? { own: base } : {}) };
+  if (base.length) return { via: 'texture', base, overlay: of('overlay'), factor: of('factor'), ...(OF_THE_MODEL.test(name) ? { shared: true, tinted: FUR } : {}), ...(has(OWN_TEXTURES) ? { set: [OWN_TEXTURES] } : {}) };
   // Letters and plaques: their shapes are the texture, their colour is read from the palette.
   if (name === 'distance_map' && of('factor').length) return { via: 'palette', base: [], overlay: [], factor: of('factor') };
   if (name === 'water_bucket' && has(LIQUID.scatter) && has(LIQUID.extinction)) return { via: 'liquid', base: [], overlay: [], factor: [], shared: true };
@@ -285,10 +293,10 @@ export const api = [
   {
     name: 'Entity.materials',
     sig: 'entity.materials({ params = true, textures = true, onlyNamed = false } = {})',
-    returns: '{ entity, kind, drawable, shaderGroup, sharedShaderGroup, clonedInstance, shaderCount, sharedModel, perInstance, shaders: [{ index, name, hash, role, textures, params }], elapsedUs, state }',
+    returns: '{ entity, kind, drawable, shaderGroup, sharedShaderGroup, clonedInstance, shaderCount, sharedModel, perInstance, shaders: [{ index, name, hash, role, textures, params }], woven?, elapsedUs, state }',
     tags: ['material', 'materials', 'shader', 'shaders', 'glass', 'window', 'texture', 'tintOverride', 'inspect', 'colour', 'color'],
     required: ['shaderCount', 'shaders'],
-    summary: 'Reads the live shaders, texture bindings (including texObj/extRef and dimensions) and decoded constant parameters of an entity from its active grmShaderGroup (either its per-instance clone via GetClonedSg @ 0x05094FA0 or its shared drawable grmShaderGroup). Shader and parameter names come from mcp/knowledge/data/material-names.json (generate with `node tools/extract-material-names.mjs`); works by 0x hash and core families even without that file. Also reports perInstance capabilities (clonedShaderGroup, canCloneShaderGroup, hasTintEffect, tintIndex, hasMaterialOverrideComponent). On a person the list goes on over each body part and garment (piece: its number; lod: which of the game\'s three sets of that piece it is in); those shaders belong to that one person, so nothing is cloned for them.',
+    summary: 'Reads the live shaders, texture bindings (including texObj/extRef and dimensions) and decoded constant parameters of an entity from its active grmShaderGroup (either its per-instance clone via GetClonedSg @ 0x05094FA0 or its shared drawable grmShaderGroup). Shader and parameter names come from mcp/knowledge/data/material-names.json (generate with `node tools/data/extract-material-names.mjs`); works by 0x hash and core families even without that file. Also reports perInstance capabilities (clonedShaderGroup, canCloneShaderGroup, hasTintEffect, tintIndex, hasMaterialOverrideComponent). On a person the list goes on over each body part and garment (piece: its number; lod: which of the game\'s three sets of that piece it is in); those shaders belong to that one person, so nothing is cloned for them. woven: the garments made of threads instead of a picture ({ piece, category: its hash as in ped.metaped(), table: what it is drawn with, coloured }).',
     example: 'const g = await spawn.model("ds_13_bglass02"); const m = await g.materials(); return m.shaders.map(s => ({ i: s.index, name: s.name, role: s.role }))',
   },
   {
@@ -298,13 +306,13 @@ export const api = [
     tags: ['material', 'shader', 'glass', 'window', 'pink', 'colour', 'color', 'recolour', 'texture', 'swap', 'instance', 'tint', 'glow', 'emissive', 'setMaterial', 'any colour', 'exact colour', 'rgb', 'hex', 'paint a prop', 'dye clothes', 'colour of a shirt', 'skin colour'],
     required: ['path', 'scope'],
     changes: 'clones the entity\'s grmShaderGroup per-instance (default) and changes a shader parameter or texture binding with 2-frame readback',
-    summary: 'Changes a material colour, constant parameter, or texture binding on an entity and verifies it 2 frames later. ' +
+    summary: 'Changes a material colour, constant parameter, or texture binding on an entity and verifies it 2 frames later. For another colour with the grain, weave, holes and see-through glass kept, use entity.color("dark green"); color here is one flat colour. ' +
       'scope: "auto" (default — clones this entity\'s own grmShaderGroup via CloneForDh @ 0x00953A00 when supported so ONLY this instance changes, falling back to "shared" otherwise), "instance" (requires per-instance clone), or "shared" (modifies the model\'s shared grmShaderGroup, affecting every instance of that model). ' +
       'shader: index, role ("glass", "emissive", "surface", "all"), preset name substring ("standard_glass_breakable", "standard_emissive_layer"), 0x hash, or array of them. ' +
-      'color (or colour): ANY colour: "#RRGGBB", [r, g, b] (0..255 or 0..1) or a name. Without shader every material of the entity takes it: props, building pieces, and on a person the skin, head, eyes, shoes and whatever else has a texture of its own (perShader and entity.materials() number them; piece says which one). Woven clothes (shaders with "muv" in the name: most shirts, jackets, skirts, trousers) are "not possible": put on another garment instead (wardrobe). perShader says for each shader what was done: result "exact" (via "texture": a texture of exactly that RGB, within 2 of 255, in the slot that holds its colour, one for each layer, also over its dirt, with a white palette in place of its own tint; via "emissive colour": the light\'s own RGB, with white in place of its picture and palette; to keep a sign\'s picture and only tint it: { shader, param: "0x7AB0FD74", value: [r, g, b] } with 0..1), "nearest" (vicerpf or the game files are missing: the closest of the game\'s plain props, swatchModel; the state is then "partial", asked is your colour and colour about the one that was bound), "left alone" (labels and stains over a surface, unless you name their shader: they fill to squares, and the result is "multiplied": the model\'s ink darkens them) or "not possible" with why (vehicles: use vehicle.paint; letters the game draws itself; distant stand-ins; materials without a known name: run node tools/extract-material-names.mjs once). How it looks still depends on light and gloss. A flat texture is solid: glass turns opaque and the holes of a fence, a decal or leaves are filled; pick the shaders if you want those left. ' +
+      'color (or colour): ANY colour: "#RRGGBB", [r, g, b] (0..255 or 0..1) or a name. Without shader every material of the entity takes it: props, building pieces, and on a person the skin, head, eyes, shoes and whatever else has a texture of its own (perShader and entity.materials() number them; piece says which one). Woven clothes (shaders with "muv" in the name: most shirts, jackets, skirts, trousers) are "not possible": put on another garment instead (wardrobe). perShader says for each shader what was done: result "exact" (via "texture": a texture of exactly that RGB, within 2 of 255, in the slot that holds its colour, one for each layer, also over its dirt, with a white palette in place of its own tint; via "emissive colour": the light\'s own RGB, with white in place of its picture and palette; to keep a sign\'s picture and only tint it: { shader, param: "0x7AB0FD74", value: [r, g, b] } with 0..1), "nearest" (vicerpf or the game files are missing: the closest of the game\'s plain props, swatchModel; the state is then "partial", asked is your colour and colour about the one that was bound), "left alone" (labels and stains over a surface, unless you name their shader: they fill to squares, and the result is "multiplied": the model\'s ink darkens them) or "not possible" with why (vehicles: use vehicle.paint; letters the game draws itself; distant stand-ins; materials without a known name: run node tools/data/extract-material-names.mjs once). How it looks still depends on light and gloss. A flat texture is solid: glass turns opaque and the holes of a fence, a decal or leaves are filled; pick the shaders if you want those left. ' +
       'Also: parts of cars that are props; distant stand-ins, large rubbish skips and woven bags or phone cases get a plain material of the colour in place of their own (via "plain material in its place": weave and relief go); letters of signs and plaques take it in their palette; a liquid takes it for every thing of its model (result "multiplied", scope "model_shared"). Not possible: numbers printed by the game (shader "signs"), icons of the map ("radar"), the paint of real vehicles (vehicle.paint). ' +
       'replace: { from: entityOrModelName, sourceShader? } puts another thing\'s material in the place of this one\'s. ' +
-      'texture: { from: entityOrModelName, slot?: "DiffuseTex"|0|hash, sourceShader?, sourceSlot? } explicitly copies a texture binding from another entity or model (spawning and cleaning up a temporary source prop if a model name is given). ' +
+      'texture: { from: entityOrModelName, slot?: "DiffuseTex"|0|hash, sourceShader?, sourceSlot? } explicitly copies a texture binding from another entity or model (spawning and cleaning up a temporary source prop if a model name is given). texture: { gain: [r, g, b] } multiplies the material\'s own picture (0 to 64 each, in light; through its tint palette), and { gains: [[r, g, b], ...] } does it for each tint of that palette apart; texture: { pixels: { file, width, height, levels, format: "rgba8" | "bc7" }, slot? } puts in a picture of your own from a file of plain texels, powers of two from 4 to 4096. ' +
       'param + value: sets a named or hashed constant parameter via grmShader::SetVar @ 0x04F96890. ' +
       'tint: integer palette index (per-instance SET_OBJECT_TINT_INDEX). ' +
       'Cloned shaderGroups and shared overrides are released automatically on entity.restoreMaterials(), entity deletion (~fwDrawData), and addon shutdown; shared overrides, and changes to things the game placed, also when the client that set them last goes: then the game\'s own look returns, not a colour from before (what Auteur spawned keeps its look when the client goes). On a person every change is lost when the game builds the body anew: the camera comes much nearer or goes away (level of detail), or the clothes change. Set up the shot first, then colour. A prop of the game itself loses them when it streams out (the player goes far away); things you made keep them.',
@@ -333,7 +341,8 @@ export function install(ctx) {
   const { req, handleOf, GtaError, me, globals } = ctx;
 
   const ask = async (name, params, opts) => {
-    const r = await req(name, params, opts);
+    // A colour is many requests with things that are gone afterwards: scene.keep gets the whole call told instead (setMaterial).
+    const r = await req(name, name === 'materials.set' ? { ...params, noted: false } : params, opts);
     if (r && (r.state === 'unsupported' || r.state === 'failed' || r.state === 'refused' || r.state === 'timed_out' || r.ok === false)) {
       throw new GtaError(`${name}: ${r.state || 'failed'}${r.reason ? ' - ' + r.reason : ''}`);
     }
@@ -347,12 +356,25 @@ export function install(ctx) {
     };
   };
 
+  // The plain material on these shaders of one thing (entity.color puts their own picture on it).
+  ctx.plainMaterial = (entity, shader) => withTempModel(WHITE_PALETTE, async tmp => ask('materials.set', { entity, shader, replace: { from: await handleOf(tmp) } }));
+  const INNER = Symbol('setMaterial');
+  const noteWhole = async (entity, spec) => {
+    const told = v => (isEntityLike(v) ? v.handle ?? v.id : Array.isArray(v) ? v.map(told) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, told(x)])) : v);
+    try { await req('scene.note', { entity: await handleOf(entity), req: { op: 'setMaterial', ...told(spec) } }); } catch { /* an addon from before it: only scene.back misses it */ }
+  };
+
   const withTempModel = async (modelName, fn) => {
     const p = await me.pos();
     const tmp = await globals.spawn.model(modelName, { at: [p[0] + 4, p[1], p[2] - 8] });
     let result, failure;
     try {
-      await ctx.sleep(200);
+      // What it holds is there when its textures read bound and the same three times in a row: a few frames, and 400 ms at most.
+      for (let t0 = Date.now(), was = '', same = 0; same < 2 && Date.now() - t0 < 400;) {
+        const tex = (await tmp.materials({ params: false }).catch(() => null))?.shaders?.flatMap(s => s.textures || []) ?? [];
+        const now = tex.length && tex.every(t => t.bound) ? JSON.stringify(tex) : '';
+        same = now && now === was ? same + 1 : 0; was = now;
+      }
       result = await fn(tmp);
     } catch (e) { failure = e; }
     // A verified binding does not guarantee we cleaned up the temporary source.
@@ -404,6 +426,7 @@ export function install(ctx) {
     // The addon says no where it cannot (the simulator, another build): those stay as they are, with its reason, and the rest goes on.
     const attempt = async (some, work) => { if (some.length) try { await work(some.map(p => p.s.index)); } catch (e) { for (const p of some) Object.assign(p, { via: null, why: e.message.replace(/^materials\.set: \w+ - /, '') }); } };
     await attempt(lettered, shader => send({ shader, texture: { palette: parsed.rgba.slice(0, 3), slot: lettered[0].factor[0] } }));
+    if (spec.scope !== undefined && !/shared/.test(spec.scope)) for (const p of plans) if (p.tinted === FUR) Object.assign(p, { via: null, why: FUR + ', so leave scope out' });
     await attempt(liquids, async shader => {
       if (spec.scope !== undefined && !/shared/.test(spec.scope)) throw new Error('a liquid is drawn with the material of its model, whatever this one thing has: leave scope out, and every thing of the model changes');
       const rgb = parsed.rgba.slice(0, 3).map(linear);
@@ -418,12 +441,18 @@ export function install(ctx) {
       const bind = async (from, kinds) => {
         const slots = new Map();
         for (const p of textured) for (const k of kinds) for (const slot of p[k]) (slots.get(slot) ?? slots.set(slot, []).get(slot)).push(p.s.index);
-        for (const [slot, shader] of slots) { const v = await send({ shader, texture: { from, slot, sourceSlot: kinds[0] === 'factor' ? slot : '0xC8E8C282' } }); source ??= v.source ?? null; }
+        for (const [slot, all] of slots) for (const shared of [false, true]) {
+          const shader = all.filter(i => !!plans.find(p => p.s.index === i).shared === shared); if (!shader.length) continue;
+          const v = await send({ shader, texture: { from, slot, sourceSlot: kinds[0] === 'factor' ? slot : '0xC8E8C282' }, ...(shared ? { scope: 'shared' } : {}) }); source ??= v.source ?? null;
+        }
       };
       let exact = null;
       if (ctx.flatColour) try {
-        await ctx.flatColour(hex, tmp => bind(tmp.handle, ['base', 'overlay']));
-        if (textured.some(p => p.factor.length)) { const v = await withTempModel(WHITE_PALETTE, async tmp => { await bind(await handleOf(tmp), ['factor']); return { state: 'verified' }; }); if (v.temporarySource) answers.push(v); }
+        // The plain prop for the factor is made while the game reads the colour, and bound after it, as before.
+        const flat = ctx.flatColour(hex, tmp => bind(tmp.handle, ['base', 'overlay']));
+        const both = await Promise.allSettled([flat, ...(textured.some(p => p.factor.length) ? [withTempModel(WHITE_PALETTE, async tmp => { await flat; await bind(await handleOf(tmp), ['factor']); return { state: 'verified' }; })] : [])]);
+        const bad = both.find(x => x.status === 'rejected'); if (bad) throw bad.reason;
+        if (both[1]?.value.temporarySource) answers.push(both[1].value);
         exact = true;
       } catch (e) { if (source) throw e; exact = e.message; }
       if (exact !== true) {
@@ -480,10 +509,18 @@ export function install(ctx) {
           // When the full name table is loaded in JS, ask the addon for all params and filter after enriching names.
           if (wantOnlyNamed && !tbl.loaded) body.onlyNamed = true;
           const v = await ask('materials.inspect', body);
-          return enrichInspectValue(v, wantOnlyNamed && tbl.loaded);
+          // A person's woven clothes have no picture to read: which pieces those are, and the table each is drawn with (woven.cpp).
+          const threads = v?.kind === 'ped' ? await req('woven.colour', { entity: body.entity }).catch(() => null) : null;
+          const seen = enrichInspectValue(v, wantOnlyNamed && tbl.loaded);
+          return threads?.state === 'verified' ? { ...seen, woven: threads.value.garments.map(g => ({ piece: g.garment, category: threads.value.drawn?.find(d => d.piece === g.garment)?.category, table: g.tableBefore, coloured: g.coloured })) } : seen;
         },
 
-        async setMaterial(spec = {}) {
+        async setMaterial(spec = {}, inner = null) {
+          if (inner !== INNER) {
+            const r = await this.setMaterial(spec, INNER);
+            if (r.ok !== false) await noteWhole(this, spec);
+            return r;
+          }
           if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
             throw new GtaError('entity.setMaterial({ shader, param, value, color, texture, tint, scope, path }) expects an options object.');
           }
@@ -520,6 +557,12 @@ export function install(ctx) {
             const tspec = typeof spec.texture === 'string' || isEntityLike(spec.texture)
               ? { from: spec.texture }
               : spec.texture;
+            if (tspec && typeof tspec === 'object' && !tspec.from && (tspec.gain || tspec.gains || tspec.pixels)) {
+              const v = await ask('materials.set', { entity: entHandle, ...(resolvedShader !== undefined ? { shader: resolvedShader } : {}), ...(spec.scope !== undefined ? { scope: String(spec.scope) } : {}),
+                texture: { ...(tspec.gain ? { gain: tspec.gain } : tspec.gains ? { gains: tspec.gains } : { pixels: tspec.pixels }), slot: resolveParamArg(tspec.slot ?? (tspec.pixels ? '0xC8E8C282' : '0x2C8D7182')) } });
+              enrichChangeList(v.changes);
+              return { ...v, route: tspec.pixels ? 'own_texture' : 'tint_multiplied' };
+            }
             if (!tspec || typeof tspec !== 'object' || !tspec.from) {
               throw new GtaError('entity.setMaterial: texture must be { from: entityOrModelName, slot?, sourceShader?, sourceSlot? }.');
             }
@@ -572,9 +615,11 @@ export function install(ctx) {
           noLostOptions(opts, ['param'], 'entity.restoreMaterials', GtaError);
           const body = { entity: await handleOf(this) };
           if (opts && opts.param !== undefined) body.param = resolveParamArg(opts.param);
-          const v = await ask('materials.restore', body);
+          // The threads of a person's clothes are not a material: entity.color() changed them another way (woven.cpp).
+          const [v, woven] = await Promise.all([ask('materials.restore', body), opts?.param === undefined ? req('woven.colour', { entity: body.entity, restore: true }).catch(() => null) : null]);
           enrichChangeList(v.items);
-          return v;
+          const garments = woven?.state === 'verified' ? woven.value?.garments?.length || 0 : 0;
+          return garments ? { ...v, garments } : v;
         },
       },
     },
@@ -702,7 +747,7 @@ const snap = async (n, attach = false) => await shot({ format: 'png', maxWidth: 
 // hue: how far two colours differ once both have the same, fixed amount of light.
 const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }, enc = v => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055), sum = c => c.map(lin).reduce((a, b) => a + b, 0);
 const off = (x, y) => Math.max(...x.map((v, i) => Math.abs(v - y[i]))), hue = (x, y) => { const to = c => c.map(v => enc(lin(v) * 0.6 / sum(c))); return +off(to(x), to(y)).toFixed(1); }, W = [], P = [], bound = async e => (await e.materials({ params: false })).shaders.map(s => s.textures.map(t => t.texObj).join()).join(';');
-try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); let w = 0, h = 0, mid;
+try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); await cam.steady({ timeout: 10 }); let w = 0, h = 0, mid;
   for (const [i, tint] of [0, 4, 0, 4].entries()) { const e = await spawn.model('td_resi_wall_windows_a_3', { at }); W.push(e); await e.freeze(true); await e.tint(tint); const b = await spatial.box(e), q = await e.pos(); if (!i) { w = b.size[0] * 1.08; h = b.size[2]; mid = b.centre; } P.push([q[0] + mid[0] + (i - 1.5) * w - b.centre[0], q[1] + mid[1] - b.centre[1], q[2] + mid[2] - b.centre[2]]); await e.setPos(P[i]); }
   await cam.set({ pos: [mid[0], mid[1] - Math.max(2.2 * w / 0.737, h / 0.8), mid[2]], target: mid, fov: 45 }); await sleep(2000);
   const boxes = (await spatial.inShot(W, { occlusion: false })).map(i => { const [x0, y0, x1, y1] = i.screenBox, x = (x0 + x1) / 2, y = (y0 + y1) / 2; return [x - (x1 - x0) * 0.1, y - (y1 - y0) * 0.1, x + (x1 - x0) * 0.1, y + (y1 - y0) * 0.1]; }), see = f => boxes.map(b => vision.tones(f, b).mean);
@@ -724,7 +769,7 @@ return true;` },
   { name: 'colour on a person: the skin takes it, woven clothes say why not, the same person beside them stays', in: ['game'], changes: true, image: true, timeoutS: 60, code: `const was = await game.weather(), clock = await game.clock(), p = await me.pos(), at = [p[0], p[1], p[2] + 32], stamp = Date.now(), dir = (await capture.status()).outDir;
 const snap = async (n, attach = false) => await shot({ format: 'png', maxWidth: 960, overlay: false, attach, fresh: true, save: dir + '/colour-' + stamp + '-' + n + '.png' });
 let a, b; const M = 'a_f_m_aa_corporate_formal_mixed_high_00', at2 = [p[0], p[1], p[2]];
-try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); a = await spawn.ped(M, { hold: true, at: [at2[0], at2[1] + 4, at2[2]], heading: 180 }); b = await spawn.ped(M, { hold: true, at: [at2[0] + 1.2, at2[1] + 4, at2[2]], heading: 180 });
+try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); await cam.steady({ timeout: 10 }); a = await spawn.ped(M, { hold: true, at: [at2[0], at2[1] + 4, at2[2]], heading: 180 }); b = await spawn.ped(M, { hold: true, at: [at2[0] + 1.2, at2[1] + 4, at2[2]], heading: 180 });
   await a.setPos([at[0], at[1] + 4, at[2]]); await b.setPos([at[0] + 1.2, at[1] + 4, at[2]]); await a.freeze(true); await b.freeze(true); const c = await a.pos(); await cam.set({ pos: [c[0] + 0.6, c[1] - 3, c[2] + 0.3], target: [c[0] + 0.6, c[1], c[2]], fov: 45 }); await sleep(1500);
   const [ia, ib] = await spatial.inShot([a, b], { occlusion: false }), worn = async e => new Map((await e.materials({ params: false })).shaders.flatMap(s => s.textures.map(t => [s.ptr + ' ' + t.paramHash, { t: t.texObj, n: s.name + ' piece ' + s.piece + ' lod ' + s.lod }]))), hers = await worn(b), before = await snap('person-0'), r = await a.setMaterial({ color: '#D020C0' }); await sleep(400); const f = await snap('person-1', true), now = await worn(b), leaked = [...now].filter(([k, v]) => hers.has(k) && hers.get(k).t !== v.t).map(([, v]) => v.n), his = await worn(a), shared = [...new Set([...his].filter(([k]) => now.has(k)).map(([, v]) => v.n))]; const undo = await a.restoreMaterials(); await sleep(400); const after = await snap('person-2');
   const pink = (x, i) => vision.colourIn(x, i.screenBox, '#D020C0').fraction; const out = { state: r.state, perShader: r.perShader.map(s => s.name + ': ' + s.result), before: pink(before, ia), coloured: pink(f, ia), twinBefore: pink(before, ib), twin: pink(f, ib), restored: pink(after, ia), undo: undo.state, leaked, shared }; log(JSON.stringify({ ...out, perShader: undefined })); log(out.perShader.join(', '));
@@ -789,7 +834,7 @@ const snap = async (n, attach = false) => await shot({ format: 'png', maxWidth: 
 const make = async (n, x = 0) => { const e = await spawn.model(n, { at: [at[0] + x, at[1], at[2]] }); open.add(e); await e.freeze(true); return e; }, drop = async e => { await e.delete(); open.delete(e); };
 const pair = async (n, off) => { const a = await make(n), b = await spatial.box(a), S = Math.max(...b.size, 0.1), t = await make(n, b.size[0] * 1.15), T = [b.centre[0] + b.size[0] * 0.57, b.centre[1], b.centre[2]]; await cam.set({ pos: T.map((v, i) => v + off[i] * S), target: T, fov: 45 }); await sleep(1200); const boxes = (await spatial.inShot([a, t], { occlusion: false })).map(i => i.screenBox); return { a, t, boxes }; };
 const part = (f, box, h) => vision.colourIn(f, box, h).fraction, books = async () => (await materials.overrides()).overrides.length;
-try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); const none = await books();
+try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(12, 0); await cam.steady({ timeout: 10 }); const none = await books();
   { const { a, t, boxes } = await pair('mint_am_memoriam_plaque_text_01a', [0, -2.2, 0]), own = await snap('letters'), rows = []; let r;
     for (const h of ['#C81E96', '#8214D2']) { r = await a.setMaterial({ color: h }); await sleep(400); const f = await snap('letters-' + h.slice(1), true); rows.push({ h, state: r.state, was: part(own, boxes[0], h), now: part(f, boxes[0], h), twinWas: part(own, boxes[1], h), twin: part(f, boxes[1], h) }); }
     await a.restoreMaterials(); await sleep(400); const back = await snap('letters-back'); log(JSON.stringify(rows), 'back', part(back, boxes[0], '#8214D2'), r.perShader);
@@ -813,7 +858,7 @@ return true;` },
     in: ['game'],
     code: `const was = await game.weather(), clock = await game.clock(), p = await me.pos(), c = [p[0], p[1], p[2] + 32], dir = (await capture.status()).outDir;
 const snap = async (n, attach = false) => await shot({ format: 'png', maxWidth: 960, overlay: false, attach, fresh: true, save: dir + '/light-' + n + '.png' }), bound = async e => (await e.materials({ params: false })).shaders.map(s => s.textures.map(t => t.texObj).join()).join(';');
-let a, b; try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(23, 0); await cam.set({ pos: [c[0], c[1] - 10, c[2]], target: c, fov: 50 });
+let a, b; try { await game.weather('OVERCAST', { freeze: true }); await game.setClock(23, 0); await cam.steady({ timeout: 10 }); await cam.set({ pos: [c[0], c[1] - 10, c[2]], target: c, fov: 50 });
   for (const n of ['prop_am_sign_neon_bar_01a', 'prop_am_ld_mission_ufo_nuclear_sun_01a']) try {
     a = await spawn.model(n, { at: c }); /* the ball is not drawn from further away */ const k = /sun/.test(n) ? 0.65 : 1, S = Math.max(...(await spatial.box(a)).size); b = await spawn.model(n, { at: [c[0] + 1.7 * k * S, c[1] + 1.1 * k * S, c[2]] }); await a.freeze(true); await b.freeze(true);
     const m = [0, 1, 2].map(i => ((c[i] + [c[0] + 1.7 * k * S, c[1] + 1.1 * k * S, c[2]][i]) / 2)); await cam.set({ pos: [m[0] + 1.8 * k * S, m[1] - 2.7 * k * S, m[2] + 0.9 * k * S], target: m, fov: 50 }); await sleep(1500);

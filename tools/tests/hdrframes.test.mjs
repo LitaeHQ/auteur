@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { buildOnce } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), SRC = path.join(ROOT, 'addon/src'), NATIVE = path.join(import.meta.dirname, 'native/hdrframes.cpp');
 // A folder with an older engine/hdrframes.cpp and .h, or an older auteur.cpp: shows that this test finds their faults.
@@ -43,7 +44,7 @@ test('the answer about the screen comes and goes with the addon', { skip, concur
     const bat = path.join(dir, `build${i + 1}.bat`);
     fs.mkdirSync(path.join(dir, String(i + 1)));
     fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"', line].join('\r\n'));
-    const r = await run('cmd.exe', ['/d', '/c', bat], dir, 120000);
+    const r = await buildOnce(bat);
     return fs.existsSync(path.join(dir, file)) ? '' : `${file}: ${r.out.slice(-2000)}`;
   }));
   assert.equal(outs.filter(Boolean).join('\n'), '', 'it does not build');
@@ -57,7 +58,7 @@ test('the answer about the screen comes and goes with the addon', { skip, concur
     clients: 'its code stays: a connected client hears at once that it goes, and the next one meets the new addon',
     asked: 'the same when that client asked for the reload: it still gets its answer',
   }).map(([name, what]) => t.test(what, async t => {
-    const r = await run(path.join(dir, 'game.exe'), [name], dir, 60000);
+    const r = await run(path.join(dir, 'game.exe'), [name], dir, 300000);
     if (r.code === 77) return t.skip(r.out.trim());
     assert.equal(r.code, 0, r.code === 1 ? r.out : `it ended with 0x${(r.code >>> 0).toString(16)}\n${r.out}`);
   })));

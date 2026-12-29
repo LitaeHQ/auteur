@@ -1,0 +1,239 @@
+{
+ "condition: game: knocked out and up again, by hand and after a time": {
+  "waitsMs": 3000
+ },
+ "condition: game: limp, thrown into the air, and cuffed": {
+  "waitsMs": 4000
+ },
+ "controls: game: a dialog is read, answered with its safe button, and left alone when that is switched off": {
+  "waitsMs": 4000
+ },
+ "controls: game: a dialog that offers to retry is answered with Got It, and one that only quits is left alone": {
+  "waitsMs": 3000
+ },
+ "correct: in the game: a check that measures the captured picture fails before the fix, passes after it, and the picture is the same again after undo": {
+  "waitsMs": 3500
+ },
+ "correct: in the game: a scene of a car and three panels is corrected with keepBest: a round that knocks one part away is rolled back, the next is kept, and undo restores every part and the picture": {
+  "waitsMs": 2900
+ },
+ "doors: a door opens, stays open, shuts and is given back": {
+  "waitsMs": 2600
+ },
+ "dynamics: game: a car at half grip rolls on when it brakes, seconds after it was set, its twin stops as ever, and given back it stops like the twin": {
+  "waitsMs": 6050
+ },
+ "dynamics: game: a turned chest and neck stand in the animation itself, so beard, hair and shadow follow; asked not to, on the skeleton alone": {
+  "waitsMs": 2750
+ },
+ "garage: game: a fender from another car keeps its colour, and the paint says so until the car has its own back": {
+  "waitsMs": 6200
+ },
+ "garage: game: an exact colour looks like the catalogue paint of that colour, whatever paint is under it, and gives one car colours no paint has": {
+  "waitsMs": 7600
+ },
+ "garage: game: an order for an exact colour lapses when nobody keeps it, ends when something else paints the car, and is right for a colour the catalogue has": {
+  "waitsMs": 16000
+ },
+ "garage: game: dirt is set, read, cleaned and put back on one car, shows in the picture, and its twin keeps its level": {
+  "waitsMs": 6800
+ },
+ "garage: game: every body wears the paint that was asked for: eight cars of one model and five models, red and blue, and a faded car does not pass": {
+  "waitsMs": 4750
+ },
+ "garage: game: forty cars take and give back a place for an exact colour, 32 hold one at a time, and a deleted car frees its place": {
+  "waitsMs": 4000
+ },
+ "garage: game: front doors from another car keep their colour, and the paint says so until the car has its own back": {
+  "waitsMs": 6200
+ },
+ "inventory: game: three grants in a row, the second swapping (the crash recipe)": {
+  "waitsMs": 5000
+ },
+ "journey: game: a driver brings the player to three stops along a street, in order": {
+  "waitsMs": 4500
+ },
+ "law: game: a cleared player is unknown to the police again": {
+  "waitsMs": 4700
+ },
+ "law: game: the streets stay empty while population is held at none, and fill again after": {
+  "waitsMs": 6000
+ },
+ "live_proofs: game: a boat is driven to a point on open water and a helicopter to one in the air: both arrive, and a boat nobody steers does not": {
+  "waitsMs": 3000
+ },
+ "materials: colour in the picture: a distant stand-in, a car part, a skip and a woven shirt show three given RGBs, measured against the charts": {
+  "light": true
+ },
+ "materials: colour in the picture: a plain and a layered material show three given RGBs, measured against two charts beside them": {
+  "light": true
+ },
+ "materials: colour in the picture: glass, concrete and a lit sign show three given RGBs, measured the same way": {
+  "light": true
+ },
+ "materials: colour in the picture: the same on a wall with a tint of its own as on one without": {
+  "waitsMs": 4000
+ },
+ "materials: colour of letters and of a liquid, what stays impossible says why, and coloured things of the new kinds can be deleted at once": {
+  "waitsMs": 6400
+ },
+ "materials: colour on a person: after a change of clothes a restore leaves the new garments as they came": {
+  "waitsMs": 3600
+ },
+ "materials: game: a yellow neon bottle and a blue glowing ball shine in exactly the asked colour, beside untouched twins, and are restored": {
+  "waitsMs": 2700
+ },
+ "own_clips: game: a face clip of its own opens the mouth and plays to its end": {
+  "waitsMs": 4500
+ },
+ "people_acts: game: awake, unconscious and dead people are carried every way there is, and the living stay alive": {
+  "waitsMs": 4800
+ },
+ "people_acts: game: hands up in every pose, cowering and crouching, and up again": {
+  "waitsMs": 3500
+ },
+ "prefab: game: a car made of buildings with pink windows covers the hidden car, and its pink comes and goes": {
+  "waitsMs": 3400
+ },
+ "prefab: game: the player sits at the wheel of the hidden root before, during and after a drive": {
+  "waitsMs": 2800
+ },
+ "prefab: the wheels of a car made of buildings show their outer face on both sides": {
+  "waitsMs": 3300
+ },
+ "proof_build: game: panels round a car are measured again after it was driven more than 50 m, and one knocked aside is named": {
+  "waitsMs": 5100
+ },
+ "proof_direct: a job ticks until it is stopped, a hold puts its value back over another write at its next turn, a wait ends when its condition comes true and not before, and three waits at once end in their own order": {
+  "waitsMs": 3140
+ },
+ "proof_direct: game: a car shelled with panels, seen from the front: the panel of that side is in the picture where its box says, and a crate beside it does not pass for it": {
+  "waitsMs": 7090
+ },
+ "proof_direct: game: a car shelled with panels, seen from the left: the panel of that side is in the picture where its box says, and a crate beside it does not pass for it": {
+  "waitsMs": 7090
+ },
+ "proof_direct: game: a car shelled with panels, seen from the right: the panel of that side is in the picture where its box says, and a crate beside it does not pass for it": {
+  "waitsMs": 7090
+ },
+ "proof_direct: game: an arrival is only called one when the car was there: the stop driven to is reached, a place off the way and a stop in the wrong order are not": {
+  "waitsMs": 4590
+ },
+ "proof_direct: game: an expression changes the face, four times in turn with the face at rest, and it goes back every time; two moods are held as asked": {
+  "waitsMs": 9390
+ },
+ "proof_direct: game: paint, tint, a part and a preset each change what the game lists for one car and nothing on its twin, and restoring a snapshot brings every slot back": {
+  "waitsMs": 2690
+ },
+ "proof_direct: game: three one-liners each do the whole job: go to a place by its name, paint a car a colour, dance; each read from the game": {
+  "waitsMs": 3490
+ },
+ "proof_direct: game: words find a clip, a bystander plays it with his whole body by the game's own word for it, and stops when told; the man beside him stands still": {
+  "waitsMs": 4880
+ },
+ "proof_wider: game: a JPEG file of one's own hangs on a wall, with each of its four coloured quarters where the file has it": {
+  "waitsMs": 2800
+ },
+ "proof_wider: game: a locked garage door is unlocked, rolls up, stays up and comes down, while a door nobody told stays shut": {
+  "waitsMs": 4100
+ },
+ "proof_wider: game: a PNG file of one's own hangs on a wall, with each of its four coloured quarters where the file has it": {
+  "waitsMs": 2800
+ },
+ "proof_wider: game: brake and handbrake beside an untouched twin: in a second each takes far more speed off the one than the other loses rolling": {
+  "waitsMs": 4100
+ },
+ "proof_wider: game: four kinds of door, by name: a sliding glass door, a front door, a door inside and a garden gate each open, stay open and shut, while a fifth nobody told stays shut": {
+  "waitsMs": 4100
+ },
+ "proof_wider: game: the car the police look for: known after they saw the player in it, still known when only the stars go, forgotten by law.clear()": {
+  "waitsMs": 6700
+ },
+ "proof_wider: game: the car the police look for: known after they saw the player in it, still known when only the stars go, forgotten by law.clear(), also while their incident is open": {
+  "waitsMs": 6700
+ },
+ "proof_wider: game: the effects with a plain word, one from each of twelve files, part 1 of 2: at least five of these six are drawn, in pictures before, during and after": {
+  "waitsMs": 3400
+ },
+ "proof_wider: game: the effects with a plain word, one from each of twelve files, part 2 of 2: at least five of these six are drawn, in pictures before, during and after": {
+  "waitsMs": 3400
+ },
+ "proof_wider: game: when world.fire(car) says verified, flames stand in the windows of that car at night, and not in the same car beside it": {
+  "waitsMs": 3800
+ },
+ "proof_world: game: the built things the game has in a street of the east are on file, model and place: 19 of 20 or more": {
+  "waitsMs": 4000
+ },
+ "proof_world: game: the built things the game has round a street corner are on file, model and place: 19 of 20 or more": {
+  "waitsMs": 4000
+ },
+ "proof_world: game: the posts, bins, boxes and hydrants on file in a town by the lake stand there in the game: 19 of 20 or more": {
+  "waitsMs": 4000
+ },
+ "proof_world: game: the posts, bins, boxes and hydrants on file round a street corner stand there in the game: 19 of 20 or more": {
+  "waitsMs": 4000
+ },
+ "proofs: proofs: a clip and a spot: what a man plays and where he sits are read from him": {
+  "waitsMs": 3300
+ },
+ "proofs: proofs: a group walks, is held, let go, laid out, turned, frozen and set to something as one, and a scene takes it along": {
+  "waitsMs": 3800
+ },
+ "proofs: proofs: a hint and a tip are in the picture while they are shown and not before or after": {
+  "waitsMs": 8550
+ },
+ "proofs: proofs: rims and the colour of a part change on one car and not on its twin, clothes stay off when told so, and the nearest places of a kind come first": {
+  "waitsMs": 4500
+ },
+ "proofs: proofs: rules fire on what happens and stop when told, a calm man stays where another runs, and a change is undone from its journal": {
+  "waitsMs": 4500
+ },
+ "proofs: proofs: the camera is held, moved in, checked and given back, and each shot is where its name says, read from the picture's own camera": {
+  "waitsMs": 5250
+ },
+ "ropes: game: a helicopter lifts a car on its hook, carries it and sets it down": {
+  "waitsMs": 3900
+ },
+ "setters: readback, more of the world: set, refused and restored, each read by another way": {
+  "waitsMs": 3600
+ },
+ "spatial: from inside a model the picture is all model, and hiding one thing does not agree with the box of another": {
+  "waitsMs": 2900
+ },
+ "spatial: material regions of a car: consistent with its box, the glass confirmed in the picture and not where another material is": {
+  "waitsMs": 2600
+ },
+ "spatial: the projected box agrees with the picture from outside and close up, and not with the box of something else": {
+  "waitsMs": 2900
+ },
+ "story: game: Unwanted Attention is started and its stage begun again: a new run of its script, and the player put back": {
+  "waitsMs": 8000
+ },
+ "venues: game: a venue is filled as at an hour, each person read back by name, and emptied again": {
+  "waitsMs": 3300
+ },
+ "venues: game: a venue starts its own activity with a cast, and refuses at a shut hour and for a word it does not have": {
+  "waitsMs": 3000
+ },
+ "vision_judge: judge: a person who faces away, stands behind a wall, floats or is cut off is told from the same person right": {
+  "waitsMs": 5200
+ },
+ "vision_judge: judge: a thing of another colour, a table floating, a second person and night are told from what was asked": {
+  "waitsMs": 4700
+ },
+ "vision_judge: judge: getting in and driving off is told in its order, and a clip that begins too late does not show it": {
+  "waitsMs": 5600
+ },
+ "voice: game: the lips of someone who speaks move while the sentence sounds, more than before, after and on a silent one beside them, and the answer says for how long": {
+  "waitsMs": 4000
+ },
+ "world3d: game: Transport Security lands on a floor and stays": {
+  "waitsMs": 3000
+ },
+ "world3d: game: VCIA Central Terminal lands inside, not on the roof": {
+  "waitsMs": 5000
+ },
+ "world3d: game: world.street: no street on a track infield, a named street with its road node in a town, and the street filter keeps the cars along it": {
+  "waitsMs": 13500
+ }
+}

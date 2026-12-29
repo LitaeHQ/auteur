@@ -20,10 +20,10 @@ Set `requireSubtitles` or `requireCameraHandoff` when you were promised those ar
 
 ~~~sh
 # Verify without exporting a folder.
-node tools/reopen-review-bag.mjs --spec acceptance.json --in review.tar
+node tools/post/reopen-review-bag.mjs --spec acceptance.json --in review.tar
 
 # Or verify and reopen in a new directory.
-node tools/reopen-review-bag.mjs --spec acceptance.json --in review.tar --out accepted-review
+node tools/post/reopen-review-bag.mjs --spec acceptance.json --in review.tar --out accepted-review
 ~~~
 
 Node, FFprobe, and FFmpeg are required. The tool accepts the bounded, plain USTAR BagIt profile created by Review Press, not general tar files or draft deliveries. It verifies all of the actual bytes and both manifests before following any media. Links must be relative and close inside the bag; external files, extended tar records, executable payloads, and unsupported archive forms are not a relink strategy. Output starts only after successful acceptance, never overwrites an existing folder, and writes the acceptance receipt last. On a disk/write failure, a newly started folder can be incomplete and has no receipt. The source archive is never modified.

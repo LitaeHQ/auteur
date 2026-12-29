@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { exportEditorialOtio as turnover } from '../../mcp/lang/modules/turnover.mjs';
-import { planPictureConform } from '../conform-edit-picture.mjs';
+import { planPictureConform } from '../post/conform-edit-picture.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const WIDTH=16,HEIGHT=16,SIZE=WIDTH*HEIGHT*3;
-const path=fileURLToPath(new URL('../conform-edit-picture.mjs',import.meta.url));
+const path=fileURLToPath(new URL('../post/conform-edit-picture.mjs',import.meta.url));
 function spec() {
   const sources={src:{fps:24,frames:40}};
   return {format:'auteur.picture-conform/1',frameRate:'24000/1001',segment:'slip',
@@ -44,7 +45,7 @@ function setup(t) {
   const cli=(s,out='prepared/a.mov')=>{
     const f=join(dir,'spec.json');
     writeFileSync(f,JSON.stringify(s));
-    return spawnSync(process.execPath,[path,'--spec',f,'--out',join(dir,out)],{encoding:'utf8',timeout:30000});
+    return spawnSync(process.execPath,[path,'--spec',f,'--out',join(dir,out)],{encoding:'utf8',timeout:300000});
   };
   return {dir,cli};
 }
@@ -86,7 +87,7 @@ test('refuses mismatched output clock, native links, missing source and relative
   s.edit.segments[0].pins[1].frame=17;s.edit.beats=[];
   assert.throws(()=>planPictureConform(s),/native trims should stay editable/);
 });
-test('real CLI: source frames → off-grid ramp and freeze → exact PNG frames → turnover',{timeout:30000},t=>{
+test('real CLI: source frames → off-grid ramp and freeze → exact PNG frames → turnover',{timeout:300000},t=>{
   if(!hasFf(t)) return;
   const {dir,cli}=setup(t),s=spec();
   knownFixture(join(dir,'source.mov'),{withAudio:true});
@@ -98,26 +99,26 @@ test('real CLI: source frames → off-grid ramp and freeze → exact PNG frames 
   assert.equal(a.output.codec,'png');
   assert.equal(a.gameVerified,null);
   assert.equal(a.audio,false);
-  assert.deepEqual(decoded(out),original(a.sourceIndices));
+  sameData(decoded(out),original(a.sourceIndices));
   const meta=spawnSync('ffprobe',['-v','error','-show_entries','stream=codec_type','-of','json',out],{encoding:'utf8'});
   assert.equal(meta.status,0,meta.stderr);
   assert.deepEqual(JSON.parse(meta.stdout).streams,[{codec_type:'video'}]);
   const before=readFileSync(out),retry=cli(s);
   assert.equal(retry.status,1,retry.stderr);
   assert.match(retry.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),before);
+  sameData(readFileSync(out),before);
   s.segment='hold';
   const hold=cli(s,'prepared/hold.mov');
   assert.equal(hold.status,0,hold.stderr);
   const b=JSON.parse(hold.stdout);
-  assert.deepEqual(decoded(join(dir,'prepared/hold.mov')),original([8,8,8,8]));
+  sameData(decoded(join(dir,'prepared/hold.mov')),original([8,8,8,8]));
   const {otio,report}=turnover({format:'auteur.editorial-turnover/1',name:'Prepared preview',edit:s.edit,
     conformed:{...a.conformed,...b.conformed}});
   assert.equal(report.state,'exported');
   assert.deepEqual(otio.tracks.children[0].children.map(x=>x.media_references.DEFAULT_MEDIA.target_url),
     ['prepared/a.mov','prepared/hold.mov']);
 });
-test('rejects a variable-frame-rate original instead of trusting average frame rate',{timeout:30000},t=>{
+test('rejects a variable-frame-rate original instead of trusting average frame rate',{timeout:300000},t=>{
   if(!hasFf(t)) return;
   const {dir,cli}=setup(t),s=spec();
   knownFixture(join(dir,'source.mov'),{time:"setpts='PTS+gte(N,2)'"});

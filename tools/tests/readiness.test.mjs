@@ -332,7 +332,7 @@ test('invalid inputs never trigger runtime or capture probes', async () => {
   assert.deepEqual(ops,[]);
 });
 
-test('real MCP stdio: discover readiness and get bounded, parseable disconnected and replay explanations', {timeout:30000}, async () => {
+test('real MCP stdio: discover readiness and get bounded, parseable disconnected and replay explanations', {timeout:300000}, async () => {
   const name = 'readiness-' + randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\'+name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

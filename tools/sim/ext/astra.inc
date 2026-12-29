@@ -1,5 +1,6 @@
 // Match the player-targeted example at 0x4DEB9A45.cs:4196. Check the unaligned two-cell entity too.
 SIM_NATIVE(PLAY_PED_AMBIENT_SPEECH_NATIVE) {
+    truth::cannot("voices");
     if (!e || argc != 3 || !a[2]) return;
     const auto* p = reinterpret_cast<const uint8_t*>(a[2]);
     uint32_t cue, variant;

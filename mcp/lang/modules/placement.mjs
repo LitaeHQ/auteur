@@ -290,7 +290,10 @@ export function install(ctx) {
     const snaps = [];
     try {
       const measure = await beginFit(snaps, ...args);
-      const result = await measure();
+      // Both in one frame: read one after the other, a car that is still dropping onto its wheels had left the part behind by
+      // the time it was asked about, and a good fit read as 0.67 m off. A part follows its new parent a frame or two later.
+      let result;
+      for (let i = 0; i < 6 && !result?.ok; i++) { if (i) await ctx.sleep(50); result = await measure((await sample(snaps))(snaps.find(s => s.face)?.face)); }
       return { ...result, undo: remember(snaps, new Map([[result.face, measure]])) };
     } catch (err) { throw snaps.length ? withUndo(err, remember(snaps)) : err; }
   };
@@ -446,7 +449,8 @@ export function install(ctx) {
         }
       }
       // A later move may have displaced, detached or reparented an earlier panel.
-      return { ...await report(pending), undo: remember(snaps, pending) };
+      let done; for (let i = 0; i < 6 && !done?.ok; i++) { if (i) await ctx.sleep(50); done = await report(pending, await sample(snaps).catch(() => undefined)); }  // unreadable as a whole: each by itself, so that one lost part is named
+      return { ...done, undo: remember(snaps, pending) };
     },
     recheck: token => using(token, 'recheck', async ({ snaps, plan }) => {
       if (!plan) throw new GtaError('place.recheck: use a fit, align or around token before attempting undo.');

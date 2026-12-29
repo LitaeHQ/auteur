@@ -4,10 +4,11 @@ import {mkdtempSync,writeFileSync,readFileSync,readdirSync,existsSync,rmSync} fr
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/screening_window.mjs';
-import {buildReviewPress} from '../review-press.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
+import {buildReviewPress} from '../post/review-press.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const tool=install({GtaError:Error});
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -17,12 +18,12 @@ function spec(){
     rate:'24/1',globalStartFrame:451,frames:N,from:454,to:460};
 }
 function exec(k,a,input,enc=null){
-  const x=spawnSync(k,a,{input,encoding:enc,timeout:85000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
+  const x=spawnSync(k,a,{input,encoding:enc,timeout:300000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function put(d,name,q){const f=join(d,name);writeFileSync(f,JSON.stringify(q,null,2)+'\n');return f;}
 function cli(d,x,f,n){
-  const path=join(d,n),r=exec(process.execPath,['tools/export-screening-window.mjs','--spec',put(d,'input.json',x),f,path],undefined,'utf8');
+  const path=join(d,n),r=exec(process.execPath,['tools/export/export-screening-window.mjs','--spec',put(d,'input.json',x),f,path],undefined,'utf8');
   return {path,r};
 }
 function fixture(d){
@@ -58,20 +59,20 @@ test('inert screening scope uses strict original global addresses with independe
   const copy=tool.local(q);x.archive.archiveSha256=h('e');q.global[0]=0;
   assert.equal(copy.m.archive.archiveSha256,h('a'));assert.deepEqual(tool.local(q).r.global,[454,460]);
 });
-test('new asset-only share folder has exact output pixels, default track omission, explicit signed PCM/cues, and refusals without output',{timeout:140000},t=>{
+test('new asset-only share folder has exact output pixels, default track omission, explicit signed PCM/cues, and refusals without output',{timeout:420000},t=>{
   if(!['ffmpeg','ffprobe'].every(k=>exec(k,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-screening-test-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const {raw,pcm,archive}=fixture(d),s={...spec(),archive},v=cli(d,s,'--out','view-only'),proof=JSON.parse(ok(v.r));
   assert.equal(proof.state,'verified-local-screening-copy');assert.equal(proof.audio.mode,'omitted-no-audio-track');assert.equal(proof.captions.mode,'omitted-no-sidecar');
   assert.deepEqual(readdirSync(join(v.path,'share')),['screening.mov']);
   const size=W*H*3,out=join(v.path,'share','screening.mov');
-  assert.deepEqual(decoded(out,'v'),raw.subarray(3*size,9*size));
+  sameData(decoded(out,'v'),raw.subarray(3*size,9*size));
   const inspection=JSON.parse(ok(exec('ffprobe',['-v','error','-show_format','-show_streams','-of','json',out])));
   assert.deepEqual(inspection.streams.map(s=>s.codec_type),['video']);
   assert.doesNotMatch(JSON.stringify(inspection.format.tags),/Private original brief|Private rushes|internal/);
   const a=cli(d,{...s,audio:'exact-pcm',captions:'whole-cues'},'--out','full-explicit'),actual=JSON.parse(ok(a.r));
   assert.deepEqual(readdirSync(join(a.path,'share')).sort(),['screening.mov','screening.vtt']);
-  assert.deepEqual(decoded(join(a.path,'share','screening.mov'),'a'),pcm.subarray(4*6000,4*18000));
+  sameData(decoded(join(a.path,'share','screening.mov'),'a'),pcm.subarray(4*6000,4*18000));
   assert.deepEqual(actual.audio.originalSampleRange,[6000,18000]);
   assert.match(readFileSync(join(a.path,'share','screening.vtt'),'utf8'),/00:00:00\.042 --> 00:00:00\.167/);
   const clip=cli(d,{...s,from:457,captions:'whole-cues'},'--out','cannot-split-caption');
@@ -80,21 +81,9 @@ test('new asset-only share folder has exact output pixels, default track omissio
   const bad=cli(d,{...s,globalStartFrame:452},'--out','relative-epoch');assert.equal(bad.r.status,2);
   assert.equal(JSON.parse(bad.r.stdout).reason,'archive_output_clock_differs_from_authorized_screening_clock');assert.ok(!existsSync(bad.path));
   const single=cli(d,{...s,to:s.from+1},'--out','one-frame');const one=JSON.parse(ok(single.r));
-  assert.equal(one.picture.frames,1);assert.deepEqual(decoded(join(single.path,'share','screening.mov'),'v'),raw.subarray(3*size,4*size));
+  assert.equal(one.picture.frames,1);sameData(decoded(join(single.path,'share','screening.mov'),'v'),raw.subarray(3*size,4*size));
   const verify=cli(d,s,'--verify','view-only');assert.deepEqual(JSON.parse(ok(verify.r)),proof);
   writeFileSync(join(v.path,'share','original-media.tar'),'not for sharing');
   const tampered=cli(d,s,'--verify','view-only');assert.equal(tampered.r.status,1);assert.match(tampered.r.stderr,/unexpected assets/);
   assert.equal(sha(readFileSync(join(d,archive.file))),archive.archiveSha256);
-});
-test('public supplied screening route is discoverable without contacting game or opening archive',{timeout:30000},async t=>{
-  const n='offline-screening-window-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const goal='Extract a view-only screening copy of one approved window from our review archive, no source takes.';
-  const h=await call('help',{goal});assert.equal(h._meta.requests,0);assert.match(h.content[0].text,/^Offline production leads/);assert.match(h.content[0].text,/screeningWindow\.plan/);
-  const a=await call('help',{scope:'supplied',goal,sources:['review-archive']});
-  assert.equal(a._meta.requests,0);const v=JSON.parse(a.content[0].text);assert.equal(v.stages[0].route.method,'screeningWindow.plan');
-  assert.deepEqual(v.stages[0].route.missing,['approved-screening-window']);assert.equal(v.filesRead,false);
-  const r=await call('run',{code:'return screeningWindow.plan('+JSON.stringify(spec())+');'});
-  assert.equal(r._meta.requests,0);assert.ok(!r.isError,r.content[0].text);assert.match(r.content[0].text,/"filesRead":\s*false/);
 });

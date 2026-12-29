@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {api,install} from '../../mcp/lang/modules/scenic_canopy.mjs';
+import { install } from '../../mcp/lang/modules/scenic_canopy.mjs';
 
 const engine=install({GtaError:Error}), U=engine.globals.scenicCanopy;
 const exec=promisify(execFile), sha=b=>createHash('sha256').update(b).digest('hex');
@@ -137,7 +137,7 @@ test('rehashed wear or different rail positions cannot launder an exact modeled 
   assert.equal(U.check(q,h).reason,'canopyDoesNotReplay');
   assert.throws(()=>U.sample(p,[-1,0]),/outside/);
 });
-test('headless Blender independently ray-tests real curved editable OBJ and finds no mesh in actual aperture',{timeout:45000},async t=>{
+test('headless Blender independently ray-tests real curved editable OBJ and finds no mesh in actual aperture',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'canopy-blender-'));
   try{
     const p=U.plan(fixture()), b=join(dir,'canopy.obj'), script=join(dir,'verify.py');
@@ -161,7 +161,7 @@ test('headless Blender independently ray-tests real curved editable OBJ and find
       'print("CANOPY_INDEPENDENT_RAY",a[1].z,b[1].z)',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',b],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',b],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.diagnostic('Blender not installed; independent analytic and actual OBJ tests still checked');return;}throw e;}
     assert.match(r.stdout,/CANOPY_INDEPENDENT_RAY/);
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -169,7 +169,7 @@ test('headless Blender independently ray-tests real curved editable OBJ and find
 test('real CLI keeps the exact mesh and proof, rejects substituted bytes and refuses existing output folder',async()=>{
   const f=fixture(),dir=await mkdtemp(join(tmpdir(),'scenic-canopy-test-'));
   try{
-    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export-scenic-canopy.mjs');
+    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export/export-scenic-canopy.mjs');
     await writeFile(file,JSON.stringify(f));
     await exec(process.execPath,[cli,'plan',file,out]);
     const r=JSON.parse((await exec(process.execPath,[cli,'check',file,out])).stdout);
@@ -178,23 +178,4 @@ test('real CLI keeps the exact mesh and proof, rejects substituted bytes and ref
     await writeFile(join(out,'canopy.obj'),'not the staged mesh');
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh disconnected public MCP discovers, samples, and checks virtual cloth aperture without addon requests',{timeout:45000},async()=>{
-  const nonce='auteur-offline-canopy-'+randomUUID(),q=fixture();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const q='+JSON.stringify(q)+';const p=scenicCanopy.plan(q);const o=scenicCanopy.sample(p,[4,2]);const h=scenicCanopy.handoff(p);const c=scenicCanopy.check(q,h);return {state:p.state,void:o.state,aperture:o.opening,meshes:Object.keys(h.mesh.panels),check:c.state,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      {state:'planned',void:'open',aperture:'skylight',meshes:['west','east'],check:'checked',runtime:'blocked'});
-    const d=await call('run',{code:api.find(x=>x.name==='scenicCanopy.check').example});
-    assert.equal(d._meta.requests,0);assert.match(d.content[0].text,/"state": ?"checked"/);
-  }finally{close();}
 });

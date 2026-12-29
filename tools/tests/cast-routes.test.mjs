@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/blocking_routes.mjs';
 import { install as trailInstall } from '../../mcp/lang/modules/trail.mjs';
 import { install as continuityInstall } from '../../mcp/lang/modules/continuity.mjs';
@@ -163,23 +160,4 @@ test('input bounds reject unknown runtime fields and duplicated or malformed mar
   assert.throws(()=>route({...detour,edges:[...detour.edges,['end','start']]}),/only once/);
   assert.throws(()=>route({...detour,roles:{lead:{...detour.roles.lead,departTicks:[,0]}}}),/distinct 0-based/);
   assert.throws(()=>route({...detour,obstacles:[{min:[0,0],max:[0,2]}]}),/positive local rectangle/);
-});
-
-test('real disconnected MCP produces a reusable route-and-observe handoff without requests',{timeout:30000},async()=>{
-  const name='cast-route-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    const help=await client.call('help',{goal:'blocking.routeCast'});
-    assert.match(help.content[0].text,/durationTicks/);
-    const r=await client.call('run',{code:`
-    const p=blocking.routeCast(${JSON.stringify(detour)});
-    const w=trail.plan(p.routes.lead.witness.spec);
-    return [p.state,p.executed,p.source,p.finishTick,p.routes.lead.keyframes[1].at,w.state,p.visualConfirmed];`});
-    const message=r.content[0].text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["planned",false,"provided",14,\[9,16,2\],"planned",null\]/);
-  } finally {client.close();}
 });

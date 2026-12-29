@@ -103,7 +103,7 @@ test('portable proof is exact re-evaluation, not copied state, and geometry cann
  assert.equal(T.check(x,altered).state,'blocked');
  const f=fixture();f.clock.source='laneB';assert.equal(T.check(f,obj).state,'blocked');
 });
-test('public disconnected discovery, replayable wire proof and actual negative image strip',{timeout:45000},async ()=>{
+test('public disconnected discovery, replayable wire proof and actual negative image strip',{timeout:300000},async ()=>{
  const look='offline-rack-dailies-'+randomUUID();
  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
  process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');

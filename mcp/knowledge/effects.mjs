@@ -1,5 +1,5 @@
 // The game's particle effects by name. The game's scripts start them by hash; the files that hold them (fxlists.rpf, one
-// per asset) name them. tools/extract-assets.mjs effects reads those files into raw/game/effects.json.
+// per asset) name them. tools/data/extract-assets.mjs effects reads those files into raw/game/effects.json.
 import fs from 'node:fs';
 import { joaat } from '../natives.mjs';
 
@@ -49,7 +49,7 @@ export const EFFECT_WORDS = {
 };
 
 let all = null;
-// Every effect: { name, asset, part, kind? }. kind: "lasting" or "burst", found out in the game (tools/survey-effects.mjs).
+// Every effect: { name, asset, part, kind? }. kind: "lasting" or "burst", found out in the game (tools/data/survey-effects.mjs).
 export function effects() {
   if (all) return all;
   let raw = null, seen = {};

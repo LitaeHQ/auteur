@@ -181,6 +181,22 @@ try {
   record('a clip that reaches its maximum ends by itself and plays', /maximum/.test(autoStop.stopped) && autoStop.file.ok && !autoStop.file.hasAudio && Math.abs(autoStop.file.videoFrames - 15) <= 2,
     { stopped: autoStop.stopped, file: autoStop.file, sound: autoStop.sound });
 
+  // 800x600 with the 16:9 picture in its middle: 75 black rows above and below are not the picture. The same window without them is whole.
+  // In a window of its own: Windows does not bring a part up to date that another window covers.
+  const d = await testWindow(['--size', '800x600', '--at', '60,60']);
+  await d.send('bars on');
+  await sleep(300);
+  const barred = await cap.call('still', { pid: d.pid, format: 'png', maxWidth: 2000, overlay: false, out: path.join(OUT, 'bars.png') });
+  const small = await cap.call('still', { pid: d.pid, format: 'png', maxWidth: 200, overlay: false });
+  await d.send('bars off');
+  await sleep(300);
+  const bare = await cap.call('still', { pid: d.pid, format: 'png', maxWidth: 2000, overlay: false });
+  const bp = readPng(barred.path);
+  record('black bars around the picture are cut away, and only those', barred.sourceWidth === 800 && barred.sourceHeight === 450 && barred.bars?.top === 75 && barred.bars.bottom === 75 && barred.window.height === 600 &&
+    !near(bp.at(400, 1), [0, 0, 0], 20) && !near(bp.at(400, 448), [0, 0, 0], 20) && small.height === 113 && !bare.bars && bare.sourceHeight === 600,
+    { source: [barred.sourceWidth, barred.sourceHeight], bars: barred.bars, small: [small.width, small.height], bare: bare.sourceHeight });
+  await d.send('quit');
+
   // ---- a covered window, a resized one, a minimised one -------------------------------------------------------
   const b = await testWindow(['--size', '700x500', '--at', '400,300']);
   await sleep(400);

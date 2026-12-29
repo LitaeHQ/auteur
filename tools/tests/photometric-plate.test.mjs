@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/photometric_plate.mjs';
 
@@ -156,30 +153,4 @@ test('absolute probes, alpha validity and attachment limits respect a supplied c
   assert.throws(()=>tool.probe(p,[[3,2]]),/outside exported crop/);
   s.images.push(...Array(7).fill({data:'small',mimeType:'image/jpeg'}));
   const b=tool.solve(f);assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,10);
-});
-
-test('public disconnected workflow emits verified normal, albedo and support PNGs without game calls',{timeout:30000},async()=>{
-  const token='offline-photometric-plate-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const help=await call('help',{goal:'photometricPlate.solve'});
-    assert.match(help.content[0].text,/photometricPlate\.solve/);
-    const r=await call('run',{code:'const m=photometricPlate.solve('+JSON.stringify(fixture())+');'
-      +' const a=photometricPlate.probe(m,[[6,4]]).points[0];'
-      +' return {ready:m.state,checked:m.counts.supported,probe:a,visual:m.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(v.ready,'solved');assert.equal(v.checked,120);assert.equal(v.visual,null);
-    // The public engine formats display floats to three decimals; verify the exact exported codes.
-    assertVec(unit(v.probe.normalCode16.map(q=>2*q/Q-1)),lean,.00015);
-    assertVec(v.probe.albedoCode16.map(q=>q/Q),color(6),.00015);
-    const pics=r.content.filter(q=>q.type==='image').map(q=>decode(q.data));
-    assert.equal(pics.length,3);assert.equal(pics[0].bits,16);assert.equal(pics[1].bits,16);
-    assert.deepEqual(pics[0].pixel(6,4),[...v.probe.normalCode16,Q]);
-  } finally { close(); }
 });

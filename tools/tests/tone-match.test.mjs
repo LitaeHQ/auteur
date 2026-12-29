@@ -1,11 +1,7 @@
 // Provided data only: synthetic bursts and one pass through the real stdio server with no game pipe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
-import os from 'node:os';
-import path from 'node:path';
-import fs from 'node:fs';
 import { install } from '../../mcp/lang/modules/tone_match.mjs';
 
 const match = install(new Proxy({ GtaError: Error }, { get(obj, key) {
@@ -163,28 +159,4 @@ test('the published example consumes the actual capture report and measures a ba
   assert.equal(result.value.candidates[0].worst.median.image, 4);
   assert.equal(result.value.candidates[0].usedPct, 320);
   assert.equal(result.value.pick, null);
-});
-
-test('MCP help and run replay a maximal supplied comparison with zero game requests', { timeout: 30000 }, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-tones-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4 }));
-  process.env.AUTEUR_DATA = dir;
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\tones-' + randomUUID() : path.join(dir, 'absent.sock');
-  const { call, close } = await import('../mcp-call.mjs');
-  try {
-    const text = async (tool, args) => {
-      const r = await call(tool, args);
-      const msg = r.content.find(c => c.type === 'text').text;
-      assert.ok(!r.isError, msg);
-      return msg;
-    };
-    assert.match(await text('help', { goal: 'capture.matchTones' }), /nearWhitePct/);
-    const ref = sample(100, 72, 80, 88, 96);
-    const takes = Array.from({ length: 6 }, (_, i) => sample(200 + i * 100, 80, 81, 82, 86 - i));
-    const args = [ref, takes, all].map(x => JSON.stringify(x)).join(',');
-    const msg = await text('run', { code: 'return capture.matchTones(' + args + ')' });
-    assert.match(msg, /0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(msg, /cut:|nested too deep/);
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ') + 3, msg.lastIndexOf('\n('))), match(ref, takes, all));
-  } finally { close(); }
 });

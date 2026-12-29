@@ -9,6 +9,8 @@ int64_t qpcNow100ns() { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); Query
 void AudioCap::stop() { stop_ = true; if (th_.joinable()) th_.join(); }
 
 int main(int argc, char** argv) {
+    // The gaps are measured by the clock, so a busy computer must not make some of its own. This program nearly only sleeps.
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
     const std::string what = argc > 1 ? argv[1] : "";
     HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SoundTapHeader), (L"Local\\AuteurSound-" + std::to_wstring(GetCurrentProcessId())).c_str());
     auto* h = static_cast<SoundTapHeader*>(MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SoundTapHeader)));
@@ -34,7 +36,13 @@ int main(int argc, char** argv) {
     });
     Sleep(50);
     AudioCap cap; std::string why; uint64_t frames = 0;
-    if (!cap.startTap(GetCurrentProcessId(), [&](const int16_t*, uint32_t n, int64_t, bool) { frames += n; }, why)) { printf("no recording: %s\n", why.c_str()); done = true; play.join(); return 1; }
+    // Held up for half a second all the same: the reader rightly says that no sound came, so ask again. Any other no is final.
+    bool started = false;
+    for (int i = 0; i < 40 && !started; ++i) {
+        started = cap.startTap(GetCurrentProcessId(), [&](const int16_t*, uint32_t n, int64_t, bool) { frames += n; }, why);
+        if (!started && why.find("within half a second") == std::string::npos) break;
+    }
+    if (!started) { printf("no recording: %s\n", why.c_str()); done = true; play.join(); return 1; }
     const int64_t begun = qpcNow100ns();
     const auto at = [&] { return double(qpcNow100ns() - begun) / 1e7; };
     Sleep(1000);

@@ -8,7 +8,7 @@
 //   ambientpedmodelsets.zmt     which models a kind of person can have
 //   scenario/info, conditionalanims, propsets   the anim scene each activity plays and what it puts in a hand
 //
-// tools/extract-venues.mjs converts these files and calls buildVenues, which writes data/venues.json. The member names in
+// tools/data/extract-venues.mjs converts these files and calls buildVenues, which writes data/venues.json. The member names in
 // the files are hashes, and not joaat of the names one would expect. A few schedule files are kept as text with readable names
 // ("CPedSchedulePack": Volumes, Tasks, TimeOfDaySchedules, StartTime, ScenarioName, PedRole); the others hold the same members
 // in the same order, which is how those were told apart. The members of the spots go by their values: hours run 0 to 24,

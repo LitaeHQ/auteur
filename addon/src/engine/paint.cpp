@@ -118,7 +118,7 @@ constexpr uint32_t kFirstEntryOff = 0x142C;  // u16 in the car's paint block
 constexpr size_t kEntryBytes = 0xE4;
 constexpr int kColours[6] = {0x04, 0x10, 0x50, 0x5C, 0x9C, 0xA8};
 constexpr int kFrameEntries = 400;           // what one frame's buffer holds (0x16440 bytes)
-constexpr int kMaxCars = 32, kMaxSeen = 48;
+constexpr int kMaxCars = 256, kMaxSeen = 48;  // cars with a colour of their own at a time: more than ever stand around the player
 
 struct Written {               // by one of the two routines, the last time it ran for this car
     uint64_t wroteAt[8] = {};  // the first coats given the other colour, to read them back
@@ -428,7 +428,7 @@ Json opExact(const Json& req, int, uint64_t, std::string& err) {
             o->startOver();
         }
         ReleaseSRWLockExclusive(&g_ownLock);
-        if (!o) return envelope("failed", kProv, target, {}, {}, {}, "32 vehicles have a colour of their own already: give one a catalogue paint, or delete it, first");
+        if (!o) return envelope("failed", kProv, target, {}, {}, {}, std::to_string(kMaxCars) + " vehicles have a colour of their own already: give one a catalogue paint, or delete it, first");
     } else if (act == "keep") {
         const int64_t item = paintItemOf(v);
         AcquireSRWLockExclusive(&g_ownLock);
@@ -443,13 +443,16 @@ Json opExact(const Json& req, int, uint64_t, std::string& err) {
     AcquireSRWLockShared(&g_ownLock);
     const Own* f = ownOf(v, c.ecs, false);
     const Own now = f ? *f : Own{};
+    int taken = 0;
+    for (const Own& o : g_own) taken += o.live && o.on;
     ReleaseSRWLockShared(&g_ownLock);
     Json at = Json::array();
     int same = 0;
     for (const Written& w : now.by)
         for (int i = 0; i < w.nBack; ++i) { at.push(rgbJson(w.back[i])); if ((w.back[i] & 0xFFFFFFu) == now.rgb) ++same; }
     Json value = Json::object().set("own", now.on).set("kept", now.on && now.kept).set("colour", now.on ? rgbJson(now.asked) : Json()).set("stored", now.on ? rgbJson(now.rgb) : Json()).set("holds", now.on ? rgbJson(srgbOf(now.rgb)) : Json()).set("fills", now.fills())
-                     .set("coatsPainted", now.applied()).set("bodyPainted", now.by[0].shown + now.by[1].shown).set("left", now.by[0].left + now.by[1].left).set("inMemory", std::move(at)).set("matching", same);
+                     .set("coatsPainted", now.applied()).set("bodyPainted", now.by[0].shown + now.by[1].shown).set("left", now.by[0].left + now.by[1].left).set("inMemory", std::move(at)).set("matching", same)
+                     .set("places", Json::object().set("taken", taken).set("of", kMaxCars));
     if (req.boolean("entries", false)) {
         const char* names[2] = {"materials", "layers"};
         Json all = Json::object();

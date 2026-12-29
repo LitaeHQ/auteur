@@ -28,7 +28,7 @@ Save a JSON configuration:
 ```
 
 ```sh
-node tools/export-hdr-preview.mjs --in tagged-pq.png --spec preview.json --out sdr-preview.png
+node tools/export/export-hdr-preview.mjs --in tagged-pq.png --spec preview.json --out sdr-preview.png
 ```
 
 The example maps 203-nit HDR diffuse white to 72 nits in a **100-nit

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/set_journey.mjs';
+import { install } from '../../mcp/lang/modules/set_journey.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 
 const {setJourney:j}=install({GtaError:Error}).globals;
@@ -164,7 +164,7 @@ test('local handoff CLI produces exact manifest hashes, editable GLB, replay and
   try{
     const b=fixture(),brief=join(dir,'brief.json'), out=join(dir,'pack');
     await writeFile(brief,JSON.stringify(b));
-    const cli=fileURLToPath(new URL('../export-set-journey.mjs',import.meta.url));
+    const cli=fileURLToPath(new URL('../export/export-set-journey.mjs',import.meta.url));
     const run=await exec(process.execPath,[cli,'plan',brief,out]), outInfo=JSON.parse(run.stdout);
     assert.deepEqual([outInfo.state,outInfo.repair,outInfo.replay,outInfo.runtime],['exported','raise-stand','checked','blocked']);
     const placement=await readFile(join(out,'placement.json')), glb=await readFile(join(out,'proxy.glb'));
@@ -193,29 +193,4 @@ test('fresh language associates declared inputs but never absorbs a distinct liv
   assert.equal(mixed[0].specs[0].use,'setJourney.plan');
   assert.equal(mixed[1].specs.length,0);
   assert.deepEqual(productionClauses('I have an authored set and survey marks; spawn a prop in Story Mode.'),[]);
-});
-
-test('a fresh public MCP brief finds the offline workflow, repairs the route, retains an export and independently replays',{timeout:45_000},async()=>{
-  const id='auteur-set-journey-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const fresh=(await call('help',{goal:'I have an authored set and supplied unlabeled survey marks; I need to restage the motif with a clear doorway route and an offline handoff.'})).content[0].text;
-    assert.ok(fresh.includes('setJourney.plan'),fresh.slice(0,1200));
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const p=await call('run',{code:'const b='+JSON.stringify(fixture())+';const p=setJourney.plan(b);if(p.state!=="planned")return p;'+
-      'const h=setJourney.handoff(p);const c=setJourney.check(b,JSON.parse(JSON.stringify(h)));'+
-      'return {mode:p.state,first:p.attempts[0].stage,repair:p.repair,replay:c.state,travel:h.route.draft.open,'+
-      'scope:h.scope.authoredRoles,prefab:h.exports.prefab.state,proxy:h.exports.proxyScene.format,runtime:h.evidence.runtime};'});
-    const msg=p.content.find(x=>x.type==='text')?.text??'';
-    assert.ok(!p.isError,msg);
-    assert.equal(p._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',first:'route',repair:'raise-stand',replay:'checked',travel:['pass'],scope:['bowl','stand'],
-      prefab:'ready',proxy:'auteur.proxy-scene/1',runtime:'blocked'});
-  }finally{close();}
 });

@@ -2,6 +2,7 @@
 
 # This machine: where the game is, private notes and originals
 auteur.local.json
+auteur.setup.json*
 .local/
 
 # Build output: the simulator, the addon's objects
@@ -16,6 +17,8 @@ addon/build-*/
 *.dll
 *.exe
 *.asi
+# Shapes of our own that a check draws: not what a compiler makes.
+!tools/tests/fixtures/shapes/*.obj
 
 # External tool binaries (OpenRage, vicerpf): downloaded, never committed
 tools/ext/
@@ -28,7 +31,7 @@ mcp/data/
 mcp/knowledge/raw/
 mcp/knowledge/data/
 
-# Fingerprints of the game's functions, made from its exe (node tools/port-build.mjs <exe> --learn)
+# Fingerprints of the game's functions, made from its exe (node tools/data/port-build.mjs <exe> --learn)
 tools/port/fingerprints.json.gz
 
 # Pictures of the game and reports of runs against it
@@ -37,7 +40,7 @@ auteur-shot-*.jpg
 auteur-shot-*.png
 live-validation-*.json
 
-# Benchmark reports (node tools/bench.mjs --plans answers.json report.json)
+# Benchmark reports (node tools/bench/bench.mjs --plans answers.json report.json)
 tools/bench/*.json
 
 # Node, editors, the OS

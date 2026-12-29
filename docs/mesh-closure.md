@@ -21,10 +21,10 @@ This simple source example is an open tetrahedron. Save it as source.obj or supp
 
 File workflow:
 
-    node tools/export-mesh-closure.mjs scan source.obj
-    node tools/export-mesh-closure.mjs scan source.obj options.json
-    node tools/export-mesh-closure.mjs plan source.obj options.json review-output
-    node tools/export-mesh-closure.mjs check source.obj options.json review-output
+    node tools/export/export-mesh-closure.mjs scan source.obj
+    node tools/export/export-mesh-closure.mjs scan source.obj options.json
+    node tools/export/export-mesh-closure.mjs plan source.obj options.json review-output
+    node tools/export/export-mesh-closure.mjs check source.obj options.json review-output
 
 Write the actual scanned loop hash into options.json before plan. A scan with options uses only its weld decisions. Plan requires a fresh destination and writes repaired.obj and manifest.json. The filename does not imply protected holes were closed. Check refuses unexpected files and mismatched native bytes without rewriting them. For welded topology in Blender, import as metres, +Y forward/+Z up, without splitting objects/groups into separate meshes; original object/group labels remain in the file.
 

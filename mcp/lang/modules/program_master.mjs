@@ -28,7 +28,7 @@ export const api=[{
   name:'programMaster.gain',tags,
   sig:'programMaster.gain(originalMeasure,{targetLufs,ceilingDbtp=-1,marginDb=.25,toleranceLu=.2,maxBoostDb=18,maxCutDb=48})',
   returns:'{state:"planned"|"blocked",gainDb?,projectedLufs?,projectedTruePeakDbtp?,reason?}',
-  summary:'Offline. Find one constant gain that achieves the target without exceeding the oversampled peak budget. Re-evaluates absolute gating as gain changes; no compressor, limiter or clipping. Use tools/master-program-wav.mjs to remeasure actual output bytes and write a new file.',
+  summary:'Offline. Find one constant gain that achieves the target without exceeding the oversampled peak budget. Re-evaluates absolute gating as gain changes; no compressor, limiter or clipping. Use tools/post/master-program-wav.mjs to remeasure actual output bytes and write a new file.',
   example:'const m=programMaster.measure(wavBase64); return programMaster.gain(m,{targetLufs:-23,ceilingDbtp:-1})',
 }];
 

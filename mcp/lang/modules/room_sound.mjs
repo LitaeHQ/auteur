@@ -7,7 +7,7 @@ export const api=[{
   name:'roomSound.plan',
   sig:'roomSound.plan({listener:{pos,forward,up?},emitter,walls?,occluders?,soundSpeed?,referenceM?,origin?,maxDelayMs?,dryDb?,wetDb?,edgeMarginM?})',
   returns:'{state:"planned"|"blocked",source,paths,excluded,geometryVerified:null,audibilityVerified:null,executed:false}',
-  tags,summary:'Offline. Compute direct and first-order early reflections from finite supplied walls, screen both reflection legs, and report modeled arrivals, pan and losses. No sound recording, playback or game calls. Use tools/render-room-reflections.mjs for a local stereo rehearsal WAV.',
+  tags,summary:'Offline. Compute direct and first-order early reflections from finite supplied walls, screen both reflection legs, and report modeled arrivals, pan and losses. No sound recording, playback or game calls. Use tools/post/render-room-reflections.mjs for a local stereo rehearsal WAV.',
   example:ex+'return a',
 },{
   name:'roomSound.taps',

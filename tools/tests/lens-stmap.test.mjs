@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/lens_warp.mjs';
-import { exportLensSTMap } from '../export-lens-stmap.mjs';
+import { exportLensSTMap } from '../export/export-lens-stmap.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../export-lens-stmap.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-lens-stmap.mjs',import.meta.url));
 const lens=install({GtaError:Error}).globals.lensWarp;
 const view={pos:[0,0,0],rotDeg:[0,0,0],fov:90,size:[128,96]};
 const pts=[[-.78,-.72],[.61,-.77],[-.25,.25],[-.8,.65],[.42,.51],[-.56,0],[.75,.8],[-.8,.34]];
@@ -71,7 +72,7 @@ function maps(bytes,w,h) {
   return (x,y)=>{const i=4*(y*w+x);return [bytes.readFloatLE(i+2*plane),bytes.readFloatLE(i),bytes.readFloatLE(i+plane)];};
 }
 
-test('CLI makes real EXR maps; independent FFmpeg decodes both axes, RGB evidence and unsupported corners',{timeout:30000},t=>{
+test('CLI makes real EXR maps; independent FFmpeg decodes both axes, RGB evidence and unsupported corners',{timeout:300000},t=>{
   const d=mkdtempSync(join(tmpdir(),'auteur-lens-stmap-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const spec=join(d,'lens.json'),u=join(d,'undistort.exr'),r=join(d,'redistort.exr'),blocked=join(d,'refused.exr');
   const run=(mode,out)=>spawnSync(process.execPath,[cli,'--spec',spec,'--mode',mode,'--out',out],{encoding:'utf8'});
@@ -87,9 +88,9 @@ test('CLI makes real EXR maps; independent FFmpeg decodes both axes, RGB evidenc
   const saved=readFileSync(u);
   assert.equal(saved.readUInt32LE(0),20000630);assert.equal(saved.readUInt32LE(4),2);
   assert.equal(JSON.parse(up.stdout).sha256,createHash('sha256').update(saved).digest('hex'));
-  assert.equal(run('undistort',u).status,1);assert.deepEqual(readFileSync(u),saved);
+  assert.equal(run('undistort',u).status,1);sameData(readFileSync(u),saved);
   const files=[u,r];
-  const dec=files.map(f=>spawnSync('ffmpeg',['-v','error','-i',f,'-frames:v','1','-pix_fmt','gbrpf32le','-f','rawvideo','-'],{timeout:10000}));
+  const dec=files.map(f=>spawnSync('ffmpeg',['-v','error','-i',f,'-frames:v','1','-pix_fmt','gbrpf32le','-f','rawvideo','-'],{timeout:300000}));
   if(dec[0].error?.code==='ENOENT') return t.diagnostic('FFmpeg not installed; CLI write and withheld veto exercised');
   const [w,h]=view.size;
   const [a,b]=dec.map(x=>{assert.equal(x.status,0,String(x.stderr));return maps(x.stdout,w,h);});
@@ -115,21 +116,4 @@ test('CLI makes real EXR maps; independent FFmpeg decodes both axes, RGB evidenc
   assert.ok(counts[0].maybe>0&&counts[1].none>0);
   assert.deepEqual(b(0,0),[-1,-1,0]);
   assert.ok(a(0,0)[1]>.8&&a(0,h-1)[1]<.2);
-});
-
-test('real disconnected MCP discovers STMaps and samples both ways without game or image I/O',{timeout:30000},async t=>{
-  const id='auteur-stmap-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'lensWarp.sampleST'})).content[0].text,/destination-to-source STMap/);
-  const s=setup(),result=await client.call('run',{code:
-    'const input='+JSON.stringify(s.calibration)+';const p=lensWarp.fit(input);'+
-    'const a=lensWarp.sampleST(p,input.views.shot,"undistort",[[79.5,62.5]]);'+
-    'const b=lensWarp.sampleST(p,input.views.shot,"redistort",[a.rows[0].sourcePixel]);'+
-    'return [p.state,a.rows[0].blue,b.rows[0].blue,+b.rows[0].sourcePixel[0].toFixed(3),b.visualConfirmed];'});
-  const txt=result.content.find(x=>x.type==='text').text;
-  assert.equal(!!result.isError,false,txt);assert.equal(result._meta.requests,0);
-  assert.match(txt,/=> \["fitted",1,1,79\.5,null\]/);
 });

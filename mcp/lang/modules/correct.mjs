@@ -1,4 +1,4 @@
-// Intent checking and correction (roadmap item 3): compare what a scene should be with what the game reads back,
+// Intent checking and correction: compare what a scene should be with what the game reads back,
 // fix the parts that are wrong, read again, within a time budget; every change goes through an undo journal, and the
 // answer says in plain words what still looks wrong.
 //
@@ -696,7 +696,7 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
 }
 
 // The picture checks stage themselves on open ground with no traffic, at noon; boxOn projects a region's corners.
-const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); await sleep(5000); } const was = await game.clock(); await game.setClock(12, 0); await sleep(2500); return was; };
+const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); } const was = await game.clock(); await game.setClock(12, 0); await cam.steady({ timeout: 8 }); return was; };
 const boxOn = async corners => { const pts = await native.batch(corners.map(c => ({ name: "GET_SCREEN_COORD_FROM_WORLD_COORD", args: [c, { buf: 8 }, { buf: 8 }] }))); const xy = pts.map(p => [p.bufs[0].floats[0], p.bufs[1].floats[0]]); return [Math.min(...xy.map(p => p[0])), Math.min(...xy.map(p => p[1])), Math.max(...xy.map(p => p[0])), Math.max(...xy.map(p => p[1]))]; };`;
 export const checks = [
   {

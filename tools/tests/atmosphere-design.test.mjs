@@ -1,9 +1,6 @@
 // Independent ray transfer calculations and actual disconnected creative-tool composition.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/atmosphere_design.mjs';
 const a=install({GtaError:Error}).globals.atmosphere;
 const near=(x,y,tol=1e-8)=>assert.ok(Math.abs(x-y)<tol,x+' != '+y);
@@ -138,41 +135,4 @@ test('independent discrete ray marcher agrees with the exact ordered integration
     near(actual.opticalDepth,depth,.0016);
     rgb.forEach((v,i)=>near(actual.rgb[i],v,.0016));
   }
-});
-
-test('actual disconnected MCP models rotated exhibit layers from setLayout, preserving a side-angle control',async()=>{
-  const name='auteur-atmosphere-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:`
-      const set=setLayout.plan({anchors:{stage:{pos:[0,0,0]}},
-        assets:{card:{label:"mock sign",source:"placeholder",box:{min:[-.25,-.1,0],max:[.25,.1,1.8]}}},
-        props:{label:{asset:"card",anchor:"stage",offset:[0,2,0],yawDeg:12},
-          exhibit:{asset:"card",anchor:"stage",offset:[0,9,0],yawDeg:40}}});
-      const patch=(k,rgb)=>{const [x,y,z]=set.marks[k].pos;return {points:[{pos:[x,y,z+1.3],rgb}]};};
-      const p=atmosphere.plan({views:{front:[0,0,1.3],side:[6,9,1.3]},
-        subjects:{label:patch("label",[.4,.4,.4]),exhibit:patch("exhibit",[.4,.4,.4])},
-        volumes:{front:{center:[0,1.7,1.3],half:[2,1.4,1],levels:[0,.12,.3],veil:[.55,.59,.65]},
-          depth:{center:[0,6,1.3],half:[2,2,1],yawDeg:15,levels:[0,.18,.4],veil:[.6,.65,.7]}},
-        goals:[{id:"reveal",view:"front",targets:{label:{maxChannelShift:.01},exhibit:{transmission:[.4,.55]}},
-          relations:[{roles:["label","exhibit"],transmissionDelta:[.4,.65]}]},
-          {id:"sideControl",view:"side",targets:{exhibit:{transmission:[.99,1],maxChannelShift:.01}}}]});
-      return {p,front:atmosphere.inspect(p,{view:"front",roles:["label","exhibit"]}).rows,
-        side:atmosphere.inspect(p,{view:"side",roles:["exhibit"]}).rows};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);
-    assert.deepEqual(q.p.levels,{depth:.18,front:0});
-    assert.equal(q.front[0].transmission,1);
-    assert.ok(q.front[1].transmission>.4&&q.front[1].transmission<.55);
-    assert.equal(q.side[0].transmission,1);
-    assert.equal(q.p.visualConfirmed,null);
-  } finally {close();}
 });

@@ -68,6 +68,7 @@ Json envelope(const std::string&, const std::string&, const std::string&, Json v
 static void (*g_shutdown)() = nullptr;
 OpModule::OpModule(const char*, bool (*)(std::string*), std::initializer_list<OpInfo>, OpHooks h) { g_shutdown = h.shutdown; }
 const SimAdapterV1* simAdapter() { return nullptr; }
+void soundSilentStart() {}
 }
 #ifdef BEFORE  // as it was: a thread from DllMain
 BOOL APIENTRY DllMain(HMODULE m, DWORD r, LPVOID) { if (r == DLL_PROCESS_ATTACH) ks::hdrFramesStart(m); return TRUE; }
@@ -82,7 +83,8 @@ static bool soundCopy(HMODULE) { return false; }
 }
 static void count(int n, int bad) { reinterpret_cast<void (*)(int, int)>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "countPipe"))(n, bad); }
 template <class... A> static HANDLE openCounted(A... a) { HANDLE h = CreateNamedPipeW(a...); if (h != INVALID_HANDLE_VALUE) count(1, 0); return h; }
-static BOOL closeCounted(HANDLE h) { const BOOL ok = CloseHandle(h); count(-1, !ok); return ok; }
+// The pause gives a client that heard its pipe go the time to come back before the next one is closed.
+static BOOL closeCounted(HANDLE h) { const BOOL ok = CloseHandle(h); count(-1, !ok); Sleep(30); return ok; }
 struct Told { uint64_t seq; double wallMs; };
 static std::deque<Told> g_notices;
 static uint64_t g_noticeSeq = 0;

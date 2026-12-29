@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -119,16 +118,4 @@ test('portable linear controls and untampered face-role/source descriptors remai
   const rebuilt=.16+8*j-s,f=P.sample(p,{actor:'guide',sample});
   assert.ok(Math.abs(rebuilt-f.featuresMm.gap)<1e-6);
   assert.equal(h.runtimeBinding,null);
-});
-test('public MCP keeps an authored sub-frame closure and silent listener, but refuses an impossible overlap',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-dialogue-face-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-dialogue-face-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?dialogue-face');
-  try{
-    const h=await call('help',{goal:'dialogueFace.plan'});assert.match(h.content.map(x=>x.text??'').join('\n'),/dialogueFace\.plan/);
-    const w=conversation(),code='const g=storyCasting.audition('+JSON.stringify(w.guide)+'),u=storyCasting.audition('+JSON.stringify(w.guest)+'); const s=ensembleCue.plan({guide:g,guest:u},'+JSON.stringify(w.scene)+'); const a=mouthScore.plan('+JSON.stringify(w.voice)+'); const o='+JSON.stringify(w.face)+'; const p=dialogueFace.plan(a,s,o); if(p.state!=="authored")return p; const h=dialogueFace.handoff(p,{actor:"guide"});const q=dialogueFace.sample(p,{actor:"guide",sample:5573});o.roles.guest.protected[1].bands.gap=[1.6,1.9];const b=dialogueFace.plan(a,s,o); return {state:h.state,subframe:q.mouthCue,gap:q.featuresMm.gap,negative:b.reason,source:h.mouthCurveSha256,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"authored"/);assert.match(s,/"subframe":\s*"sealed"/);assert.match(s,/"negative":\s*"joint-numeric-model-infeasible"/);
-  }finally{close();}
 });

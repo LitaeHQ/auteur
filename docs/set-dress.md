@@ -74,8 +74,8 @@ reconstructs candidate coordinates and independently tests the submitted
 selection rather than merely comparing a seed or returning the original
 plan's count. The exact native GLB has one editable node for every proxy prop.
 
-    node tools/export-set-dress.mjs plan INPUT.json new-review-folder
-    node tools/export-set-dress.mjs check INPUT.json new-review-folder
+    node tools/export/export-set-dress.mjs plan INPUT.json new-review-folder
+    node tools/export/export-set-dress.mjs check INPUT.json new-review-folder
 
 INPUT.json holds **{layout,brief}**. The output folder contains
 **dressed.layout.json**, **dressing.glb**, and **handoff.json**. Keep the

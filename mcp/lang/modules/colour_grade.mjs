@@ -35,7 +35,7 @@ api.push({
   name:'grade.lut',tags,
   sig:'grade.lut(originalMatchedGrade,{title?,size=33,transfer="srgb",guardFade8=24,maxInterpolationError8=2,neutralPolicy="block"}={})',
   returns:'{state:"ready"|"blocked",size,title,transfer,support,witnesses,interpolation?,neutral?,visualConfirmed:null}',
-  summary:'Offline. Bake a normalized SDR 3D LUT from an original matched grade. Preserve colors outside the measured support, then recheck actual table interpolation on training, withheld and protected patches. No image, viewer, game or HDR claims. Use tools/export-sdr-lut.mjs to write the portable file.',
+  summary:'Offline. Bake a normalized SDR 3D LUT from an original matched grade. Preserve colors outside the measured support, then recheck actual table interpolation on training, withheld and protected patches. No image, viewer, game or HDR claims. Use tools/export/export-sdr-lut.mjs to write the portable file.',
   example:lutEx+'\nreturn proof',
 },{
   name:'grade.lutRows',tags,

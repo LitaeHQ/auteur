@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import test from 'node:test';
-import {api,install} from '../../mcp/lang/modules/framing_follow.mjs';
+import { install } from '../../mcp/lang/modules/framing_follow.mjs';
 const {framingFollow:f}=install({GtaError:Error}).globals;
 const approx=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
 const basic=()=>({
@@ -148,27 +145,4 @@ test('resurveying a changed proxy or submitted draft invalidates previous result
   assert.throws(()=>f.audit(b,{...p.draft,fov:36}),/offered lens/);
   assert.throws(()=>f.audit(b,{...p.draft,aims:['bad','bad','bad']}),/unknown aim preset/);
   assert.throws(()=>f.plan({...b,fovs:[60,30]}),/ascending/);
-});
-
-test('real disconnected MCP plans, audits and renders a proxy frame with no addon calls',{timeout:45_000},async()=>{
-  const id='auteur-framing-follow-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const p=await call('run',{code:'const b='+JSON.stringify(basic())+';const p=framingFollow.plan(b);'+
-      'const c=framingFollow.audit(b,p.draft);const q=framingFollow.at(p,1);const s=playblast.sheet({view:q.view,'+
-      'width:128,height:72,frames:[{atS:1}],focus:["lead"],boxes:{lead:{min:[-.25,-.2,-.6],max:[.25,.2,.6],pos:[0,5,1.3]}}});'+
-      'return {mode:p.state,check:c.state,fov:q.view.fov,pixels:s.frames[0].stats[0][1]>0,visual:p.visualConfirmed};'});
-    const msg=p.content.find(x=>x.type==='text')?.text??'';
-    assert.ok(!p.isError,msg);
-    assert.equal(p._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',check:'checked',fov:30,pixels:true,visual:null});
-    assert.ok(p.content.some(x=>x.type==='image'&&x.mimeType==='image/png'));
-  }finally{close();}
 });

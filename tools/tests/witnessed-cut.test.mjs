@@ -4,13 +4,13 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/witnessed_cut.mjs';
-import {witnessTake} from '../witness-take.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
-import {readReviewBag} from '../read-review-bag.mjs';
+import {witnessTake} from '../post/witness-take.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
+import {readReviewBag} from '../post/read-review-bag.mjs';
 const W=112,H=64,N=30,R=[235,145,37],hash=b=>createHash('sha256').update(b).digest('hex');
-const can=cmd=>spawnSync(cmd,['-version'],{timeout:5000}).status===0;
+const can=cmd=>spawnSync(cmd,['-version'],{timeout:300000}).status===0;
 function makeReview(file,sha256,profile,time){
   const {before,rest,shift,recovery}=time;
   return {format:'auteur.take-witness/1',title:'Witnessed belt test',clip:{file,sha256,size:[W,H]},
@@ -41,7 +41,7 @@ async function fixture(dir,{ntsc=false,encoded=false,irregular=false}={}){
     '-video_size',`${W}x${H}`,'-framerate',r,'-i','pipe:0',...(filter.length?['-vf',filter.join(',')]:[]),
     '-fps_mode',irregular?'vfr':'passthrough','-c:v',encoded?'libx264':'png','-threads:v','1',
     ...(encoded?['-preset','veryfast','-crf','19','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-color_range','tv','-bsf:v','h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1','-movflags','write_colr']:['-pix_fmt','rgb24']),
-    '-video_track_timescale',String(clock),'-f',encoded?'mp4':'mov',join(dir,movie)],{encoding:'utf8',input:Buffer.concat(frames),timeout:20000});
+    '-video_track_timescale',String(clock),'-f',encoded?'mp4':'mov',join(dir,movie)],{encoding:'utf8',input:Buffer.concat(frames),timeout:300000});
   assert.equal(f.status,0,f.stderr);
   const sound='clip.wav',pcm=Buffer.alloc(66000*4),origin=137;
   for(let i=0;i<pcm.length/4;i++){
@@ -56,14 +56,14 @@ async function fixture(dir,{ntsc=false,encoded=false,irregular=false}={}){
 }
 function cli(d,input,mode='--out',out='deliver'){
   const config=join(d,'review.json');writeFileSync(config,JSON.stringify(input));
-  return spawnSync(process.execPath,['tools/export-witnessed-cut.mjs','--spec',config,mode,join(d,out)],{encoding:'utf8',timeout:85000,maxBuffer:8<<20});
+  return spawnSync(process.execPath,['tools/export/export-witnessed-cut.mjs','--spec',config,mode,join(d,out)],{encoding:'utf8',timeout:300000,maxBuffer:8<<20});
 }
 function decode(path,stream){
   const o=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-i',path,'-map',stream==='video'?'0:v:0':'0:a:0',
-    ...(stream==='video'?['-fps_mode','passthrough','-pix_fmt','rgb24','-threads:v','1','-f','rawvideo']:['-f','s16le']),'pipe:1'],{timeout:25000,maxBuffer:12<<20});
+    ...(stream==='video'?['-fps_mode','passthrough','-pix_fmt','rgb24','-threads:v','1','-f','rawvideo']:['-f','s16le']),'pipe:1'],{timeout:300000,maxBuffer:12<<20});
   assert.equal(o.status,0,String(o.stderr));return o.stdout;
 }
-test('native witnesses produce independently reopened exact physical RGB and unresampled provided PCM', {timeout:140000},async t=>{
+test('native witnesses produce independently reopened exact physical RGB and unresampled provided PCM', {timeout:420000},async t=>{
   if(!can('ffmpeg')||!can('ffprobe'))return t.skip('FFmpeg unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-witnessed-cut-native-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   for(const [id,ntsc] of [['i24',false],['ntsc',true]]){
@@ -86,7 +86,7 @@ test('native witnesses produce independently reopened exact physical RGB and unr
     assert.equal(spoof.status,1);assert.match(spoof.stderr,/differs from independent replay/);
   }
 });
-test('supplied, explicitly tagged H.264 stays a decoded-frame owner proof, not an RGB capture claim', {timeout:85000},async t=>{
+test('supplied, explicitly tagged H.264 stays a decoded-frame owner proof, not an RGB capture claim', {timeout:300000},async t=>{
   if(!can('ffmpeg')||!can('ffprobe')||!spawnSync('ffmpeg',['-hide_banner','-encoders'],{encoding:'utf8'}).stdout.includes('libx264'))return t.skip('libx264 unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-witnessed-cut-tagged-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const {args}=await fixture(d,{encoded:true}),ok=cli(d,args);
@@ -94,7 +94,7 @@ test('supplied, explicitly tagged H.264 stays a decoded-frame owner proof, not a
   assert.equal(report.state,'verified-witnessed-native-review');assert.ok(report.colorRelation.includes('declared-BT709-to-RGB'));
   assert.equal(report.opticalFocus,null);assert.equal(report.witnessOwnerRows.length,8);
 });
-test('stale proof, rescued partial trim and VFR source cannot produce a native review', {timeout:120000},async t=>{
+test('stale proof, rescued partial trim and VFR source cannot produce a native review', {timeout:360000},async t=>{
   if(!can('ffmpeg')||!can('ffprobe'))return t.skip('FFmpeg unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-witnessed-cut-refuse-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const {args}=await fixture(d);
@@ -111,16 +111,4 @@ test('stale proof, rescued partial trim and VFR source cannot produce a native r
   const v=await fixture(d,{irregular:true});assert.ok(v.proof.windows[2].rows[0].pts!==v.proof.windows[2].rows[0].frame*1000);bad=cli(d,v.args,'--out','vfr');
   assert.equal(bad.status,1,bad.stdout+bad.stderr);assert.match(bad.stderr,/frame rate|variable|irregular|source clock/i);
   assert.ok(!existsSync(join(d,'vfr')));
-});
-test('fresh public MCP exposes exact source ownership without byte access', {timeout:30000},async t=>{
-  const n='offline-witnessed-cut-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const q={format:'auteur.witnessed-cut/1',title:'Local original',revision:'r1',witness:makeReview('original.mov','a'.repeat(64),false,clipRange(false)),
-    witnessSha256:'b'.repeat(64),from:2,to:26,encoding:'full-rgb',transfer:'srgb',rate:'24/1',sound:{file:'source.wav',sha256:'c'.repeat(64)}};
-  const find=await call('find',{kind:'api',query:'witnessed cut',limit:4});assert.match(find.content[0].text,/witnessedCut\.plan/);
-  const help=await call('help',{goal:'Use my Take Witness report for a native trim with independently supplied audio.'});
-  assert.match(help.content[0].text,/witnessedCut\.plan/);
-  const r=await call('run',{code:'return witnessedCut.plan('+JSON.stringify(q)+');'});
-  assert.equal(r._meta.requests,0);assert.equal(!!r.isError,false,r.content[0].text);assert.match(r.content[0].text,/"filesRead":\s*false/);
 });

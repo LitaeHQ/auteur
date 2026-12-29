@@ -34,7 +34,9 @@ namespace {
 
 namespace gb = b1794606036::garage;
 constexpr const char* kProv = "engine.garage";
-constexpr double kSettleMs = 400.0;     // vehshop.cpp checks a fit 0.4 s later
+constexpr double kSettleMs = 400.0;     // vehshop.cpp checks a fit 0.4 s later: as long as that a fit has to show
+constexpr int kSettleFrames = 3;        // it is answered as soon as every slot has read right for so many frames in a row...
+constexpr double kLateMs = 1000.0;      // ...and watched on so long after that: what the game takes back is told (lateNotice)
 constexpr double kPresetWaitMs = 1000.0;  // vehpresets.cpp waits up to ~1 s (30 frames) for the parts to change
 constexpr int kMaxFits = 256;
 
@@ -781,8 +783,27 @@ struct FitJob {
     int phase = 0;
     double at = 0, t0 = 0;
     bool noHooks = false;                // the hooks' models did not come: a part that brings one is left off
+    double actedAt = 0;
+    int steady = 0;                      // frames in a row that everything asked for has read right
     std::vector<std::string> warnings;
 };
+
+// Fits that were answered as done and are watched a while longer.
+struct LateFit { Ent v; uint32_t slot, item; double until; };
+std::vector<LateFit> g_lateFits;
+// Whoever changes the car again makes what was fitted before no longer the thing to watch for.
+void forgetLate(Ent v) { g_lateFits.erase(std::remove_if(g_lateFits.begin(), g_lateFits.end(), [&](const LateFit& l) { return l.v == v; }), g_lateFits.end()); }
+void lateTick(double) {
+    if (g_lateFits.empty()) return;
+    const double now = nowMs();
+    for (size_t i = 0; i < g_lateFits.size();) {
+        const LateFit l = g_lateFits[i];
+        const int64_t got = now < l.until && entityExists(l.v) ? readSlot(l.v, l.slot) : -1;
+        if (got >= 0 && got == int64_t(l.item)) { ++i; continue; }
+        if (got >= 0) lateNotice("a vehicle (" + ledgerIdOf(l.v) + ") did not keep what was fitted: slot " + hex32(l.slot) + " held " + hex32(l.item) + " and now reads " + hex32(uint32_t(got)) + ". The game or another script changed it; fit it again");
+        g_lateFits.erase(g_lateFits.begin() + ptrdiff_t(i));
+    }
+}
 
 void actFit(FitJob& j, FitItem& f) {
     const char* via = "";
@@ -950,16 +971,30 @@ bool fitStep(const std::shared_ptr<FitJob>& jp, AsyncOp& self) {
             if (fittedParts(j.v, before, &src0) && std::strcmp(src0, "engine") == 0)
                 for (FitItem& f : j.fits) if (f.item) f.fittedBefore = before;
         }
+        forgetLate(j.v);
         for (FitItem& f : j.fits) actFit(j, f);
+        j.actedAt = now;
         for (uint32_t h : j.removeLoose) nativeRemove(j.v, h);
         j.at = now + kSettleMs;
         j.phase = 1;
         return false;
     }
-    if (now < j.at) return false;
     std::vector<uint32_t> fitted;
     const char* src = "";
     const bool haveFitted = fittedParts(j.v, fitted, &src) && std::strcmp(src, "engine") == 0;
+    if (now < j.at) {
+        // Sooner than that only when all of it reads right, and goes on doing so.
+        bool all = haveFitted || j.removeLoose.empty();
+        for (const FitItem& asked : j.fits) {
+            if (asked.done || !all) continue;
+            FitItem f = asked;
+            verifyFit(j, f, fitted, haveFitted);
+            all = f.took;
+        }
+        for (uint32_t h : j.removeLoose) all = all && !contains(fitted, h);
+        j.steady = all ? j.steady + 1 : 0;
+        if (j.steady < kSettleFrames) return false;
+    }
     bool retry = false;
     for (FitItem& f : j.fits) {
         if (f.done) continue;
@@ -973,6 +1008,7 @@ bool fitStep(const std::shared_ptr<FitJob>& jp, AsyncOp& self) {
     }
     if (retry) {
         j.at = now + kSettleMs;
+        j.steady = 0;
         j.phase = 2;
         return false;
     }
@@ -1005,7 +1041,8 @@ bool fitStep(const std::shared_ptr<FitJob>& jp, AsyncOp& self) {
     else if (took == 0 && missed == 0) state = "dispatched", reason = "sent; the slots cannot be read back on this build";
     else if (took == 0 && looseOff == 0) state = "refused", reason = "the game did not take it (" + j.what + "): see value.fits[].note";
     else state = "partial", reason = std::to_string(missed) + " of " + std::to_string(total) + " did not take" + (unknown ? ", " + std::to_string(unknown) + " unknown" : "");
-    Json ver = Json::object().set("readAfterMs", kSettleMs).set("slotRead", partGetOk() || simMode() ? "engine" : "native").set("fittedList", haveFitted);
+    if (!simMode()) for (const FitItem& f : j.fits) if (f.took && f.slot && f.after == int64_t(f.item)) g_lateFits.push_back({j.v, f.slot, f.item, now + kLateMs});
+    Json ver = Json::object().set("readAfterMs", std::floor(now - j.actedAt)).set("steadyFrames", j.steady).set("watchedOnMs", kLateMs).set("slotRead", partGetOk() || simMode() ? "engine" : "native").set("fittedList", haveFitted);
     return finishOperation(self, envelope(state, kProv, j.target, std::move(value), std::move(ver), j.warnings, reason));
 }
 
@@ -1185,6 +1222,7 @@ bool presetStep(const std::shared_ptr<PresetJob>& jp, AsyncOp& self) {
             return finishOperation(self, envelope("failed", kProv, j.target, {}, {}, j.warnings,
                                                   "not applied: the models of the tow and winch hooks did not load within 3 s, and the game stops when a preset brings a hook without them: try again"));
         }
+        forgetLate(j.v);
         fittedParts(j.v, j.before, &src);
         j.src = src;
         j.kitBefore = kitOf(j.v);
@@ -1272,7 +1310,7 @@ Json opDirt(const Json& req, int connId, uint64_t connGen, std::string& err) {
     Json bad;
     if (!vehicleFrom(req, v, err, bad)) return bad;
     const std::string target = ledgerIdOf(v);
-    const bool canRead = !simMode() && hasNative(gb::kNatGetDirt);  // the simulator keeps no dirt level
+    const bool canRead = hasNative(gb::kNatGetDirt);
     auto read = [v](float* out) { uint64_t c[2] = {v.a, v.b}; return callFloat(gb::kNatGetDirt, c, 2, out) && std::isfinite(*out); };
     float before = 0;
     const bool haveBefore = canRead && read(&before);
@@ -1350,13 +1388,13 @@ static const OpModule kGarage{kProv, garageAvailable, {
     {"garage.catalog", opCatalog, "near?: \"#RRGGBB\"|[r,g,b]|{r,g,b}; slots?: [slot hash]; limit?; itemsOf?: slot; paintsOf?: slot",
      "reads the game's mod item catalogue once (a few frames) and the paint colours with _GET_PURCHASABLE_PAINT_RGB", true},
     {"garage.fit", opFit, "vehicle: handle; item: hash | fits: [{item, slot?, remove?, any?}]; remove?: bool; any?: bool (default true: the game's add when the fit native refuses)",
-     "reads every slot back 0.4 s later (and again after the game's add)", true},
+     "answers when every slot has read right for 3 frames in a row, 0.4 s later at most (and again after the game's add); watched 1 s more, a notice says what did not last", true},
     {"garage.applyPreset", opApplyPreset, "vehicle: handle; preset: hash", "compares the fitted parts and kit before and after (up to 1 s)", true},
     {"garage.snapshot", opSnapshot, "vehicle: handle", "reads every slot and the fitted parts now", false},
     {"garage.restore", opRestore, "vehicle: handle; snapshot?: the object garage.snapshot returned (default: the last one taken here)",
-     "puts back every slot and loose part that differs and reads them back 0.4 s later", true},
+     "puts back every slot and loose part that differs and reads them back as garage.fit does", true},
     {"garage.dirt", opDirt, "vehicle: handle; level?: 0..1 (without it: read)", "reads the level back 2 frames later (GET_VEHICLE_DIRT_LEVEL)", true},
-}};
+}, {lateTick}};
 
 const uint32_t kPaintLayers[3] = {gb::kSlotPaint1, gb::kSlotPaint2, gb::kSlotPaint3};
 

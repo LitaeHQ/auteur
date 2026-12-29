@@ -59,7 +59,7 @@ constexpr size_t kPageSize = 0x58;
 // The game's save writer (0x289A590), a machine of steps. Twice it asks the streamer for memory to write the save in, and
 // gives up when it has not come after 100 frames: one way to "Couldn't Autosave".
 constexpr AdrOf kSaveStep = adr::save_step, kSaveReason = adr::save_reason, kSaveKind = adr::save_kind;  // kind 6: an autosave
-constexpr uint64_t kSaveResult = 0x692CF3C;    // how the last one ended: 0 written, 2 not
+constexpr AdrOf kSaveResult = adr::save_result;    // how the last one ended: 0 written, 2 not
 constexpr AdrOf kSaveObject = adr::save_object;    // -> the writer's file; its request at +0x30. Waited for in step 7.
 constexpr AdrOf kSaveBuffer = adr::save_buffer;    // the second request. Waited for in step 10.
 constexpr AdrOf kStreamFrame = adr::stream_frame;   // the frame count those requests have their last frame in

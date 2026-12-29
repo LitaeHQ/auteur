@@ -11,7 +11,7 @@ export const api=[{name:'plateMatch.plan',
   returns:'{state:"matched"|"blocked"|"ambiguous",reason?,source,takes,candidates,selected,edit?,visualConfirmed:null}',
   required:['state','source','takes','selected','visualConfirmed'],
   tags:['match on action','independent plates','supplied native marker tracks','rehearsal plane','editorial native trim','withheld controls'],
-  summary:'Offline. Match motion across two independent fixed-view shots from explicitly supplied planar marks, witnessed geometry, native source rates and authorized trim windows. Do not invent 3D or synchronization. Use tools/match-action-plates.mjs to measure markers in actual local clips and emit decoded proof and native OTIO trim.',
+  summary:'Offline. Match motion across two independent fixed-view shots from explicitly supplied planar marks, witnessed geometry, native source rates and authorized trim windows. Do not invent 3D or synchronization. Use tools/post/match-action-plates.mjs to measure markers in actual local clips and emit decoded proof and native OTIO trim.',
   example:ex
 }];
 

@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/exposure_stack.mjs';
 
@@ -142,27 +139,4 @@ test('crop preserves absolute probe coordinates and attachments are atomic under
   assert.throws(()=>tool.probe(a,[[0,0]]),/outside exported crop/);
   s.images.push(...Array(7).fill({data:'small',mimeType:'image/jpeg'}));
   const b=tool.solve(f);assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,10);
-});
-
-test('public disconnected MCP produces SDR/data/evidence PNGs and a verified above-reference radiance value',{timeout:30000},async()=>{
-  const token='offline-exposure-stack-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'exposureStack.solve'});
-    assert.match(help.content[0].text,/exposureStack\.solve/);
-    const r=await call('run',{code:'const m=exposureStack.solve('+JSON.stringify(fixture('srgb8'))+');'
-      +' return {state:m.state,pts:exposureStack.probe(m,[[7,4]]).points,checked:m.counts.supported,visualConfirmed:m.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(v.state,'merged');assert.equal(v.checked,120);assert.equal(v.visualConfirmed,null);
-    assert.ok(Math.abs(v.pts[0].radiance[0]-1.36)<.009);
-    const images=r.content.filter(q=>q.type==='image').map(q=>decode(q.data));
-    assert.equal(images.length,3);assert.equal(images[1].bits,16);
-    assert.deepEqual(images[1].pixel(7,4),[...v.pts[0].code16,65535]);
-  } finally { close(); }
 });

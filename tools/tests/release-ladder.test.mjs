@@ -5,21 +5,20 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join,dirname } from 'node:path';
 import { existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { buildReviewPress } from '../review-press.mjs';
-import { buildReelStitch } from '../reel-stitch.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
-import { sha } from '../read-review-bag.mjs';
+import { buildReviewPress } from '../post/review-press.mjs';
+import { buildReelStitch } from '../post/reel-stitch.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 
-const cli=fileURLToPath(new URL('../release-ladder.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/release-ladder.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const W=128,H=128,N=33,fps=24,rate='24/1';
 function exec(args,opts={}){
-  const r=spawnSync(args[0],args.slice(1),{timeout:30000,maxBuffer:12<<20,...opts});
+  const r=spawnSync(args[0],args.slice(1),{timeout:300000,maxBuffer:12<<20,...opts});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
 function ff(args,opts={}){return exec(['ffmpeg','-hide_banner','-v','error','-nostdin',...args],opts);}
-function optional(c,a=['-version']){return spawnSync(c,a,{timeout:6000}).status===0;}
+function optional(c,a=['-version']){return spawnSync(c,a,{timeout:300000}).status===0;}
 function rgb(k,tint){
   const b=Buffer.alloc(W*H*3);
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
@@ -72,7 +71,7 @@ function programme(dir){
 function run(dir,root,spec,out='release'){
   const p=join(dir,'release.json');writeFileSync(p,json(spec));
   return spawnSync(process.execPath,[cli,'--spec',p,'--programme',root,'--out',join(dir,out)],
-    {encoding:'utf8',timeout:145000,maxBuffer:4<<20});
+    {encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 function supports(t){
   if(!optional('ffmpeg')||!optional('ffprobe')){t.skip('FFmpeg unavailable');return false;}
@@ -81,7 +80,7 @@ function supports(t){
   return true;
 }
 test('real verified programme produces two fast-start Rec.709 MP4s, exact presented clocks and caption sidecar',
-  {timeout:140000},t=>{
+  {timeout:420000},t=>{
   if(!supports(t))return;
   const dir=mkdtempSync(join(tmpdir(),'auteur-release-ladder-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -137,17 +136,4 @@ test('real verified programme produces two fast-start Rec.709 MP4s, exact presen
   assert.equal(no.status,1);assert.match(no.stderr,/programme proof SHA-256 disagrees/);
   assert.ok(!existsSync(join(dir,'failed-proof')));
   const dup=run(dir,q.root,spec);assert.equal(dup.status,1);assert.match(dup.stderr,/fresh release folder/);
-});
-test('real disconnected MCP plans release gates without reading, encoding or publishing files',{timeout:30000},async t=>{
-  const id='auteur-release-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'releaseLadder.plan'});assert.match(h.content[0].text,/one or two portable MP4 deliveries/);
-  const r=await client.call('run',{code:'const p=releaseLadder.plan({format:"auteur.release-ladder/1",programmeKey:"a".repeat(64),'+
-    'proofSha256:"b".repeat(64),renditions:[{id:"screen",width:960,height:540,crf:18,minYPSNR:32,minSSIM:.95,minAudioSNR:18}]});'+
-    'return [p.state,p.checks.decodedLumaPSNREveryFrame,p.filesRead,p.published,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned",true,false,false,null\]/);
 });

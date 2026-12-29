@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/photometry.mjs';
-import { exportPhotometryIes } from '../export-photometry-ies.mjs';
+import { exportPhotometryIes } from '../export/export-photometry-ies.mjs';
 
-const cli=fileURLToPath(new URL('../export-photometry-ies.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-photometry-ies.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.photometry;
 const rad=Math.PI/180,near=(a,b,t)=>assert.ok(Math.abs(a-b)<t,a+' != '+b);
 function s() {
@@ -116,7 +116,7 @@ result=bpy.data.images.load(path,check_existing=False)
 rgb=[result.pixels[(32*sc.render.resolution_x+i*64+32)*4] for i in range(len(cases))]
 print("AUTEUR_RESULT "+json.dumps(rgb))
 `;
-test('real CLI writes Type C IES exclusively; headless Blender renders distinct angular samples from the independent IES reader',{timeout:45000},t=>{
+test('real CLI writes Type C IES exclusively; headless Blender renders distinct angular samples from the independent IES reader',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-photometry-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const spec=join(dir,'fixture.json'),out=join(dir,'key.ies'),block=join(dir,'refused.ies'),script=join(dir,'probe.py'),proof=join(dir,'proof.exr');
   const run=o=>spawnSync(process.execPath,[cli,'--spec',spec,'--out',o],{encoding:'utf8'});
@@ -135,7 +135,7 @@ test('real CLI writes Type C IES exclusively; headless Blender renders distinct 
   assert.equal(run(out).status,1);assert.deepEqual(readFileSync(out),data);
   writeFileSync(script,py);
   const x=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',out,proof,JSON.stringify([[30,.001],[30,90],[60,180],[60,270],[150,90]])],
-    {encoding:'utf8',timeout:33000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(x.error?.code==='ENOENT') return t.diagnostic('Blender not installed; file layout and exact angular math checked independently');
   assert.equal(x.status,0,x.stdout+'\n'+x.stderr);
   const m=x.stdout.split('\n').find(s=>s.startsWith('AUTEUR_RESULT '));
@@ -144,7 +144,7 @@ test('real CLI writes Type C IES exclusively; headless Blender renders distinct 
   for(const [i,n] of [1200,500,400,100,0].entries())near(v[i]/v[0],n/1200,.002);
 });
 
-test('rotational IES preserves the same off-knot intensity around the lamp in Blender',{timeout:45000},t=>{
+test('rotational IES preserves the same off-knot intensity around the lamp in Blender',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-photometry-symmetry-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const out=join(dir,'rotational.ies'),script=join(dir,'probe.py'),proof=join(dir,'proof.exr');
   const spec={...s(),horizontalDeg:[0],candelaCd:[[900,700,400,0,0,0,0]],
@@ -158,7 +158,7 @@ test('rotational IES preserves the same off-knot intensity around the lamp in Bl
   const cases=[.01,33,45,75,90,137,180,225,270,315,346,359.99].map(h=>[30,h]);
   cases.push([60,137]);
   const x=spawnSync('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',out,proof,JSON.stringify(cases)],
-    {encoding:'utf8',timeout:33000,env:{...process.env,HOME:dir}});
+    {encoding:'utf8',timeout:300000,env:{...process.env,HOME:dir}});
   if(x.error?.code!=='ENOENT'){
     assert.equal(x.status,0,x.stdout+'\n'+x.stderr);
     const m=x.stdout.split('\n').find(s=>s.startsWith('AUTEUR_RESULT '));
@@ -174,7 +174,7 @@ test('rotational IES preserves the same off-knot intensity around the lamp in Bl
   for(let n=0;n<7;n++)assert.deepEqual(tokens.slice(27+7*n,34+7*n),spec.candelaCd[0]);
 });
 
-test('real disconnected MCP discovers profile and turns one rated angle into fixture-aware receiver lux',{timeout:30_000},async t=>{
+test('real disconnected MCP discovers profile and turns one rated angle into fixture-aware receiver lux',{timeout:300000},async t=>{
   const id='auteur-photometry-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

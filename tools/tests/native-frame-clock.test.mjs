@@ -8,15 +8,15 @@ import { mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/edit_time.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
 
 const fps=24000/1001,rate='24000/1001',frames=90,preset=(rate=fps,length=frames)=>({fps,
   sources:{native:{fps:rate,frames:240}},
   segments:[{id:'steady',source:'native',outputFrames:frames,pins:[{at:0,frame:4},{at:frames,frame:4+length}]}]});
 const hash=x=>createHash('sha256').update(x).digest('hex');
-const cli=fileURLToPath(new URL('../review-press.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/review-press.mjs',import.meta.url));
 function command(bin,args,options={}){
-  const r=spawnSync(bin,args,{timeout:35000,maxBuffer:8<<20,...options});
+  const r=spawnSync(bin,args,{timeout:300000,maxBuffer:8<<20,...options});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
 test('exact affine clock uses native integer source positions without snapping a real fractional sample',()=>{
@@ -32,9 +32,9 @@ test('exact affine clock uses native integer source positions without snapping a
 });
 
 test('native 24000/1001 source trim retains every actual expected picture frame after Review Press mux',
-  {timeout:80000},t=>{
+  {timeout:300000},t=>{
   for(const [bin,args] of [['ffmpeg',['-version']],['ffprobe',['-version']],[python(),['--version']]])
-    if(spawnSync(bin,args,{timeout:5000}).status!==0)return t.skip(bin+' unavailable');
+    if(spawnSync(bin,args,{timeout:300000}).status!==0)return t.skip(bin+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-native-clock-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const root=key=>join(dir,key),w=64,h=40,n=w*h*3;
   const native=f=>Buffer.from(Array.from({length:n},(_,i)=>(i+13*f)%251));

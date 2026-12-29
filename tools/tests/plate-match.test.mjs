@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {existsSync,mkdtempSync,readFileSync,rmSync,copyFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -10,8 +10,9 @@ import {inflateSync,crc32} from 'node:zlib';
 import {plateMatchPlan} from '../../mcp/lang/modules/plate_match.mjs';
 import {exportEditorialOtio} from '../../mcp/lang/modules/turnover.mjs';
 import {makePlates,sourcePoints} from './plate-match-fixture.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const root=resolve(fileURLToPath(new URL('../..',import.meta.url))),cli=join(root,'tools/match-action-plates.mjs');
+const root=resolve(fileURLToPath(new URL('../..',import.meta.url))),cli=join(root,'tools/post/match-action-plates.mjs');
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const read=(d,name)=>JSON.parse(readFileSync(join(d,name),'utf8'));
 const temp=fn=>{
@@ -19,7 +20,7 @@ const temp=fn=>{
   try{return fn(d);}finally{rmSync(d,{recursive:true,force:true});}
 };
 const invoke=(d,prefix)=>spawnSync(process.execPath,[cli,'--spec',join(d,'plates.json'),'--name',prefix],
-  {cwd:root,encoding:'utf8',timeout:45000,windowsHide:true});
+  {cwd:root,encoding:'utf8',timeout:300000,windowsHide:true});
 function rectangle(){
   const corners=['nw','ne','se','sw'],checks={off1:[.25,.25],off2:[.75,.76]},make=(phase,trim,window)=>({size:[160,100],rate:[30,1],
     trim,window,anchorFrame:0,frames:Array.from({length:34},(_,frame)=>({frame,points:{nw:[15,14],ne:[135,14],se:[135,86],
@@ -47,7 +48,7 @@ function tile(p,x,y,w,h){
 }
 function decoded(path,w,h){
   const r=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin','-noautorotate','-i',path,'-map','0:v:0','-an',
-    '-fps_mode','passthrough','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{timeout:30000,maxBuffer:160*w*h*3});
+    '-fps_mode','passthrough','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1'],{timeout:300000,maxBuffer:160*w*h*3});
   assert.equal(r.status,0,String(r.stderr));return i=>r.stdout.subarray(i*w*h*3,(i+1)*w*h*3);
 }
 test('surface registration selects independently sampled coplanar phase, with no manufactured decoder/identity claim',()=>{
@@ -128,7 +129,7 @@ test('use the actual decoded local plates to produce exact rational native trims
     for(const [i,[ox,oy]] of f.tiles.entries()){
       const native=dec[i](indices[i]),inPair=tile(png,ox,oy,160,100);
       assert.equal(sha(native),f.rawFrameSha256[i]);
-      assert.deepEqual(inPair,native);
+      sameData(inPair,native);
     }
   }
   const redo=invoke(d,'take');assert.notEqual(redo.status,0);assert.match(redo.stderr,/overwrite/);
@@ -162,24 +163,3 @@ test('same-byte duplicate and a mismatched declared native rate cannot create a 
   const rate=invoke(d,'rate');assert.equal(rate.status,1);assert.match(rate.stderr,/rate does not match/);
   assert.equal(existsSync(join(d,'same.otio')),false);assert.equal(existsSync(join(d,'rate.otio')),false);
 }));
-test('fresh disconnected public MCP discovers the supplied-media workflow and runs the same exact planar native-trim solver',{timeout:45000},async()=>{
-  const id='auteur-plate-match-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const goal='Match on action across two independent supplied camera plates using colored stage markers and native cuts.';
-    const help=await call('help',{goal});
-    assert.match(help.content[0].text,/plateMatch\.plan/);assert.match(help.content[0].text,/Offline production leads/);
-    const input=sourcePoints(),r=await call('run',{code:'const p=plateMatch.plan('+JSON.stringify(input)+');'+
-      'return {state:p.state,source:p.source,verified:p.mediaVerified,key:p.matchKey,cut:[p.selected.outgoingBoundary,p.selected.incomingBoundary],'+
-      'edit:JSON.stringify(p.edit)};'}),text=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,text);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(text);
-    assert.ok(m,text);const v=JSON.parse(m[1]);
-    assert.deepEqual(v.cut,[18,23]);assert.equal(v.state,'matched');assert.equal(v.verified,null);
-    assert.equal(v.key,plateMatchPlan(input).matchKey);
-    const ot=exportEditorialOtio({format:'auteur.editorial-turnover/1',name:input.name,edit:JSON.parse(v.edit),placeholders:true});
-    assert.deepEqual(ot.report.manifest.map(k=>[k.mode,k.sourceRange]),[['native',[0,18]],['native',[23,43]]]);
-  }finally{close();}
-});

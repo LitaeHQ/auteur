@@ -24,7 +24,7 @@ struct Json;
 constexpr wchar_t kSoundCopyFile[] = L"auteur-sound-";  // + process id + ".dll": the copy knows itself by it
 
 struct SoundCopyApi {
-    // "tap" { ms, own, mute? } or "output" { own, give, take, mute? }; tell gets the answer before this returns.
+    // "tap" { ms, own, mute? }, "silence" { own, mute? } or "output" { own, give, take, mute? }; tell gets the answer before this returns.
     void (*ask)(const char* what, const char* json, void (*tell)(void* to, const char* json), void* to);
     void (*leave)();  // the addon goes: the game loses an output of ours. Waits for nobody
 };
@@ -65,6 +65,9 @@ bool askSound(const char* what, const Json& q, Json& answer, std::string& why); 
 // "unknown" when that could not be found out (no copy could be made, Windows does not answer), with why: that is not "none".
 struct SoundOutput { std::string from, why; };
 SoundOutput outputNow(bool give);
+// AUTEUR_SILENT=on in the game's environment: the game plays silence, and recordings have its sound all the same. For the
+// moment the addon is loaded.
+void soundSilentStart();
 
 // ---- in the copy --------------------------------------------------------------------------------------------------------
 struct AskWindows { AskWindows(); ~AskWindows(); const bool was; };  // this thread gets Windows' own answers while it lives; can be nested
@@ -86,6 +89,9 @@ OwnOutputState ownState();
 // engine/soundtap.cpp
 Json tapAnswer(double ms);
 bool tapWanted();                        // somebody records
+Json silenceAnswer();                    // from now on nobody hears the game, for as long as it runs
+bool silenceAsked();
+bool silenceHolds();                     // and the functions it takes are hooked
 void tapSource();                        // an output of Windows is there: its functions are hooked, its format read
 void soundTapTake(uint64_t owner, uint32_t kind, uint32_t rate, const float* stereo, uint32_t frames);  // a block handed to ours
 void soundTapLate(uint64_t passes);      // the game came too late for so many passes of ours

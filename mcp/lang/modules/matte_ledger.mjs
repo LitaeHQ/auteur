@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
-import {createFloat32Scanlines} from '../../../tools/float32-openexr.mjs';
+import {createFloat32Scanlines} from '../../../tools/post/float32-openexr.mjs';
 
 const tags=['Cryptomatte','object ID','coverage masks','OpenEXR','multirank','offline'];
 export const api=[
@@ -313,7 +313,7 @@ function seal(v){
       background:'ID bits 00000000, carrying exact unassigned coverage if nonzero; empty slots have zero coverage'},
     assets:[...v.frames.values()].map(z=>z.row.exr),proofs:[...v.frames.values()].map(z=>({frame:z.row.frame,stats:z.row.stats,
       byteReadback:z.row.byteReadback,witnesses:z.row.witnesses})),
-    output:{export:['node','tools/export-matte-ledger.mjs','--spec','MATTE-BRIEF.json','--out','NEW-MATTE-DIRECTORY'],
+    output:{export:['node','tools/export/export-matte-ledger.mjs','--spec','MATTE-BRIEF.json','--out','NEW-MATTE-DIRECTORY'],
       storage:'single-part uncompressed scanline OpenEXR v2 float32 named ranks only; no beauty or embedded gamma',
       keepNativeFrameAddress:true},limits,...meta()};
   v.portable={...body,sha256:digest(body)};return v.portable;

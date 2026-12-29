@@ -1,9 +1,10 @@
 // Where the story stands, its money and phone, holding saves while a scene is staged, and the game's events as they happen.
+import { tidy } from '../check_tidy.mjs';
 export const api = [
   { name: 'story.status', sig: 'story.status({ nodes = 0 } = {})', returns: '{ missionInProgress, mission, missionFrom, flow: { running, ticking, busy, activeNodes }, money: { wallet, stash, checking, savings }, autosaving, savesHeld, savesHeldForS, storyChanged: { by, agoS } | null, activeMissionScripts }', tags: ['mission', 'story', 'progress', 'chapter', 'money', 'cash', 'am I on a mission', 'save'],
     summary: 'Is a mission in progress, what the story flow is doing, the money in each place, whether the game is saving, and which scripts of the story are running. Look before you teleport or spawn: a mission can fail.', example: 'const s = await story.status(); return { busy: s.missionInProgress, cash: s.money.wallet }' },
-  { name: 'story.addMoney', sig: 'story.addMoney(amount, { to = "wallet" | "stash" | "checking" } = {})', returns: '{ before, after, amount, state }', changes: 'save', tags: ['money', 'cash', 'rich', 'give money', 'bank', 'pay'],
-    summary: 'Pay money in the way the game does (a negative amount takes it out of the wallet), read before and after. It is part of the save. What goes to the stash stays there: the game does not let it be taken out this way. checking works once the story has opened the account.', example: 'return await story.addMoney(5000)' },
+  { name: 'story.addMoney', sig: 'story.addMoney(amount, { to = "wallet" | "stash" | "checking" } = {})', returns: '{ before, after, amount, paid?, stash?: { before, after }, state, reason? }', changes: 'save', tags: ['money', 'cash', 'rich', 'give money', 'bank', 'pay'],
+    summary: 'Pay money in the way the game does (a negative amount takes it out of the wallet), read before and after. The game has a most: 20,000 in the wallet, and what does not fit goes to the stash, which holds 100,000. So a million cannot be had before the story opens checking: ask for it all the same, it fills both, and tell the player what the answer says (paid, reason). It is part of the save. What goes to the stash stays there: the game does not let it be taken out this way. checking works once the story has opened the account.', example: 'return await story.addMoney(5000)' },
   { name: 'story.holdSaves', sig: 'story.holdSaves(seconds)  |  story.holdSaves(0, { everyone = false, keepStory = false } = {})', returns: '{ held, storyChanged, ms, waiting, state }', changes: 'saves', tags: ['autosave', 'do not save', 'protect save', 'prevent saving', 'safe'],
     summary: 'Keep the game\'s autosaves waiting while a scene is staged, so an experiment does not end up in the save. Saves asked for meanwhile are made when it ends. It ends after `seconds`, with 0, or when the agent disconnects; one that another agent asked for goes on (held says so), unless everyone: true. A pause does not end it. Only what the game\'s own scripts ask for is held, not a save asked for through native.call. The game does not know a save is held, so a hold does not bring up "Couldn\'t Autosave". A save the player makes in the pause menu is not held. After a call that changes the story (story.pass, skip, jump, flow) the saves stay held by themselves, whatever hold ends and whoever disconnects, until the save is loaded again or the game is started again: that brings the old story back. Only story.holdSaves(0, { keepStory: true }) lets a changed story into the save; do that when the user wants to keep it.', example: 'await story.holdSaves(300); return (await story.status()).savesHeld' },
   { name: 'story.flow', sig: 'story.flow(line = "", { confirm = false } = {})', returns: '{ output, state }', changes: 'story', tags: ['mission skip', 'pass mission', 'start mission', 'story node', 'jump', 'unlock', 'chapter', 'progress story'],
@@ -12,12 +13,12 @@ export const api = [
     summary: 'The missions and beats the story offers right now, from its own graph: title, id, story node, marker and distance; those with a title first, nearest first. Beats without a title are the story\'s small steps.', example: 'return (await story.missions()).filter(m => m.title).map(m => [m.title, m.distance])' },
   { name: 'story.running', sig: 'story.running()', returns: '{ inProgress, mission: { id, title, name, kind, node, stage, phase, script, guid, loaded } | null, ready, objective, content: [{ name, guid, script }] }', tags: ['current mission', 'what mission am I on', 'objective', 'mission stage', 'mission progress', 'what do I have to do'],
     summary: 'The mission that is running, read from its own script object: which one, the stage it is at, and the objective text on the screen. ready lists beats whose script is there but which have not begun, and activities that go on beside the story; content every script the story has running, intros too.', example: 'const r = await story.running(); return r.inProgress ? `${r.mission.title}: ${r.objective}` : "free roam"' },
-  { name: 'story.start', sig: 'story.start(mission, { confirm = false, seconds = 40 } = {})', returns: '{ mission, objective, script, changes, before, state }', changes: 'story', tags: ['start mission', 'play mission', 'begin mission', 'launch mission', 'trigger mission', 'story beat'],
-    summary: 'Start an offered mission or beat, named by title, id or story node, the way the game does: the player is put at its marker (in the vehicle, when in one) and the game starts it. Needs confirm: true. verified = its own script runs and is at a stage; partial = only its script is there, and it still waits for something (the hour, a talk, the other character).', example: 'const s = await story.start("Gear Up", { confirm: true }); return [s.state, s.objective]' },
+  { name: 'story.start', sig: 'story.start(mission, { confirm = false, seconds = 40 } = {})', returns: '{ mission, objective, script, changes, before, state, needs?: { prompt, first, where, who }, met?: [{ who, marked, held, talked }], as?: { character }, opening? }', changes: 'story', tags: ['start mission', 'play mission', 'begin mission', 'launch mission', 'trigger mission', 'story beat'],
+    summary: 'Start an offered mission or beat, named by title, id or story node, or by words that fit just one of them ("the acid lab"), the way the game does: the player is put at its marker (in the vehicle, when in one), and when it waits for its person, beside them, where the player holds them and talks (met says whom), and the game starts it. A mission that only Jason or only Lucia plays is started as them (as says so). One the story began by itself is known too (already, itself). Needs confirm: true. verified = its own script runs and is at a stage; partial = only its script is there, and it still waits for the player: needs says for what (the prompt on the screen, or the first thing there is to do).', example: 'const s = await story.start("Gear Up", { confirm: true }); return [s.state, s.objective]' },
   { name: 'story.pass / leave / fail / skip / retry / restart', sig: 'story.pass({ mission, confirm, result = 0, seconds })  |  story.leave({ confirm })  |  story.fail({ confirm })  |  story.skip({ confirm })  |  story.retry({ confirm })  |  story.restart({ confirm })', returns: '{ action, before, changes: { done, opened, closed, undone, money, mission, same }, saves, state }', changes: 'story', tags: ['pass mission', 'complete mission', 'finish mission', 'fail mission', 'abandon mission', 'quit mission', 'skip section', 'restart checkpoint', 'mission skip'],
-    summary: 'End or move the running mission through its own functions: pass it (with mission: one on offer, without playing it), give it up, fail it (the player dies), skip to its next stage, begin the stage it is at again (retry), begin the whole mission again (restart). Each needs confirm: true and says what the story shows afterwards. After pass and skip, saves says how the save stands: the game does not save the changed story until story.holdSaves(0, { keepStory: true }); without that, starting the game again brings the old story back. Tell the user which it is.', example: 'const [m] = await story.missions(); const r = await story.pass({ mission: m.node, confirm: true }); await check("its node is no longer open", () => [...r.changes.done, ...r.changes.closed].some(n => n.node === m.node)); return { state: r.state, opened: r.changes.opened }' },
-  { name: 'story.jump', sig: 'story.jump(nodes, { confirm = false, seconds = 60 } = {})', returns: '{ nodes, output, changes, saves, state }', changes: 'story', tags: ['jump to mission', 'chapter', 'story progress', 'unlock mission', 'go to chapter', 'mission select'],
-    summary: 'Move the whole story to a beat with the game\'s own jump: what comes before it counts as done. From free roam, with confirm: true, at most 40 nodes (more is refused: 323 at once ended the game). The game does not save the changed story until story.holdSaves(0, { keepStory: true }): without that, starting the game again brings the old one back.', example: 'return (await story.jump("0xAA6777D0", { confirm: true })).state' },
+    summary: 'End or move the running mission through its own functions: pass it (with mission: one on offer, without playing it), give it up, fail it (the player dies), skip to its next stage, begin the stage it is at again (retry), begin the whole mission again (restart). One that the story began by itself, without a marker, begins again soon after it was given up: only a pass moves the story on. Each needs confirm: true and says what the story shows afterwards. After pass and skip, saves says how the save stands: the game does not save the changed story until story.holdSaves(0, { keepStory: true }); without that, starting the game again brings the old story back. Tell the user which it is.', example: 'const [m] = await story.missions(); const r = await story.pass({ mission: m.node, confirm: true }); await check("its node is no longer open", () => [...r.changes.done, ...r.changes.closed].some(n => n.node === m.node)); return { state: r.state, opened: r.changes.opened }' },
+  { name: 'story.jump', sig: 'story.jump(where, { confirm = false, seconds = 90 } = {})', returns: '{ what, nodes, chapter: { chapter, complete }, passed: [titles], output, changes, saves, state }', changes: 'story', tags: ['jump to mission', 'chapter', 'go to chapter three', 'bring me to chapter', 'story progress', 'unlock mission', 'go to chapter', 'mission select', 'skip the story'],
+    summary: 'Move the whole story to a chapter ("chapter three" or { chapter: 3 }), to a mission by its title, or to a story node, with the game\'s own jump: what lies before it counts as played. story.way(where) says first, without changing anything, which missions that are. From free roam, with confirm: true. It only goes forward. The game does not save the changed story until story.holdSaves(0, { keepStory: true }): without that, starting the game again brings the old one back.', example: 'return (await story.jump("chapter three", { confirm: false }).catch(e => e.message))' },
   { name: 'story.snapshot / changes', sig: 'const before = await story.snapshot(); ... await story.changes(before)', returns: '{ active, done, names, money, mission, objective }  |  { done, opened, closed, undone, money, mission, same }', tags: ['what changed', 'story progress', 'compare', 'before and after'],
     summary: 'Which story nodes are active and done, the money and the running mission; and later what is different: beats done, opened, gone or undone.', example: 'const a = await story.snapshot(); await story.addMoney(10); return (await story.changes(a)).money' },
   { name: 'story.phone', sig: 'story.phone()  |  story.phone(thread, { limit = 40 } = {})', returns: '{ open, app, threads: [{ thread, messages, unread, newest }], contacts }  |  { messages: [{ text, read, reply }] }', tags: ['phone', 'text messages', 'contacts', 'messages', 'sms', 'who texted'],
@@ -47,15 +48,21 @@ rob_veh sfh_taxi`.split(/\s+/);
 const joaat = s => { let h = 0; for (const c of Buffer.from(String(s).toLowerCase())) { h = (h + c) >>> 0; h = (h + (h << 10)) >>> 0; h ^= h >>> 6; h >>>= 0; } h = (h + (h << 3)) >>> 0; h ^= h >>> 11; h >>>= 0; return (h + (h << 15)) >>> 0; };
 const hex32 = n => '0x' + (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
 const IDS = new Map(MISSION_IDS.map(id => [hex32(joaat(id)), id]));
-export function install({ op, req, GtaError, E, globals, sleep }) {
+export function install({ op, req, GtaError, E, globals, sleep, Ped }) {
   const need = (confirm, what) => { if (!confirm) throw new GtaError(`${what}. Pass { confirm: true } when the user asked for exactly that.`); };
   const poll = async (seconds, look) => { const until = Date.now() + seconds * 1000; for (;;) { const got = await look(); if (got || Date.now() >= until) return got; await sleep(700); } };
   const offer = (m, me) => ({ title: m.title, id: IDS.get(m.name) || null, node: m.node, name: m.name, guid: m.guid, at: m.at, distance: me && m.at ? Math.round(Math.hypot(m.at[0] - me[0], m.at[1] - me[1], m.at[2] - me[2])) : null, unlocked: m.unlocked, waiting: m.waiting });
   const find = async which => {
     const key = String(which?.node || which || '').trim().toLowerCase(), all = await story.missions();
     const hit = key && (all.find(m => [m.node, m.id, m.name, m.guid].some(v => v && String(v).toLowerCase() === key)) || all.find(m => m.title?.toLowerCase() === key));
-    if (!hit) throw new GtaError(`"${which}" is not on offer now. On offer: ${all.filter(m => m.title).map(m => m.title).join(', ') || 'nothing with a title'}.`);
-    return hit;
+    if (hit) return hit;
+    const offer = `On offer: ${all.filter(m => m.title).map(m => m.title).join(', ') || 'nothing with a title'}.`;
+    if (!key || /^0x/.test(key)) throw new GtaError(`"${which}" is not on offer now. ${offer}`);
+    // By words: only when one mission on offer fits, and clearly better than the others. Else the caller chooses.
+    const fits = await globals.story.find(key, { limit: 40 }), open = fits.filter(m => m.offered), best = open[0];
+    if (best && best.score >= 0.7 * fits[0].score && (!open[1] || best.score >= 1.3 * open[1].score) && best.fits.length * 2 >= key.split(/\s+/).filter(w => !/^(the|a|an|mission|with|of|in|to|one)$/.test(w)).length) return all.find(m => m.node === best.node);
+    const say = m => `${m.title}${m.chapter ? ` (chapter ${m.chapter})` : ''}${m.about ? `: ${m.about}` : ''}`;
+    throw new GtaError(best && best.score >= 0.7 * fits[0].score ? `"${which}" fits more than one mission on offer. Name one: ${open.slice(0, 3).map(say).join('  |  ')}` : fits.length ? `"${which}" fits a mission that is not on offer now: ${say(fits[0])}${fits[0].after ? ` It comes after ${fits[0].after}.` : ''} story.jump("${fits[0].title}") brings the story there. ${offer}` : `No mission fits "${which}". ${offer}`);
   };
   // What is different between two snapshots: nodes that got done, opened or went away, the money, the running mission.
   const diff = (a, b) => {
@@ -64,13 +71,51 @@ export function install({ op, req, GtaError, E, globals, sleep }) {
     const money = Object.fromEntries(Object.keys(b.money || {}).filter(k => b.money[k] !== a.money?.[k]).map(k => [k, { was: a.money?.[k] ?? null, now: b.money[k] }]));
     return { done: show(b.done.filter(n => !was.done.has(n))), opened: show(b.active.filter(n => !was.active.has(n))), closed: show(a.active.filter(n => !now.active.has(n) && !now.done.has(n))), undone: show(a.done.filter(n => !now.done.has(n))), money, mission: { was: a.mission, now: b.mission }, same: ![[b.done, was.done], [b.active, was.active], [a.done, now.done], [a.active, now.active]].some(([ids, set]) => ids.some(n => !set.has(n))) };
   };
+  // The node of a content that is active now, null for a stunt run, a race or a thing the story does not have.
+  const SIDE = /^0x(23BC0E2067BBCB8D|9D0A8BB4AEA6BE69)$/i;
+  const nodeOf = async guid => {
+    const g = await globals.story.graph().catch(() => null), nodes = g ? g.rows.filter(x => x.guid === guid && !SIDE.test(x.kind || '')).map(x => x.node) : [];
+    if (!nodes.length) return null;
+    const { asked } = await op('story.nodes', { nodes }, { timeout: 15000 });
+    return nodes.find(n => asked[n] === 'active') || null;
+  };
+  // No beat has opened or closed for some four seconds. After a jump that is not enough: the story sorts out its beats in one go
+  // 5 to 9 s after it arrived (measured with nobody doing anything), so there it is that change, or twelve quiet seconds.
+  const QUIET = E.storyQuietMs || { any: 4000, afterJump: 12000 };
+  const holdsStill = (seconds, late = false) => { const t0 = Date.now(); let since = t0, last = null, moved = false; return poll(seconds, async () => { const n = await op('story.nodes', { ids: true }, { timeout: 15000 }), now = [...n.activeIds].sort().join() + '|' + n.doneIds.length; if (last !== null && now !== last) { moved = true; since = Date.now(); } last = now; return Date.now() - since > (late && !moved ? QUIET.afterJump : QUIET.any); }); };
+  // What is written about the mission of that title: who plays it, where, what there is to do.
+  const pageOf = async m => { const bare = t => t.toLowerCase().replace(/ \([^)]*\)$/, ''), page = m.title ? (await globals.story.find(m.title, { limit: 1 }).catch(() => []))[0] : null; return page && bare(page.title) === bare(m.title) ? page : null; };
+  // What a beat that lies ready waits for: the prompt on the screen, else the first thing its page says there is to do.
+  const waitsFor = async m => {
+    const r = await story.running().catch(() => null), prompt = r?.objective?.replace(/~INPUT_[^~]*~/g, 'the button').replace(/~[^~]*~/g, '').replace(/\s+/g, ' ').trim();
+    const known = await pageOf(m);
+    return { prompt: prompt || null, first: known?.objectives?.[0] || null, where: known?.where || null, who: known?.who || null };
+  };
+  // The player on a street with nothing of the story near, once nothing of it is loaded around them any more. Null when there
+  // was nothing to get away from, or nowhere to go.
+  const alone = async () => {
+    const loaded = async () => (await globals.story.running().catch(() => null))?.content?.length ?? 0;
+    if (!globals.me.goto || !await loaded()) return null;
+    const pos = await globals.me.pos(), marks = (await globals.story.missions().catch(() => [])).map(m => m.at).filter(Boolean), clear = p => Math.min(Infinity, ...marks.map(m => Math.hypot(m[0] - p[0], m[1] - p[1])));
+    for (const far of [500, 900, 1500, 2500]) {
+      const spots = Array.from({ length: 12 }, (_, i) => [pos[0] + Math.cos(i * Math.PI / 6) * far, pos[1] + Math.sin(i * Math.PI / 6) * far]).filter(p => clear(p) > 350).sort((a, b) => clear(b) - clear(a)).slice(0, 2);
+      for (const p of spots) {
+        if (!await globals.me.goto(p, { arrive: 'street', within: 250, vehicle: false }).then(() => true, () => false)) continue;
+        const to = await globals.me.pos(); if (clear(to) < 200) continue;
+        await poll(15, async () => !await loaded());
+        return { pos, to, still: await loaded() };
+      }
+    }
+    return null;
+  };
   // The game's own flags of a content, before and after: a pass adds one.
   const flagsOf = async (name, before) => ({ was: before.flags?.[name] ?? null, now: (await op('story.nodes', { names: [name] }, { timeout: 15000 }).catch(() => null))?.asked?.flags?.[name] ?? null });
   const end = async (action, confirm, what, seconds, more = {}) => {
     need(confirm, `story.${action}() ${what}`);
     const before = await story.snapshot(), m = before.mission;
     if (!m) throw new GtaError(`story.${action}: no story mission is running.`);
-    const said = await op('story.act', { action, confirm: true, script: m.script, ...more }, { timeout: 15000 });
+    // In a scene of its own, or while a stage loads, a mission makes none of the calls the order waits for: it is asked again.
+    let said; for (const until = Date.now() + seconds * 1000; ;) try { said = await op('story.act', { action, confirm: true, script: m.script, ...more }, { timeout: 15000 }); break; } catch (e) { if (!/made none of the calls/.test(e.message) || Date.now() > until) throw e; await sleep(1000); if (!(await story.running()).mission) { said = { state: 'it ended by itself' }; break; } }
     const node = before.nodes[m.guid] || null;
     const ends = action === 'pass' || action === 'leave';
     // A stage that begins again, or the next one, is a new run of the mission's script: the thread it ran in ends and
@@ -106,6 +151,8 @@ export function install({ op, req, GtaError, E, globals, sleep }) {
       },
       async running() {
         const [r, flow] = await Promise.all([op('story.running', {}, { timeout: 15000 }), op('story.status', {}).then(s => s.flow, () => null)]);
+        // Some missions the story begins by itself and never offers: their node is found by what they play, in the story's graph.
+        for (const m of r.missions.filter(m => !m.node && m.kind !== 'encounter' && m.stage && !/^0x0+$/.test(m.stage))) m.node = await nodeOf(m.guid);
         // The scripts of beats near the player lie ready long before they begin: one that has begun is at a stage. The story
         // stands still for it, too. An encounter counts only then, as some have a stage while they still wait to be met; so
         // does one without a node in the story: a stunt run or a race the player happens to stand near goes on beside it.
@@ -124,32 +171,77 @@ export function install({ op, req, GtaError, E, globals, sleep }) {
         return diff(before, await story.snapshot());
       },
       async start(which, { confirm = false, seconds = 40 } = {}) {
-        const m = await find(which);
+        // One that is on already, or that the story begins by itself, is no longer on offer, or never was.
+        const at = await globals.story.way(typeof which === 'object' ? which?.node : which).catch(() => null), guid = at?.here ? (await globals.story.graph()).rows.find(x => x.node === at.node)?.guid : null;
+        const alone = async () => { const r = await story.running(); return guid && r.mission?.guid === guid ? r : null; }, now = await alone();
+        if (now) return { offered: null, already: true, mission: now.mission, objective: now.objective, state: 'verified' };
+        const m = await find(which).catch(async e => { if (!guid || !confirm) throw e; const r = await poll(Math.min(seconds, 15), alone); if (r) return { r }; throw new GtaError(`story.start: the story is at "${at.what}" and begins it by itself, not at a marker. It has not yet: go on playing, or story.running() says when it does.`); });
+        if (m.r) return { offered: null, itself: true, mission: m.r.mission, objective: m.r.objective, state: 'verified' };
         need(confirm, `story.start("${m.title || m.id || m.node}") starts that mission by moving the player to its marker: free roam ends, and the story and the save can change`);
         const before = await story.snapshot();
         if (before.mission) throw new GtaError(`story.start: "${before.mission.title || before.mission.name}" is running already. End it first with story.pass, story.fail or story.leave.`);
         if (!m.at) throw new GtaError(`story.start: ${m.title || m.node} has no marker on the map: the story starts it itself when its time comes.`);
+        // A mission that only one of the two leads plays never begins for the other (its script is not even loaded): the player
+        // becomes the one it is for first, as somebody who plays the game would.
+        const leads = String((await pageOf(m))?.who ?? '').split(', ').filter(x => x && !/cutscene only/i.test(x)).map(x => x.split(' ')[0]);
+        const as = leads.length === 1 && globals.me.switchTo ? await globals.me.switchTo(leads[0]).then(r => r.switched ? { character: r.character } : null, e => ({ character: leads[0], refused: e.message.slice(0, 200) })) : null;
         // A player who sits in a vehicle comes in it: some beats (the raceway's) are for one who drives up.
         const car = await globals.me.vehicle(), go = at => car ? car.move(at) : globals.me.teleport(at);
+        // A marker can lie where nobody can stand (inside a floor, a table): then a few steps beside it.
+        const toMarker = async () => { let no = null; for (const [x, y] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) { try { return await go([m.at[0] + x, m.at[1] + y, m.at[2]]); } catch (e) { no ??= e; if (car) break; } } throw no; };
         // The game starts a mission for a player who comes to its marker, not for one who stands there: after one was given up,
         // 60 m away and back was not enough, 150 m was. Not every direction has ground to stand on.
         const far = async () => { const p = await globals.me.pos(); return Math.hypot(p[0] - m.at[0], p[1] - m.at[1]); };
         const leaveMarker = async (m2, wanted) => { for (const [x, y] of [[m2, 0], [-m2, 0], [0, m2], [0, -m2]]) { await go(car ? [m.at[0] + x, m.at[1] + y, m.at[2]] : [m.at[0] + x, m.at[1] + y]).catch(() => {}); if (await far() > wanted) break; } await sleep(3000); };
         if (await far() < 150) await leaveMarker(200, 150);
-        await go(m.at);
-        let seen = null;
-        const begun = async () => { const r = await story.running(); if (r.content.some(c => c.guid === m.guid)) seen = r.content.find(c => c.guid === m.guid); return r.mission && (r.mission.guid === m.guid || r.mission.name === m.name) && r.mission.loaded ? r : null; };
+        await toMarker();
+        let seen = null, other = null;
+        const begun = async () => { const r = await story.running(); if (r.content.some(c => c.guid === m.guid)) seen = r.content.find(c => c.guid === m.guid); if (!r.mission?.loaded) return null; if (r.mission.guid === m.guid || r.mission.name === m.name) return r;
+          // Another beat can lie at the same place and begin first: then this one does not, however often the player comes back.
+          other = r.mission; return null; };
         // Put down inside the marker while the mission's script was still loading, the player never came into it: then it is
         // left and entered again, first so near that the script stays loaded (85 m does, 200 m does not), then from afar.
         // Not once the story stands still: then the mission's opening is on.
-        let on = null; const end = Date.now() + seconds * 1000, left = () => (end - Date.now()) / 1000;
-        for (let n = 0; !on && (n === 0 || left() > 0); n++) {
-          const opening = n > 0 && (await op('story.status', {})).flow?.ticking === false;
-          if (n && !opening) { await (seen && n % 2 ? leaveMarker(85, 60) : leaveMarker(200, 150)); await go(m.at); }
-          on = await poll(opening ? left() : Math.min(Math.max(left(), 1), n ? 12 : 8), begun);
+        // Many wait for the player to go up to their person and talk: the button that holds somebody, and while it is held the
+        // one for "Talk". Who that is: whoever has a mark on the map, then the story's own people (models beginning with cs_, and the other
+        // lead, player_). They can come a while after the script, so whoever met nobody looks again each time.
+        const stands = async () => (await op('story.status', {})).flow?.ticking === false, begunOrOpens = async () => await begun() || (await stands() ? 'opens' : null);
+        const upTo = async () => {
+          const native = globals.native, p = await globals.me.pos(), all = ((await globals.world?.scan({ radius: 60, kinds: ['peds'] }).catch(() => null))?.peds || []).map(x => ({ h: x.handle, name: String(x.label ?? x.name ?? '') })).filter(x => !/^cr[a-z]_/.test(x.name)).slice(0, 40), at = [];
+          for (const x of all) { const [q, mark] = await native.batch([['GET_ENTITY_COORDS', x.h, false], ['GET_BLIP_FROM_ENTITY', x.h, 0]]).catch(() => []); if (q) { const xyz = Array.isArray(q) ? q : [q.x, q.y, q.z]; at.push({ ...x, xyz, marked: Number(mark) > 0, own: /^(cs|ig|player)_/.test(x.name), far: Math.hypot(xyz[0] - p[0], xyz[1] - p[1], xyz[2] - p[2]) }); } }
+          for (const x of at.filter(x => x.marked || x.own).sort((a, b) => b.marked - a.marked || a.far - b.far).slice(0, 3)) {
+            if (left() < 0) break;
+            const a = Number(await native.call('GET_ENTITY_HEADING', x.h));  // the native says it in radians
+            const step = { who: x.name, marked: x.marked }; people.push(step);
+            const there = await globals.me.goto(new Ped(x.h), { arrive: 'nearest', within: 3, vehicle: false }).then(r => (step.offM = r.offM, true), () => false)
+              || await globals.me.teleport([x.xyz[0] - Math.sin(a) * 1.4, x.xyz[1] + Math.cos(a) * 1.4, x.xyz[2]], { exact: true }).then(() => true, () => false);
+            if (!there) { step.reached = false; continue; }
+            met = true;
+            const mine = await globals.me.pos(); await globals.me.setHeading(Math.atan2(-(x.xyz[0] - mine[0]), x.xyz[1] - mine[1]) * 180 / Math.PI).catch(() => {});
+            let r = await poll(3, begunOrOpens); if (other || r) return r === 'opens' ? null : r;
+            const held = globals.me.press('INPUT_INTERACT_LOCKON', { seconds: 3 }).catch(() => null); await sleep(1200);
+            step.held = await native.call('IS_PLAYER_TARGETTING_ENTITY', globals.me, x.h, true).catch(() => null);
+            await globals.me.press(['INPUT_INTERACT_LOCKON_A', 'INPUT_CONTEXT_A'], { seconds: 0.4 }).catch(() => null); await held; step.talked = true;
+            r = await poll(6, begunOrOpens); if (other || r) return r === 'opens' ? null : r;
+          }
+          return null;
+        };
+        let on = null, met = false; const people = [], end = Date.now() + seconds * 1000, left = () => (end - Date.now()) / 1000;
+        for (let n = 0; !on && !other && (n === 0 || left() > 0); n++) {
+          let opening = n > 0 && await stands();
+          if (n && !met && !opening && seen && !car && (on = await upTo())) break;
+          // The talk can have begun the opening: whoever is taken away from it now leaves it standing there for ever.
+          opening ||= n > 0 && await stands();
+          if (n && !opening && other) break;
+          // Its person is there and it has words on the screen: from here on it is the player's turn.
+          if (met && !opening && (await story.running()).objective) break;
+          if (n && !opening) { await (seen && n % 2 ? leaveMarker(85, 60) : leaveMarker(200, 150)); await toMarker(); }
+          on = await poll(opening ? left() : n ? Math.min(Math.max(left(), 1), 12) : Math.min(seconds / 2, 8), begun);
         }
-        const state = on ? 'verified' : seen ? 'partial' : 'failed';
-        return { offered: m, mission: on?.mission || null, objective: on?.objective || null, script: seen, changes: diff(before, await story.snapshot()), before, state, ...(on ? {} : { reason: seen ? 'its script runs, but it had not got to its first stage in that time' : 'the game did not start it in that time' }) };
+        // The story stands still: the opening scene is on and lasts longer than was waited.
+        const opens = !on && !other && seen && await stands();
+        const state = on ? 'verified' : seen || other ? 'partial' : 'failed';
+        return { offered: m, mission: on?.mission || null, objective: on?.objective || null, script: seen, ...(as ? { as } : {}), ...(people.length ? { met: people } : {}), changes: diff(before, await story.snapshot()), before, state, ...(on ? {} : { needs: seen && !other && !opens ? await waitsFor(m) : null, ...(opens ? { opening: true } : {}), ...(other ? { began: other } : {}), reason: other ? `another beat began at that place: ${other.title || other.id || other.name}. Play it or story.leave({ confirm: true }), then start this one again` : opens ? 'its opening scene is on: story.running() shows the mission once its first stage begins' : seen ? 'its script is there and waits for the player: needs says for what' : 'the game did not start it in that time' }) };
       },
       async pass({ mission, confirm = false, result = 0, seconds = 30 } = {}) {
         if (mission !== undefined) {
@@ -181,19 +273,41 @@ export function install({ op, req, GtaError, E, globals, sleep }) {
         const over = died && await poll(seconds, async () => { const r = await story.running(); return r.mission?.thread !== before.mission.thread ? r : null; });
         return { before: before.mission, died: !!died, mission: over ? over.mission : before.mission, changes: diff(before, await story.snapshot()), state: over ? 'verified' : 'partial', ...(over ? {} : { reason: 'the mission was still running in that time' }) };
       },
-      async jump(nodes, { confirm = false, seconds = 60 } = {}) {
-        const list = [].concat(nodes).map(n => typeof n === 'number' ? hex32(n) : String(n));
-        if (!list.length || list.some(n => !/^0x[0-9a-f]{1,8}$/i.test(n))) throw new GtaError('story.jump(nodes): node ids such as "0xAA6777D0", from story.missions() or story.snapshot().');
-        // 1 and 40 nodes arrived within 6 s; 323 at once ended the game twice (December 24). The addon refuses it too.
-        if (list.length > 40) throw new GtaError('story.jump takes at most 40 nodes: 1 and 40 were measured to arrive, 323 ends the game. Name the one beat to go to.');
-        need(confirm, `story.jump(${list.join(', ')}) moves the whole story to that point: everything before it counts as done. The changed story stays out of the save until story.holdSaves(0, { keepStory: true })`);
+      async jump(where, { confirm = false, seconds = 90 } = {}) {
+        const several = Array.isArray(where), w = several ? null : await globals.story.way(typeof where === 'number' ? hex32(where) : where), list = several ? where.map(n => typeof n === 'number' ? hex32(n) : String(n)) : [w.node];
+        if (!list.length || list.some(n => !/^0x[0-9a-f]{1,8}$/i.test(n))) throw new GtaError('story.jump(where): "chapter three", a mission\'s title, or a node id such as "0xAA6777D0".');
+        // The game's own jump takes one place to go to and finds the way there itself. 1 and 40 at once arrived; 323 ended the game.
+        if (list.length > 40) throw new GtaError('story.jump takes at most 40 nodes: 1 and 40 were measured to arrive, 323 ends the game. Name the one beat to go to: everything on the way is passed by itself.');
+        if (w?.here) return { what: w.what, nodes: list, already: true, chapter: w.chapter, state: 'verified' };
+        if (w?.behind) throw new GtaError(`story.jump: ${w.what} lies behind: the story has passed it, and a jump only goes forward. Loading an earlier save brings it back.`);
+        const skipped = w ? w.passes.missions : [];
+        need(confirm, `story.jump(${w ? `"${w.what}"` : list.join(', ')}) moves the whole story to that point${skipped.length ? `: ${skipped.length} missions can count as played (${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ', …' : ''})` : ': everything before it counts as done'}. The changed story stays out of the save until story.holdSaves(0, { keepStory: true })`);
         const before = await story.snapshot();
         if (before.mission) throw new GtaError('story.jump works from free roam only: end the running mission first.');
+        // At its end the game's jump asks whatever the story is playing around the player (a scene, a talk, a mission's opening)
+        // to stop, and waits for the answer, now and then for ever. So the player is taken away from all of it first, until
+        // nothing of the story is loaded around them, and the jump begins from a story that holds still. That is not all of it:
+        // two of fifteen jumps begun so still never ended.
+        const from = await alone();
+        await holdsStill(20);
         const said = await op('story.flow', { line: `jump ${list.join(' ')}` });
-        const there = await poll(seconds, async () => { const s = await op('story.nodes', { nodes: list }, { timeout: 15000 }); return s.ticking && list.every(n => s.asked[n] === 'active') ? s : null; });
-        return { nodes: list, output: said.output, changes: diff(before, await story.snapshot()), saves: await savesNow(), state: there ? 'verified' : 'partial', ...(there ? {} : { reason: 'the jump had not arrived in that time' }) };
+        const there = await poll(seconds, async () => {
+          const s = await op('story.nodes', { nodes: list }, { timeout: 15000 }); return s.ticking && list.every(n => s.asked[n] === 'active') ? s : null; });
+        // Beats go on opening and closing after it arrived: whoever compares from here on needs a story that holds still.
+        if (there) await holdsStill(30, true);
+        // Back to where they were, unless the jump itself put them somewhere.
+        if (there && from && Math.hypot(...(await globals.me.pos()).slice(0, 2).map((v, i) => v - from.to[i])) < 60) await globals.me.teleport(from.pos).catch(() => {});
+        const began = there ? (await story.running()).mission : null;
+        const chapter = w ? await globals.story.flags() : null, right = there && (!w?.chapterWanted || chapter.chapter === w.chapterWanted);
+        return { ...(w ? { what: w.what } : {}), nodes: list, ...(chapter ? { chapter } : {}), ...(w ? { passed: skipped } : {}), ...(from?.still ? { stillLoaded: from.still } : {}), ...(began ? { began } : {}), output: said.output, changes: diff(before, await story.snapshot()), saves: await savesNow(), state: right ? 'verified' : 'partial', ...(right ? {} : { reason: there ? `the story arrived, but the game says chapter ${chapter.chapter}` : 'the jump had not arrived in that time and may still be going; the story stands still until it does, and no other jump is taken. Starting the game again brings the saved story back' }) };
       },
-      async addMoney(amount, { to = 'wallet' } = {}) { return await op('money.add', { amount, to }, { timeout: 12000 }); },
+      async addMoney(amount, { to } = {}) {
+        const pay = async (n, where) => await op('money.add', { amount: n, to: where }, { timeout: 12000 }), r = await pay(amount, to ?? 'wallet'), left = amount - (r.after - r.before);
+        if (!(amount > 0 && left > 0) || (to ?? 'wallet') !== 'wallet') return r;
+        const full = `the wallet is full at ${r.after}`;
+        const s = await pay(left, 'stash').catch(e => ({ state: 'failed', reason: e.message })), went = Math.max(0, (s.after ?? 0) - (s.before ?? 0)), ok = went === left, paid = r.after - r.before + went;
+        return { ...r, amount, paid, ...(went ? { stash: { before: s.before, after: s.after } } : {}), state: ok ? 'verified' : 'partial', reason: ok ? `${full}: ${left} went to the stash` : `${paid} of ${amount} was paid: ${full}${s.after !== undefined ? ` and the stash at ${s.after}` : ''}, the most the game lets anybody hold now` };
+      },
       async holdSaves(seconds, { everyone = false, keepStory = false } = {}) { if (typeof seconds !== 'number' || !(seconds >= 0 && seconds <= 3600)) throw new GtaError('story.holdSaves(seconds): 1 to 3600 (an hour at a time), 0 lets saves go on.'); if (keepStory && seconds) throw new GtaError('story.holdSaves: keepStory lets the changed story into the save, so it goes with 0 seconds.'); return await op('saves.hold', { ms: seconds * 1000, ...(everyone ? { everyone } : {}), ...(keepStory ? { keepStory } : {}) }); },
       async flow(line = '', { confirm = false } = {}) {
         const verb = String(line).trim().split(/\s+/)[0].toLowerCase(), changes = verb && !['active', 'finished', 'guid', 'ctl', 'help', 'find', 'node', 'list', 'show'].includes(verb);
@@ -263,7 +377,7 @@ export const checks = [
       await expect('at least three titled missions are on offer', list.length >= 3);
       await expect('each has a node, a content id and a marker on the map', list.every(m => /^0x[0-9A-F]{8}$/.test(m.node) && m.guid && m.at?.some(v => v)));
       const m = list[0], a = await story.snapshot(), pos = await me.pos(), said = {};
-      const tries = { start: () => story.start(m.node), pass: () => story.pass(), 'pass one on offer': () => story.pass({ mission: m.node }), leave: () => story.leave(), fail: () => story.fail(), skip: () => story.skip(), retry: () => story.retry(), restart: () => story.restart(), jump: () => story.jump(m.node), 'flow pass': () => story.flow('pass ' + m.node) };
+      const tries = { start: () => story.start(m.node), pass: () => story.pass(), 'pass one on offer': () => story.pass({ mission: m.node }), leave: () => story.leave(), fail: () => story.fail(), skip: () => story.skip(), retry: () => story.retry(), restart: () => story.restart(), jump: () => story.jump('chapter 5'), 'flow pass': () => story.flow('pass ' + m.node) };
       for (const [name, f] of Object.entries(tries)) { try { await f(); said[name] = 'it went through'; } catch (e) { said[name] = e.message; } }
       log(said);
       for (const [name, text] of Object.entries(said)) await expect(name + ' without confirm is refused, and says so', /confirm: true/.test(text));
@@ -284,7 +398,7 @@ export const checks = [
         const d = await story.changes(a); log('against before:', d);
         await expect('its node is still open: a failure is no pass', !d.closed.some(n => n.node === m.node) && !d.done.some(n => n.node === m.node));
         await expect('the player can be used', await usable());`, { objective: false }) },  // its first words come some time after it began, not always within 45 s
-  { name: 'game: Raceway Introduction is started at its marker by car and given up: it stays on offer and the story is as before', in: ['game'], changes: true, code: missionCheck('Raceway Introduction', `
+  { name: 'game: Raceway Introduction is started at its marker by car and given up: it stays on offer and the story is as before', in: ['game'], changes: true, code: tidy(missionCheck('Raceway Introduction', `
         const p = await story.leave({ confirm: true }); log('left:', p.state, p.reason ?? '', p.changes);
         await expect('it ended', p.state === 'verified');
         await expect('the story goes on and no mission runs', await free());
@@ -293,7 +407,7 @@ export const checks = [
         await expect('it is on offer again', (await story.missions()).some(x => x.node === m.node && x.waiting));
         await expect('the player can be used', await usable());`, { arrive: `
         // It is for a player who drives up. Its first stage has no words on the screen yet, and the story goes on beside it.
-        await spawn.vehicle('banshee', { inside: true });`, objective: false, still: false }) },
+        await spawn.vehicle('banshee', { inside: true });`, objective: false, still: false })) },
   { name: 'game: Unwanted Attention is started and given up, a pass past it is refused, and the story is as before', in: ['game'], changes: true, code: missionCheck('Unwanted Attention', `
         // A change refused because the mission runs: the saves must not wait for it, or what the player does next is never saved.
         const h = await story.status(); let no = 'it went through'; try { await story.flow('pass ' + m.node, { confirm: true }); } catch (e) { no = e.message; }
@@ -306,7 +420,7 @@ export const checks = [
         await expect('put back: every story node is as it was before', same.same);
         await expect('control: giving up passed nothing, it is on offer again', (await story.missions()).some(x => x.node === m.node && x.waiting));
         await expect('the player can be used', await usable());`) },
-  { name: 'game: Unwanted Attention is started and its stage begun again: a new run of its script, and the player put back', in: ['game'], changes: true, code: missionCheck('Unwanted Attention', `
+  { name: 'game: Unwanted Attention is started and its stage begun again: a new run of its script, and the player put back', in: ['game'], changes: true, code: tidy(missionCheck('Unwanted Attention', `
         const first = (await story.running()).mission, spot = await me.pos(), off = async () => { const p = await me.pos(); return Math.hypot(p[0] - spot[0], p[1] - spot[1]); };
         await me.teleport([spot[0] + 25, spot[1] + 25]); await sleep(6000);
         const same = (await story.running()).mission; log('nothing asked:', first.thread, same?.thread, await off());
@@ -315,8 +429,8 @@ export const checks = [
         await expect('retry: its script was started again, at the same stage', t.state === 'verified' && !!t.now && t.now.thread !== first.thread && t.now.stage === first.stage);
         await expect('the player is back where the stage begins', await off() < 15);
         const l = await story.leave({ confirm: true }); log('left:', l.state, l.reason ?? '');
-        await expect('given up, every story node is as it was before', l.state === 'verified' && await free() && (await story.changes(a)).same);`, { objective: false }) },
-  { name: 'game: Unwanted Attention is started, a stage skipped, and the mission begun again from its first', in: ['game'], changes: true, code: missionCheck('Unwanted Attention', `
+        await expect('given up, every story node is as it was before', l.state === 'verified' && await free() && (await story.changes(a)).same);`, { objective: false })) },
+  { name: 'game: Unwanted Attention is started, a stage skipped, and the mission begun again from its first', in: ['game'], changes: true, code: tidy(missionCheck('Unwanted Attention', `
         const first = (await story.running()).mission;
         const k = await story.skip({ confirm: true }); log('skip:', k.state, k.reason ?? '', k.now, k.saves);
         await expect('skip: a new run of its script, at another stage', k.state === 'verified' && k.now.thread !== first.thread && k.now.stage !== first.stage);
@@ -324,7 +438,7 @@ export const checks = [
         const b = await story.restart({ confirm: true }); log('restart:', b.state, b.reason ?? '', b.now);
         await expect('restart: a new run again, at the first stage', b.state === 'verified' && b.now.thread !== k.now.thread && b.now.stage === first.stage);
         const l = await story.leave({ confirm: true }); log('left:', l.state, l.reason ?? '');
-        await expect('given up, every story node is as it was before', l.state === 'verified' && await free() && (await story.changes(a)).same);`, { objective: false }) },
+        await expect('given up, every story node is as it was before', l.state === 'verified' && await free() && (await story.changes(a)).same);`, { objective: false })) },
   { name: 'game: Unwanted Attention is started and passed: its node closes, the next opens, and the save is kept from it', in: ['game'], changes: true, code: missionCheck('Unwanted Attention', `
         const p = await story.pass({ confirm: true }); log('passed:', p.state, p.reason ?? '', p.flags, p.changes);
         await expect('the pass was read back', p.state === 'verified');
@@ -336,7 +450,7 @@ export const checks = [
         await expect('it is no longer on offer', !(await story.missions()).some(x => x.node === m.node));
         await expect('the story goes on and no mission runs', await free());
         await expect('the player can be used after it', await usable());`) },
-  { name: 'game: getting into a car is an event', in: ['game'], changes: true, code: 'const car = await spawn.vehicle("banshee", { inside: false }); try { const head = (await events.recent({ limit: 1 })).headSeq; await me.enter(car); const e = await events.next("entered_vehicle", { seconds: 6, since: head }); log(e); return e.event === "entered_vehicle" } finally { await me.leave().catch(() => {}); await car.delete(); }' },
+  { name: 'game: getting into a car is an event', in: ['game'], changes: true, code: tidy('const car = await spawn.vehicle("banshee", { inside: false }); try { const head = (await events.recent({ limit: 1 })).headSeq; await me.enter(car); const e = await events.next("entered_vehicle", { seconds: 6, since: head }); log(e); return e.event === "entered_vehicle" } finally { await me.leave().catch(() => {}); await car.delete(); }') },
   { name: 'game: money goes to the account that was named and to no other, and an account the game has not opened refuses it', in: ['game'], changes: true, code: `
       // The stash gives nothing back, so 25 stay in it: in this session, which writes no save.
       const held = (await story.status()).savesHeldForS; await story.holdSaves(120);

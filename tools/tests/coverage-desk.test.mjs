@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {createCoverageDesk} from '../../mcp/lang/modules/coverage_desk.mjs';
 import {productionClauses} from '../../mcp/lang/production-leads.mjs';
 import {cameraFixture} from './coverage-desk-fixture.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const make=()=>{const s={images:[]};return {s,...createCoverageDesk({GtaError:Error,s})};};
 function rgbPng(b){
@@ -51,9 +52,9 @@ test('real native angle cut selection obeys held beats and rejects the cheap 180
   assert.equal(h.state,'verified');assert.equal(h.frameBindings[5].sourceFrame,217);
   assert.equal(a.witnesses[0].centerDriftPx,0);assert.equal(a.witnesses[0].source.pixels,49);
   assert.equal(s.images.length,2);
-  assert.deepEqual(rgbPng(Buffer.from(s.images[0].data,'base64')),wanted(x)[5]);
-  assert.deepEqual(rgbPng(Buffer.from(s.images[1].data,'base64')),x.witnesses.independent_905.reaction.rgb);
-  assert.deepEqual(m.picture,wanted(x));
+  sameData(rgbPng(Buffer.from(s.images[0].data,'base64')),wanted(x)[5]);
+  sameData(rgbPng(Buffer.from(s.images[1].data,'base64')),x.witnesses.independent_905.reaction.rgb);
+  sameData(m.picture,wanted(x));
   assert.deepEqual(m.otio.tracks.children[0].markers.map(m=>[m.name,m.marked_range.start_time.value]),
     [['wide_entry',0],['hold_exchange',4],['show_slate',8]]);
   assert.deepEqual(m.otio.tracks.children[0].children.map(k=>[k.media_references.DEFAULT_MEDIA.target_url,
@@ -154,8 +155,8 @@ test('fresh disconnected public MCP emits selected native pictures and genuine i
       assert.match(r.content.find(c=>c.type==='text').text,mode?/blocked[\s\S]*independent_actual_cue_disagrees[\s\S]*blocked[\s\S]*217/:/checked[\s\S]*verified[\s\S]*217/);
       const imgs=r.content.filter(c=>c.type==='image');
       assert.equal(imgs.length,2);
-      assert.deepEqual(rgbPng(Buffer.from(imgs[0].data,'base64')),wanted(x)[5]);
-      assert.deepEqual(rgbPng(Buffer.from(imgs[1].data,'base64')),x.witnesses.independent_905.reaction.rgb);
+      sameData(rgbPng(Buffer.from(imgs[0].data,'base64')),wanted(x)[5]);
+      sameData(rgbPng(Buffer.from(imgs[1].data,'base64')),x.witnesses.independent_905.reaction.rgb);
     }
   }finally{close();}
 });
@@ -186,18 +187,18 @@ function movie(f,traces=false){
 }
 test('real lossless native multi-angle file exactly reassembles from the editable linked source pictures',()=>{
   const home=mkdtempSync(join(tmpdir(),'auteur-witnessed-angle-test-'));
-  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export-coverage-desk.mjs','--spec',spec,'--out',out,'--frame','905'],{encoding:'utf8'});
+  const invoke=(spec,out)=>spawnSync(process.execPath,['tools/export/export-coverage-desk.mjs','--spec',spec,'--out',out,'--frame','905'],{encoding:'utf8'});
   try{
     const good=disk(home),out=join(home,'editable'),r=invoke(good.path,out);
     assert.equal(r.status,0,r.stderr);
     const a=JSON.parse(readFileSync(join(out,'coverage-timeline.otio'),'utf8')),p=movie(join(out,'native-coverage.mov'),true);
-    assert.deepEqual(p,wanted(good.f));assert.equal(p.length,12);
+    sameData(p,wanted(good.f));assert.equal(p.length,12);
     const assembly=[];
     for(const clip of a.tracks.children[0].children){
       const f=movie(join(out,clip.media_references.DEFAULT_MEDIA.target_url)),s=clip.source_range.start_time.value;
       assembly.push(...f.slice(s,s+clip.source_range.duration.value));
     }
-    assert.deepEqual(assembly,p);
+    sameData(assembly,p);
     assert.equal(invoke(good.path,out).status,2);
     const bad=disk(home,'shift'),bin=join(home,'diagnostic'),n=invoke(bad.path,bin);
     assert.equal(n.status,1,n.stderr);

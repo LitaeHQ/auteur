@@ -1,6 +1,6 @@
 // One row for every small call that no other check shows by its effect. A row makes the call and reads the game (not
 // the call's own answer) before and after; it says true, or what it saw instead. All rows of a table run, also when
-// one fails, so one log names everything that is wrong. They add no calls. node tools/verify.mjs --all --only "proofs:"
+// one fails, so one log names everything that is wrong. They add no calls. node tools/check/verify.mjs --all --only "proofs:"
 const START = `
       const MAN = "a_m_x_aa_activewear_casual_mixed_mid_00", WOMAN = "a_f_x_aa_activewear_casual_mixed_mid_00", bad = [];
       const row = async (what, run) => { let saw; try { saw = await run(); } catch (e) { saw = "threw: " + String(e.message).slice(0, 300); }
@@ -144,10 +144,10 @@ export const checks = [
       // calls say of themselves is not asked: the pixels are, and each time beside a thing that nothing was done to.
       const [x, y, z] = await me.pos(), at = [x, y, z + 32], made = [], keep = e => (made.push(e), e), was = await game.weather(), clock = await game.clock(), dir = (await capture.status()).outDir, stamp = Date.now(); let n = 0;
       const snap = async () => await shot({ format: "png", maxWidth: 960, overlay: false, attach: false, fresh: true, save: dir + "/proofs-" + stamp + "-" + (n++) + ".png" });
-      const eye = async (off, to = at) => { await cam.set({ pos: [to[0], to[1] - off, to[2]], target: to, fov: 50 }); await sleep(700); };
+      const eye = async (off, to = at) => { await cam.set({ pos: [to[0], to[1] - off, to[2]], target: to, fov: 50 }); await cam.steady({ timeout: 8 }); };
       const boxes = async (...e) => (await spatial.inShot(e, { occlusion: false })).map(i => i.screenBox), has = (pic, box, colour) => vision.colourIn(pic, box, colour).fraction;
       try {
-        await game.weather("OVERCAST", { freeze: true }); await game.setClock(12, 0);
+        await game.weather("OVERCAST", { freeze: true }); await game.setClock(12, 0); await cam.steady({ timeout: 10 });
         await row("a shape is loaded, stands in the picture at its own size where its model is placed, and free takes it off the list", async () => {
           // Two metres wide, one deep, a tip 1.5 m up: seen from 6 m the near edge is 5.5 m off and the tip 6 m.
           const m = await mesh.load({ vertices: [[-1, -0.5, 0], [1, -0.5, 0], [1, 0.5, 0], [-1, 0.5, 0], [0, 0, 1.5]], triangles: [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4], [0, 2, 1], [0, 3, 2]] }, { picture: "#FF00FF", gloss: 0 });

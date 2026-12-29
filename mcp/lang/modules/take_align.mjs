@@ -15,7 +15,7 @@ export const api=[{
   name:'takeAlign.compare',tags,
   sig:'takeAlign.compare(originalAlignment, referenceRGB8Base64, candidateRGB8Base64)',
   returns:'{state:"compared"|"blocked",target?,controls,changedFraction?,semanticVerdict:null}',
-  summary:'Offline. Compare RGB8 pixel codes after a verified same-plane warp. Refuse missing coverage or drifting controls. Return measurable change, not object identity or video timing. The CLI tools/compare-take-stills.mjs reads local PNGs and writes a real heatmap.',
+  summary:'Offline. Compare RGB8 pixel codes after a verified same-plane warp. Refuse missing coverage or drifting controls. Return measurable change, not object identity or video timing. The CLI tools/post/compare-take-stills.mjs reads local PNGs and writes a real heatmap.',
   example:'return takeAlign.compare(alignment, refBase64, takeBase64)',
 }];
 const eps=1e-8,maxPixels=2100000;

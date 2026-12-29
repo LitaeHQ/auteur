@@ -9,6 +9,7 @@ Most pages below **Direct in the game** describe planning tools: they work on da
 ## Start here
 
 - [Install Auteur, the GTA 6 MCP server for Windows](install.md)
+- [How your agent starts the game](setup.md)
 - [GTA 6 MCP prompts and examples for AI agents](examples.md)
 - [The tools and the language](language.md)
 - [Status and limits](status.md)
@@ -22,7 +23,10 @@ Most pages below **Direct in the game** describe planning tools: they work on da
 - [Check your call list in one read](contracts.md)
 - [What is read back](readback.md)
 - [Testing](testing.md)
+- [How fast the calls are](speed.md)
+- [The simulator: run a script without the game](simulator.md)
 - [Blind trials and scripted replays](bench.md)
+- [Every run of the ordinary requests](bench-runs.md)
 - [Does an agent transfer what it knows to a new request?](transfer.md)
 - [A new build of the game](new-build.md)
 - [Rehearse a staging decision through MCP](creative-sim.md)
@@ -33,12 +37,19 @@ Most pages below **Direct in the game** describe planning tools: they work on da
 
 Work from a request to a scene, look at it, correct it.
 
+- [Missions: the game's own, and your own](missions.md)
+- [What stays in the game without an agent](resident.md)
+- [Arriving anywhere](arriving.md)
+- [Does it look right?](looks-right.md)
 - [Direct, observe, correct](directing.md)
 - [Direct an unfamiliar scene](operator-loop.md)
 - [Plan a take before touching the scene](scene-plan.md)
 - [Find a route from a scene request](scene-routes.md)
 - [Did the right actors play the scene?](scene-cast.md)
+- [Which Look has a hat, and who wears a red dress?](look-parts.md)
+- [Clothes that don't go through each other](clothes-fit.md)
 - [Compare lighting from a fixed camera](scene-looks.md)
+- [Another color, the same material](color.md)
 - [A reversible material palette](material-palette.md)
 - [Audit one Windows palette evidence packet offline](palette-evidence-audit.md)
 - [A temporary practical lamp](practical.md)
@@ -56,6 +67,8 @@ Work from a request to a scene, look at it, correct it.
 - [Check whether an actor reached their mark](walk-marks.md)
 - [Check the route between marks](trail-evidence.md)
 - [Did the moving shot frame the cast, or just move the camera?](tracking-audit.md)
+- [Try it again from the same scene](scene-state.md)
+- [Film a scene: one description, tried, live or frame by frame](film.md)
 - [Recover after a take](recovery.md)
 - [Brief the next agent on a take](handoff.md)
 - [Give a take one clock, not one verdict](composition.md)
@@ -106,6 +119,9 @@ Poses, gestures, hands, feet and faces.
 
 - [Find a cut that carries the action](action-match.md)
 - [Fit visual clips to a beat](animation-clip-fit.md)
+- [Load an animation of your own, for a body or a face](own-clips.md)
+- [Hold a face at any moment, look with the eyes, and lips that follow a line](face-hold.md)
+- [A whole performance as one animation: walk, turn, sit, gesture](performances.md)
 - [Give a performer time to settle on a mark](body-ease.md)
 - [Body Solve Desk: from calibrated 3D marks to editable rigid motion](body-solve.md)
 - [Find one body pose for several stage contacts](contact-pose.md)

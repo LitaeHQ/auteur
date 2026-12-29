@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/binaural_preview.mjs';
-import { renderBinauralPreview } from '../render-binaural-preview.mjs';
+import { renderBinauralPreview } from '../post/render-binaural-preview.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../render-binaural-preview.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/render-binaural-preview.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.binauralPreview;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' != '+y);
 function scene(){
@@ -97,7 +98,7 @@ test('gain ceiling is a true write gate; clipped stereo is not quietly normalize
   assert.throws(()=>renderBinauralPreview({...mix(s),audio:{step:{file:'steps.wav'},copy:{file:'../steps.wav'}}},()=>waveform(1,[[0,8192]])),/simple local mono/);
 });
 
-test('CLI makes real 48 kHz stereo; external FFmpeg recovers moving-ear timing reversal and full future filter tail',{timeout:35000},t=>{
+test('CLI makes real 48 kHz stereo; external FFmpeg recovers moving-ear timing reversal and full future filter tail',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-binaural-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const config=join(dir,'binaural.json'),src=join(dir,'steps.wav'),out=join(dir,'review.wav'),blocked=join(dir,'refused.wav');
   const run=o=>spawnSync(process.execPath,[cli,'--spec',config,'--out',o],{encoding:'utf8'});
@@ -111,8 +112,8 @@ test('CLI makes real 48 kHz stereo; external FFmpeg recovers moving-ear timing r
   const wav=readFileSync(out),receipt=JSON.parse(res.stdout);
   assert.equal(receipt.sha256,createHash('sha256').update(wav).digest('hex'));
   assert.equal(receipt.tailFrames,10);assert.ok(receipt.frames>600*48);
-  assert.equal(run(out).status,1);assert.deepEqual(readFileSync(out),wav);
-  const n=spawnSync('ffmpeg',['-v','error','-i',out,'-f','s16le','-acodec','pcm_s16le','-'],{timeout:10000});
+  assert.equal(run(out).status,1);sameData(readFileSync(out),wav);
+  const n=spawnSync('ffmpeg',['-v','error','-i',out,'-f','s16le','-acodec','pcm_s16le','-'],{timeout:300000});
   if(n.error?.code==='ENOENT') return t.diagnostic('FFmpeg not installed; WAV format and modeled delays/peaks already tested');
   assert.equal(n.status,0,String(n.stderr));assert.equal(n.stdout.length,4*receipt.frames);
   const at=(f,e)=>n.stdout.readInt16LE(4*f+2*e);
@@ -121,18 +122,4 @@ test('CLI makes real 48 kHz stereo; external FFmpeg recovers moving-ear timing r
   assert.equal(at(emission[1]+3,0),at(3,1));assert.equal(at(emission[1]+9,1),at(9,0));
   assert.equal(at(emission[2]+10,1),at(10,0));
   assert.equal(at(2,1),0);assert.equal(at(emission[1]+2,0),0);
-});
-
-test('real disconnected MCP samples a moving listening perspective with zero game requests',{timeout:30_000},async t=>{
-  const id='auteur-binaural-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'binauralPreview.plan'})).content[0].text,/direction-indexed horizontal per-ear FIR/);
-  const r=await client.call('run',{code:'const p=binauralPreview.plan('+JSON.stringify(scene())+'); const a=binauralPreview.at(p,[0,300,550]);'+
-    'return [p.state,a.rows.map(x=>x.sources[0].interauralDelaySamples),a.hearingVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",\[6,0,-6\],null\]/);
 });

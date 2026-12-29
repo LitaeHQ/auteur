@@ -1,4 +1,4 @@
-// Blind trials (roadmap item 4): a fresh headless agent gets only a task's sentence and the Auteur MCP server.
+// Blind trials (docs/bench.md): a fresh headless agent gets only a task's sentence and the Auteur MCP server.
 //   node tools/bench/blind.mjs --dry                       validate task files + parse the canned stream fixture (seconds, no game)
 //   node tools/bench/blind.mjs --task orbit-camera         one blind trial against the running game (long: minutes)
 //   node tools/bench/blind.mjs --control <id>|all          the task's negative control (nothing done: the check must say no), its
@@ -93,7 +93,7 @@ export function parseStream(events) {
 // The harness talks to the game through the language host itself: structured values, never a text result that
 // can be cut short (a paint snapshot of thirty cars is long). Its connection carries no client name.
 const hosts = [];
-async function newRun() {
+export async function newRun() {
   const { LanguageHost } = await import('../../mcp/lang/host.mjs');
   const host = new LanguageHost(); hosts.push(host);
   const run = async (code, timeout_s = 60) => {
@@ -108,7 +108,7 @@ async function newRun() {
   return run;
 }
 let mainRun = null;
-const gameRun = async (code, timeout_s) => (mainRun ??= await newRun())(code, timeout_s);
+export const gameRun = async (code, timeout_s) => (mainRun ??= await newRun())(code, timeout_s);
 
 // What check, cleanup and watch scripts see: `baseline` (handles spawn.recent() listed before the trial, for
 // exclusion only, never ownership), `prepared` (the task's prepare value), `staged` (its stage value) and
@@ -174,7 +174,7 @@ export function trialMcpConfig(work, mode = 'blind', client = null) {
 
 // After the task's own cleanup: remove whatever the trial's client made (and stop its jobs), remove the stage
 // dressing the harness itself placed, and put the player and the clock back where the trial found them.
-const cleanupCode = task => `
+export const cleanupCode = task => `
 const out = { task: null, sweep: null, unstaged: 0, home: null, errors: [] };
 try { out.task = await (async () => { ${task.cleanup}
 })(); } catch (e) { out.errors.push('task cleanup: ' + String(e).slice(0, 200)); }
@@ -215,7 +215,7 @@ return out;`;
 // The stage every trial starts from. Where the player stands and what time it is are read first, to put back
 // afterwards; then the task's optional stage script runs (it may move the player to where the sentence makes
 // sense, and what it places is the harness's own dressing).
-const stageCode = task => `
+export const stageCode = task => `
 const clock = await game.clock(), from = await me.pos();
 // The player's wanted level is held at zero while a trial runs: several stages are closed places where standing
 // still brings the police, and a chase is not part of any of the sentences.
@@ -226,11 +226,11 @@ return { ...(made || {}), handles: made?.handles || [], home: { pos: from, clock
 
 // A script run as a named client in a process of its own, the way an agent's server is one: its connection
 // to the game carries the trial's client name, and it ends (camera lease and all) when the script does.
-export function runAsClient(client, code, timeoutSec = 120) {
+export function runAsClient(client, code, timeoutSec = 120, started) {
   return new Promise(resolve => {
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--as-client'], {
       cwd: root, stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, AUTEUR_CLIENT: client, AUTEUR_AS_CLIENT_TIMEOUT: String(timeoutSec) } });
-    let out = '';
+    let out = ''; started?.(child);
     child.stdout.setEncoding('utf8'); child.stdout.on('data', d => { out += d; });
     child.on('error', e => resolve({ ok: false, error: String(e) }));
     child.on('close', () => { try { resolve(JSON.parse(out.trim().split('\n').pop())); } catch { resolve({ ok: false, error: 'no result from the client script: ' + out.slice(-200) }); } });
@@ -288,7 +288,7 @@ export function treeRev() {
   return h.digest('hex').slice(0, 8);
 }
 export const stamp = () => { const dirty = !!git('git status --porcelain'), tree = dirty ? treeRev() : null; return { auteurCommit: git('git rev-parse --short HEAD'), dirty, ...(tree && { tree }) }; };
-const append = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(row) + '\n'); };
+export const append = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(row) + '\n'); };
 const setupCode = v => /\.js$/.test(v) && fs.existsSync(v) ? fs.readFileSync(v, 'utf8') : v;
 
 // The newest full set of controls recorded for this revision of a task on this build, commit, (when the tree is
@@ -320,7 +320,7 @@ if (import.meta.main) {
     if (!process.env.AUTEUR_CLIENT) { console.log(JSON.stringify({ ok: false, error: 'no client name' })); process.exit(1); }
     const r = await (await newRun())(`if ((await game.status()).client !== ${JSON.stringify(process.env.AUTEUR_CLIENT)}) throw Error('the game did not take this client name');\n` + code,
       Number(process.env.AUTEUR_AS_CLIENT_TIMEOUT || 120));
-    console.log(JSON.stringify({ ok: r.ok, error: r.error, value: r.value ?? null }));
+    console.log(JSON.stringify({ ok: r.ok, error: r.error, value: r.value ?? null, pictures: r.images?.length ?? 0 }));
     process.exit(0);
   } else if (process.argv.includes('--dry')) {
     console.log(`tasks: ${tasks.length} (${tasks.map(t => t.id).join(', ')})`);

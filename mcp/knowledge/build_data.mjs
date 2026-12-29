@@ -10,9 +10,9 @@ const DATA = path.join(import.meta.dirname, 'data');
 export const HOME_BUILD = '1794606036';
 // kind -> its file or folder, and what makes it again
 export const KINDS = {
-  clips: { file: 'clips-*.json', what: 'animation clips', make: 'node tools/index-clips.mjs' },
+  clips: { file: 'clips-*.json', what: 'animation clips', make: 'node tools/data/index-clips.mjs' },
   scripts: { file: 'scripts-*', what: 'the decompiled scripts', make: 'export them with OpenRage' },
-  'native-meta': { file: 'native-meta-*.json', what: 'what the scripts tell about natives', make: 'node tools/mine-natives.mjs', strict: true },
+  'native-meta': { file: 'native-meta-*.json', what: 'what the scripts tell about natives', make: 'node tools/data/mine-natives.mjs', strict: true },
   'venues-seen': { file: 'venues-seen-*.json', what: 'who was seen at which place', make: 'a survey of the running game' },
 };
 

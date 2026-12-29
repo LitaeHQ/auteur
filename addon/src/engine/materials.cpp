@@ -31,11 +31,14 @@
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
 #include "engine/materials.h"
+#include "engine/made_textures.h"
 #include "engine/clone_table.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <set>
@@ -69,7 +72,7 @@ constexpr uint64_t kNatSetMaterialFillForEnt   = 0x4D610E569969AA00ull;  // _SET
 // Core hashes needed by the addon's own logic (emissive/glass/surface role detection, diffuse texture
 // slot default, and colour/glow intent shortcuts). The full 860-shader / 76-parameter name table is NOT
 // compiled into git; it is extracted per machine into git-ignored mcp/knowledge/data/material-names.json
-// by `node tools/extract-material-names.mjs` and applied by mcp/lang/modules/materials.mjs.
+// by `node tools/data/extract-material-names.mjs` and applied by mcp/lang/modules/materials.mjs.
 constexpr uint32_t kHashDiffuseTex      = 0xC8E8C282u;  // joaat("DiffuseTex")
 constexpr uint32_t kHashEmissiveColor   = 0x7AB0FD74u;  // float3 RGB emissive colour on standard_emissive* (live visual proof)
 constexpr uint32_t kHashTintOverride    = 0xF08653A5u;  // joaat("tintOverride"), float4 [r, g, b, strength]
@@ -534,13 +537,16 @@ unsigned sehPutShader(uint64_t place, uint64_t expected, uint64_t shader, bool* 
     }
 }
 
-// The game's way to its own white palette (0x5BFF1C4): 256 points in a row, R8G8B8A8_UNORM_SRGB, one level.
-unsigned sehMakePalette(uint64_t fnAddr, uint64_t name, const uint32_t* pixels, uint64_t* texOut) {
+// The game's own way to a texture from pixels, called as it makes its white palette (0x5BFF1C4: 256 points in a row,
+// R8G8B8A8_UNORM_SRGB, one level). The pixels are the levels one after the other, largest first, each without gaps between its
+// rows (0x00BCCAB0 adds up their sizes); the game tiles them itself (0x016F7100). It copies them before it returns.
+struct TextureShape { uint16_t width, height; uint8_t flat, format, levels, zero = 0; };  // flat: 1 a picture, 0 a row of points; format: DXGI
+unsigned sehMakeTexture(uint64_t fnAddr, uint64_t name, TextureShape t, const void* pixels, uint64_t rowBytes, uint64_t* texOut) {
     *texOut = 0;
 #pragma pack(push, 1)
-    struct Desc { uint16_t width, height, depth; uint8_t shape, format, tiling, use, levels, a, b, c; } d{256, 1, 1, 0, 29, 0xFF, 0, 1, 0, 0, 0};
+    struct Desc { uint16_t width, height, depth; uint8_t shape, format, tiling, use, levels, a, b, c; } d{t.width, t.height, 1, t.flat, t.format, 0xFF, 0, t.levels, 0, 0, 0};
 #pragma pack(pop)
-    struct Pixels { const void* at; uint64_t rowBytes; uint64_t rest[6]; } data{pixels, 256 * 4, {}};
+    struct Pixels { const void* at; uint64_t rowBytes; uint64_t rest[6]; } data{pixels, rowBytes, {}};
     alignas(16) const float clear[4] = {};
     __try {
         const uint64_t made = reinterpret_cast<uint64_t(__fastcall*)(uint64_t, const void*, uint32_t, uint32_t, const void*, uint32_t, uint8_t, const void*, const void*, void*)>(fnAddr)(
@@ -573,6 +579,7 @@ struct DecodedTex {
     uint64_t rawPtr = 0;
     uint64_t texObj = 0;
     uint64_t extRef = 0;
+    uint64_t key = 0;  // its 64-bit name in the game's texture stores, 0 for one that lies in the model
     bool embedded = false;
     uint32_t width = 0;
     uint32_t height = 0;
@@ -715,6 +722,7 @@ struct TexOverrideRec {
     uint64_t pinnedModelKey = 0;  // source model pinned via REQUEST_MODEL so borrowed TXD stays resident
     EntKey ownerEnt{};  // {0,0} for model_shared; non-zero for per_instance clone
     EntKey pieceOf{};   // the ped, when the shader is one of its pieces' own
+    std::vector<std::pair<int, uint64_t>> garment;  // of such a piece: its own pictures, by slot and name
     int connId = -1;
     uint64_t connGen = 0;
     bool simulated = false;
@@ -724,6 +732,17 @@ std::map<EntKey, ClonedRec> g_clonedInstances;
 std::map<OverrideKey, OverrideRec> g_overrides;
 std::map<TexOverrideKey, TexOverrideRec> g_texOverrides;
 std::map<uint64_t, int> g_pinnedSourceModels;
+
+// A garment's own pictures, by slot and name: which garment it is, also after the game built the body anew at other addresses.
+using Pictures = std::vector<std::pair<int, uint64_t>>;
+// A picture of ours that a person's garment had when the game built their body anew (the camera came nearer, other clothes
+// went on): it goes on again as soon as that garment is there (dropChangedPieces), also when it was taken off and put on.
+struct ComesBack {
+    Pictures garment;
+    TexOverrideRec rec;
+};
+std::vector<ComesBack> g_comeBack;
+constexpr size_t kComeBack = 512;
 
 // A shader with another one in its place (materials.set with replace). In an entity's own copy the new one goes with the copy
 // (ownerEnt). A person's pieces have groups of their own that the game ends: there the original waits in
@@ -784,6 +803,16 @@ bool isTexOverridden(uint64_t shaderPtr, uint16_t slot) {
 bool hasOwnerEnt(const EntKey& k) { return k.a != 0 || k.b != 0; }
 
 // ---- Reading one shader group ----------------------------------------------------------------
+// The name a texture has in the game's stores, from what a shader holds for it: 0 for one that lies in the model.
+uint64_t storedKey(uint64_t base, uint64_t rawPtr) {
+    uint64_t table = 0, holder = 0, stored = 0, key = 0;
+    uint16_t at = 0;
+    const uint64_t ref = rawPtr & 0x7FFFFFFFFFFFFFFFull;
+    if (!(rawPtr >> 63) || !pointerLike(ref) || !readMem(base + kGlobalTexTableRva, &table, 8) || !pointerLike(table) || !readMem(ref + 6, &at, 2)) return 0;
+    // Found with four textures whose names were known.
+    if (readMem(table + uint64_t(at) * 16, &holder, 8) && pointerLike(holder) && readMem(holder + 0x30, &stored, 8) && pointerLike(stored)) readMem(stored + 8, &key, 8);
+    return key;
+}
 struct PedPiece { int piece = 0, lod = 0; uint64_t shaderGroup = 0; };
 std::vector<PedPiece> readPedPieces(uint64_t base, uint64_t drawHandler) {
     std::vector<PedPiece> out;
@@ -1026,6 +1055,7 @@ bool decodeShaderGroup(uint64_t base, uint64_t shaderGroup, int piece, int lod, 
                     } else if (pointerLike(globalTexTable)) {
                         const uint64_t ref = dt.rawPtr & 0x7FFFFFFFFFFFFFFFull;
                         dt.extRef = ref;
+                        dt.key = storedKey(base, dt.rawPtr);
                         uint16_t tidx = 0;
                         if (pointerLike(ref) && readMem(ref + 6, &tidx, 2)) {
                             uint8_t entry[16] = {};
@@ -1720,6 +1750,57 @@ bool keepsItsLook(Ent e) {
     return ours;
 }
 
+// The names of a shader's own pictures, whatever of ours stands in their place now. A garment without a name has none.
+Pictures picturesOf(const DecodedShader& s) {
+    Pictures out;
+    for (const DecodedTex& t : s.textures) {
+        const auto swapped = g_texOverrides.find(TexOverrideKey{s.shaderPtr, uint16_t(t.slot)});
+        if (swapped != g_texOverrides.end() && sameTexture(t, swapped->second)) {
+            const auto& was = swapped->second.garment;
+            const auto it = std::find_if(was.begin(), was.end(), [&](const auto& p) { return p.first == t.slot; });
+            if (it != was.end()) out.push_back(*it);
+        } else if (t.key) out.push_back({t.slot, t.key});
+    }
+    return out;
+}
+void forgetComeBack(const EntKey* who) {
+    for (size_t i = 0; i < g_comeBack.size();) {
+        if (who && !(g_comeBack[i].rec.pieceOf == *who)) { ++i; continue; }
+        g_comeBack.erase(g_comeBack.begin() + ptrdiff_t(i));
+    }
+}
+// Only what was made here: that stays as long as the game runs. A picture of another model is let go of with its garment.
+void remember(const TexOverrideRec& rec) {
+    if (rec.pinnedModelKey || rec.garment.empty() || g_comeBack.size() >= kComeBack) return;
+    for (ComesBack& c : g_comeBack)
+        if (c.rec.pieceOf == rec.pieceOf && c.rec.slot == rec.slot && c.rec.shaderHash == rec.shaderHash && c.garment == rec.garment) { c.rec = rec; return; }
+    g_comeBack.push_back({rec.garment, rec});
+}
+void bringBack(const EntKey& who, const EntityMaterials& em) {
+    if (simMode()) return;
+    for (const ComesBack& c : g_comeBack) {
+        if (!(c.rec.pieceOf == who)) continue;
+        for (const DecodedShader& s : em.shaders) {
+            if (s.piece < 0 || s.shaderHash != c.rec.shaderHash) continue;
+            const TexOverrideKey key{s.shaderPtr, c.rec.slot};
+            if (g_texOverrides.count(key)) continue;
+            const auto t = std::find_if(s.textures.begin(), s.textures.end(), [&](const DecodedTex& x) { return x.slot == int(c.rec.slot); });
+            if (t == s.textures.end() || !t->texObj || picturesOf(s) != c.garment) continue;
+            if (sehShaderSetTexture(gameBaseAddr() + kSetTextureRva, s.shaderPtr, c.rec.slot, 0, c.rec.curTexObj, c.rec.curExtRef)) return;
+            TexOverrideRec rec = c.rec;
+            rec.shaderPtr = s.shaderPtr;
+            rec.effectPtr = s.effectPtr;
+            rec.origRawPtr = t->rawPtr;
+            rec.origTexObj = t->texObj;
+            rec.origExtRef = t->extRef;
+            rec.origWidth = t->width;
+            rec.origHeight = t->height;
+            rec.origEmbedded = t->embedded ? 1 : 0;
+            g_texOverrides.emplace(key, std::move(rec));
+        }
+    }
+}
+
 // Every change belongs to the client that made it last, and only that client's leaving takes it back, to what the game had
 // there. One entity can carry changes of several clients, so its own copy of the materials stays until the last is gone.
 void restoreForConn(int connId, uint64_t connGen) {
@@ -1739,6 +1820,12 @@ void restoreForConn(int connId, uint64_t connGen) {
     };
     handOver(g_texOverrides);
     handOver(g_overrides);
+    for (size_t i = 0; i < g_comeBack.size();) {
+        TexOverrideRec& rec = g_comeBack[i].rec;
+        if (leaving(rec) && !kept(rec.pieceOf)) { g_comeBack.erase(g_comeBack.begin() + ptrdiff_t(i)); continue; }
+        if (leaving(rec)) rec.connId = -1;
+        ++i;
+    }
     for (auto& rec : g_replaced) if (leaving(rec) && (kept(rec.pieceOf) || kept(rec.ownerEnt))) rec.connId = -1;
 
     std::set<EntKey> touched;  // entities with a copy of their own that lose something here
@@ -1789,7 +1876,8 @@ void restoreForConn(int connId, uint64_t connGen) {
     }
 }
 
-// Forgets the changes to garments that people no longer wear, and lets go of the models their textures came from.
+// Forgets the changes to garments that people no longer wear, and lets go of the models their textures came from. Pictures of
+// ours go on again when the same garment is there anew.
 void dropChangedPieces() {
     std::map<EntKey, std::pair<bool, EntityMaterials>> seen;
     auto gone = [&](const auto& rec) {
@@ -1803,7 +1891,13 @@ void dropChangedPieces() {
         return it->second.first && !standsThere(it->second.second, rec);
     };
     for (auto it = g_texOverrides.begin(); it != g_texOverrides.end();)
-        if (gone(it->second)) { unpinSourceModel(it->second.pinnedModelKey); it = g_texOverrides.erase(it); } else ++it;
+        if (gone(it->second)) { remember(it->second); unpinSourceModel(it->second.pinnedModelKey); it = g_texOverrides.erase(it); } else ++it;
+    for (size_t i = 0; i < g_comeBack.size();) {
+        const EntKey who = g_comeBack[i].rec.pieceOf;
+        if (!entityExists(Ent{who.a, who.b})) { g_comeBack.erase(g_comeBack.begin() + ptrdiff_t(i)); continue; }
+        gone(g_comeBack[i++].rec);  // reads them, if that was not done yet
+    }
+    for (const auto& [who, read] : seen) if (read.first) bringBack(who, read.second);
     for (auto it = g_overrides.begin(); it != g_overrides.end();)
         if (gone(it->second)) it = g_overrides.erase(it); else ++it;
     for (size_t i = 0; i < g_replaced.size();) {
@@ -1833,7 +1927,8 @@ void tickClones(double) {
         if (hasOwnerEnt(k) && !entityExists(Ent{k.a, k.b})) it = g_overrides.erase(it); else ++it;
     }
     static double nextLook = 0;
-    if (nowMs() >= nextLook) { nextLook = nowMs() + 1000; dropChangedPieces(); }
+    // Quickly after a body is built anew, or its own colours are seen first; reading one person takes a quarter of a millisecond.
+    if (nowMs() >= nextLook) { nextLook = nowMs() + 200; dropChangedPieces(); }
     dropRetired();
 }
 
@@ -2055,8 +2150,12 @@ Json opMaterialsInspect(const Json& req, int, uint64_t, std::string& err) {
                               .set("bound", t.texObj != 0 || t.rawPtr != 0);
                 if (t.texObj) tj.set("texObj", hex(t.texObj));
                 if (t.extRef) tj.set("extRef", hex(t.extRef));
+                const auto swapped = g_texOverrides.find(TexOverrideKey{s.shaderPtr, uint16_t(t.slot)});
+                // For one that was swapped: the name of the thing's own, which a new colour starts from.
+                const uint64_t key = swapped == g_texOverrides.end() ? t.key : storedKey(gameBaseAddr(), swapped->second.origRawPtr);
+                if (key) { char k[17]; snprintf(k, sizeof k, "%016llx", static_cast<unsigned long long>(key)); tj.set("key", k); }
                 if (t.width || t.height) tj.set("width", int(t.width)).set("height", int(t.height));
-                if (isTexOverridden(s.shaderPtr, uint16_t(t.slot))) tj.set("overridden", true);
+                if (swapped != g_texOverrides.end()) tj.set("overridden", true);
                 tArr.push(std::move(tj));
             }
             sj.set("textures", std::move(tArr));
@@ -2126,28 +2225,115 @@ Json opMaterialsInspect(const Json& req, int, uint64_t, std::string& err) {
     return envelope("verified", kProv, ledgerIdOf(e), std::move(val), std::move(ver), warnings);
 }
 
-// A palette of one colour, made as the game makes its own white one. Kept as long as the game runs: a shader may hold it.
-uint64_t paletteOf(const float c[4], std::string& why) {
-    static std::map<uint32_t, uint64_t> made;
+// Textures made here are kept as long as the game runs: a shader may hold one. The same pixels again are the same texture.
+constexpr uint64_t kMadeMost = 384ull << 20;
+uint64_t g_madeBytes = 0;
+uint64_t makeTexture(TextureShape t, const void* pixels, size_t bytes, uint64_t rowBytes, std::string& why) {
+    static std::map<uint64_t, uint64_t> made;
     static std::string broken;
-    constexpr size_t kMost = 512;
     if (simMode()) { why = "the simulator has no textures to make"; return 0; }
     if (!buildHas(GamePart::materials_palette, &why)) return 0;
     if (!broken.empty()) { why = broken; return 0; }
-    uint32_t rgba = 0xFF000000u;
-    for (int i = 0; i < 3; ++i) rgba |= uint32_t(std::lround(std::clamp(c[i], 0.0f, 1.0f) * 255.0f)) << (8 * i);
-    if (const auto it = made.find(rgba); it != made.end()) return it->second;
-    if (made.size() >= kMost) { why = "512 palettes of one colour were made since the addon was loaded, and no more are made"; return 0; }
-    const std::vector<uint32_t> pixels(256, rgba);
+    uint64_t name = 0xCBF29CE484222325ull;
+    const auto mix = [&](const void* at, size_t n) { for (size_t i = 0; i < n; ++i) name = (name ^ static_cast<const uint8_t*>(at)[i]) * 0x100000001B3ull; };
+    mix(&t, sizeof t);
+    mix(pixels, bytes);
+    if (const auto it = made.find(name); it != made.end()) return it->second;
+    if (made.size() >= 4096 || g_madeBytes + bytes > kMadeMost) { why = "the textures made since the game started take " + std::to_string(g_madeBytes >> 20) + " MB, and no more are made: they stay until the game ends"; return 0; }
     uint64_t tex = 0;
-    if (const unsigned fault = sehMakePalette(gameBaseAddr() + adr::texture_make, 0xA07E000000000000ull | rgba, pixels.data(), &tex)) {
+    if (const unsigned fault = sehMakeTexture(gameBaseAddr() + adr::texture_make, name, t, pixels, rowBytes, &tex)) {
         if (fault == 2u) { why = "the game made no texture"; return 0; }
-        why = broken = "making a palette faulted (" + hex32(fault) + "); disabled for this session";
-        evidenceRecord("materials:palette", "faulted", broken);
+        why = broken = "making a texture faulted (" + hex32(fault) + "); disabled for this session";
+        evidenceRecord("materials:texture", "faulted", broken);
         return 0;
     }
-    return made[rgba] = tex;
+    g_madeBytes += bytes;
+    return made[name] = tex;
 }
+
+// A palette of one colour.
+uint64_t paletteOf(const float c[4], std::string& why) {
+    uint32_t rgba = 0xFF000000u;
+    for (int i = 0; i < 3; ++i) rgba |= uint32_t(std::lround(std::clamp(c[i], 0.0f, 1.0f) * 255.0f)) << (8 * i);
+    const std::vector<uint32_t> pixels(256, rgba);
+    return makeTexture({256, 1, 0, 29, 1}, pixels.data(), pixels.size() * 4, 256 * 4, why);
+}
+
+// A palette that multiplies the material's own picture, red, green and blue each by a number that may be over 1 (halves of
+// floating point: a palette of colours ends at 1, and with that a dark picture never becomes a bright colour).
+uint16_t halfOf(float v) {
+    v = std::clamp(v, 0.0f, 64.0f);
+    if (v < 6.2e-5f) return 0;
+    int e = 0;
+    const float m = std::frexp(v, &e);  // m in 0.5..1
+    int bits = int(std::lround((m * 2.0f - 1.0f) * 1024.0f));
+    e += 14;
+    if (bits == 1024) { bits = 0; ++e; }
+    return uint16_t(e << 10 | bits);
+}
+// The same with a value for each tint: a palette's points are the parts of a thing (a sign's plate, symbol and edge), so each part keeps its place.
+uint64_t gainsOf(const std::vector<float>& c, std::string& why) {
+    std::vector<uint16_t> pixels(c.size() / 3 * 4, uint16_t(0x3C00));
+    for (size_t i = 0; i < c.size(); ++i) pixels[i / 3 * 4 + i % 3] = halfOf(c[i]);
+    return makeTexture({uint16_t(c.size() / 3), 1, 0, 10, 1}, pixels.data(), pixels.size() * 2, c.size() / 3 * 8, why);
+}
+uint64_t gainOf(const float c[3], std::string& why) {
+    std::vector<uint16_t> pixels(256 * 4);
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = i % 4 == 3 ? 0x3C00 : halfOf(c[i % 4]);
+    return makeTexture({256, 1, 0, 10, 1}, pixels.data(), pixels.size() * 2, 256 * 8, why);
+}
+
+// A picture from a file of bare pixels: { file, width, height, levels, format }. The language writes it (own_texture.mjs).
+uint64_t pictureOf(const Json& spec, DecodedTex& out, std::string& why, std::string& err) {
+    const std::string file = spec.str("file"), format = lowerStr(spec.str("format", "rgba8"));
+    const int w = int(spec.num("width", 0)), h = int(spec.num("height", 0)), levels = int(spec.num("levels", 1));
+    const bool blocks = format == "bc7";
+    if (file.empty() || w < 4 || h < 4 || w > 4096 || h > 4096 || (w & (w - 1)) || (h & (h - 1)) || levels < 1 || levels > 13 || (std::max(w, h) >> (levels - 1)) < 1 || (!blocks && format != "rgba8")) {
+        err = "materials.set: texture.pixels is { file, width, height, levels, format: \"rgba8\" | \"bc7\" }, its sides powers of two from 4 to 4096";
+        return 0;
+    }
+    size_t want = 0;
+    for (int i = 0; i < levels; ++i) {
+        const size_t a = size_t(std::max(1, w >> i)), b = size_t(std::max(1, h >> i));
+        want += blocks ? ((a + 3) / 4) * ((b + 3) / 4) * 16 : a * b * 4;
+    }
+    std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
+    const std::vector<char> pixels((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (pixels.size() != want) { err = "materials.set: texture.pixels.file holds " + std::to_string(pixels.size()) + " bytes, not " + std::to_string(want); return 0; }
+    out.width = uint32_t(w);
+    out.height = uint32_t(h);
+    return makeTexture({uint16_t(w), uint16_t(h), 1, uint8_t(blocks ? 99 : 29), uint8_t(levels)}, pixels.data(), pixels.size(), blocks ? size_t(w) * 4 : size_t(w) * 4, why);
+}
+
+}  // namespace
+
+uint64_t madePicture(const Json& spec, std::string& why, std::string& err) {
+    DecodedTex shape;
+    return pictureOf(spec, shape, why, err);
+}
+// As shader_update_texture works it out: how far the texture's description lies behind the first one, in steps of 32 bytes.
+uint32_t textureNumber(uint64_t texture) {
+    static uint64_t first = 0;
+    if (simMode() || !buildHas(GamePart::materials_texture)) return 0;
+    if (!first) {
+        const uint64_t code = gameBaseAddr() + adr::shader_update_texture + 0x67;  // sub rax, [rip + n]
+        uint8_t op[7] = {};
+        if (!readMem(code, op, 7) || op[0] != 0x48 || op[1] != 0x2B || op[2] != 0x05) return 0;
+        int32_t off = 0;
+        std::memcpy(&off, op + 3, 4);
+        first = code + 7 + int64_t(off);
+    }
+    uint64_t from = 0, at = 0;
+    return pointerLike(texture) && readMem(first, &from, 8) && readMem(texture + 0x18, &at, 8) && from && at > from && (at - from) >> 5 < 0xFFFFFFFFull ? uint32_t((at - from) >> 5) : 0;
+}
+uint64_t holderTexture(uint64_t holder) { uint64_t t = 0; return pointerLike(holder) && readMem(holder + 0x28, &t, 8) ? t : 0; }
+uint64_t holderName(uint64_t holder) {
+    uint64_t stored = 0, key = 0;
+    if (pointerLike(holder) && readMem(holder + 0x30, &stored, 8) && pointerLike(stored)) readMem(stored + 8, &key, 8);
+    return key;
+}
+
+namespace {
 
 bool materialsReplaceAvailable(std::string* why) {
     if (simMode()) { if (why) *why = "the simulator does not put one material in the place of another"; return false; }
@@ -2327,17 +2513,42 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
         if (!materialsTextureWriteAvailable(&why)) return envelope("unsupported", kProv, target, {}, {}, {}, why);
 
         Ent srcEnt{};
-        const Json* flat = texSpec->get("palette");  // a palette of this one colour, made here, in place of another thing's texture
+        // Made here, in place of another thing's texture: a palette of one colour, one that multiplies, or a picture.
+        const Json* palette = texSpec->get("palette");
+        const Json* gain = texSpec->get("gain");
+        const Json* gains = texSpec->get("gains");
+        const Json* pixels = texSpec->get("pixels");
+        const Json* flat = palette ? palette : gain ? gain : gains ? gains : pixels;
         DecodedTex flatTex;
         if (flat) {
             float c[4] = {1, 1, 1, 1};
             int n = 0;
-            if (!parseColorArray(*flat, c, n)) { err = "materials.set: texture.palette is one colour, [r, g, b] (0..1 or 0..255)"; return {}; }
-            flatTex.texObj = paletteOf(c, why);
-            if (!flatTex.texObj) return envelope("unsupported", kProv, target, {}, {}, {}, why);
             flatTex.embedded = true;
             flatTex.width = 256;
             flatTex.height = 1;
+            if (palette) {
+                if (!parseColorArray(*palette, c, n)) { err = "materials.set: texture.palette is one colour, [r, g, b] (0..1 or 0..255)"; return {}; }
+                flatTex.texObj = paletteOf(c, why);
+            } else if (gain) {
+                if (!gain->isArr() || gain->a.size() != 3 || std::any_of(gain->a.begin(), gain->a.end(), [](const Json& v) { return !v.isNum() || !(v.n >= 0) || v.n > 64; })) { err = "materials.set: texture.gain is [r, g, b], each 0 to 64: what the material's own colour is multiplied with, in light"; return {}; }
+                for (int i = 0; i < 3; ++i) c[i] = float(gain->a[size_t(i)].n);
+                flatTex.texObj = gainOf(c, why);
+            } else if (gains) {
+                std::vector<float> all;
+                bool fine = gains->isArr() && gains->a.size() >= 2 && gains->a.size() <= 4096;
+                if (fine) for (const Json& g : gains->a) {
+                    fine = fine && g.isArr() && g.a.size() == 3;
+                    if (fine) for (const Json& v : g.a) { fine = fine && v.isNum() && v.n >= 0 && v.n <= 64; all.push_back(float(v.n)); }
+                    if (!fine) break;
+                }
+                if (!fine) { err = "materials.set: texture.gains is a list of 2 to 4096 [r, g, b], each 0 to 64: one for each point of the material's own palette"; return {}; }
+                flatTex.width = uint32_t(gains->a.size());
+                flatTex.texObj = gainsOf(all, why);
+            } else {
+                flatTex.texObj = pictureOf(*pixels, flatTex, why, err);
+                if (!err.empty()) return {};
+            }
+            if (!flatTex.texObj) return envelope("unsupported", kProv, target, {}, {}, {}, why);
         } else if (!parseReqEnt(*texSpec, "from", srcEnt, err)) return {};
         if (!flat && !entityExists(srcEnt)) return envelope("failed", kProv, target, {}, {}, {}, "texture.from entity does not exist");
 
@@ -2392,7 +2603,8 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
 
         if (flat) for (const auto& s : preEm.shaders) {
             const DecodedTex* t = shaderMatches(s, shaderSel) ? findTexSlot(s, texSpec->get("slot")) : nullptr;
-            if (t && t->height > 1) return envelope("failed", kProv, target, {}, {}, {}, "this slot of " + (s.shaderName.empty() ? hex32(s.shaderHash) : s.shaderName) + " holds a picture, not a palette: it would be drawn black");
+            if (t && pixels && t->height == 1 && t->width > 1) return envelope("failed", kProv, target, {}, {}, {}, "this slot of " + (s.shaderName.empty() ? hex32(s.shaderHash) : s.shaderName) + " holds a palette, not a picture");
+            if (t && !pixels && t->height > 1) return envelope("failed", kProv, target, {}, {}, {}, "this slot of " + (s.shaderName.empty() ? hex32(s.shaderHash) : s.shaderName) + " holds a picture, not a palette: it would be drawn black");
         }
 
         // Verify at least one matching target shader/slot BEFORE creating a clone
@@ -2476,7 +2688,10 @@ Json opMaterialsSet(const Json& req, int connId, uint64_t connGen, std::string& 
                 rec.pinnedModelKey = srcPinModel;
                 pinSourceModel(srcPinModel);
                 rec.ownerEnt = pw.piece ? EntKey{} : ownerKey;
-                if (pw.piece) rec.pieceOf = EntKey{e.a, e.b};
+                if (pw.piece) {
+                    rec.pieceOf = EntKey{e.a, e.b};
+                    for (const auto& s : workEm.shaders) if (s.shaderPtr == pw.shaderPtr) rec.garment = picturesOf(s);
+                }
                 rec.connId = connId;
                 rec.connGen = connGen;
                 rec.simulated = simMode();
@@ -2971,6 +3186,7 @@ Json opMaterialsRestore(const Json& req, int connId, uint64_t connGen, std::stri
         }
     }
 
+    if (!hasParamFilter) forgetComeBack(all ? nullptr : &self);
     // 2. Restore texture overrides (shared, or single-param on a clone)
     std::vector<TexOverrideKey> tKeys;
     for (const auto& kv : g_texOverrides) {

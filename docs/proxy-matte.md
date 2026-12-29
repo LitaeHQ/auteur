@@ -41,7 +41,7 @@ hidden can be present in the manifest but contribute no visible samples.
 Save the original config object as JSON:
 
 ```sh
-node tools/export-proxy-matte.mjs --spec pass.json --out id-pass.exr
+node tools/export/export-proxy-matte.mjs --spec pass.json --out id-pass.exr
 ```
 
 The file contains:

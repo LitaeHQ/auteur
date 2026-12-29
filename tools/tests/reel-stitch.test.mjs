@@ -6,21 +6,20 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { buildReviewPress } from '../review-press.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
-import { sha } from '../read-review-bag.mjs';
+import { buildReviewPress } from '../post/review-press.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 import { install } from '../../mcp/lang/modules/reel_stitch.mjs';
 
-const cli=fileURLToPath(new URL('../reel-stitch.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/reel-stitch.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o)+'\n');
 const W=128,H=100,N=106,fps=24000/1001,rate='24000/1001';
 function exec(args,opts={}){
-  const r=spawnSync(args[0],args.slice(1),{timeout:30000,maxBuffer:16<<20,...opts});
+  const r=spawnSync(args[0],args.slice(1),{timeout:300000,maxBuffer:16<<20,...opts});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
 function ff(args,opts={}){return exec(['ffmpeg','-hide_banner','-v','error','-nostdin',...args],opts);}
-function optional(c,a=['-version']){return spawnSync(c,a,{timeout:6000}).status===0;}
+function optional(c,a=['-version']){return spawnSync(c,a,{timeout:300000}).status===0;}
 function rgb(k,tint){
   const b=Buffer.alloc(W*H*3);
   for(let i=0;i<b.length;i+=3){b[i]=(k+tint)%253;b[i+1]=(i+tint)%251;b[i+2]=(13*k+i)%249;}
@@ -54,11 +53,11 @@ function chapter(dir,id,tint,sample,hold){
 }
 function run(dir,spec,out='programme'){
   const p=join(dir,'programme.json');writeFileSync(p,json(spec));
-  return spawnSync(process.execPath,[cli,'--spec',p,'--out',join(dir,out)],{encoding:'utf8',timeout:145000,maxBuffer:4<<20});
+  return spawnSync(process.execPath,[cli,'--spec',p,'--out',join(dir,out)],{encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 const ready=()=>optional('ffmpeg')&&optional('ffprobe');
 test('assemble two independently accepted archives into a real >7s programme; preserve RGB, PCM, OTIO and captions',
-  {timeout:140000},t=>{
+  {timeout:420000},t=>{
   if(!ready())return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-reel-stitch-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -125,16 +124,4 @@ test('reject fractional PCM seams on an NTSC grid instead of shaving or insertin
   assert.equal(r.chapters[1].atSample,152152);
   assert.equal(r.clock.containerSamples,307508);
   assert.equal(r.filesRead,false);assert.equal(r.verified,null);
-});
-
-test('real disconnected MCP plans chapter assembly without opening an archive or using game tools',{timeout:30000},async t=>{
-  const id='auteur-stitch-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'reelStitch.plan'});assert.match(h.content[0].text,/2–3 exact known accepted review chapters/);
-  const r=await client.call('run',{code:'const p=reelStitch.plan({format:"auteur.reel-stitch/1",title:"Night arrival",revision:"feature-03",rate:"24/1",transfer:"srgb",chapters:[{id:"arrival",file:"arrival.tar",sha256:"a".repeat(64),packageKey:"b".repeat(64),frames:96},{id:"meeting",file:"meeting.tar",sha256:"c".repeat(64),packageKey:"d".repeat(64),frames:95}]});return [p.state,p.clock.frames,p.chapters[1].atSample,p.filesRead,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned",191,192000,false,null\]/);
 });

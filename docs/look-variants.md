@@ -62,10 +62,10 @@ Save the original `looks` as JSON:
 
 ```sh
 # Original material by default; editable variant library.
-node tools/export-look-variants.mjs --spec looks.json --out look-review.glb
+node tools/export/export-look-variants.mjs --spec looks.json --out look-review.glb
 
 # Directly select a fixed candidate for importers without the variants UI.
-node tools/export-look-variants.mjs --spec looks.json --out rose-review.glb --variant pink
+node tools/export/export-look-variants.mjs --spec looks.json --out rose-review.glb --variant pink
 ```
 
 Import the library GLB in a viewer supporting

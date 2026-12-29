@@ -6,9 +6,9 @@
 //   node mcp/knowledge/ped_traits.mjs --scenes   first reads the scene and mission files out of the game again
 //                                                (about a minute and 2 GB of room, given back afterwards)
 //
-// Reads: data/peds-catalogue-<build>.tsv (made by tools/ped-kits.mjs), one row per outfit of each kit file (packs.rpf, character_kits_streamed): kit
+// Reads: data/peds-catalogue-<build>.tsv (made by tools/data/ped-kits.mjs), one row per outfit of each kit file (packs.rpf, character_kits_streamed): kit
 // key, outfit id, tags, pieces as slot/item/pack/drawable; raw/peds.json (DurtyFree's dump of metapeds.zmt);
-// raw/game/cache/catalogue/ped.json (tools/extract-assets.mjs catalogue); and vicerpf's name list, which names every
+// raw/game/cache/catalogue/ped.json (tools/data/extract-assets.mjs catalogue); and vicerpf's name list, which names every
 // one of the 5,655 drawables the kits use.
 //
 // A kit is known by a 64-bit key and the dump by a 32-bit hash. kitped_definitions.zmt lists each model's outfits under
@@ -72,7 +72,7 @@ function readKits() {
 function nameKeys(wanted, namesFile) {
   const out = new Map();
   for (const line of fs.readFileSync(namesFile, 'latin1').split(/\r?\n/)) {
-    if (!/_(full|alt_\d+)(\.|$)/.test(line)) continue;  // how the drawables' names end; the rest of the million are other files
+    if (!line) continue;  // every name is tried: a few drawables end in "_large" or "_ws01" (3 s for the million)
     const name = line.replace(/\.[^.]*$/, ''), key = modelKey(name).toString(16).toUpperCase().padStart(16, '0');
     if (wanted.has(key)) out.set(key, name);
   }

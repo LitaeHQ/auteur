@@ -5,25 +5,26 @@
 import fs from 'node:fs';
 import { decodePng, comparePixels, tintDirection } from './capture.mjs';
 import { parseColour } from './materials.mjs';
+import { aFile } from '../given.mjs';
 
 export const api = [{
   name: 'vision.colourIn', sig: 'vision.colourIn(picture, box, colour, { minTint = 20, hueDeg = 30 } = {})',
   returns: '{ fraction, matched, pixels, mean: [r, g, b], box, width, height }',
   tags: ['vision', 'picture', 'pixels', 'colour', 'color', 'pink', 'look', 'check the picture', 'screenshot', 'measure', 'verify colour'],
   summary: 'How much of a box of a picture has a colour. picture: what a look callback is given, { saved } or { data } of a PNG, or a PNG file path (shot({ format: "png", save })). box: normalized [left, top, right, bottom], top left origin. colour: a name, "#RRGGBB" or [r, g, b], not a grey. A pixel matches when it is tinted that way by at least minTint (of 255, along the colour\'s direction away from grey) and its hue is within hueDeg degrees. fraction = matched / pixels; mean is the box\'s average colour. It measures encoded pixels, not materials: light, glass and reflections change what a colour looks like, so compare the same box before and after a change (vision.diff) or against an untouched twin rather than against a fixed number.',
-  example: 'const car = await spawn.vehicle("sultan", { inside: false }); await cam.lookAt(car, { distance: 6, angleDeg: 40, height: 1.4 }); const p = await shot({ format: "png", maxWidth: 640, overlay: false, save: "C:/Temp/car.png" }); await cam.release(); return vision.colourIn(p.saved, [0.3, 0.3, 0.7, 0.7], "pink")',
+  example: 'const { outDir } = await capture.status(); const car = await spawn.vehicle("sultan", { inside: false }); await cam.lookAt(car, { distance: 6, angleDeg: 40, height: 1.4 }); const p = await shot({ format: "png", maxWidth: 640, overlay: false, save: outDir + "/colour-car.png" }); await cam.release(); return vision.colourIn(p.saved, [0.3, 0.3, 0.7, 0.7], "pink")',
 }, {
   name: 'vision.diff', sig: 'vision.diff(before, after, box = [0, 0, 1, 1], { threshold = 24, colour } = {})',
   returns: '{ fraction, changed, pixels, changedBox, peak, box }',
   tags: ['vision', 'picture', 'pixels', 'difference', 'changed', 'before and after', 'look', 'restore', 'undo', 'compare pictures'],
   summary: 'How much of a box differs between two pictures of the same size, taken from a camera that did not move. A pixel counts when its largest channel difference is at least threshold (of 255); with colour, only when it gained that colour by at least threshold. changedBox is the rectangle round the dense groups of changed pixels (null when nothing is dense). Use it to see that a change shows where it should (fraction high in the target\'s box, low in a control box) and that an undo brought the picture back (before against restored: fraction near 0). Pictures as in vision.colourIn.',
-  example: 'const a = await shot({ format: "png", maxWidth: 640, overlay: false, save: "C:/Temp/a.png" }); await game.setClock(3, 0); await sleep(2000); const b = await shot({ format: "png", maxWidth: 640, overlay: false, save: "C:/Temp/b.png" }); return vision.diff(a.saved, b.saved)',
+  example: 'const { outDir } = await capture.status(); const a = await shot({ format: "png", maxWidth: 640, overlay: false, save: outDir + "/diff-before.png" }); await game.setClock(3, 0); await sleep(2000); const b = await shot({ format: "png", maxWidth: 640, overlay: false, save: outDir + "/diff-after.png" }); return vision.diff(a.saved, b.saved)',
 }, {
   name: 'vision.tones', sig: 'vision.tones(picture, box = [0, 0, 1, 1])',
   returns: '{ mean: [r, g, b], luma: { p05, median, p95 }, pixels, box }',
   tags: ['vision', 'picture', 'brightness', 'dark', 'exposure', 'tones', 'look'],
   summary: 'Average colour and brightness percentiles (0-255, Rec. 709 luma of the encoded pixels) of a box of a picture: is it dark, bright, washed out. Pictures as in vision.colourIn.',
-  example: 'const p = await shot({ format: "png", maxWidth: 640, save: "C:/Temp/t.png" }); return vision.tones(p.saved, [0, 0, 1, 0.5])',
+  example: 'const { outDir } = await capture.status(); const p = await shot({ format: "png", maxWidth: 640, save: outDir + "/tones.png" }); return vision.tones(p.saved, [0, 0, 1, 0.5])',
 }];
 
 export function install({ GtaError }) {
@@ -40,7 +41,7 @@ export function install({ GtaError }) {
       cache.set(picture, d);
       return d;
     }
-    if (typeof picture === 'string') png = fs.readFileSync(picture);
+    if (typeof picture === 'string') png = fs.readFileSync(aFile(picture, 'vision', 'a PNG file, as shot({ format: "png", save }) writes', GtaError));
     else if (picture && typeof picture === 'object') {
       if (picture.error) throw new GtaError(`vision: there is no picture (${picture.error})`);
       if (picture.mimeType && picture.mimeType !== 'image/png' && !/\.png$/i.test(picture.saved || '')) throw new GtaError('vision: the picture is not a PNG. Take it with shot({ format: "png", save }), or use the picture a look callback is given.');

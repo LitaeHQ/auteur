@@ -25,7 +25,7 @@ export const api = [
     summary: 'People around the player (or the peds given) start fighting each other in pairs. Answers with how many are really fighting a moment later.', example: 'await spawn.peds("a_m_x_aa_activewear_casual_mixed_mid_00", 4); return await world.brawl({ radius: 40, max: 10 })' },
 ];
 
-export function install({ op, calls, call1, handleOf, sleep, until, cond, point, me, GtaError, Entity, Ped, round, globals }) {
+export function install({ op, calls, call1, handleOf, sleep, until, cond, condOf, holds, point, me, GtaError, Entity, Ped, round, globals }) {
   const HOLD = 'law:hold', POP = 'world:population';
   const one = async (name, ...args) => await call1(name, ...args);
   const stars = async () => Number(await one('GET_PLAYER_WANTED_LEVEL', me)) || 0;
@@ -39,8 +39,9 @@ export function install({ op, calls, call1, handleOf, sleep, until, cond, point,
     for (let i = 0; i < 5; i++) {
       const car = await me.vehicle().catch(() => null);
       await calls([{ name: '_ABSOLVE_PED_CRIMES', args: [me, 0, me] }, ...(car ? [{ name: '_ABSOLVE_PED_CRIMES', args: [car, 0, me] }] : [])]).catch(() => {});
-      await sleep(i ? 400 : 150);
-      now = await law.status();
+      // The first time that is there within a few frames: seen twice, or looked at for 200 ms. After that the game needs its time.
+      if (i) await sleep(400);
+      for (let t0 = Date.now(), good = 0; good < 2 && (good || !now || !i && Date.now() - t0 < 200);) { now = await law.status(); good = now.known && !Object.values(now.known).some(Boolean) ? good + 1 : 0; if (i) break; }
       if (!now.known) continue;  // not read: tried again, and nothing is closed on a guess
       if (!Object.values(now.known).some(Boolean)) break;
       // The first incident of a session has the number 0; -1 is none.
@@ -50,6 +51,8 @@ export function install({ op, calls, call1, handleOf, sleep, until, cond, point,
         if (!owned) await one('DELETE_INCIDENT', id).catch(() => {});
       }
     }
+    // What the last round struck off or closed is looked at too: the game takes up to a second and a half over an incident that was open.
+    for (const t0 = Date.now(); !owned && now.known && Object.values(now.known).some(Boolean) && Date.now() - t0 < 2500;) { await sleep(150); now = await law.status(); }
     return { known: now.known, incident: now.incident, owned: owned && now.incident, still: Object.keys(now.known ?? {}).filter(k => now.known[k]) };
   };
 
@@ -65,19 +68,20 @@ export function install({ op, calls, call1, handleOf, sleep, until, cond, point,
     },
     async setWanted(want, { hold = false, seconds = 600, remembered = false } = {}) {
       if (!Number.isInteger(want) || want < 0 || want > 6) throw new GtaError('law.setWanted(stars): a whole number, 0 to 6.');
-      await stopJob(HOLD);
-      const before = await stars();
-      const max = Number(await one('GET_MAX_WANTED_LEVEL'));
-      if (want < before) await one('CLEAR_PLAYER_WANTED_LEVEL', me);
-      if (want > 0) {
-        if (max < want) await one('SET_MAX_WANTED_LEVEL', want);
-        if (want > (want < before ? 0 : before)) await one('VI_RAISE_PLAYER_WANTED_LEVEL', me, want);
-      }
-      await until.native(['GET_PLAYER_WANTED_LEVEL', me], '==', want, { timeout: 3000, soft: true });
-      let now = await stars();
+      // A hold that runs ends first: its end puts the limit back that is read here. Ending the watch over earlier stars says nothing where the
+      // addon has none yet.
+      const [ended] = await Promise.all([op('late.stars', {}).then(r => r.endedMsAgo ?? Infinity, () => 0), op('late.watch', { key: 'law.stars' }).catch(() => {}), stopJob(HOLD)]);
+      const [before, max] = await Promise.all([stars(), one('GET_MAX_WANTED_LEVEL').then(Number)]);
+      const give = [...(want < before ? [{ name: 'CLEAR_PLAYER_WANTED_LEVEL', args: [me] }] : []), ...(want > 0 && max < want ? [{ name: 'SET_MAX_WANTED_LEVEL', args: [want] }] : []),
+        ...(want > 0 && want > (want < before ? 0 : before) ? [{ name: 'VI_RAISE_PLAYER_WANTED_LEVEL', args: [me, want] }] : [])];
+      const stand = condOf(['GET_PLAYER_WANTED_LEVEL', me], '==', want), stood = await holds(give, [stand], { timeout: 3000, frames: 3 });
+      let now = stood.ok ? want : await stars();
+      // No police visit lately: the stars stay. They are watched a while longer all the same, and a notice says when they went.
+      const sure = stood.ok && want > 0 && !before && ended > 5000 && await op('late.watch', { key: 'law.stars', ms: 1500, conds: [stand],
+        text: `the ${want} star${want === 1 ? '' : 's'} that law.setWanted gave did not last: the game or another script changed them within 1.5 s` }).then(() => true, () => false);
       // Just after another police visit has ended, the game takes new stars away again within a second: they are read once
       // more, and given again while that lasts.
-      for (let i = 0; want > 0 && i < 8; i++) {
+      for (let i = 0; want > 0 && !sure && i < 8; i++) {
         await sleep(700);
         now = await stars();
         if (now) break;
@@ -217,12 +221,11 @@ export function install({ op, calls, call1, handleOf, sleep, until, cond, point,
           if (traffic === 0) { await calls([{ name: 'DISABLE_AMBIENT_ROAD_POPULATION', args: [true, true] }, { name: '_CLEAR_AMBIENT_ROAD_POPULATION', args: [] }]); back.push(['ENABLE_AMBIENT_ROAD_POPULATION']); }
           const job = await globals.game.every(0, list, { name: POP, for: seconds * 1000, ...(back.length ? { onStop: back } : {}) });
           // What the streets hold now, read from where these natives write it. Only the job keeps it there: the game puts its own back every frame.
-          await sleep(150);
           const others = traffic === 0 ? await notReached().catch(() => null) : null, more = others ? { notReached: others } : {};
           const asked = { people, scenarioPeople, traffic, parked }, keys = Object.keys(asked).filter(k => asked[k] !== undefined);
           let now = null, off = keys;
           // Early in a frame the usual can still stand there, so it is looked at a few times.
-          for (let i = 0; i < 6 && off.length; i++) { now = await op('settings.read', { density: true }).catch(() => null); if (!now) break; off = keys.filter(k => Math.abs(now[k] - asked[k]) > 0.02); }
+          for (const t0 = Date.now(); off.length && Date.now() - t0 < 400;) { now = await op('settings.read', { density: true }).catch(() => null); if (!now) break; off = keys.filter(k => Math.abs(now[k] - asked[k]) > 0.02); }
           if (!now) return { holding: true, job: job.name, seconds, ...more, state: 'dispatched' };
           const read = Object.fromEntries(keys.map(k => [k, round(now[k], 2)]));
           return { holding: true, job: job.name, seconds, read, ...more, state: off.length ? 'partial' : 'verified', ...(off.length ? { reason: off.every(k => k === 'scenarioPeople' && asked[k] > 1) ? 'the people at spots laid out for them never go above 1' : `${off.join(' and ')} reads otherwise: a mission or another script holds it` } : {}) };
@@ -247,17 +250,21 @@ export function install({ op, calls, call1, handleOf, sleep, until, cond, point,
           const at = await point(where);
           await one('STOP_FIRE_IN_RANGE', at, radius);
           if (where instanceof Entity) await one('STOP_ENTITY_FIRE', where, true, true).catch(() => {});
-          await sleep(300);
-          const left = Number(await one('GET_NUMBER_OF_FIRES_IN_RANGE', at, radius)), still = where instanceof Entity ? await burning(where, at) : false;
+          let left, still;
+          for (let t0 = Date.now(), good = 0; good < 3 && (good || Date.now() - t0 < 400);) { [left, still] = await Promise.all([one('GET_NUMBER_OF_FIRES_IN_RANGE', at, radius).then(Number), where instanceof Entity ? burning(where, at) : false]); good = left || still ? 0 : good + 1; }
           return { burning: still || left > 0, fires: left, state: !still && !left ? 'verified' : 'partial' };
         },
         async slowMotion(scale = 0.3) {
           if (!(scale >= 0.05 && scale <= 1)) throw new GtaError('world.slowMotion(scale): 0.05 to 1.');
           await one('SET_TIME_SCALE', scale);
-          await sleep(200);
-          const t0 = Date.now(), g0 = Number(await one('GET_GAME_TIMER'));
-          await sleep(500);
-          const g1 = Number(await one('GET_GAME_TIMER')), measured = (g1 - g0) / (Date.now() - t0);
+          // Measured over 0.25 s, and again over 0.6 s where that does not agree: the first stretch may still hold frames of the old speed.
+          let measured;
+          for (const ms of [250, 600]) {
+            const t0 = Date.now(), g0 = Number(await one('GET_GAME_TIMER'));
+            await sleep(ms);
+            measured = (Number(await one('GET_GAME_TIMER')) - g0) / (Date.now() - t0);
+            if (Math.abs(measured - scale) < 0.08) break;
+          }
           return { scale, measured: round(measured, 2), state: Math.abs(measured - scale) < 0.12 ? 'verified' : 'partial' };
         },
         async brawl({ radius = 30, max = 12, peds } = {}) {

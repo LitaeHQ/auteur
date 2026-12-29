@@ -69,7 +69,7 @@ const S = {
   interiorColour: 0x7E462AEC,
 };
 // The outer panels a car can have from another one. Parts out of sight are marked the same way and do not count.
-const PANELS = { 0x15C4CA9B: 'a front fender', 0x32418394: 'a front fender', 0x659DA09B: 'the bonnet', 0xB55E9119: 'the boot lid', 0xE7A4B1F5: 'the front bumper', 0x8D48FD33: 'the rear bumper' };
+const PANELS = { 0x00137DC6: 'the front doors', 0x15C4CA9B: 'a front fender', 0x32418394: 'a front fender', 0x659DA09B: 'the bonnet', 0xB55E9119: 'the boot lid', 0xE7A4B1F5: 'the front bumper', 0x8D48FD33: 'the rear bumper' };
 const TINT_SLOTS = [S.tintFront, S.windscreen, S.tintRear, S.rearWindscreen, S.tint1, S.tint2, S.tint3];
 const LAYERS = { primary: S.primary, secondary: S.secondary, third: S.third, pearlescent: S.third, trim: S.trim };
 
@@ -190,7 +190,7 @@ export const api = [
   { name: 'Vehicle.paint', sig: 'vehicle.paint(colour, { layer = "primary" | "secondary" | "third" | "trim" | "all", exact = false } = {})',
     returns: '{ ok, state, value: { path, asked, metric, layers: [{ layer, slot, item, name, rgb, deltaE, match, alternatives: [{ item, name, rgb, deltaE, match }], before, after, took }], exact?: { colour, stored, inMemory, coatsPainted, bodyPainted, left }, under?: { before, after, fresh, note? }, panels?: [{ slot, name, item }] }, warnings, reason? }',
     tags: ['vehicle', 'paint', 'colour', 'color', 'respray', 'pink', 'primary', 'secondary'], changes: 'vehicle',
-    summary: 'Paint a vehicle a colour: a name ("hot pink", "navy"), "#RRGGBB" or [r, g, b]. The game has no custom RGB paint of its own, so without exact the colour is matched to the nearest of the game\'s catalogue paints for that layer (value.path "nearest-catalogue-paint"; each layer says the paint\'s item, name, rgb (the shop swatch, sRGB), deltaE (CIEDE2000: under 1 invisible, under 5 close, 20+ far off), match in words, and alternatives: the next three nearest; a warning says when the catalogue has nothing close). The paint is fitted as the mod shop fits it (the paint in the slot off, the new one on) and the slot is read back 0.4 s later: state "verified" only when every layer holds the asked paint. "all" paints primary and secondary. Painting the body also takes off the second paint many cars come with under their own: on a worn car it shows through, so that red came out mauve or silver (value.under: what was there, fresh true when it is off, null with a note when the car has no such slot; "partial" when it would not go). A panel from another car (a grey fender on a red car) keeps its own colour: the answer is then "partial", and value.panels and reason name it and how to take it off. To keep a worn look, put that item back with vehicle.fit(value.under.before). A catalogue item hash ("0x...") is fitted as it is. vehicle.paint(0|1|2, "0x...") (layer index, item) is the old form. exact: true (layer "primary" only) gives this one car any RGB, also one no catalogue paint has: the nearest catalogue paint is fitted for its finish (layers[0]) and the addon puts the asked colour in its place each time the game works this car\'s paint out. value.exact holds the colour, how it is stored (linear light, 8 bits a channel, so very dark colours are rounded) and inMemory as read back: "verified" says the body\'s own colour was written and read back, "partial" that a part of the car kept the paint under it (left counts the places). It looks like a catalogue paint of that colour would: light and gloss change it. It lasts while the addon runs (after a reload only until the game next works the paint out), for 32 cars at a time, until anything paints the car again; snapshot() keeps it and restore() paints it again; a save of the game keeps the catalogue paint under it, never the exact colour: that only stands in the renderer\'s buffer. "failed" takes the order back.',
+    summary: 'Paint a vehicle a colour: a name ("hot pink", "navy"), "#RRGGBB" or [r, g, b]. The game has no custom RGB paint of its own, so without exact the colour is matched to the nearest of the game\'s catalogue paints for that layer (value.path "nearest-catalogue-paint"; each layer says the paint\'s item, name, rgb (the shop swatch, sRGB), deltaE (CIEDE2000: under 1 invisible, under 5 close, 20+ far off), match in words, and alternatives: the next three nearest; a warning says when the catalogue has nothing close). The paint is fitted as the mod shop fits it (the paint in the slot off, the new one on) and the slot is read back 0.4 s later: state "verified" only when every layer holds the asked paint. "all" paints primary and secondary. Painting the body also takes off the second paint many cars come with under their own: on a worn car it shows through, so that red came out mauve or silver (value.under: what was there, fresh true when it is off, null with a note when the car has no such slot; "partial" when it would not go). A panel from another car (a grey fender on a red car) keeps its own colour: the answer is then "partial", and value.panels and reason name it and how to take it off. To keep a worn look, put that item back with vehicle.fit(value.under.before). A catalogue item hash ("0x...") is fitted as it is. vehicle.paint(0|1|2, "0x...") (layer index, item) is the old form. exact: true (layer "primary" only) gives this one car any RGB, also one no catalogue paint has: the nearest catalogue paint is fitted for its finish (layers[0]) and the addon puts the asked colour in its place each time the game works this car\'s paint out. value.exact holds the colour, how it is stored (linear light, 8 bits a channel, so very dark colours are rounded) and inMemory as read back: "verified" says the body\'s own colour was written and read back, "partial" that a part of the car kept the paint under it (left counts the places). It looks like a catalogue paint of that colour would: light and gloss change it. It lasts while the addon runs (after a reload only until the game next works the paint out), for 256 cars at a time, until anything paints the car again; snapshot() keeps it and restore() paints it again; a save of the game keeps the catalogue paint under it, never the exact colour: that only stands in the renderer\'s buffer. "failed" takes the order back.',
     example: 'const car = await spawn.vehicle("lowline"); const p = await car.paint("hot pink"); log(p.value.layers[0].name, p.value.layers[0].match); const e = await car.paint("#00FFC0", { exact: true }); return [p.state, e.state, e.value.exact.colour]' },
   { name: 'Vehicle.windowTint', sig: 'vehicle.windowTint(colourOrDarkness)',
     returns: '{ ok, state, value: { asked, path, chosen: { item, name, slot, slotName, darkness, nominal, deltaE | darknessOff, match, took, method, note, landed: [{ slot, slotName, item, name }] }, alternatives: [3 next nearest], removed: [{ slot, slotName, item, name, took }] (for "none"), note }, warnings, reason? }',
@@ -337,32 +337,43 @@ export function install(ctx) {
   function oddPanels(slots, r) {
     const panels = slots.filter(x => x.ownColour && PANELS[num(x.slot)]).map(x => ({ slot: x.slot, name: PANELS[num(x.slot)], item: x.item }));
     if (!panels.length) return r;
-    const why = `${panels.map(x => x.name).join(' and ')} of this car ${panels.length > 1 ? 'are panels' : 'is a panel'} from another car and ${panels.length > 1 ? 'keep' : 'keeps'} another colour: ${panels.map(x => `vehicle.fit("none", { slot: "${x.slot}" })`).join(', ')} puts the car's own back, in the car's paint`;
+    const many = panels.length > 1 || panels[0].name.endsWith('doors');
+    const why = `${panels.map(x => x.name).join(' and ')} of this car ${many ? 'are panels' : 'is a panel'} from another car and ${many ? 'keep' : 'keeps'} another colour: ${panels.map(x => `vehicle.fit("none", { slot: "${x.slot}" })`).join(', ')} puts the car's own back, in the car's paint`;
     return { ...r, state: r.state === 'verified' ? 'partial' : r.state, reason: r.reason ? `${r.reason}; ${why}` : why, value: { ...r.value, panels } };
   }
-  async function freshPaint(vehicle, r0, what) {
-    const slots = await slotsNow(vehicle), was = underOf(slots), r = oddPanels(slots, r0);
+  // The body's fits, and the paint under them off in the same request: `job` holds the car's slots as they were, and gets what became of it.
+  async function fitBody(vehicle, fits, what, job) {
+    const was = job && underOf(job.slots), off = !!was && was !== 'unknown' && num(was) !== 0;
+    if (!off) return await fitRaw(vehicle, fits, what);
+    const r = await fitRaw(vehicle, [...fits, { slot: hx(S.under) }], what), all = r.value.fits || [], mine = all.slice(0, fits.length);
+    job.under = all[fits.length];
+    // One word for the paint that was asked for: whether the one under it went is said beside it (freshPaint).
+    const took = mine.length > 0 && mine.every(f => f.took === true);
+    return { ...r, ...(took ? { ok: true, state: 'verified', reason: undefined } : {}), value: { ...r.value, fits: mine } };
+  }
+  async function freshPaint(vehicle, r0, job) {
+    const slots = job.slots, was = underOf(slots), r = oddPanels(slots, r0);
     // A slot that is not listed was never read as empty, so nothing is said to be off.
     if (!was) return { ...r, value: { ...r.value, under: { before: null, after: null, fresh: null, note: 'this car has no slot for a paint under its own' } } };
     if (was !== 'unknown' && !num(was)) return { ...r, value: { ...r.value, under: { before: null, after: null, fresh: true } } };
-    await fitRaw(vehicle, [{ slot: hx(S.under) }], what);
-    const now = underOf(await slotsNow(vehicle)), fresh = !!now && now !== 'unknown' && !num(now);
+    const now = job.under?.after, fresh = !!job.under && job.under.took === true && !!now && now !== 'unknown' && !num(now);
     const out = { ...r, value: { ...r.value, under: { before: was, after: fresh ? null : now ?? null, fresh } } };
     if (fresh) return out;
     const why = `the paint under it (${was}) could not be taken off: where this car is worn it shows through, so the colour may look pale`;
     return { ...out, state: r.state === 'verified' ? 'partial' : r.state, reason: r.reason ? `${r.reason}; ${why}` : why };
   }
   async function paint(vehicle, colour, opts = {}) {
-    const r = await paintColour(vehicle, colour, opts);
     const body = typeof opts === 'string' ? colour === 0 : ['primary', 'all'].includes(String(opts?.layer ?? 'primary').toLowerCase());
-    return body && r.state !== 'failed' ? await freshPaint(vehicle, r, 'vehicle.paint') : r;
+    const job = body ? { slots: null } : null;
+    const r = await paintColour(vehicle, colour, opts, job);
+    return body && r.state !== 'failed' ? await freshPaint(vehicle, r, job) : r;
   }
-  async function paintColour(vehicle, colour, opts = {}) {
+  async function paintColour(vehicle, colour, opts = {}, job = null) {
     // The old form: paint(layerIndex, itemHash).
     if (typeof colour === 'number' && colour >= 0 && colour <= 2 && Number.isInteger(colour) && typeof opts === 'string' && asHash(opts))
-      return await fitRaw(vehicle, [{ item: opts, slot: hx([S.primary, S.secondary, S.third][colour]) }], 'vehicle.paint');
+      { if (job) job.slots = await slotsNow(vehicle); return await fitBody(vehicle, [{ item: opts, slot: hx([S.primary, S.secondary, S.third][colour]) }], 'vehicle.paint', job); }
     const { layer = 'primary', exact = false } = opts || {};
-    if (exact) return await paintExact(vehicle, colour, layer);
+    if (exact) return await paintExact(vehicle, colour, layer, job);
     const layerList = layer === 'all' ? ['primary', 'secondary'] : [String(layer).toLowerCase()];
     for (const l of layerList) if (!LAYERS[l]) throw new GtaError(`vehicle.paint: layer "${layer}" is not one of primary, secondary, third, trim, all.`);
     const direct = asHash(colour);
@@ -371,7 +382,8 @@ export function install(ctx) {
     const plan = [], warnings = [];
     const paintLayers = layerList.filter(l => l !== 'trim');
     const want = [...new Set(paintLayers.flatMap(l => (LAYERS[l] === S.secondary ? [S.secondary, S.secondaryAlt] : [LAYERS[l]])))];
-    const { lists } = !direct && want.length ? await paintsIn(want, 'vehicle.paint') : { lists: {} };
+    const [{ lists }, slotsWere, own] = await Promise.all([!direct && want.length ? paintsIn(want, 'vehicle.paint') : { lists: {} }, job && slotsNow(vehicle), layerList.includes('primary') && hasOwn(vehicle, 'vehicle.paint')]);
+    if (job) job.slots = slotsWere;
     for (const l of layerList) {
       const slot = LAYERS[l];
       if (direct) { plan.push({ layer: l, slot, item: direct }); continue; }
@@ -386,8 +398,8 @@ export function install(ctx) {
       plan.push({ layer: l, slot: used, ...list[0], alternatives: list.slice(1) });
     }
     if (!plan.length) throw new GtaError(`vehicle.paint: the game's catalogue has no paint for ${layerList.join(' / ')} (${warnings.join('; ')}).`);
-    const had = plan.some(p => p.slot === S.primary) && await dropOwn(vehicle, 'vehicle.paint');
-    const r = await fitRaw(vehicle, plan.map(p => ({ item: p.item, slot: hx(p.slot) })), 'vehicle.paint');
+    const had = own && plan.some(p => p.slot === S.primary) && await dropOwn(vehicle, 'vehicle.paint');
+    const r = await fitBody(vehicle, plan.map(p => ({ item: p.item, slot: hx(p.slot) })), 'vehicle.paint', job);
     if (had) await workedOutAgain(vehicle, 'vehicle.paint');
     const fits = r.value.fits || [];
     const layers = plan.map((p, i) => ({ layer: p.layer, slot: hx(p.slot), item: p.item, name: p.name || partName(p.item), rgb: p.rgb || null,
@@ -410,10 +422,10 @@ export function install(ctx) {
   // car (engine/paint.cpp). The game works it out when a paint is fitted, so one is always fitted: another first, when
   // the nearest is on the car already.
   const ownPaint = async (vehicle, what, params) => await ask(what, 'paint.exact', { vehicle: await handleOf(vehicle), ...params });
-  async function refit(vehicle, item, other, what) {
-    const now = (await inspect(vehicle, { parts: false })).value.slots?.find(x => num(x.slot) === S.primary)?.item;
+  async function refit(vehicle, item, other, what, job) {
+    const now = (job?.slots ?? await slotsNow(vehicle)).find(x => num(x.slot) === S.primary)?.item;
     if (now && num(now) === num(item)) await fitRaw(vehicle, [{ item: other, slot: hx(S.primary) }], what);
-    return await fitRaw(vehicle, [{ item, slot: hx(S.primary) }], what);
+    return await fitBody(vehicle, [{ item, slot: hx(S.primary) }], what, job);
   }
   // Read when the game has worked the paint out since: up to 3 s, for it only does that for a car near the player.
   async function settledPaint(vehicle, what, done) {
@@ -421,13 +433,14 @@ export function install(ctx) {
     for (const t0 = Date.now(); ;) {
       r = await ownPaint(vehicle, what, { do: 'read' });
       if (done(r.value) || Date.now() - t0 > 3000) return r;
-      await ctx.sleep(100);
+      await ctx.sleep(20);
     }
   }
+  const hasOwn = async (vehicle, what) => { try { return !!(await ownPaint(vehicle, what, { do: 'read' })).value.own; } catch (e) { if (/unsupported|unknown op/i.test(e.message)) return false; throw e; } };
   // Lets a colour of one's own go: the paint in the slot shows once the game works it out again. Says whether there was one.
   async function dropOwn(vehicle, what) {
     try {
-      if (!(await ownPaint(vehicle, what, { do: 'read' })).value.own) return false;
+      if (!await hasOwn(vehicle, what)) return false;
       await ownPaint(vehicle, what, { do: 'clear' });
       return true;
     } catch (e) { if (/unsupported|unknown op/i.test(e.message)) return false; throw e; }
@@ -439,20 +452,22 @@ export function install(ctx) {
     const { lists } = await paintsIn([S.primary], what), other = (lists[S.primary] || []).find(p => num(p.item) !== num(now));
     if (other) await refit(vehicle, now, other.item, what);
   }
-  async function paintExact(vehicle, colour, layer) {
+  async function paintExact(vehicle, colour, layer, job) {
     const what = 'vehicle.paint';
     if (layer !== 'primary') throw new GtaError(`${what}: { exact: true } is for the body paint (layer "primary"), not "${layer}".`);
     const parsed = parseColour(colour);
     if (!parsed) throw new GtaError(`${what}: "${colour}" is not a colour: use a name, "#RRGGBB" or [r, g, b].`);
-    const { lists } = await paintsIn([S.primary], what), near = rank(lists[S.primary], parsed.rgb, lists[S.primary].length);
+    const [{ lists }, slotsWere] = await Promise.all([paintsIn([S.primary], what), slotsNow(vehicle)]), near = rank(lists[S.primary], parsed.rgb, lists[S.primary].length);
     // The base gives the finish, and its colour tells its coats from the car's other materials: no dark one, as rubber
     // and plastic are dark too.
     const base = near.find(p => Math.max(...hexToRgb(p.rgb.slice(1))) >= 96) ?? near[0], other = near.find(p => p.item !== base.item && p.rgb !== base.rgb);
     if (!base || !other) throw new GtaError(`${what}: the game's paint catalogue could not be read.`);
+    // Without a job (a snapshot put back) the paint under it is the snapshot's own business.
+    if (job) job.slots = slotsWere;
     let fit, r, held = false;
     try {
       await ownPaint(vehicle, what, { do: 'set', rgb: parsed.rgb, over: hexToRgb(base.rgb.slice(1)) });
-      fit = await refit(vehicle, base.item, other.item, what);
+      fit = await refit(vehicle, base.item, other.item, what, job);
       r = await settledPaint(vehicle, what, v => v.inMemory.length > 0);
       // Until it is kept the order lapses by itself (15 s): a script that ends here leaves nothing behind.
       held = r.value.coatsPainted > 0 && r.value.matching > 0 && (await ownPaint(vehicle, what, { do: 'keep' })).value.own === true;
@@ -708,8 +723,9 @@ export function install(ctx) {
           const p = parseColour(colour);
           if (!p) throw new GtaError(`vehicle.setColour: "${colour}" is not a colour.`);
           const c = await chooseByColour(this, s, p.rgb, 'vehicle.setColour');
-          const r = await fitRaw(this, [{ item: c.item, slot: hx(s) }], 'vehicle.setColour'), out = { ...r, value: { ...r.value, choice: c } };
-          return s === S.primary && r.state !== 'failed' ? await freshPaint(this, out, 'vehicle.setColour') : out;
+          const job = s === S.primary ? { slots: await slotsNow(this) } : null;
+          const r = await fitBody(this, [{ item: c.item, slot: hx(s) }], 'vehicle.setColour', job), out = { ...r, value: { ...r.value, choice: c } };
+          return job && r.state !== 'failed' ? await freshPaint(this, out, job) : out;
         },
         async fit(part, opts) { return await fitParts(this, part, opts); },
         async removePart(x) { return await removePart(this, x); },
@@ -773,10 +789,12 @@ export function install(ctx) {
 const SIM = 'const car = await spawn.vehicle("emerus", { inside: false, keepPrevious: true });';
 // Two equal cars side by side in the sun, seen from a camera that stands still; A and B are boxes on their doors' paint.
 // A car may come with a panel from another car, and a paint is then "partial": the checks of other things take it off.
-const OWN_PANELS = `const ownPanels = async car => { for (const slot of ["0x15C4CA9B", "0x32418394", "0x659DA09B", "0xB55E9119"]) await car.fit("none", { slot }); };`;
+const OWN_PANELS = `const ownPanels = async car => { for (const slot of ["0x00137DC6", "0x15C4CA9B", "0x32418394", "0x659DA09B", "0xB55E9119", "0xE7A4B1F5", "0x8D48FD33"]) await car.fit("none", { slot }); };`;
 const PAIR = `${OWN_PANELS}
-const p0 = await me.pos(); if (Math.hypot(p0[0] + 3118.5, p0[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); await sleep(4000); }
-const was0 = await game.clock(); await game.setClock(12, 0); const p = await me.pos();
+// In a place the game has only just loaded the light still settles: the first picture counts once the next one is like it.
+const settled = async still => { let was = await still("own"); for (let i = 0; ; i++) { await sleep(700); const now = await still("own" + (i % 2)); if (i > 7 || [[0.66, 0.5, 0.69, 0.54], [0.485, 0.56, 0.535, 0.6]].every(x => vision.diff(was, now, x, { threshold: 12 }).fraction < 0.05)) return now; was = now; } };
+const p0 = await me.pos(); if (Math.hypot(p0[0] + 3118.5, p0[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); }
+const was0 = await game.clock(); await game.setClock(12, 0); await cam.steady(); const p = await me.pos();
 const a = await spawn.vehicle("buffalo", { inside: false, at: [p[0] + 2, p[1] + 16, p[2]], heading: 20 }), b = await spawn.vehicle("buffalo", { inside: false, at: [p[0] + 7, p[1] + 16, p[2]], heading: 20 });
 await ownPanels(a); await ownPanels(b);
 const dir = (await capture.status()).outDir, tone = (s, box) => vision.tones(s, box).mean.map(Math.round);
@@ -786,7 +804,7 @@ const A = [0.325, 0.71, 0.42, 0.742], B = [0.72, 0.606, 0.775, 0.63]; // the sun
 const done = async () => { await cam.release().catch(() => {}); await a.delete(); await b.delete(); await game.setClock(was0.hours, was0.minutes); };`;
 export const checks = [
   { name: 'garage: customs lists slots, the game tints by name, paints and what is not exposed', in: ['sim'], changes: true,
-    code: `${SIM} const c = await car.customs(); await car.delete(); const own = c.tints.ownSlots.find(x => x.name === "Window Tint (Front)"); log(c.state, c.slots.length, JSON.stringify(c.paints.primary && c.paints.primary.palette && c.paints.primary.palette.pink), c.tints.options.map(o => o.name + " " + o.darkness).join(","), JSON.stringify(own)); return c.slots.length >= 9 && own && own.colourData === false && c.tints.options.some(o => o.name === "Pink" && o.hue === "pink") && c.tints.options.some(o => o.name === "5% Black" && o.darkness === 0.95) && !c.tints.options.some(o => /Pink Tint/.test(o.name)) && c.paints.primary.count === 6 && c.paints.primary.palette.pink && c.properties.windowTint.exposed === true && c.properties.livery.exposed === false && /neon/i.test(c.notExposed.neon) && c.presets.length === 3` },
+    code: `${SIM} const c = await car.customs(); await car.delete(); const own = c.tints.ownSlots.find(x => x.name === "Window Tint (Front)"); log(c.state, c.slots.length, JSON.stringify(c.paints.primary && c.paints.primary.palette && c.paints.primary.palette.pink), c.tints.options.map(o => o.name + " " + o.darkness).join(","), JSON.stringify(own)); return c.slots.length >= 9 && own && own.colourData === false && c.tints.options.some(o => o.name === "Pink" && o.hue === "pink") && c.tints.options.some(o => o.name === "5% Black" && o.darkness === 0.95) && !c.tints.options.some(o => /Pink Tint/.test(o.name)) && c.paints.primary.count === 8 && c.paints.primary.palette.pink && c.properties.windowTint.exposed === true && c.properties.livery.exposed === false && /neon/i.test(c.notExposed.neon) && c.presets.length === 3` },
   { name: 'garage: paint by a colour name picks the nearest paint and reads it back', in: ['sim'], changes: true,
     code: `${SIM} const p = await car.paint("deep pink"); const back = (await car.parts()).value.parts.find(x => x.slot === "0xFDB508CB"); await car.delete(); const l = p.value.layers[0]; log(p.state, p.value.path, l.item, l.deltaE, l.match, back && back.item); return p.state === "verified" && p.value.path === "nearest-catalogue-paint" && l.item === "0xC1000002" && l.took === true && l.after === "0xC1000002" && back.item === "0xC1000002" && typeof l.deltaE === "number" && /custom RGB/.test(p.value.why)` },
   { name: 'garage: hex and secondary layer, and a non-colour is refused with the forms to use', in: ['sim'], changes: true,
@@ -799,8 +817,8 @@ export const checks = [
     code: `${SIM} const ps = await car.presets(); const a = await car.applyPreset("0x90000003"); await car.delete(); log(ps.value.presets.length, a.state, a.value.kitBefore, a.value.kitAfter, JSON.stringify(a.value.added)); return ps.value.presets.length === 3 && a.state === "verified" && a.value.kitBefore === "0xA547B790" && a.value.kitAfter === "0x5542604E" && a.value.added.includes("0xE1000003")` },
   { name: 'garage: snapshot and restore put paint, tint and parts back', in: ['sim'], changes: true,
     code: `${SIM} const s = await car.snapshot(); await car.paint("hot pink"); await car.windowTint("blue"); await car.fit("0xE1000009"); const r = await car.restore(s.value.snapshot); const after = await car.snapshot(); await car.delete(); const a = after.value.snapshot.slots, b = s.value.snapshot.slots; log(r.state, r.value.took, r.value.missed, JSON.stringify(r.value.removedLoose), JSON.stringify(a)); return r.state === "verified" && JSON.stringify(a) === JSON.stringify(b) && after.value.snapshot.parts.length === s.value.snapshot.parts.length` },
-  { name: 'garage: dirt says in the simulator that nothing reads it back, and clamps to 0..1', in: ['sim'], changes: true,
-    code: `${SIM} const d = await car.dirt(20); await car.delete(); log(d.state, d.reason, JSON.stringify(d.warnings)); return d.state === "dispatched" && d.value.level === 1 && /no GET_VEHICLE_DIRT_LEVEL/.test(d.reason) && d.warnings.some(w => /clamped/.test(w))` },
+  { name: 'garage: dirt is read back in the simulator, and clamps to 0..1', in: ['sim'], changes: true,
+    code: `${SIM} const d = await car.dirt(20); await car.delete(); log(d.state, d.reason, JSON.stringify(d.warnings)); return d.state === "verified" && d.value.level === 1 && d.warnings.some(w => /clamped/.test(w))` },
   { name: 'garage: colour lookup, setColour and wheels work in the simulator', in: ['sim'], changes: true,
     code: `${SIM} const gc = await garage.colour("hot pink"); const sc = await car.setColour("0xFDB508CB", "deep pink"); const wh = await car.wheels("0xD1000002"); await car.delete(); log(gc.path, sc.state, wh.state); return gc.nearest.length > 0 && sc.state === "verified" && wh.state === "verified"` },
 
@@ -840,7 +858,7 @@ const tones = s => PANELS.flatMap(b => vision.tones(s, b).mean), away = (x, y) =
 // Kept as files; only the three colours are attached, as a script can attach twelve pictures.
 const still = async (n, attach = false) => { await sleep(500); return (await shot({ format: "png", maxWidth: 960, overlay: false, fresh: true, attach, save: dir + "/garage-" + n + ".png" })).saved; };
 try {
-  await game.weather("SUNNY", { transitionS: 0, freeze: true }); await game.setClock(12, 0);
+  await game.weather("SUNNY", { transitionS: 0, freeze: true }); await game.setClock(12, 0); await cam.steady();
   await a.paint("white"); await b.paint("white"); await a.dirt(0); await b.dirt(0); await look(); await sleep(1500);
   const white = await still("white"), same = {}, own = {};
   // A strong catalogue paint, then the same RGB written over an unrelated yellow one, then the paint again. The light
@@ -915,62 +933,68 @@ try {
   await expect("a snapshot without one takes it off and says so", gone === false && p.warnings.some(w => /exact colour/.test(w)));
   return true;
 } finally { await car.delete(); }` },
-  { name: 'game: forty cars take and give back a place for an exact colour, 32 hold one at a time, and a deleted car frees its place', in: ['game'], changes: true,
-    code: `const p0 = await me.pos(); if (Math.hypot(p0[0] + 3118.5, p0[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); await sleep(4000); }
+  { name: 'game: forty cars hold an exact colour at the same time, and a deleted or cleared car frees its place', in: ['game'], changes: true,
+    code: `const p0 = await me.pos(); if (Math.hypot(p0[0] + 3118.5, p0[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); }
 const p = await me.pos(), cars = [], took = [];
-const take = async car => { try { await garage.raw("paint.exact", car, { do: "set", rgb: [0, 255, 192], over: [1, 2, 3] }); return (await garage.raw("paint.exact", car, { do: "keep" })).own; } catch (e) { return e.message; } };
+const take = async car => { try { await garage.raw("paint.exact", car, { do: "set", rgb: [0, 255, 192], over: [1, 2, 3] }); return (await garage.raw("paint.exact", car, { do: "keep" })).own; } catch (e) { return e.message; } }, places = async car => (await garage.raw("paint.exact", car, { do: "read" })).places;
 try {
   // All forty stay in the world: a place is not freed here because its car is gone.
   for (let i = 0; i < 40; i++) {
     const car = await spawn.vehicle("buffalo", { inside: false, at: [p[0] - 14 + 4 * (i % 8), p[1] + 14 + 7 * Math.floor(i / 8), p[2]], heading: 0 });
     cars.push(car); took.push(await take(car)); await garage.raw("paint.exact", car, { do: "clear" });
   }
-  const held = []; for (let i = 0; i < 32; i++) held.push(await take(cars[i]));
-  const refused = await take(cars[32]);
-  await cars[0].delete(); const afterDelete = await take(cars[33]);
-  await garage.raw("paint.exact", cars[1], { do: "clear" }); const afterClear = await take(cars[34]);
+  const none = (await places(cars[0])).taken, held = []; for (const car of cars) held.push(await take(car));
+  const still = (await Promise.all(cars.map(c => garage.raw("paint.exact", c, { do: "read" })))).filter(r => r.own && String(r.colour) === "0,255,192").length, all = await places(cars[0]);
+  await cars[0].delete(); await until(async () => (await places(cars[1])).taken === none + 39, { timeout: 5000 }).catch(() => {}); const afterDelete = (await places(cars[1])).taken;
+  await garage.raw("paint.exact", cars[1], { do: "clear" }); const afterClear = (await places(cars[1])).taken;
   const alive = (await Promise.all(cars.slice(1).map(c => c.exists()))).filter(Boolean).length;
-  log({ took: took.filter(x => x === true).length, firstNo: took.find(x => x !== true), held: held.filter(x => x === true).length, refused, afterDelete, afterClear, alive });
+  log({ took: took.filter(x => x === true).length, firstNo: took.find(x => x !== true), held: held.filter(x => x === true).length, still, none, all, afterDelete, afterClear, alive });
   await expect("all forty living cars get a place, one after the other", took.length === 40 && took.every(x => x === true) && alive === 39);
-  await expect("32 hold one at the same time and the next is refused with the reason", held.every(x => x === true) && /32 vehicles/.test(refused));
-  await expect("deleting one frees its place at once", afterDelete === true);
-  await expect("clearing one frees its place at once", afterClear === true);
+  await expect("all forty hold their colour at the same time, of at least 200 places", held.every(x => x === true) && still === 40 && all.taken === none + 40 && all.of >= 200);
+  await expect("deleting one frees its place", afterDelete === none + 39);
+  await expect("clearing one frees its place at once", afterClear === none + 38);
   return true;
 } finally { for (const c of cars) await c.delete().catch(() => {}); }` },
-  { name: 'game: every body wears the paint that was asked for: eight cars of one model and five models, red and blue, and a faded car does not pass', in: ['game'], changes: true, image: true,
-    code: `const p0 = await me.pos(); if (Math.hypot(p0[0] + 3118.5, p0[1] + 3378.4) > 60) { await me.goto("Boone Speedway"); await sleep(4000); }
+  { name: 'game: every body wears the paint that was asked for: eight cars of one model and five models, red and blue, and a faded car does not pass', in: ['game'], changes: true, image: true, timeoutS: 150,
+    code: `const p0 = await me.pos(); if (Math.hypot(p0[0] + 3118.5, p0[1] + 3378.4) > 60) { await me.goto("Boone Speedway"); }
 const kept = await game.snapshot(), p = await me.pos(), at = [p[0], p[1] + 14, p[2]], dir = (await capture.status()).outDir, UNDER = "0xACE68306", rows = []; let c, k = 0, faded = null;
 // How far the colour in the picture is from the paint, 0..1: each channel's share of the light, so that shade and sun
 // count for little. The middle one of 25 places over the doors: the windows
 // of a low car, the rubber strip of a van and the sand's light on the sill each take in a few of them.
 const lin = v => (v / 255) ** 2.2, share = m => { const l = m.map(lin), n = l[0] + l[1] + l[2] || 1; return l.map(v => v / n); };
-const off = async (n, rgb, attach = false) => {
-  await sleep(600); const s = await shot({ format: "png", maxWidth: 960, overlay: false, fresh: true, attach, save: dir + "/garage-asked-" + String(k++).padStart(2, "0") + "-" + n + ".png" }), want = share(rgb);
+const off = async (n, rgb) => {
+  const s = await shot({ format: "png", maxWidth: 960, overlay: false, fresh: true, attach: false, save: dir + "/garage-asked-" + String(k++).padStart(2, "0") + "-" + n + ".png" }), want = share(rgb);
   const d = [0.5, 0.53, 0.56, 0.585, 0.61].flatMap(y => [0.38, 0.43, 0.48, 0.53, 0.58].map(x => [x, y, x + 0.03, y + 0.02])).map(b => share(vision.tones(s, b).mean).reduce((t, v, i) => t + Math.abs(v - want[i]) / 2, 0)).sort((x, y) => x - y);
   return Math.round(100 * d[12]) / 100;
 };
-const RED = [212, 0, 0], BLUE = [6, 55, 194], hex = c => "#" + c.map(v => v.toString(16).padStart(2, "0")).join("");
+// A car made a moment ago is drawn as the coarse one of the distance until the game has its body, for seconds on a busy
+// computer. So the color is asked for within eight seconds, and how long it took is told. A paint that is not there never passes.
+const shows = async (n, rgb, attach) => { const t0 = Date.now(); let d; do { await sleep(400); await see(); d = await off(n, rgb); if (d > 0.2) k--; } while (d > 0.2 && Date.now() - t0 < 8000); if (d > 0.2) k++; if (attach) await shot({ maxWidth: 960, overlay: false, fresh: true }); waited.push([n, Date.now() - t0, await c.$.IS_VEHICLE_HIGH_DETAIL(), await c.$.IS_VEHICLE_GRAPHICS_READY()]); return d; };
+const waited = [], RED = [212, 0, 0], BLUE = [6, 55, 194], hex = c => "#" + c.map(v => v.toString(16).padStart(2, "0")).join("");
 const see = async () => { const q = await c.pos(); await cam.set({ pos: [q[0] + 5.2, q[1] + 1.9, q[2] + 1.0], target: [q[0], q[1], q[2] + 0.1], fov: 45 }); };
 try {
-  await game.weather("SUNNY", { transitionS: 0, freeze: true }); await game.setClock(12, 0);
+  await game.weather("SUNNY", { transitionS: 0, freeze: true }); await game.setClock(12, 0); await cam.steady();
   const models = [...Array(8).fill("buffalo"), "sultan", "lowline", "bogan", "granger", "minivan"];
   for (const [i, model] of models.entries()) {
     c = await spawn.vehicle(model, { inside: false, at, heading: 20 }); await c.dirt(0); const before = (await c.snapshot()).value.snapshot.slots[UNDER];
-    const r = await c.paint(hex(RED), { layer: "all" }); await see(); const red = await off(model + i + "-red", RED, i > 7);
-    const b = await c.paint(hex(BLUE), { layer: "all" }), blue = await off(model + i + "-blue", BLUE);
+    const r = await c.paint(hex(RED), { layer: "all" }), red = await shows(model + i + "-red", RED, i > 7);
+    const b = await c.paint(hex(BLUE), { layer: "all" }), blue = await shows(model + i + "-blue", BLUE);
     rows.push({ model, before, states: [r.state, b.state], fresh: [r.value.under?.fresh, b.value.under?.fresh], panels: r.value.panels, red, blue });
     // The control: the paint this very car came with under its own, put back. Not every car is worn enough to show it,
     // so the first that does counts.
     if (!faded && before && !/^0x0+$/.test(before)) {
-      await c.fit(before, { slot: UNDER }); const f = await off(model + i + "-as-it-came", BLUE); if (f > blue + 0.1) { faded = { i, model, before, blue, off: f }; await c.paint(hex(BLUE)); faded.again = await off(model + i + "-fresh-again", BLUE); }
+      await c.fit(before, { slot: UNDER }); await sleep(600); const f = await off(model + i + "-as-it-came", BLUE); if (f > 0.2 && f > blue + 0.1) { faded = { i, model, before, blue, off: f }; await c.paint(hex(BLUE)); faded.again = await shows(model + i + "-fresh-again", BLUE); }
     }
     await c.delete(); c = null; await sleep(150);
   }
-  log({ faded, rows }); const cars = rows;
+  log({ faded, rows, waited }); const cars = rows;
   await expect("every paint is verified, with nothing left under it, but for a car that wears a panel from another", cars.every(x => x.states.every(s => s === (x.panels ? "partial" : "verified")) && x.fresh.every(Boolean)));
-  await expect("such a panel is the exception: nine of the thirteen at least are verified", cars.filter(x => !x.panels).length >= 9);
+  // How many of them come with such a panel is the game's own chance: five of thirteen have been seen. Never all of them.
+  await expect("and that is not said of every car: three of the thirteen at least are verified", cars.filter(x => !x.panels).length >= 3);
   await expect("some of them came with a paint under their own", cars.some(x => x.before && !/^0x0+$/.test(x.before)));
-  await expect("red is red on every car", cars.every(x => x.red <= 0.2)); await expect("blue is blue on every car", cars.every(x => x.blue <= 0.2));
+  // The color is measured on the doors: a car whose own answer names its front doors as another car's shows theirs.
+  const own = cars.filter(x => !(x.panels || []).some(q => q.slot === "0x00137DC6"));
+  await expect("red is red on every car", own.every(x => x.red <= 0.2)); await expect("blue is blue on every car", own.every(x => x.blue <= 0.2));
   await expect("with the paint it came with under it again, a car is off, and painting it once more puts that right", !!faded && faded.off > 0.2 && faded.again <= 0.2);
   return true;
 } finally { await cam.release().catch(() => {}); await c?.delete().catch(() => {}); await game.restore(kept); }` },
@@ -980,7 +1004,7 @@ const FENDER = "0x15C4CA9B", still = async n => { await sleep(600); return (awai
 try {
   await a.dirt(0);
   const q = await a.pos(); await cam.set({ pos: [q[0] + 5.2, q[1] + 1.9, q[2] + 1.0], target: [q[0], q[1], q[2] + 0.1], fov: 45 }); await b.setPos([q[0] + 30, q[1], q[2]]);
-  const own = await a.paint("#D40000"), p0 = await still("own"), fit = await a.fit("0xCD671A2F", { slot: FENDER }), odd = await a.paint("#D40000"), p1 = await still("odd");
+  const own = await a.paint("#D40000"), p0 = await settled(still), fit = await a.fit("0xCD671A2F", { slot: FENDER }), odd = await a.paint("#D40000"), p1 = await still("odd");
   await a.fit("none", { slot: FENDER }); const again = await a.paint("#D40000"), p2 = await still("own-again");
   const BOX = [0.66, 0.5, 0.69, 0.54], DOOR = [0.45, 0.56, 0.5, 0.59], moved = (x, y, box) => vision.diff(x, y, box, { threshold: 12 }).fraction;
   const seen = { fender: moved(p0, p1, BOX), door: moved(p0, p1, DOOR), back: moved(p0, p2, BOX) };
@@ -989,6 +1013,23 @@ try {
   await expect("with the other fender the paint is partial, and names the fender", odd.state === "partial" && odd.value.panels.length === 1 && odd.value.panels[0].slot === FENDER && /front fender/.test(odd.reason));
   await expect("the picture agrees: the fender has another colour, the door has not", seen.fender > 0.8 && seen.door < 0.1);
   await expect("with its own fender back it is verified and red again", again.state === "verified" && seen.back < 0.1);
+  return true;
+} finally { await done(); }` },
+  { name: 'game: front doors from another car keep their colour, and the paint says so until the car has its own back', in: ['game'], changes: true, image: true,
+    code: `${PAIR}
+const DOORS = "0x00137DC6", still = async n => { await sleep(600); return (await shot({ format: "png", maxWidth: 960, overlay: false, fresh: true, save: dir + "/garage-doors-" + n + ".png" })).saved; };
+try {
+  await a.dirt(0);
+  const q = await a.pos(); await cam.set({ pos: [q[0] + 5.2, q[1] + 1.9, q[2] + 1.0], target: [q[0], q[1], q[2] + 0.1], fov: 45 }); await b.setPos([q[0] + 30, q[1], q[2]]);
+  const own = await a.paint("#D40000"), p0 = await settled(still), fit = await a.fit("0x4FE9B07D", { slot: DOORS }), odd = await a.paint("#D40000"), p1 = await still("odd");
+  await a.fit("none", { slot: DOORS }); const again = await a.paint("#D40000"), p2 = await still("own-again");
+  const BOX = [0.66, 0.5, 0.69, 0.54], DOOR = [0.485, 0.56, 0.535, 0.6], moved = (x, y, box) => vision.diff(x, y, box, { threshold: 12 }).fraction;
+  const seen = { fender: moved(p0, p1, BOX), door: moved(p0, p1, DOOR), back: moved(p0, p2, DOOR) };
+  log({ own: [own.state, own.value.panels], fit: fit.state, odd: [odd.state, odd.reason, odd.value.panels], again: [again.state, again.value.panels], seen });
+  await expect("the car with its own panels is verified", own.state === "verified" && !own.value.panels);
+  await expect("with the other doors the paint is partial, and names the doors", odd.state === "partial" && odd.value.panels.length === 1 && odd.value.panels[0].slot === DOORS && /the front doors .*are panels/.test(odd.reason));
+  await expect("the picture agrees: the door has another colour, the fender has not", seen.door > 0.8 && seen.fender < 0.1);
+  await expect("with its own doors back it is verified and red again", again.state === "verified" && seen.back < 0.1);
   return true;
 } finally { await done(); }` },
   { name: 'game: dirt is set, read, cleaned and put back on one car, shows in the picture, and its twin keeps its level', in: ['game'], changes: true, image: true,

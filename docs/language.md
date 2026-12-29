@@ -4,15 +4,15 @@
 
 | Tool | |
 |---|---|
-| `help` | An entry's name (`"prefab.build"`, `"until"`) prints that entry in full: options, units, what the answer holds, an example. A goal in the user's words answers with where the player is, the records and figures that fit, the calls, the game's own scripts about it and known limits. An area (`"vehicles"`, `"people"`, `"world"`, `"screen"`, `"game"`...) or a namespace (`"law"`) lists its calls with a line each; `"production"` the offline planning tools; `"all"` the whole reference. With nothing: every call by name. |
-| `run` | Run a GTA-language script: look up, act, wait for the outcome, check, in one call. `background` keeps one running. |
+| `help` | An entry's name (`"prefab.build"`, `"until"`) prints that entry in full: options, units, what the answer holds, an example. A goal in the user's words answers with where the player is, the records and figures that fit, one script for all its steps where it can write it, the calls, the game's own scripts about it and known limits. An area (`"vehicles"`, `"people"`, `"world"`, `"screen"`, `"game"`...) or a namespace (`"law"`) lists its calls with a line each; `"production"` the offline planning tools; `"all"` the whole reference. With nothing: every call by name. `[no game needed]` marks what answers with the game closed. |
+| `run` | Run a GTA-language script: look up, act, wait for the outcome, check, in one call. `background` keeps one running, `stay` also without the agent ([how](resident.md)). |
 | `find` | One search over everything by words (`vehicle`, `weapon`, `ped`, `place`, `interior`, `clothing`, `animation`, `object`, `native`, `api`, `example`, `script`, `clip`, `wiki`...). |
 | `status` | Whether the game answers, the player, what is nearby, jobs, routines, the knowledge base. When the game is gone or not answering: see [When the game goes away](#when-the-game-goes-away). |
 | `capabilities` | What the running addon provides on this game build (`available`, `level`, build compatibility, reasons). |
 | `inspect` | An entity, the player, a group, the ledger, MetaPed components, appearance policies, activities, active operations. |
 | `probe` | Plan and run bounded, guarded, audited capability experiments. |
 | `record` | Start, inspect or stop an operation and ViceHook trace capture. |
-| `screenshot`, `wiki`, `routines` | A picture of the game, the local wiki mirror, background scripts. |
+| `screenshot`, `wiki`, `routines` | A picture of the game, the local wiki mirror, what goes on by itself. |
 
 ## How the language is put together
 
@@ -29,11 +29,73 @@ node -e "import('./mcp/instructions.mjs').then(m => console.log(m.instructions()
 ```
 
 What an agent is told on connecting is written in order of need, because clients cut it at different lengths: how to
-work and how to find anything stands in the first 2,000 characters, then come the calls by name, then what costs
-sessions when it is not known. `mcp/lang/areas.mjs` divides the language into the areas of the card and tells the calls
+work, how to find anything and every area with its main calls stand in the first 2,000 characters; within 4,000 come the
+rules that cost sessions when they are not known and the calls used most (`shortCard()`); `help` gives the rest. `mcp/lang/areas.mjs` divides the language into the areas of the card and tells the calls
 that act on the game from the planning tools; `mcp/knowledge/api_search.mjs` ranks calls for a goal in a player's words
-(`help`, and `find` with kind `api`). `node tools/check-discovery.mjs` measures it on seven sets of requests. The last
-set was written before the ranking was last changed and measured once afterwards: the right call was named for 34 of 40.
+(`help`, and `find` with kind `api`). It compares ideas, not words: `mcp/knowledge/everyday.mjs` reads a request, and every
+phrase, tag and first sentence of the reference, as the same few ideas (what is done, to what kind of thing), after typing
+errors, idioms and six other languages (`languages.mjs`) are put into plain English. A request of several steps is taken apart
+and answered with the call of each step in the order they are needed. What the game cannot do is said first, with what comes
+near (`cannot.mjs`: only limits that are shown). A planning tool that only shares a word with a goal stands behind the calls
+that act on the game, or on a line of its own; it comes first when the goal asks for planning or review, or names it.
+
+The answer of `help` is made so that one is enough. First what the game cannot do; then what has no call of its own but is known
+to be done, or not, by a native (`ways.mjs`, said to be untried); for "every time X, do Y" the whole pattern with its condition
+(`triggers.mjs`); the names the game has for things in the request; then the leading calls in full with an example, the others in
+one line each, and the calls often needed beside them. When it only guesses it says so and names every call, area by area:
+whoever asks picks better from that than from a guess. A text that is cut ends in "..." and goes on in `help("name")`; one without is complete. Several names in one lookup are each answered in full (`help("Ped.follow, sound.play")`, with the
+closest calls for one that does not exist), and `find("wedding cake; van")` looks for several things. Names and words to search for go
+in one lookup too: `help("Ped.follow, sound.play; wedding cake")`.
+
+A request that asks for something to be done is answered with one script (`mcp/lang/recipe/`): who and what it names is made or looked up
+once and used on, a step that takes time is waited for, a question is answered by the call that reads it, and `check()` stands at the
+end for every step. `writers.mjs` says for each call how its arguments are read from the words, `cast.mjs` who "he" and "the car" are,
+`film.mjs` and `whole.mjs` when `film.take`, `mission.play` or `anim.compose` takes the request whole. A step it is not sure of stays
+open in its place (`// HERE: ...`) with the calls it could be. A new call gets its place in such scripts with a writer; one without is
+written from its own example, when its words fit well. `node tools/check/check-recipes.mjs` plays the scripts for the lists of requests
+in the simulator (`--every 4` for a quick look, `--again` for those that failed last).
+`node tools/check/check-script-harm.mjs` reads every script help can write, for the lists, for sentences that only speak of it and from every example,
+and fails when one moves the story, saves or restores, clears or deletes what it did not make, gives stars, kills or takes money unasked.
+
+A new call is found by its own tags and the first sentence of its text: `tools/tests/player-asks.test.mjs` fails when one is
+not. Give it tags that say what it does ("lock the door"), and in `mcp/knowledge/asks.mjs` a few ways players ask for it.
+`node tools/check/check-player-asks.mjs --why "a request"` shows how a request is read and what it is like.
+
+Measured without a game: `check-player-asks.mjs` (300 requests the way players type them, half of them held back: there the
+call is in the first three for 95 % and in the first five for 96 %; for 518 requests written afterwards, at the first try, for
+85 % and 88 %, where the ranking before it reached 55 % and 61 %), `check-discovery.mjs` (seven older sets) and
+`check-plain-goals.mjs` (72 goals over every area).
+
+Those compare word lists. `check-lookups.mjs` asks fresh agents instead: they have the server's instructions, `help` and `find`,
+no game and no files, and name the calls for requests they have never seen (`lookup-requests.mjs`, a new list for each round). It
+counts how often they are right, how many lookups they made, and after how many the calls had been shown to them.
+Three lists they saw for the first time (327 requests, 36 agents, labelled before the run): right for 93 %; 52 % within two lookups in all,
+where the help before this reached 15 % on a list of its own; for 90 % the calls were known after two, and the rest was making sure (2.7 lookups each
+instead of 5.4). What is left is mostly things the game does not have (a corduroy suit), refused with what comes near.
+An eighth list (118 requests, 12 agents, December 29, labelled before the run): right for 94 %, within two lookups in all 65 %, the calls known after one
+lookup for 85 % and after two for 92 %; 1 of 90 possible requests refused, 7 of 8 impossible ones refused.
+A ninth list, after what the eighth showed had been repaired (99 requests, a third of them wishes of several steps, labelled before the run): right for 87 %,
+within two lookups in all 49 %, the calls known after one lookup for 78 % and after two for 86 %; 1 of 66 possible requests refused, 7 of 8 impossible
+ones refused. Several steps were right for 24 of 33, everything else for 62 of 66: a step that is left out is what goes wrong most.
+A tenth list (172 requests, 91 of several steps, labelled before the run): right for 90 %, within two lookups in all 73 %, several
+steps right for 84 %, 1 of 141 possible requests refused. An eleventh, after what the tenth showed had been repaired (182 requests, 104
+of several steps, labelled before the run, and not used for repairs): right for 91 % (166), within two lookups in all 79 % (144), the
+calls known after one lookup for 86 % and after two for 91 %; several steps right for 88 % (91), 4 of 127 possible requests refused, 3 of 3
+impossible ones refused. Its labels allow more calls that do the same thing than those of the tenth do, so the two are not quite one scale.
+A twelfth list (184 requests, 151 of several steps, written and labelled by fresh agents, not seen by whoever repaired help): right for 94 %
+(173), within two lookups in all 72 % (133), the calls known after one lookup for 78 % and after two for 93 %; several steps right for 93 %
+(140 of 151). Its labels take "it cannot be done" as right beside calls in half of the requests, those of the eleventh in under a third: 25
+answers were right that way, 16 in the eleventh. Of the answers that name calls 93 % were right, as in the eleventh (92 %), so on one scale
+the two lists are about level.
+Playing as a stranger counted as impossible in the eighth and ninth list; since `me.become` it is not, and the lists say so from now on.
+
+`help` and `find` are globals of a script too, with the answers of the tools:
+
+```js
+return await help("make it rain")
+```
+
+A name that does not exist is answered with the few calls closest to it and how to search.
 
 Rules that hold in every call: angles are degrees and distances metres; positions are `[x, y, z]` in the world;
 headings count counter-clockwise from north. The game's raw natives are not so uniform: `native.info(name)` gives
@@ -90,7 +152,8 @@ const r = await me.goto("VCIA Central Terminal"); return [r.surface, r.surfaceZ,
 A script's variables end with it. `entity.name("getaway")` and `entity.tag("cast")` mark what a later script will
 want; `entity("getaway")` and `world.find({ kind, tag, near })` get it back; `state.get` / `state.set` keep plain
 values, which every client of the game on the same data folder shares. Names and values survive a reload of the
-plugins for as long as the game process runs.
+plugins for as long as the game process runs. To put a whole scene back as it was, also after a restart of the game,
+use `scene.keep(name)` and `scene.back(name)`: [Try it again from the same scene](scene-state.md).
 
 ```js
 const car = await spawn.vehicle("emerus", { inside: false }); await car.name("getaway");
@@ -208,7 +271,10 @@ const g = await me.give("sticky bomb"); log(g.ammo.after, "of", g.ammo.max); ret
 
 `cam.lookAt`, `cam.closeup`, `cam.set` hold one leased camera that never moves the player. `timeline.start()` plays
 a timed sequence (camera keys, entity moves, cuts, cues) inside the game with no round trip per frame;
-`controller.start()` computes channels each frame from expressions. `shot()` attaches a picture
+`controller.start()` computes channels each frame from expressions. `film.take(shot)` films a shot given as data live with its
+sound, or [frame by frame](film.md) with `{ final: true }`, and with `{ from: take }` only what changed since that take;
+`film.rehearse(shot)` plays it first and says what would go wrong. Underneath is `film.shoot()`: time stands still, every frame is
+read back before its picture is taken. `shot()` attaches a picture
 (`shot({ focus })` aims first: at one entity, a group, a point, or several entities at once, where two are seen
 from square to the line between them and `subjects` says for each where it lands in the frame (`inFrame`, `screen`
 as 0..1 across and down), read from the game before the picture is taken; a focus it cannot use is refused, and a
@@ -270,7 +336,8 @@ started it dies on an error or runs out of time. A script that returns while its
 
 For a quick request use `await anim.perform(me, "hiphop headbobbing")`. It searches local clip names,
 tries up to three candidates and checks playback again after 350 ms. Inspect `attempts` and `selected`.
-Use `anim.clips(words)` to browse, `anim.resolve(words)` for scenarios, and `anim.play(ped, dict, clip)`
+Use `anim.clips("sit at a bar")` to browse: it says of each clip how long it is, whether it loops, which prop goes with
+it and which clips are its partners ([Animation clips](knowledge.md#animation-clips)). Use `anim.resolve(words)` for scenarios, and `anim.play(ped, dict, clip)`
 for a specific pair. The latter also accepts hashes. Set `durationMs`, `blendIn` and `blendOut` (blends in
 seconds) in the fourth argument. `anim.playing` and `anim.stop` take the same first three arguments.
 
@@ -303,6 +370,9 @@ results. Stopping a scenario clears ped tasks. Use idle actors and undo callback
 Cancellation or disconnection can prevent cleanup.
 
 ### Animation layers and rigs (`layers`)
+
+`anim.compose({ who, steps })` makes a whole performance one animation: walk a curve, slow down, turn, sit, get up, wave
+([performances](performances.md)).
 
 `anim.pair(a, b, "handshake", { spacingM, picture })` is two people doing one thing together, in one call. It
 finds the game's own two-person clip pair for the words (one dictionary holding `..._ped_00` and `..._ped_01`,
@@ -383,7 +453,7 @@ ped that ended more than 25 m from where it started. A scene belongs to a game s
 it when you are done.
 
 The optional method miner saves additional names under the ignored `mcp/data/` directory.
-Run `node tools/mine-method-names.mjs --fetch --write` with the game available, then start a new MCP
+Run `node tools/data/mine-method-names.mjs --fetch --write` with the game available, then start a new MCP
 session to load the names. A matching hash is a clue to a method's purpose. Verify the effect separately.
 
 `scripts.methods({ type })` and `scripts.methods({ record })` list methods without a live object.
@@ -442,7 +512,9 @@ const [a, b] = await spawn.peds("a man", 2), [x, y, z] = await me.pos(); await b
 ### Clothes by kind (`wardrobe`)
 
 `wardrobe.wear` takes a piece by name or id, a description ("red dress") or `{ category, type, colour, name, for, ped }`.
-`wardrobe.classes()` lists the 42 kinds; `wardrobe.find` gives the pieces of one, also with the game closed. A piece
+`wardrobe.classes()` lists the 42 kinds; `wardrobe.find` gives the pieces of one, also with the game closed, and knows everyday
+words ("trainers", "woolly hat"). What no shop sells, such as a tie, is answered with the nearest pieces, each with what it is
+`missing`, and with people of the game who wear one. A piece
 counts as on when the person's components hold it, and what the game does not take is returned with the reason.
 `cameOff` lists what the game took off to make room: a shirt can cost the trousers it does not go with.
 `wardrobe.wearing(ped)` gives each piece its class: from the catalogue, or, for what no shop sells, from the part of the
@@ -466,7 +538,7 @@ a push, or with `(await world.door(opening.door)).open()` when it slides, so it 
 `blockedBy` names anything else that stands in an opening one could walk through without it. `me.goto([x, y, z])` picks a safe spot on the ground there.
 
 `world.footing(who)` says whether someone stands well: a floor right under the feet, no wall through the body, no sinking
-or sliding, and a way out on foot by the game's navigation. `tools/survey-arrivals.mjs` asks it at every place and interior.
+or sliding, and a way out on foot by the game's navigation. `tools/data/survey-arrivals.mjs` asks it at every place and interior.
 Where a machine has been surveyed, `me.goto(place)` goes to the point that was found good and answers with `proven`; a
 place nobody can stand at says so, with the reason. `find` shows both. Where the way out is not one on foot, the record's
 `arrivalLeaves` says which it is: `"door opened by door.open()"` (the door beside the point is shut or locked until you call
@@ -553,16 +625,20 @@ for a button. `story.status()` says whether a mission runs, `story.addMoney(n)`,
 `events.next("entered_vehicle")` waits for something the game reports.
 
 `story.missions()` lists what the story offers now (title, id, node, marker, distance) and `story.running()` reads the
-mission that is running from its own script: which one, its stage, the objective on the screen. These change the story
-and need `{ confirm: true }`: `story.start("Lab Fees")` (by title, id or story node: the player is put at its marker),
-`story.pass()`, `story.leave()`, `story.fail()`, `story.skip()` (to its next stage), `story.retry()` (that stage again), `story.restart()`, and `story.jump(node)`, which moves the
-whole story to a beat. Take `const before = await story.snapshot()` first: `story.changes(before)` then says which beats
+mission that is running from its own script: which one, its stage, the objective on the screen. `story.find("the acid lab")`
+finds any mission of the story by what happens in it. These change the story
+and need `{ confirm: true }`: `story.start("Lab Fees")` (by title, id, story node or such words: the player is put at its marker),
+`story.pass()`, `story.leave()`, `story.fail()`, `story.skip()` (to its next stage), `story.retry()` (that stage again), `story.restart()`, and `story.jump("chapter three")`, which moves the
+whole story to a chapter, a mission or a node; `story.way("chapter three")` says first what that would count as played. Take `const before = await story.snapshot()` first: `story.changes(before)` then says which beats
 were done, opened or undone, and what it paid.
 
 A changed story does not get into the save by itself. After `pass`, `skip`, `jump` or a changing `story.flow` line the game
 does not autosave any more, whatever hold ends and whoever disconnects; the answer's `saves` and `story.status().storyChanged`
 say so, and the player is told on the screen when an agent leaves. Starting the game again brings the old story back. To keep
 the change: `story.holdSaves(0, { keepStory: true })`, or the player saves in the pause menu, which is never held.
+
+A mission of your own is data: `mission.play({ title, people, cars, stages })`. `mission.check(data)` walks through all its
+branches before anybody plays it. [Missions](missions.md) has both kinds.
 
 ### Shooting, sides and the player's controls (`gunplay`, `sides`, `controls`)
 
@@ -632,7 +708,9 @@ A watch, a trace and a clip belong to the client that began them and end when it
 
 `game.build()` tells which build of the game runs, whether Auteur has a description of it, and part by part what works
 and why the rest does not. On an unknown build what goes by native number works, what needs the game's own code answers
-`unsupported` with the reason, and `data` says that the clips and scripts are another build's ([new build](new-build.md)).
+`unsupported` with the reason, and `data` says that the clips and scripts are another build's.
+After an update of the game `await game.adapt()` makes Auteur work with it again in one call: it finds the addresses in the game's
+own program, gives them to the addon in the running game and says part by part what is on ([new build](new-build.md)).
 
 A watch of every native (`hooks.watch("*")`) fills the 8,192-event ring in a fraction of a second, so
 it lasts 600 ms by default. `hooks.top()` counts what it caught by native and script in one read.
@@ -768,7 +846,11 @@ const r = await intent.correct([
 await intent.undo(r.undo); return r.wrong;
 ```
 
-### Does it look right (`vision_judge`)
+### Does it look right (`vision_verdict`, `vision_judge`)
+
+`vision.check("a woman in a red dress leans on the car")` does it in one call on the view as it is now: what is right, what
+is wrong, where in the picture, and the code that repairs it. `shot`, `capture.clip` and `prefab.build` take the same
+sentence as `shows`. [Does it look right?](looks-right.md) tells all of it. What follows are the parts it is made of.
 
 `vision.take(cast, { seconds, act })` records frames together with what the game knew at each moment, and with
 pictures in which each of the cast is hidden. `vision.judge(take, sentence)` takes the sentence apart into claims and
@@ -788,8 +870,8 @@ return [r.verdict, r.wrong, r.unsure, r.notJudged];
   something, and nothing may flicker or lie over the scene. Claims the sentence itself makes the other way are left out.
 - "is not red" and "never gets in" are judged turned round. Words that limit in another way ("only the car", "or",
   "almost", "no longer") leave that part of the sentence at `cannot tell`.
-- A `yes` needs every word of the sentence understood and measured. `notJudged` lists the others: moods, styles, what
-  clothes are called, "slowly", "upside down". With one of them left the verdict is only `no` or `cannot tell`: read the
+- A `yes` needs every word of the sentence understood and measured. `notJudged` lists the others: styles, brands,
+  "slowly". With one of them left the verdict is only `no` or `cannot tell`: read the
   claims and look at the sheet for those.
 - A kind needs its own evidence. "a woman", "a car" and "a dog" are known; "a cop", "a taxi" or "a sedan" only when the
   game's data of that model says so. "on the ground" is measured, "on the road" is asked of the game, "on the grass" is
@@ -812,6 +894,12 @@ kept. `ext.list()` shows what has been kept.
 await ext.define({ name: "honk", args: ["vehicle", "ms"], summary: "Sounds a vehicle's horn for ms milliseconds. Returns { honked: true }.", code: "await vehicle.$.START_VEHICLE_HORN(ms, 0, false); return { honked: true }", check: "const car = await me.vehicle(); if (!car) return true; return (await ext.honk(car, 300)).honked" }); return await ext.list()
 ```
 
+### Starting the game (`setup`)
+
+`setup.get()` says how the user starts the game and what was noted about their launcher; `setup.save`, `setup.note`, `setup.notes` and
+`setup.forget` keep it. `setup.prefer` keeps what they always want, which `shot`, `capture.*` and `capture.show()` follow, and
+`setup.check()` says what is wrong with the install. They work with the game closed ([how your agent starts the game](setup.md)).
+
 ### What is known and a script's own flow
 
 `facts.query(kind, { where, sort, select, near })`, `facts.schema`, `facts.get`, `wiki.*` run with the game closed.
@@ -828,6 +916,9 @@ Try it without an agent:
 node tools\gta-run.mjs "return await facts.query('vehicle', { where: { class: 'motorcycle' }, sort: '-topSpeedKmh', select: ['topSpeedKmh', 'price'], limit: 3 })"
 node tools\mcp-call.mjs help '{\"goal\":\"cheapest sports car with good handling\"}'
 ```
+
+A result over 6,000 characters is cut on the screen; the last line then says how long it was and which file holds all of it.
+`--out result.json` writes the whole result to a file you name. The server cuts at 14,000 characters and says the same.
 
 ## What makes it general
 
@@ -849,6 +940,12 @@ The catalog and field table supply the names. The addon understands operations.
   after it was asked for, `partial` or `dispatched` when it could not be, with what was not confirmed listed in the
   result. Answers say what limited them (a clamp, a cut list, a fallback). `check("label", fn)` puts each outcome in
   the result. A name that fits several places is an error that lists them, never a silent pick.
+- **An error leads on.** Every error says what was wrong with what it got and ends in `Try:` and a line that runs, or in
+  `Next:` and what to do outside the script (the game is closed: `status`). `mcp/lang/mistakes.mjs` adds that in one
+  place, to the language's own errors, the addon's refusals and JavaScript's. A module that knows better gives its own:
+  `throw new GtaError(text, { fix: 'await ...' })`. A mistake with one clear meaning works, and the answer says what it
+  was taken for: `pos` for `at`, `"5"` for `5`, `teleport` for `setPos`, a missing `await` in an argument. A call nobody
+  waited for, and an answer that says `failed` which the script did not pass on, are named under the result.
 - **It learns from use.**
   - A native that ran is remembered as evidence; one that faulted too.
   - The addon marks which native the game is inside (`Auteur.now`, a memory-mapped file). If the game dies there,
@@ -857,7 +954,7 @@ The catalog and field table supply the names. The addon understands operations.
   - Operations that were under way across frames when a game process ended are counted from the journal, and
     counted as crashes when the launcher's crash log has an entry for that process. Each is tied to the build of the
     addon that ran it, so `status` can tell evidence about the code running now from evidence about older code.
-  - `tools/verify.mjs` records which entries passing checks exercised. Help shows that evidence beside each entry.
+  - `tools/check/verify.mjs` records which entries passing checks exercised. Help shows that evidence beside each entry.
 
   All of that is kept on the machine it happened on (`mcp/data/`): none of it is in git and nothing is sent
   anywhere.

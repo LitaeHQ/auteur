@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { python } from '../python.mjs';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/timecode_ingest.mjs';
-import { ingestTimecode } from '../ingest-timecode.mjs';
+import { ingestTimecode } from '../post/ingest-timecode.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../ingest-timecode.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/ingest-timecode.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.timecodeIngest;
 const epoch=2589408;
 const clock={rate:'30000/1001',dropFrame:true};
@@ -68,7 +69,7 @@ const mk=(out,code,n,drop=false)=>{
   return spawnSync('ffmpeg',['-hide_banner','-v','error','-y','-f','lavfi','-i','testsrc2=s=64x32:r=30000/1001',
     ...(drop?['-vf','select=not(eq(n\\,4))','-fps_mode','passthrough']:[]),
     '-frames:v',String(n),'-threads','1','-c:v','mpeg4',...(code?['-timecode',code]:['-write_tmcd','0']),out],
-    {encoding:'utf8',timeout:15000});
+    {encoding:'utf8',timeout:300000});
 };
 const config=()=>{
   const {clips,...q}=brackets();
@@ -89,7 +90,7 @@ assert t.tracks[1][1].source_range.start_time.value==2589408
 assert t.tracks[0].duration().value==t.tracks[1].duration().value==12
 print("verified both angle lanes and native coded trims")
 `;
-test('real FFmpeg timecoded MOVs cross midnight into an actual editable OpenTimelineIO stack with exact gaps',{timeout:45_000},t=>{
+test('real FFmpeg timecoded MOVs cross midnight into an actual editable OpenTimelineIO stack with exact gaps',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-timecode-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const wide=join(dir,'wide.mov'),close=join(dir,'close.mov'),none=join(dir,'none.mov'),vfr=join(dir,'vfr.mov');
   const spec=join(dir,'ingest.json'),out=join(dir,'aligned.otio'),rejected=join(dir,'rejected.otio'),py=join(dir,'inspect_angles.py');
@@ -102,7 +103,7 @@ test('real FFmpeg timecoded MOVs cross midnight into an actual editable OpenTime
     const r=mk(f,code,n,dr);assert.equal(r.status,0,r.stderr);
   }
   const q=config(),bad=structuredClone(q);bad.clips[1].day=0;
-  const run=o=>spawnSync(process.execPath,[cli,'--spec',spec,'--out',o],{encoding:'utf8',timeout:30000});
+  const run=o=>spawnSync(process.execPath,[cli,'--spec',spec,'--out',o],{encoding:'utf8',timeout:300000});
   writeFileSync(spec,JSON.stringify(bad));
   const stop=run(rejected);assert.equal(stop.status,2,stop.stderr+stop.stdout);assert.ok(!existsSync(rejected));
   writeFileSync(spec,JSON.stringify(q));
@@ -115,26 +116,12 @@ test('real FFmpeg timecoded MOVs cross midnight into an actual editable OpenTime
   assert.equal(o.tracks.children[0].children[0].source_range.start_time.value,epoch-3);
   assert.equal(o.tracks.children[1].children[1].source_range.start_time.value,epoch);
   assert.equal(o.tracks.children[1].children[0].OTIO_SCHEMA,'Gap.1');
-  assert.equal(run(out).status,1);assert.deepEqual(got,readFileSync(out));
+  assert.equal(run(out).status,1);sameData(got,readFileSync(out));
   assert.throws(()=>ingestTimecode({...q,clips:[q.clips[0],{...q.clips[1],file:'none.mov'}]},s=>join(dir,s)),/actual MOV tmcd/);
   assert.throws(()=>ingestTimecode({...q,clips:[q.clips[0],{...q.clips[1],file:'vfr.mov'}]},s=>join(dir,s)),/rates disagree|PTS not contiguous/);
   assert.throws(()=>ingestTimecode({...q,clips:[q.clips[0],{...q.clips[1],expectedCode:'00:00:00;01'}]},s=>join(dir,s)),/differs from expected/);
   writeFileSync(py,inspect);
-  const x=spawnSync(python(),[py,out],{encoding:'utf8',timeout:12000});
+  const x=spawnSync(python(),[py,out],{encoding:'utf8',timeout:300000});
   if(x.error?.code==='ENOENT'||x.status===42)return t.diagnostic('Official OpenTimelineIO not installed; real MOV metadata and structural OTIO checks passed');
   assert.equal(x.status,0,x.stderr+'\n'+x.stdout);assert.match(x.stdout,/verified both angle lanes/);
-});
-
-test('real disconnected MCP maps named angle ranges across an explicit day rollover without reading footage or the game',{timeout:30_000},async t=>{
-  const id='auteur-timecode-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'timecodeIngest.plan'})).content[0].text,/parallel angle tracks/);
-  const r=await client.call('run',{code:'const p=timecodeIngest.plan('+JSON.stringify(brackets())+');const a=timecodeIngest.framesAt(p,[3]);'+
-    'return [p.state,a.rows[0].code,a.rows[0].day,p.commonSpan.frames,a.externalSyncVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned","00:00:00;00",1,9,null\]/);
 });

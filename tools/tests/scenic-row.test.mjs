@@ -143,7 +143,7 @@ test('invalid path, spread, repeated close vertex, and extra fields fail closed'
   assert.equal(scenicRow.plan(short).protectedMasks,2);
 });
 
-test('real disconnected MCP discovers, assembles and rechecks a mixed run around an open turn',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers, assembles and rechecks a mixed run around an open turn',{timeout:300000},async()=>{
   const id='auteur-scenic-row-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

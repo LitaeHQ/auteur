@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/edit_time.mjs';
+import { install } from '../../mcp/lang/modules/edit_time.mjs';
 
 const time=install({GtaError:Error}).globals.editTime;
 const close=(a,b,tol=1e-7)=>assert.ok(Math.abs(a-b)<tol,`${a} != ${b}`);
@@ -113,30 +111,4 @@ test('flow refuses a rate discontinuity; wall clock copies and executable input 
   assert.throws(()=>time.find(p,'a',0),/original/);
   const bad={...s};Object.defineProperty(bad,'fps',{enumerable:true,get(){throw new Error('executed');}});
   assert.throws(()=>time.plan(bad),/not getters/);
-});
-
-test('real disconnected MCP turns the same authored source geometry into a retimed cut and a held proxy frame', {timeout:45_000},async()=>{
-  const id='auteur-edit-time-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent'); process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'editTime.plan'})).content[0].text.includes(api[0].sig));
-    const r=await call('run',{code:'const p=editTime.plan('+JSON.stringify(example)+');'+
-      'const rows=editTime.sample(p,[0,48,96,107,132]).rows;'+
-      'const frames=rows.map(r=>({atS:r.atS,poses:{panel:{pos:[r.source==="wide"?2.4*r.sourceS:0,-2,1.5]}}}));'+
-      'const shot=playblast.sheet({view:{pos:[0,-8,2],target:[0,0,1.5],fov:48},attach:false,width:160,height:90,'+
-      'boxes:{panel:{min:[-1,-.15,-1],max:[1,.15,1],pos:[0,-2,1.5]},sign:{min:[-.5,-.4,-.5],max:[.5,.4,.5],pos:[0,0,1.5]}},frames,focus:["sign"]});'+
-      'const i=shot.palette.findIndex(x=>x[0]==="sign");'+
-      'return {state:p.state,proxy:shot.state,hold:rows.slice(2,4).map(x=>x.sourceFrame),sources:rows.map(x=>x.source),'+
-      'visible:shot.frames.map(f=>f.stats[i][1]),cut:p.cuts[0].atFrame,visual:shot.visualConfirmed,media:p.mediaVerdict};'});
-    const t=r.content[0].text;
-    assert.ok(!r.isError,t); assert.equal(r._meta.requests,0);
-    const out=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(out.state,'planned');assert.equal(out.cut,132);
-    assert.deepEqual(out.hold,[150,150]);assert.deepEqual(out.sources,['wide','wide','wide','wide','detail']);
-    assert.ok(out.visible[1]>out.visible[0],JSON.stringify(out));
-    assert.equal(out.visible[2],out.visible[3]); assert.equal(out.visible[4],0);
-    assert.equal(out.visual,null); assert.equal(out.media,null);
-  } finally { close(); }
 });

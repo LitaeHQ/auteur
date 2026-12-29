@@ -160,6 +160,7 @@ struct SimAdapterV1 {
 };
 
 const SimAdapterV1* simAdapter();
+void simCannot(const char* what);  // in the simulator only: this answer is one that only the game can give (tools/sim/truth/unmodelled.mjs has the words)
 
 // hostsdk.cpp: a copy of all a ped wears, kept by the game until it is dropped. 0 when it gave none.
 uint32_t outfitKeep(Ent ped);

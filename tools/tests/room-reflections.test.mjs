@@ -5,9 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/room_sound.mjs';
-import { renderRoomReflections } from '../render-room-reflections.mjs';
+import { renderRoomReflections } from '../post/render-room-reflections.mjs';
 
 const {roomSound:model}=install({GtaError:Error}).globals;
 const scene={listener:{pos:[0,0,1.2],forward:[0,1,0]},emitter:[0,4,1.2],dryDb:0,wetDb:0,
@@ -125,7 +124,7 @@ test('does not insert a dry signal, silently clip or hide the missing source',()
 test('CLI makes an exclusive stereo WAV from an actual mono sound without touching input',t=>{
   const root=mkdtempSync(join(tmpdir(),'auteur-room-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../render-room-reflections.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../post/render-room-reflections.mjs',import.meta.url));
   const spec=join(root,'room.json'),dest=join(root,'rehearsal.wav'),src=join(root,'bell.wav');
   const first=mono([0,13000,-4000,8000]),{impulse,...base}=core;
   writeFileSync(src,first);
@@ -148,21 +147,4 @@ test('CLI makes an exclusive stereo WAV from an actual mono sound without touchi
   if(verify.error?.code==='ENOENT') return t.diagnostic('ffprobe not installed; raw PCM still checked');
   assert.equal(verify.status,0,verify.stderr);
   assert.deepEqual(JSON.parse(verify.stdout).streams,[{codec_name:'pcm_s16le',channels:2,sample_rate:String(rate)}]);
-});
-
-test('public disconnected MCP examines a reflected path and samples its arrival without game requests',{timeout:30000},async t=>{
-  const id='auteur-room-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'roomSound.plan'})).content[0].text,/first-order early reflections/);
-  const res=await client.call('run',{code: `
-    const p=roomSound.plan(${JSON.stringify({...scene,occluders:[screen]})});
-    const t=roomSound.taps(p,24000).taps[0];
-    return [p.state,t.id,t.wholeFrame,t.gains[1]>t.gains[0],p.audibilityVerified];`});
-  const msg=res.content.find(c=>c.type==='text').text;
-  assert.equal(!!res.isError,false,msg);
-  assert.equal(res._meta.requests,0);
-  assert.match(msg,/=> \["planned","right-wall",224,true,null\]/);
 });

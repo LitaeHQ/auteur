@@ -89,7 +89,7 @@ await expect("the second of two is answered", two.choice === "No"); await expect
 const was = await game.weather(), clock = await game.clock(), dir = (await capture.status()).outDir;
 try {
   const wall = await spawn.model("prefab_am_wall_partition_04a", { at: [x, y + 8, z - 1], heading: 180 }); all.push(wall); await wall.setHeading(180); await wall.freeze(true); await me.setHeading(0); await sleep(600);
-  await game.weather("OVERCAST", { freeze: true }); await game.setClock(12, 0);
+  await game.weather("OVERCAST", { freeze: true }); await game.setClock(12, 0); await cam.steady({ timeout: 10 });
   const r = await picture.hang({ file: ${JSON.stringify(OWN(ext))} }, { widthM: 2 }); all.push(r.entity);
   const n = [-Math.sin(r.headingDeg * Math.PI / 180), Math.cos(r.headingDeg * Math.PI / 180)]; await cam.set({ pos: [r.at[0] + n[0] * 3, r.at[1] + n[1] * 3, r.at[2]], target: r.at, fov: 50 }); await sleep(1000);
   const box = (await spatial.inShot([r.entity], { occlusion: false }))[0].screenBox, take = async tag => (await shot({ format: "png", maxWidth: 960, overlay: false, fresh: true, attach: tag === "hung", save: dir + "/wider-${ext}-" + tag + "-" + Date.now() + ".png" })).saved, pic = await take("hung");
@@ -107,9 +107,10 @@ try {
 
   game('a helicopter stays behind somebody who drives off, where one that was told to hover is left behind', `${start(RUNWAY, 200)}
 try {
-  const mk = async (kind, at) => { const v = await spawn.vehicle(kind, { inside: false, keepPrevious: true, at }), p = await spawn.ped("${MAN}", { at: [at[0] + 5, at[1] + 5, z] }); all.push(v, p); await v.setHeading(270); return [v, p]; };
-  const [car, driver] = await mk("emperor", [x + 10, y, z]), [heli, pilot] = await mk("maverick", [x + 25, y - 12, z + 25]), [idle, other] = await mk("maverick", [x + 25, y + 30, z + 25]);
-  await car.put(driver, "driver"); const f = await pilot.fly(heli, { follow: car, heightM: 20 }), h = await other.fly(idle), c0 = await car.pos();
+  const mk = async (kind, at) => { const p = await spawn.ped("${MAN}", { at: [at[0] + 5, at[1] + 5, z] }), v = await spawn.vehicle(kind, { inside: false, keepPrevious: true, at, heading: 270 }); all.push(v, p); return [v, p]; };
+  // A helicopter made in the air falls until somebody flies it, 15 m in the time the next one is made: each gets its pilot at once.
+  const [car, driver] = await mk("emperor", [x + 10, y, z]), [idle, other] = await mk("maverick", [x + 25, y + 30, z + 25]), h = await other.fly(idle), [heli, pilot] = await mk("maverick", [x + 25, y - 12, z + 25]), f = await pilot.fly(heli, { follow: car, heightM: 20 });
+  await car.put(driver, "driver"); const c0 = await car.pos();
   await driver.drive(car, { to: [x + 600, y, z - 2], speedKmh: 45, style: "offroad" });
   const rows = [], flat = (a, b) => Math.round(Math.hypot(a[0] - b[0], a[1] - b[1])); for (let i = 0; i < 28; i++) { await sleep(1000); const [c, p, o] = await Promise.all([car.pos(), heli.pos(), idle.pos()]); rows.push([flat(c, c0), flat(p, c), Math.round(p[2] - c[2]), flat(o, c)]); }
   const last = rows.slice(-12), went = Math.max(...rows.map(r => r[0])); log("follow", f.state, f.reason ?? "", "hover", h.state, "[car from its start, follower from the car, above it, the other from the car]", JSON.stringify(rows));
@@ -182,7 +183,8 @@ try {
   const lines = async d => { const m = d.pos, h = (await d.entity.heading()) * Math.PI / 180, thin = [-Math.sin(h), Math.cos(h)], far = d.row.sizeM[1] / 2 + 0.6; return [-0.3, 0, 0.2, 0.4].map(up => [[m[0] + thin[0] * far, m[1] + thin[1] * far, m[2] + up], [m[0] - thin[0] * far, m[1] - thin[1] * far, m[2] + up]]); };
   const met = async l => (await Promise.all(l.map(([a, b]) => world.raycast(a, b, { solid: true, ignore: me })))).filter(h => h.hit).length;
   const other = await lines(sixth), other0 = await met(other);
-  for (const [kind, d] of Object.entries(pick)) { const l = await lines(d); await sleep(200); const shut0 = await met(l), o = await d.open(); await sleep(2600); const kept = await d.state(), free = await met(l), c = await d.close(); await sleep(300); rows.push({ kind, name: d.name, open: o.open, state: o.state, reason: o.reason, wasLocked: o.wasLocked, kept: kept.open, raysMet: { shut: shut0, open: free, shutAgain: await met(l) }, shut: c.open, shutState: c.state }); }
+  // All at the same time: each has its own rays.
+  rows.push(...await Promise.all(Object.entries(pick).map(async ([kind, d]) => { const l = await lines(d); await sleep(200); const shut0 = await met(l), o = await d.open(); await sleep(2600); const kept = await d.state(), free = await met(l), c = await d.close(); await sleep(300); return { kind, name: d.name, open: o.open, state: o.state, reason: o.reason, wasLocked: o.wasLocked, kept: kept.open, raysMet: { shut: shut0, open: free, shutAgain: await met(l) }, shut: c.open, shutState: c.state }; })));
   const sixthNow = [(await sixth.state()).open, other0, await met(other)]; log(JSON.stringify(rows), sixth.name, JSON.stringify(sixthNow));
   for (const q of rows) await expect("the " + q.kind + " (" + q.name + ") opens, stays open and shuts, and the way through it with it", q.state === "verified" && q.kept > 0.9 && q.raysMet.shut >= 3 && q.raysMet.open <= 1 && q.raysMet.shutAgain >= 3 && q.shutState === "verified");
   await expect("the one nobody told, " + sixth.name + ", stayed as it was", sixthNow[0] < 0.05 && sixthNow[1] >= 3 && sixthNow[2] === sixthNow[1]);
@@ -191,7 +193,7 @@ try {
   game('when world.fire(car) says verified, flames stand in the windows of that car at night, and not in the same car beside it', `${start(APRON)}
 const was = await game.weather(), clock = await game.clock(), dir = (await capture.status()).outDir, stamp = Date.now(); let a;
 try {
-  await law.ignorePlayer(true); await game.weather("OVERCAST", { freeze: true }); await game.setClock(0, 0);
+  await law.ignorePlayer(true); await game.weather("OVERCAST", { freeze: true }); await game.setClock(0, 0); await cam.steady({ timeout: 10 });
   const two = await Promise.all([-4, 4].map(d => spawn.vehicle("emperor", { at: [x + d, y + 22, z], inside: false, keepPrevious: true }))); all.push(...two); a = two[0]; await Promise.all(two.map(v => v.setHeading(200)));
   await cam.set({ pos: [x, y + 10, z + 3], target: [x, y + 22, z + 0.3], fov: 50 }); await sleep(1500);
   const boxes = (await spatial.inShot(two, { occlusion: false })).map(v => v.screenBox), pic = async tag => (await shot({ format: "png", maxWidth: 960, overlay: false, fresh: true, attach: tag === "said", save: dir + "/wider-fire-" + stamp + "-" + tag + ".png" })).saved;
@@ -207,7 +209,7 @@ try {
 const list = ${JSON.stringify(THIRTY.slice(part * 6, part * 6 + 6))}, rows = [], was = await game.weather(), clock = await game.clock(), at = [x, y + 15, z - 0.7], dir = (await capture.status()).outDir, stamp = Date.now(); let n = 0;
 const pic = async tag => (await shot({ format: "png", maxWidth: 480, overlay: false, fresh: true, attach: false, save: dir + "/wider-fx-" + stamp + "-" + tag + ".png" })).saved, share = (a, b) => vision.diff(a, b).fraction;
 try {
-  await law.ignorePlayer(true); await game.weather("OVERCAST", { freeze: true }); await game.setClock(12, 0); await cam.set({ pos: [at[0], at[1] - 5, at[2] + 1.8], target: [at[0], at[1], at[2] + 0.9], fov: 55 }); await sleep(1500);
+  await law.ignorePlayer(true); await game.weather("OVERCAST", { freeze: true }); await game.setClock(12, 0); await cam.steady({ timeout: 10 }); await cam.set({ pos: [at[0], at[1] - 5, at[2] + 1.8], target: [at[0], at[1], at[2] + 0.9], fov: 55 }); await sleep(1500);
   // What glows shows at dusk, what is lit by the sun (banknotes, dust) by day.
   for (const e of list) { await game.setClock(...(/spark|electric|firework/.test(e) ? [19, 45] : [12, 0])); await sleep(600); const k = e.replace(/\\W/g, "_"), row = { e, still: 1, d: [] }; rows.push(row); let a = await pic(k + "-0"), b = a;
     // The air has to be clear of the one before: two pictures half a second apart that are alike.

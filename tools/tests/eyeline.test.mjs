@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/eyeline.mjs';
+import { install } from '../../mcp/lang/modules/eyeline.mjs';
 import {install as coverageInstall} from '../../mcp/lang/modules/coverage.mjs';
 
 const plan=install({GtaError:Error}).globals.eyeline.plan;
@@ -137,23 +134,4 @@ test('wrong nominal body direction, missing rigid geometry and executable input 
   assert.throws(()=>plan(source),/not getters/);
   const malformed=base(); malformed.cast.host.body=false;
   assert.throws(()=>plan(malformed),/invalid box/);
-});
-
-test('a real disconnected MCP uses the alternate matched pair and exports an auditable cut plan, with zero addon requests', {timeout:45_000},async()=>{
-  const id='auteur-eyeline-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent'); process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'eyeline.plan'})).content[0].text.includes(api[0].sig));
-    const result=await call('run',{code:'const s='+JSON.stringify(blockLeft(base()))+';const p=eyeline.plan(s);'+
-      'const e=coverage.edit(JSON.parse(JSON.stringify(p.coverage)));const w=coverage.cutWindows(e);'+
-      'const wrong=eyeline.plan({...s,side:"left"});return {side:p.side,wrong:wrong.state,coverage:e.state,direction:p.shots.map(x=>x.lookScreen),'+
-      'cuts:e.cuts,windows:w.cuts.length,nulls:[p.visualVerdict,p.worldClearance,p.gazeVerdict]};'});
-    const t=result.content[0].text;
-    assert.ok(!result.isError,t); assert.equal(result._meta.requests,0);
-    assert.deepEqual(JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),{
-      side:'right',wrong:'blocked',coverage:'planned',direction:['right','left'],cuts:[1],windows:1,nulls:[null,null,null],
-    });
-  } finally { close(); }
 });

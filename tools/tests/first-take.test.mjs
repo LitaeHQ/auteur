@@ -9,9 +9,10 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {inflateSync,crc32} from 'node:zlib';
 import {install,firstTakeArchiveDraft} from '../../mcp/lang/modules/first_take.mjs';
-import {archiveFirstTake} from '../archive-first-take.mjs';
+import {archiveFirstTake} from '../post/archive-first-take.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../archive-first-take.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/archive-first-take.mjs',import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function authored(){
   return {
@@ -140,7 +141,7 @@ test('local immutable archive writes actual bound images and removes only its ow
   try{
     const j=join(dir,'spec.json'),out=join(dir,'review.tar'),repeat=join(dir,'repeat.tar'),bad=join(dir,'bad.tar');
     const config=authored();writeFileSync(j,JSON.stringify(config));
-    const go=(...more)=>spawnSync(process.execPath,[cli,'--spec',j,...more],{encoding:'utf8',timeout:15000});
+    const go=(...more)=>spawnSync(process.execPath,[cli,'--spec',j,...more],{encoding:'utf8',timeout:300000});
     const pick=go('--choose','clear');assert.equal(pick.status,0,pick.stderr+pick.stdout);
     const receipt=JSON.parse(pick.stdout),seal=receipt.accepted.attemptSha256;
     assert.equal(receipt.state,'sampled-proxy-review-draft');assert.equal(receipt.humanReview,null);
@@ -167,18 +168,18 @@ test('local immutable archive writes actual bound images and removes only its ow
     }
     const reader=spawnSync(python(),['-c',
       'import tarfile,sys,json\nwith tarfile.open(sys.argv[1]) as t:\n assert all(a.isreg() and a.mtime==0 for a in t.getmembers())\n assert json.load(t.extractfile("data/first-take-review.json"))["humanReview"] is None\n',
-      out],{encoding:'utf8',timeout:10000});
+      out],{encoding:'utf8',timeout:300000});
     if(reader.error?.code!=='ENOENT')assert.equal(reader.status,0,reader.stdout+reader.stderr);
-    assert.equal(run(out).status,1);assert.deepEqual(readFileSync(out),bytes);
+    assert.equal(run(out).status,1);sameData(readFileSync(out),bytes);
     writeFileSync(j,JSON.stringify(Object.fromEntries(Object.entries(config).reverse())));
-    assert.equal(run(repeat).status,0);assert.deepEqual(readFileSync(repeat),bytes);
+    assert.equal(run(repeat).status,0);sameData(readFileSync(repeat),bytes);
     config.title='Same pixels, changed authored inputs';writeFileSync(j,JSON.stringify(config));
     assert.equal(run(bad).status,2);assert.equal(existsSync(bad),false);
     assert.deepEqual(readdirSync(dir).sort(),['repeat.tar','review.tar','spec.json']);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('fresh disconnected public MCP can discover, diagnose, retain the failed image and rerender an allowed repair',{timeout:45000},async()=>{
+test('fresh disconnected public MCP can discover, diagnose, retain the failed image and rerender an allowed repair',{timeout:300000},async()=>{
   const n='auteur-first-take-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
@@ -214,7 +215,7 @@ test('actionable authoring diagnostics name the missing or unrecognized field wi
   assert.deepEqual(schema.fields.find(x=>x.path==='spec').required,['format','title','scene','clock','views','initial','repairs','checks']);
   assert.ok(schema.fields.some(x=>x.path==='scene.boxes.<role>'&&x.required.includes('min')));
   assert.ok(schema.fields.some(x=>x.path==='checks[]'&&x.required.includes('minVisiblePermille')));
-  assert.ok(schema.archive.command.includes('tools/archive-first-take.mjs'));
+  assert.ok(schema.archive.command.includes('tools/post/archive-first-take.mjs'));
   const unknown=authored();unknown.actors={};
   assert.throws(()=>p.rehearse(unknown),/first-take spec has unknown field: actors; accepted fields:.*scene.*firstTake\.schema\(\)/);
   const missing=authored();delete missing.clock.den;
@@ -226,13 +227,13 @@ test('actionable authoring diagnostics name the missing or unrecognized field wi
   const a=p.rehearse(authored(),{attach:false});
   assert.equal(p.archivePlan(a).state,'blocked');assert.equal(p.archivePlan(a).command,undefined);
   const fixed=p.repair(a,'clear',{attach:false}),archive=p.archivePlan(fixed);
-  assert.deepEqual(archive.command,['node','tools/archive-first-take.mjs','--spec','SPEC.json','--choose','clear','--expect',fixed.attempt.attemptSha256,'--out','REVIEW.tar']);
+  assert.deepEqual(archive.command,['node','tools/post/archive-first-take.mjs','--spec','SPEC.json','--choose','clear','--expect',fixed.attempt.attemptSha256,'--out','REVIEW.tar']);
   assert.ok(archive.members.includes('initial-proxy.png')&&archive.members.includes('selected-proxy.png'));
   assert.equal(archive.promoted,false);assert.equal(archive.humanReview,null);
   assert.throws(()=>p.archivePlan({...fixed}),/original first-take result/);
 });
 
-test('fresh plain-language offline direction reaches public schema and executable archive contract without runtime discovery',{timeout:45000},async()=>{
+test('fresh plain-language offline direction reaches public schema and executable archive contract without runtime discovery',{timeout:300000},async()=>{
   const id='auteur-first-take-help-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-missing');process.env.AUTEUR_BENCH='1';
@@ -249,7 +250,7 @@ test('fresh plain-language offline direction reaches public schema and executabl
     const t=tools.content.find(x=>x.type==='text').text;
     assert.equal(Boolean(tools.isError),false,t);assert.equal(tools._meta.requests,0,t);
     const data=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(data.route,[['firstTake.rehearse','offline']]);assert.ok(data.archive.includes('tools/archive-first-take.mjs'));
+    assert.deepEqual(data.route,[['firstTake.rehearse','offline']]);assert.ok(data.archive.includes('tools/post/archive-first-take.mjs'));
     assert.ok(data.methods.includes('firstTake.archivePlan'));assert.ok(data.required.includes('checks'));
     const live=await call('help',{goal:'Film the first take in Story Mode and move the camera around the van'});
     const l=live.content.find(x=>x.type==='text').text;

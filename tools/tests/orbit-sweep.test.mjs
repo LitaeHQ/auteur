@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/orbit_sweep.mjs';
+import { install } from '../../mcp/lang/modules/orbit_sweep.mjs';
 import {axesFromRotation} from '../../mcp/lang/modules/spatial.mjs';
 
 const O=install({GtaError:Error}).globals.orbitSweep,rad=Math.PI/180,z=[0,0,0];
@@ -120,31 +117,4 @@ test('frames depend on original modeled ring, not an edited report or accessors'
   let ran=false;
   const trap=seed();Object.defineProperty(trap.rings,'wide',{get(){ran=true;return ring();}});
   assert.throws(()=>O.plan(trap),/data fields/);assert.equal(ran,false);
-});
-
-test('public disconnected MCP uses a modeled orbit to render a real proxy contact sheet',async()=>{
-  const n='auteur-orbit-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src=api.find(x=>x.name==='orbitSweep.plan').example.replace('return p','');
-    const r=await call('run',{code:src+`
-      const at=[0,.5,1].map(t=>orbitSweep.frame(p,t));
-      const q=playblast.sheet({boxes:{subject:{min:[-.25,-.25,-.35],max:[.25,.25,.35],pos:[0,0,1.3]},
-        screen:{min:[-.18,-.75,-.6],max:[.18,.75,.6],pos:[3,0,1.9],rotDeg:[0,0,10]}},
-        frames:at.map(f=>({atS:f.progress01,view:f.view})),width:128,height:72,focus:["subject"]});
-      return {angle:p.choice.spanDeg, type:p.rings[0].blockedWitness.type,
-        counts:q.frames.map(t=>t.stats[1][1]),image:q.image,visual:p.visualConfirmed};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);assert.equal(q.visual,null);
-    assert.equal(q.type,'sight-envelope');assert.ok(q.angle>301&&q.angle<302);
-    assert.ok(q.counts.every(n=>n>20));assert.equal(q.image,1);
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,1);
-    assert.equal(Buffer.from(images[0].data,'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-  } finally {close();}
 });

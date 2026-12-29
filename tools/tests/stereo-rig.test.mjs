@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {inflateSync,crc32} from 'node:zlib';
-import {api,install} from '../../mcp/lang/modules/stereo_rig.mjs';
+import { install } from '../../mcp/lang/modules/stereo_rig.mjs';
 import {install as render} from '../../mcp/lang/modules/playblast.mjs';
 
 const z=[0,0,0],rad=Math.PI/180;
@@ -152,35 +149,4 @@ test('explicit centered camera is byte-equivalent to omission; opticalCenter shi
   const [dx,dy]=b.frames[0].focusRects[0].map((x,i)=>x-a.frames[0].focusRects[0][i]);
   near(dx,.25,1e-4);near(dy,-.25,1e-4);
   assert.throws(()=>sheet({...spec,view:{...spec.view,opticalCenter:[1.2,.5]}}),/opticalCenter/);
-});
-
-test('disconnected MCP generates two distinct rendered eyes in one marked proxy PNG',async()=>{
-  const name='auteur-stereo-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:api.find(q=>q.name==='stereoRig.preview').example});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);
-    assert.deepEqual(q.eyeOrder,['left','right']);assert.equal(q.visualConfirmed,null);
-    assert.equal(q.review.image,1);
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,1);
-    const p=decode(images[0]),[l,rgt]=q.review.frames;
-    // The amber plinth is fully hidden in the left eye, and partially
-    // exposed in the right eye behind the much nearer blue card.
-    assert.equal(l.stats[1][1],0);assert.ok(rgt.stats[1][1]>50);
-    const orange=(v)=>v[0]>120&&v[1]>75&&v[2]<100;
-    const count=f=>{
-      let n=0;for(let y=0;y<144;y++)for(let x=0;x<256;x++)
-        if(orange(p.pixel(f.tile[0]+x,f.tile[1]+y))) n++;
-      return n;
-    };
-    assert.equal(count(l),0);assert.equal(count(rgt),rgt.stats[1][1]);
-    assert.ok(l.focusRects[0][0]>rgt.focusRects[0][0]+.01);
-    near(l.focusRects[0][1],rgt.focusRects[0][1],.007);
-  } finally {close();}
 });

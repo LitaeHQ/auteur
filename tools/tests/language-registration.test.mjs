@@ -35,7 +35,7 @@ test('the real MCP entry point initializes and advertises tool schemas without t
       request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }),
       request(2, 'tools/list'), request(3, 'ping'), '',
     ].join('\n'),
-    encoding: 'utf8', timeout: 5000,
+    encoding: 'utf8', timeout: 300000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);

@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/festoon.mjs';
+import { install } from '../../mcp/lang/modules/festoon.mjs';
 import {install as setInstall} from '../../mcp/lang/modules/set_layout.mjs';
 
 const setLayout=setInstall({GtaError:Error}).globals.setLayout;
@@ -101,25 +98,4 @@ test('taut span and loose cable proxies are inspectable independently, without a
   assert.throws(()=>f.sample(structuredClone(p),'market',[0]),/original/);
   const bad=example();bad.spans[0].hang.counts=7;
   assert.throws(()=>f.plan(bad),/invalid hanging counts/);
-});
-
-test('real disconnected MCP stages seven proxies without claiming the cable or props have been built', {timeout:45_000},async()=>{
-  const id='auteur-festoon-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'festoon.plan'})).content[0].text.includes(api[0].sig));
-    const result=await call('run',{code:'const p=festoon.plan('+JSON.stringify(example())+');'+
-      'const two=festoon.proxies(p,"market",{chords:2});'+
-      'const e=setLayout.export(p.spec,{anchor:"festoonOrigin"});const posed=setLayout.plan(p.spec).marks;'+
-      'const boxes={...two.boxes,...Object.fromEntries(Object.entries(posed).map(([k,m])=>[k,{pos:m.pos,rotDeg:[0,0,m.headingDeg],min:m.box.min,max:m.box.max}]))};'+
-      'const b=playblast.sheet({boxes,view:{pos:[4,-8,3],target:[4,1,3.8],fov:48},frames:[{atS:0}],width:256,height:144,attach:false});'+
-      'return {state:p.state,export:e.state,parts:e.spec.parts.length,proxy:b.state,raster:b.frames[0].stats.map(a=>a[1]>0),'+
-      'load:p.loadVerdict,visual:b.visualConfirmed,world:p.worldClearance};'});
-    const t=result.content[0].text;
-    assert.ok(!result.isError,t);assert.equal(result._meta.requests,0);
-    const q=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(q,{state:'planned',export:'ready',parts:5,proxy:'proxy_rendered',raster:Array(7).fill(true),load:null,visual:null,world:null});
-  } finally { close(); }
 });

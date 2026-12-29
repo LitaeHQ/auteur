@@ -7,8 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { install as makeEdit } from '../../mcp/lang/modules/edit_time.mjs';
 import { install as makeAnimatic } from '../../mcp/lang/modules/animatic.mjs';
-import { renderFoley } from '../render-foley.mjs';
-import { decodeProxyAPNG,decodeStereoPCM16,muxProxyPreview } from '../mux-proxy-preview.mjs';
+import { renderFoley } from '../post/render-foley.mjs';
+import { decodeProxyAPNG,decodeStereoPCM16,muxProxyPreview } from '../post/mux-proxy-preview.mjs';
 
 const cfg={GtaError:Error};
 const globals=makeEdit(cfg).globals;
@@ -130,7 +130,7 @@ test('refuse still images, malformed payloads, mono audio and insufficient durat
 
 test('CLI writes one offline compound preview exclusively; ffprobe can verify both tracks without playback',()=>{
   const dir=mkdtempSync(join(tmpdir(),'proxy-mov-'));
-  const cli=fileURLToPath(new URL('../mux-proxy-preview.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../post/mux-proxy-preview.mjs',import.meta.url));
   const vp=join(dir,'a.png'),ap=join(dir,'f.wav'),dest=join(dir,'out.mov'),absent=join(dir,'fail.mov');
   try {
     writeFileSync(vp,proxy()[0]);writeFileSync(ap,audio());

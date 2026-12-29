@@ -9,6 +9,7 @@
 // leave it hanging where it is, and past its point it flies straight on. So it circles in the same way, a flight to a
 // place ends in a circle over it, and a landing is led in along a line to the runway. The game's pilots stay 15 m clear of
 // the ground whatever they are told: the last metres are a steady glide held by the game itself, then the brakes.
+import { tidy } from '../check_tidy.mjs';
 import { RUNWAYS, onRunway, runwayPoint, nearestRunway, runwayNamed } from '../../knowledge/runways.mjs';
 
 const HOVER = 1, KEEP_HEIGHT = 32768, LAND = 32, SLOW_M = 45, AHEAD = 40;
@@ -17,7 +18,7 @@ const GLIDE = 0.07, SINK = 2.4, FLARE_M = 150, TOUCH_M = 40, PATTERN_M = 150, RU
 export const api = [
   { name: 'Ped.fly', sig: 'ped.fly(aircraft, { to, circle, follow, land, heightM, radiusM, behindM = 12, speedKmh, wait = false, seconds } = {})', in: ['game'], returns: '{ flying: "helicopter" | "plane", doing, to?, heightM, radiusM?, runway?, tookOff?, arrive?, state, reason? }', required: ['state'], changes: 'the pilot\'s task and the aircraft',
     tags: ['pilot', 'fly', 'helicopter', 'chopper', 'heli', 'plane', 'airplane', 'jet', 'hover', 'take off', 'lift off', 'circle above', 'circle over', 'orbit', 'fly to', 'fly over', 'fly me', 'follow from the air', 'chase with a helicopter', 'land', 'land the helicopter', 'land the plane', 'touch down', 'runway', 'police helicopter'],
-    summary: 'Someone flies a helicopter or a plane (they are put at the controls first). circle: true (here) or what to fly round, at radiusM; to: flies there, then a helicopter hovers over it and a plane circles over it; follow: after someone or something that moves (a helicopter stays behindM behind, a plane circles above them); land: true, or where. With nothing a helicopter goes up and hovers, a plane circles. heightM is over the ground there. It goes on inside the game until the next ped.fly; ped.stop() leaves the aircraft to itself. wait: true returns when it is there or has landed. A helicopter starts from where it stands (the rotor takes some 6 s). A plane needs a runway to take off and to land: facts.places("runway") gives where they begin and their heading, land: true takes the nearest, land: "vcia" one by name; liftIfGrounded: true puts a plane that stands on the ground up in the air instead. A load under a helicopter: vehicle.tow.',
+    summary: 'Someone flies a helicopter or a plane (they are put at the controls first). circle: true (here) or what to fly round, at radiusM; to: flies there, then a helicopter hovers over it and a plane circles over it; follow: after someone or something that moves (a helicopter stays behindM behind, a plane circles above them); land: true, or where, also far away (it flies there first; give a roof or a pad as [x, y, z]). With nothing a helicopter goes up and hovers, a plane circles. heightM is over the ground there. It goes on inside the game until the next ped.fly; ped.stop() leaves the aircraft to itself. wait: true returns when it is there or has landed. A helicopter starts from where it stands (the rotor takes some 6 s). A plane needs a runway to take off and to land: facts.places("runway") gives where they begin and their heading, land: true takes the nearest, land: "vcia" one by name; liftIfGrounded: true puts a plane that stands on the ground up in the air instead. A load under a helicopter: vehicle.tow.',
     example: 'await me.teleport([-5902.4, -2432.2, 2.7]); const heli = await spawn.vehicle("maverick", { at: [-5877, -2432, 2.7], inside: false }); const pilot = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await pilot.fly(heli, { circle: me, radiusM: 50, heightM: 35 })' },
 ];
 
@@ -90,6 +91,8 @@ export function install(ctx) {
         const spot = runwayPoint(r, 90, stand + 0.05);
         await globals.game.when(cond.near(craft, spot, 45), { ...kept, while: [cond.far(craft, globals.me, 160), cond.higher(craft, stand + 1.5)], then: [['SET_ENTITY_COORDS_NO_OFFSET', craft, spot, false, false, false, -1], ['_CLEAR_VEHICLE_TASKS_IMMEDIATELY', craft], ...stopping], name: job + ':set down' });
         await globals.game.when(cond.slower(craft, 4), { ...kept, while: [low[0], cond.lower(craft, stand + 0.6)], heldMs: 200, then: [['_CLEAR_VEHICLE_TASKS_IMMEDIATELY', craft], ...stopping], name: brakes });
+        // The order that was taken back can let go of the brakes a moment later: then it rolls on at walking pace. So once more.
+        await globals.game.when(cond.slower(craft, 5), { ...kept, while: [low[0], cond.lower(craft, stand + 0.6)], heldMs: 1500, then: stopping, name: brakes + ':again' });
       }
       const goes = route.slice(1).reduce((sum, p, i) => sum + far(p, route[i]), 0);
       Object.assign(out, { distanceM: round(goes, 0), arrive: 'the same call with wait: true returns when it stands' });
@@ -173,7 +176,12 @@ export function install(ctx) {
     if (!heli && !isPlane) throw new GtaError(`ped.fly: ${craft.label || 'that'} does not fly. ped.drive(vehicle, { to }) is for cars and boats.`);
     // At the controls, and not off after the first bang.
     const seat = await call1('GET_PED_IN_VEHICLE_SEAT', craft, -1), radiusM = opts.radiusM ?? 40;
-    if ((seat?.handle ?? null) !== await handleOf(ped)) await (craft instanceof Vehicle ? craft : new Vehicle(craft.handle)).put(ped, -1);
+    if ((seat?.handle ?? null) !== await handleOf(ped)) {
+      await (craft instanceof Vehicle ? craft : new Vehicle(craft.handle)).put(ped, -1);
+      // A pilot who comes after the player does not rise (0 m in 9 s, three times; 58 m once the player was seated again).
+      const mine = heli && (await globals.me.vehicle())?.handle === craft.handle ? await globals.me.seat() : null;
+      if (mine !== null && mine !== undefined && mine >= 0) await calls([{ name: 'CLEAR_PED_TASKS_IMMEDIATELY', args: [globals.me, true, true] }, { name: 'SET_PED_INTO_VEHICLE', args: [globals.me, craft, mine] }]);
+    }
     if (isPlane) {
       await calls([{ name: 'SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', args: [ped, true] }, { name: 'FREEZE_ENTITY_POSITION', args: [craft, false] }]);
       return await plane(ped, craft, opts);
@@ -187,10 +195,18 @@ export function install(ctx) {
     const solid = await call1('HAS_COLLISION_LOADED_AROUND_ENTITY', craft), away = await craft.distance(globals.me).catch(() => 0);
     if (!solid && away > 90 && await call1('GET_ENTITY_HEIGHT_ABOVE_GROUND', craft, false) < 4) { p0 = [p0[0], p0[1], p0[2] + 3.5]; await calls([{ name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [craft, p0, false, false, false, -1] }]); }
     const under = await floor(p0), h0 = under === null ? null : p0[2] - under, low = h0 !== null && h0 < 4;
-    // In the air with the rotor still it would drop before it is up to speed.
-    await calls([{ name: 'SET_VEHICLE_ENGINE_ON', args: [craft, true, !low, false] }, ...(low ? [] : [{ name: 'SET_HELI_BLADES_FULL_SPEED', args: [craft] }])]);
+    // The rotor up to speed before the order: with it still, a pilot has stood for 40 s without starting, and in the air it
+    // would drop. With it six of six rose at once, also with an order twice a second and with a passenger.
+    await calls([{ name: 'SET_VEHICLE_ENGINE_ON', args: [craft, true, true, false] }, { name: 'SET_HELI_BLADES_FULL_SPEED', args: [craft] }]);
     const lasts = (seconds ?? 3600) * 1000, ends = { gone: cond.gone(craft), dead: cond.dead(ped) }, out = { flying: 'helicopter', doing: what[0]?.[0] ?? 'hover', ...(!solid && away > 90 ? { note: `the ground there is not loaded: the player is ${Math.round(away)} m away` } : {}) };
 
+    // Should he still sit there after a while: the rotor is brought up to speed once more, the machine a little off the ground, and he gets the order once more.
+    let again = null;
+    const wake = low ? async () => {
+      const p = await craft.pos(); if (p[2] > p0[2] + 1 || await craft.speed() > 5) return;
+      await calls([{ name: 'SET_VEHICLE_ENGINE_ON', args: [craft, true, true, false] }, { name: 'SET_HELI_BLADES_FULL_SPEED', args: [craft] }, { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [craft, [p[0], p[1], p[2] + 2], false, false, false, -1] }]);
+      if (again) await call1(...again);
+    } : null;
     // With a load on its hook it flies slower, and higher by the length of the cable.
     const load = heli ? await craft.tow?.().catch(() => null) : null, cable = load?.rope && load.towing ? load.rope.lengthM + 2 : 0, usual = (kmh, loaded = 45) => (cable ? Math.min(kmh, loaded) : kmh);
     if (cable) out.carrying = load.towing;
@@ -202,7 +218,7 @@ export function install(ctx) {
       const speed = (speedKmh ?? (who instanceof Vehicle || await call1('IS_PED_IN_ANY_VEHICLE', who, false).catch(() => false) ? usual(160, 70) : usual(60))) / 3.6;
       await globals.game.every(500, [order(ped, craft, { circle: who, of: craft, radiusM: Math.max(1, behindM), aheadDeg: 1, up }, { speed, reach: 3, over: Math.round(up) })], { name: job, for: lasts, until: ends });
       Object.assign(out, { following: who, behindM, heightM: up, job });
-      return await settle(out, async () => { const [a, b] = await Promise.all([craft.pos(), who.pos()]), d = Math.hypot(...a.map((v, i) => v - b[i])); return a[2] - b[2] > up * 0.4 && (d < d0 - 3 || d < behindM + up + 25); }, 20, 'it is not after them yet');
+      return await settle(out, async () => { const [a, b] = await Promise.all([craft.pos(), who.pos()]), d = Math.hypot(...a.map((v, i) => v - b[i])); return a[2] - b[2] > up * 0.4 && (d < d0 - 3 || d < behindM + up + 25); }, 20, 'it is not after them yet', wake);
     }
     if (out.doing === 'circle') {
       const mid = circle === true ? null : circle instanceof Entity ? circle : Array.isArray(circle) ? await point(circle) : await entity(circle).catch(() => point(circle)), up = heightM ?? 30 + cable, speed = (speedKmh ?? usual(Math.min(110, 40 + radiusM * 0.6))) / 3.6;
@@ -211,17 +227,33 @@ export function install(ctx) {
       const steps = [order(ped, craft, { circle: centre, of: craft, radiusM, aheadDeg: AHEAD, up: lift }, { speed, over: Math.round(up) })];
       await globals.game.every(500, steps, { name: job, for: lasts, until: ends });
       Object.assign(out, { round: mid instanceof Entity ? mid : centre.map(v => round(v, 1)), radiusM, heightM: up, speedKmh: round(speed * 3.6, 0), job });
-      return await settle(out, async () => { const a = await craft.pos(), m = mid instanceof Entity ? await mid.pos() : at, d = far(a, m); return a[2] - ground > up * 0.5 && d > Math.min(radiusM * 0.5, 40) && d < radiusM * 1.5 + 20; }, 40 + far(p0, at) / speed, 'it is still on its way to the circle');
+      return await settle(out, async () => { const a = await craft.pos(), m = mid instanceof Entity ? await mid.pos() : at, d = far(a, m); return a[2] - ground > up * 0.5 && d > Math.min(radiusM * 0.5, 40) && d < radiusM * 1.5 + 20; }, 40 + far(p0, at) / speed, 'it is still on its way to the circle', wake);
     }
     if (out.doing === 'land') {
-      const at = land === true ? p0 : await point(land), ground = await floor(at);
-      if (ground === null) return { ...out, state: 'failed', reason: 'no ground is loaded there: fly nearer first' };
+      const at = land === true ? p0 : await point(land), away = far(p0, at);
+      let left = seconds, ground = await floor(at);
+      // Too far for its ground to be loaded: there first, high enough for what stands on the way, and down when it is near.
+      if (away > 120) {
+        const over = Math.max(p0[2], (ground ?? at[2]) + 70), above = [at[0], at[1], over], cruise = (speedKmh ?? usual(200, 80)) / 3.6;
+        await call1(...order(ped, craft, above, { speed: cruise, over: 60 }));
+        const t = seconds ?? 90 + away / cruise * 1.6, t0 = Date.now();
+        if (!wait) {
+          const down = [at[0], at[1], ground ?? at[2]];
+          await globals.game.when(cond.near(craft, above, 45), { then: [order(ped, craft, down, { speed: 10, reach: 2, over: 10, land: true })], name: job, for: 1800000, until: ends });
+          return await settle({ ...out, to: down.map(v => round(v, 1)), distanceM: round(away, 0), arrive: 'ped.fly(heli, { land, wait: true }) returns when it stands' }, async () => far(await craft.pos(), at) < away - 6, 20, 'it is not moving yet', wake);
+        }
+        const there = await settle(out, async () => far(await craft.pos(), at) < 45, t, 'it is not over the place yet', wake);
+        if (there.state !== 'verified') return there;
+        p0 = await craft.pos(); ground = await floor(at); for (let i = 0; i < 12 && ground === null; i++) { await sleep(500); ground = await floor(at); }
+        left = Math.max(60, t - (Date.now() - t0) / 1000);
+      }
+      if (ground === null) return { ...out, state: 'failed', reason: 'no ground is found there: give the place as [x, y, z], or fly nearer first' };
       const spot = [at[0], at[1], ground], speed = (speedKmh ?? 60) / 3.6, d = far(p0, at);
       await call1(...order(ped, craft, spot, { speed: d > 60 ? speed : Math.min(speed, 10), reach: 2, over: 10, land: true }));
       Object.assign(out, { to: spot.map(v => round(v, 1)), arrive: 'ped.fly(heli, { land, wait: true }) returns when it stands' });
       if (!wait) return await settle(out, async () => { const a = await craft.pos(); return far(a, at) < d - 3 || a[2] < p0[2] - 1 || (await craft.speed()) < 1 && a[2] - ground < 4; }, 12, 'it has not started down yet');
       let still = 0;
-      return await settle(out, async () => { const a = await craft.pos(); still = a[2] - ground < 4 && await craft.speed() < 1 ? still + 1 : 0; return still >= 4; }, seconds ?? 90, 'it has not landed yet');
+      return await settle(out, async () => { const a = await craft.pos(); still = a[2] - ground < 4 && await craft.speed() < 1 ? still + 1 : 0; return still >= 4; }, left ?? 90, 'it has not landed yet');
     }
     // Hover here, or there.
     const at = to === undefined ? p0 : await point(to), ground = await floor([at[0], at[1], at[2] + 1]) ?? at[2];
@@ -230,18 +262,24 @@ export function install(ctx) {
     const still = order(ped, craft, spot, { speed: HOVER, reach: 2, over });
     if (d < 12 && Math.abs(p0[2] - spot[2]) < 4) await call1(...still);
     else {
-      await call1(...order(ped, craft, spot, { speed: d < 12 ? 10 : speed, over }));
+      again = order(ped, craft, spot, { speed: d < 12 ? 10 : speed, over }); await call1(...again);
       // Once it is there it is told to be still, by the game itself.
       await globals.game.when(cond.near(craft, spot, 9), { then: [still], name: job, for: 1800000, until: ends });
     }
     Object.assign(out, { to: spot.map(v => round(v, 1)), heightM: round(up, 1), ...(d >= 12 ? { distanceM: round(d, 0), arrive: 'await until.near(heli, r.to, 6, { timeout: 600000 }) waits for the arrival inside the game' } : {}) });
     const there = async () => Math.hypot(...(await craft.pos()).map((v, i) => v - spot[i])) < 5;
-    if (wait) return await settle(out, there, seconds ?? 60 + d / speed * 1.6, 'it is not there yet');
-    return await settle(out, async () => { const a = await craft.pos(); return d < 12 ? (Math.abs(a[2] - spot[2]) < 4 || Math.abs(a[2] - spot[2]) < Math.abs(p0[2] - spot[2]) - 3) : far(a, at) < d - 4; }, 20, 'it is not moving yet');
+    if (wait) return await settle(out, there, seconds ?? 60 + d / speed * 1.6, 'it is not there yet', wake);
+    return await settle(out, async () => { const a = await craft.pos(); return d < 12 ? (Math.abs(a[2] - spot[2]) < 4 || Math.abs(a[2] - spot[2]) < Math.abs(p0[2] - spot[2]) - Math.min(6, Math.abs(p0[2] - spot[2]) / 2)) : far(a, at) < d - 4; }, 20, 'it is not moving yet', wake);
   };
   // Until it does what was asked, or the time is over: said either way.
-  const settle = async (out, ok, s, why) => {
-    for (const t0 = Date.now(); Date.now() - t0 < s * 1000;) { if (await ok()) return { ...out, state: 'verified' }; await sleep(300); }
+  // nudge: what helps it when nothing has happened after 6 s, and once more after 12.
+  const settle = async (out, ok, s, why, nudge = null) => {
+    let nudged = 0;
+    for (const t0 = Date.now(); Date.now() - t0 < s * 1000;) {
+      if (await ok()) return { ...out, ...(nudged ? { helped: nudged } : {}), state: 'verified' };
+      if (nudge && nudged < 2 && Date.now() - t0 > 6000 * (nudged + 1)) { nudged++; await nudge().catch(() => {}); }
+      await sleep(300);
+    }
     return { ...out, state: 'partial', reason: `${why} after ${Math.round(s)} s` };
   };
 
@@ -255,6 +293,7 @@ export function install(ctx) {
 }
 
 export const checks = [
+  { name: 'a helicopter lands far away in one call, the flight there included', in: ['game'], changes: true, timeoutS: 170, code: tidy('await me.teleport([-5798, -2485, 3]); await sleep(1500); /* On the empty field: at the speedway a stage and tents stand within the rotor\'s reach. */ const heli = await spawn.vehicle("maverick", { at: [-5798, -2461, 2.7], inside: false }), p = await spawn.ped("s_m_x_aa_officeworkermid_00"); await me.enter(heli, "passenger"); await p.fly(heli, { heightM: 60, wait: true, seconds: 30 }); const from = await heli.pos(), to = [from[0] + 260, from[1], 5]; const r = await p.fly(heli, { land: to, wait: true, seconds: 80 }), at = await heli.pos(); log(r, from, at); return r.state === "verified" && Math.hypot(at[0] - to[0], at[1] - to[1]) < 25;') },
   { name: 'flying what does not fly, or two things at once, says why', in: ['sim', 'game'], changes: true, code: `
       const [x, y, z] = await me.pos(), car = await spawn.vehicle("emperor", { at: [x + 8, y, z], inside: false }), p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"), why = f => f().then(() => "accepted", e => e.message);
       try {

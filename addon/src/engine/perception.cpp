@@ -501,6 +501,12 @@ int pickLayer(const SurfaceStack& s, const std::string& layer, bool haveHint, fl
         }
         why = s.interiors.empty() ? "there is no interior over this point" : "no floor inside an interior was found here (an interior that has not loaded has no floors yet)";
         return -1;
+    } else if (layer == "under") {
+        // The lowest floor with something over it: the ground under a bridge, a pier, a flyover.
+        for (int i = int(L.size()) - 1; i > 0; --i)
+            if (standable(i) && L[size_t(i)].kind != "water") { chosenBy = "the lowest layer with another one over it"; return i; }
+        why = L.size() > 1 ? "nothing to stand on under the top layer here" : "there is only one layer here: nothing lies over it";
+        return -1;
     } else if (layer == "water") {
         for (int i = 0; i < int(L.size()); ++i) if (L[size_t(i)].kind == "water") { chosenBy = "the water surface"; return i; }
         why = "there is no water here";

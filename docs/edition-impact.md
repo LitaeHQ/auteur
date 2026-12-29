@@ -31,8 +31,8 @@ their real technical closure and exact original bytes; plausible hashes
 in a hand-edited JSON or an altered folder do not suffice.
 
 ~~~sh
-node tools/check-edition-impact.mjs --spec impact.json --out NEW-report.json
-node tools/check-edition-impact.mjs --spec impact.json --verify EXISTING-report.json
+node tools/check/check-edition-impact.mjs --spec impact.json --out NEW-report.json
+node tools/check/check-edition-impact.mjs --spec impact.json --verify EXISTING-report.json
 ~~~
 
 ## Read the result

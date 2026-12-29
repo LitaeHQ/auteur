@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/observations.mjs';
 import { ser } from '../../mcp/lang/engine.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const fresh = () => install({ GtaError: Error }).globals.observations;
 
@@ -62,11 +61,11 @@ test('payload survives engine limits, escaping, deep values, precision and UTF-1
     pages.push(JSON.parse(wire));
   }
   assert.ok(pages.length > 1);
-  assert.deepEqual(recover(pages), expected);
+  sameData(recover(pages), expected);
   const first = pages[0];
   obs.read(first.snapshot).vector[0] = 20;
   obs.page(first.snapshot).records.splice(0);
-  assert.deepEqual(obs.read(first.snapshot), expected);
+  sameData(obs.read(first.snapshot), expected);
   assert.deepEqual(obs.page(first.snapshot), first);
 });
 
@@ -102,55 +101,3 @@ test('cursors are worker-local, bounded, expiring, and fail closed', async t => 
   t.mock.method(Date, 'now', () => latest.openedAt + 600000);
   assert.throws(() => obs.page(latest.snapshot), /expired/);
 });
-
-test('stdio: repeatable pages reconstruct a cut multi-entity read; a later run can filter it without game traffic',
-  { timeout: 45000 }, async () => {
-    const name = 'auteur-obs-' + randomUUID();
-    process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
-    process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');
-    process.env.AUTEUR_BENCH = '1';
-    const { call, close } = await import('../mcp-call.mjs');
-    const ask = async (tool, args) => {
-      const r = await call(tool, args);
-      const text = r.content.find(c => c.type === 'text').text;
-      assert.ok(!r.isError, text);
-      assert.equal(r._meta.requests, 0);
-      return text;
-    };
-    const run = async code => {
-      const out = await ask('run', { code });
-      assert.doesNotMatch(out, /\(cut:|nested too deep/);
-      const json = out.slice(out.indexOf('=> ') + 3, out.lastIndexOf('\n('));
-      assert.ok(json.length < 14000);
-      return JSON.parse(json);
-    };
-    const sample = { matched: 7, truncated: true, rows: [1, 2].map(n => ({
-      id: 'veh:' + n, shaderCount: 48, shaders: Array.from({ length: 48 }, (_, index) => ({
-        index, name: 'shader ' + index, role: index % 2 ? 'glass' : 'surface',
-        textures: [{ paramName: 'DiffuseTex', bound: true }],
-        params: [{ name: 'scale', decoded: true, value: [0.123456, 0, index] }],
-      })),
-    })) };
-    const raw = JSON.stringify(sample);
-    try {
-      const [help, unpaged, first] = await Promise.all([
-        ask('help', { goal: 'observations.open' }),
-        ask('run', { code: 'return ' + raw }),
-        run('return await observations.open(' + raw + ')'),
-      ]);
-      assert.match(help, /observations.page/);
-      assert.match(unpaged, /\(cut:/);
-      assert.ok(first.next);
-      const id = JSON.stringify(first.snapshot);
-      const [retry, filtered, second] = await Promise.all([
-        run('return observations.page(' + id + ')'),
-        run('const s = observations.read(' + id + '); return [s.truncated, ...s.rows.map(r => r.shaders.filter(x => x.role === "glass").length)]'),
-        run('return observations.page(' + JSON.stringify(first.next) + ')'),
-      ]);
-      assert.deepEqual(retry, first);
-      assert.deepEqual(filtered, [true, 24, 24]);
-      const pages = [first, second];
-      while (pages.at(-1).next) pages.push(await run('return observations.page(' + JSON.stringify(pages.at(-1).next) + ')'));
-      assert.deepEqual(recover(pages), sample);
-    } finally { close(); }
-  });

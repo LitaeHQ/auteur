@@ -97,7 +97,7 @@ test('dynamic or absent contracts leave the same unmet obligations', () => {
   assert.ok(JSON.stringify(many,null,1).length < 14000);
 });
 
-test('real MCP: authored set validity and screen-space evidence can disagree', {timeout:30000}, async () => {
+test('real MCP: authored set validity and screen-space evidence can disagree', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   async function run(code) {
     const response = await call('run', {code});

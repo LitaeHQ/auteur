@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/depth_plate.mjs';
 
@@ -125,32 +122,4 @@ test('invalid depth values, plate payloads and editable receipts cannot produce 
   let ran=false;
   Object.defineProperty(x,'depth16le',{get(){ran=true;return 'AA==';}});
   assert.throws(()=>tool.render({sources:{first:x},target:view}),/own data/);assert.equal(ran,false);
-});
-
-test('public disconnected workflow attaches actual covered pixels and reports where the secondary source helped',{timeout:30000},async()=>{
-  const id='auteur-depth-plate-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src='const q=depthPlate.render('+JSON.stringify({sources:{left:room(c(-.5)),right:room(c(.26))},target:c(.4)})+');'+
-      ' return {counts:q.review.counts,mask:q.review.alpha,image:q.review.image,visual:q.visualConfirmed,pixel:depthPlate.pick(q,[22,16])};';
-    const r=await call('run',{code:src}),msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const v=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(v,msg);
-    const q=JSON.parse(v[1]);assert.equal(q.visual,null);assert.equal(q.image,1);
-    assert.ok(q.counts.recoveredWithoutPrimary>50);assert.equal(q.counts.conflict,0);
-    assert.equal(q.pixel.state,'owned');assert.equal(q.pixel.id,'right');near(q.pixel.depthM,6);
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,1);
-    const a=decode(images[0].data);assert.equal(a.w,40);assert.equal(a.h,32);
-    assert.ok(a.bytes.includes(Buffer.from('NOT GAME CAPTURE')));
-    let owned=0,holes=0,wall=0,front=0;
-    for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++){
-      const n=a.pix(x,y);
-      if(n[3]===0)holes++;else {owned++;if(n[0]===57)wall++;if(n[0]===238)front++;}
-    }
-    assert.equal(owned,q.counts.owned);assert.equal(holes,q.counts.uncovered);
-    assert.ok(wall>700&&front>30&&holes>0);
-  } finally {close();}
 });

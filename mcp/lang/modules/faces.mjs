@@ -89,39 +89,42 @@ function choose(body, what, seconds) {
   return part.length > 2 ? all.filter(c => c.word.includes(part)).sort((a, b) => a.word.length - b.word.length || a.rank - b.rank)[0] ?? null : null;
 }
 
+// Whose clips fit: the game says which face set someone has. A few kinds of animal share a set and have clips of their own.
+const u32 = h => (h === null || h === undefined ? 0 : Number(BigInt.asUintN(32, BigInt(h)))) >>> 0;
+async function faceSet(ped, group) {
+  const animal = ANIMALS.get(u32(group));
+  if (!animal) return BODIES.get(u32(group)) ?? 'gen_male';
+  const kind = /^cr[a-z]*_([a-z]+)/.exec(String((await ped.info().catch(() => ({}))).name ?? ''))?.[1];
+  return OWN_CLIPS.includes(kind) ? kind : animal;
+}
+// The clip of an expression for someone, by their face's group (face.read): { dict, clip, seconds }, or null. face_hold.mjs asks too.
+export const faceClip = async (ped, group, what) => choose(await faceSet(ped, group), what);
+
 export const api = [
   { name: 'Ped.mood', sig: 'ped.mood(mood, { seconds, body = true, force = false } = {})  |  ped.mood()  |  ped.mood(null)', returns: '{ mood, was?, body, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
     tags: ['face', 'facial', 'emotion', 'expression', 'look angry', 'look happy', 'look scared', 'smile', 'sad', 'cry', 'asleep', 'eyes closed', 'drunk face', 'mood', 'feeling'],
     summary: 'The mood someone shows, in the face and, for about twenty moods, in how they stand and walk (body: true in the result; { body: false } for the face alone), read back from them: "happy", "angry", "sad", "scared", "sleeping" (eyes closed), "drunk", "in pain", "flirty", ... (anim.faces() lists all). It stays until ped.mood(null), or for { seconds }. With nothing it says the mood they are in. Animals have moods too ("angry", "happy", "sleeping", "stalking"). For a moment\'s expression (a smirk, a wink, a kiss) use ped.expression. people.mood(mood) does a whole group.',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); return await p.mood("happy")' },
-  { name: 'Ped.expression', sig: 'ped.expression(what, { seconds } = {})', returns: '{ expression, clip, dict, seconds, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
+  { name: 'Ped.expression', sig: 'ped.expression(what, { seconds, over = false } = {})', returns: '{ expression, clip, dict, seconds, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
     tags: ['face', 'facial', 'smirk', 'wink', 'kiss', 'laugh', 'yawn', 'gasp', 'surprised', 'grin', 'frown', 'tongue out', 'pull a face', 'grimace', 'bark', 'roar', 'face animation', 'react'],
-    summary: 'A short expression over the mood: "smile", "smirk", "wink", "laugh", "kiss", "yawn", "surprised", "scream", "tongue out", "raise an eyebrow", ... (anim.faces(words) lists them), or a face clip\'s own name. It plays once; { seconds } keeps it going that long. An animal can "bark", "howl", "growl", "roar", "sniff", as its kind has. people.expression(what) does a whole group.',
+    summary: 'A short expression over the mood: "smile", "smirk", "wink", "laugh", "kiss", "yawn", "surprised", "scream", "tongue out", "raise an eyebrow", ... (anim.faces(words) lists them), or a face clip\'s own name, or { dict, clip } (what anim.load gives for a face of your own). It plays once, and the small looks the game pulls by itself do not end it; { over: true } keeps it from giving way to their speech too. { seconds } repeats it that long. An animal can "bark", "howl", "growl", "roar", "sniff", as its kind has. people.expression(what) does a whole group.',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); return await p.expression("wink")' },
   { name: 'anim.faces', sig: 'anim.faces(words?, { of } = {})', returns: '{ moods: [name], expressions: [name], clips? }', tags: ['face', 'facial', 'list expressions', 'moods', 'emotions', 'which faces'],
     summary: 'Every mood (for ped.mood) and expression (for ped.expression) there is, or those with these words, then with the clips too. of: a ped, for what fits them (an animal\'s own).',
     example: 'return await anim.faces("smile")' },
 ];
 
-export function install({ op, call1, sleep, handleOf, GtaError, Ped, globals }) {
-  const u32 = h => (h === null || h === undefined ? 0 : Number(BigInt.asUintN(32, BigInt(h)))) >>> 0;
+export function install({ op, call1, calls, sleep, handleOf, GtaError, Ped, globals }) {
   const read = async ped => await op('face.read', { entity: await handleOf(ped) });
-  // Whose clips fit: the game says which face set someone has. A few kinds of animal share a set and have clips of their own.
-  const bodyOf = async ped => {
-    const group = u32((await read(ped)).group), animal = ANIMALS.get(group);
-    if (!animal) return BODIES.get(group) ?? 'gen_male';
-    const kind = /^cr[a-z]*_([a-z]+)/.exec(String((await ped.info().catch(() => ({}))).name ?? ''))?.[1];
-    return OWN_CLIPS.includes(kind) ? kind : animal;
-  };
+  const bodyOf = async ped => await faceSet(ped, (await read(ped)).group);
   const words = body => (FITS[body] ? Object.keys(LOOKS).filter(k => choose(body, k)) : [...new Set(clipsFor(body).filter(c => !c.edge).map(c => c.word))]);
   const tellMood = h => (u32(h) ? NAMED.get(u32(h)) ?? '0x' + u32(h).toString(16).toUpperCase().padStart(8, '0') : null);
   // The body's part: asked for before the face, whose own mood then stands over the one that comes with it.
   const bodyShows = async (ped, preset) => {
     if (!preset) { await call1('_PED_CLEAR_LOCO_MOTION', ped); return false; }
     const h = joaatExact(preset) >>> 0;
-    await call1('_REQUEST_PED_EMOTIONAL_PRESET', ped, h);
-    await call1('_PED_EMOTIONAL_PRESET_LOCO_MOTION', ped, h, 0, -1, 4);
-    for (let i = 0; i < 6; i++) { const r = await op('person.read', { entity: await handleOf(ped) }).catch(() => null); if (!r || r.state !== 'verified') return null; if (u32(r.feeling) === h) return true; await sleep(50); }
+    await calls([{ name: '_REQUEST_PED_EMOTIONAL_PRESET', args: [ped, h] }, { name: '_PED_EMOTIONAL_PRESET_LOCO_MOTION', args: [ped, h, 0, -1, 4] }]);
+    for (let i = 0; i < 6; i++) { const r = await op('person.read', { entity: await handleOf(ped) }).catch(() => null); if (!r || r.state !== 'verified') return null; if (u32(r.feeling) === h) return true; await sleep(i < 4 ? 15 : 100); }
     return false;
   };
   const setMood = async (ped, mood, { seconds, body = true, force = false } = {}) => {
@@ -132,7 +135,7 @@ export function install({ op, call1, sleep, handleOf, GtaError, Ped, globals }) 
     if (/flirty/.test(name) && /child|baby/.test(await bodyOf(ped))) throw new GtaError(`ped.mood("${mood}"): not on a child.`);
     const known = MOODS.includes(name) || NAMED.has(u32('0x' + joaatExact('mood' + name).toString(16))) || name.startsWith('0x');
     const near = () => { const hits = [...new Set([...Object.keys(MOOD_WORDS), ...MOODS])].filter(m => glue(m).includes(name.slice(0, 4))); return hits.length ? `Near it: ${hits.slice(0, 8).join(', ')}.` : 'anim.faces() lists them.'; };
-    const before = await read(ped), shown = FITS[await bodyOf(ped)] ? await bodyShows(ped, body ? IN_BODY[name] : null) : false;
+    const [before, kindOf] = await Promise.all([read(ped), bodyOf(ped)]), shown = FITS[kindOf] ? await bodyShows(ped, body ? IN_BODY[name] : null) : false;
     let r;
     try { r = await op('face.mood', { entity, mood: name.startsWith('0x') ? name : 'mood' + name, rank: force ? 6 : 4, ...(known ? { waitMs: 5000 } : {}) }, { timeout: 12000 }); } catch (e) {  // one the game knows gets time: a busy computer is slow to show it
       if (!/no such mood/.test(e.message)) throw e;
@@ -145,17 +148,21 @@ export function install({ op, call1, sleep, handleOf, GtaError, Ped, globals }) 
     else await globals.game.stopJob(job).catch(() => {});
     return { mood: tellMood(r.mood), was: tellMood(before.mood) ?? 'normal', body: !!shown, ...(seconds > 0 ? { seconds } : {}), state: r.state };
   };
-  const express = async (ped, what, { seconds } = {}) => {
-    if (typeof what !== 'string' || !what.trim()) throw new GtaError('ped.expression(what): a word such as "smile", "wink", "yawn". anim.faces() lists them.');
+  const express = async (ped, what, { seconds, over = false } = {}) => {
+    const own = what && typeof what === 'object' && what.dict && what.clip ? what : null;  // a clip of one's own, as anim.load gives it, or any pair
+    if (!own && (typeof what !== 'string' || !what.trim())) throw new GtaError('ped.expression(what): a word such as "smile", "wink", "yawn". anim.faces() lists them.');
     if (seconds !== undefined && !(seconds > 0 && seconds <= 600)) throw new GtaError('ped.expression(what, { seconds }): more than 0, at most 600.');
-    const body = await bodyOf(ped), c = choose(body, what, seconds);
+    const body = await bodyOf(ped), c = own ? { dict: own.dict, clip: own.clip, seconds: own.seconds ?? getDictClips(own.dict)?.clips.find(x => x.clip === own.clip)?.duration ?? 2 } : choose(body, what, seconds);
     if (!c) throw new GtaError(`ped.expression("${what}"): ${clipsFor(body).length ? `no such expression for them. There are: ${words(body).slice(0, 60).join(', ')}.` : FITS[body] ? 'the list of the game\'s clips is not on this PC yet (node mcp/knowledge/build.mjs).' : `the game has no face clips for this kind of animal (${body}); ped.mood works.`}`);
     await globals.anim.dictionary(c.dict, 'load');
-    const entity = await handleOf(ped), r = await op('face.play', { entity, dict: c.dict, clip: c.clip });
-    const lasts = seconds ?? c.seconds;
+    const entity = await handleOf(ped), lasts = seconds ?? c.seconds, again = lasts > c.seconds + 0.05;
+    if (again && over) throw new GtaError(`ped.expression(what, { over }): a repeated clip can be ended by the game. This one is ${c.seconds} s: ask for at most that, or make a longer one with anim.load.`);
+    // The script call gives rank 1, which any other clip ends; the game was seen to give its own small looks 9, and speech has 10. The repeats
+    // below come from the native, which only knows 1, so a first clip of a higher rank would keep them off.
+    const r = await op('face.play', { entity, dict: c.dict, clip: c.clip, rank: over ? 20 : 10, ...(again ? { stands: 1 } : {}) });
     // Longer than the clip: it is asked for again just before it ends, inside the game.
-    if (lasts > c.seconds + 0.05) await globals.game.every(Math.max(200, Math.round(c.seconds * 1000) - 120), [['PLAY_FACIAL_ANIM', ped, { joaat: c.clip }, { joaat: c.dict }]], { for: Math.max(1, Math.round((lasts - c.seconds) * 1000)), name: 'face-' + String(entity).slice(-8) });
-    return { expression: what, clip: c.clip, dict: c.dict, seconds: Math.round(lasts * 100) / 100, state: r.state };
+    if (again) await globals.game.every(Math.max(200, Math.round(c.seconds * 1000) - 120), [['PLAY_FACIAL_ANIM', ped, { joaat: c.clip }, { joaat: c.dict }]], { for: Math.max(1, Math.round((lasts - c.seconds) * 1000)), name: 'face-' + String(entity).slice(-8) });
+    return { expression: own ? c.clip : what, clip: c.clip, dict: c.dict, seconds: Math.round(lasts * 100) / 100, state: r.state };
   };
   const each = async (group, f) => { const out = []; for (const p of group.members) out.push(await f(p)); return { count: out.length, ...out[0], state: out.every(r => r.state === 'verified') ? 'verified' : 'partial' }; };
   return { into: {

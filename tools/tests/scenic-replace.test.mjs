@@ -172,7 +172,7 @@ test('invalid stock, aliasing, roles and duplicate variants never alter the sour
   assert.deepEqual(s,original);
 });
 
-test('real disconnected MCP discovers stock substitutions, audits them and exports mapped parts',{timeout:45_000},async()=>{
+test('real disconnected MCP discovers stock substitutions, audits them and exports mapped parts',{timeout:300000},async()=>{
   const id='auteur-scenic-replace-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

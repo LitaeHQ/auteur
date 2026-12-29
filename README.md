@@ -2,62 +2,24 @@
 
 # Auteur | GTA 6 MCP server
 
-Auteur connects **Codex, Claude Code and other AI agents** to Grand Theft Auto VI (GTA 6)
-through the Model Context Protocol (MCP). Direct actors, drive vehicles, move the camera and record
-a take with game audio. You can also [write JavaScript from the terminal](docs/language.md).
+**Say what you want in GTA 6. Your AI agent makes it in the running game, checks it and shows you.** Auteur connects Codex, Claude Code and
+other agents to Grand Theft Auto VI through the Model Context Protocol (MCP).
 
-> **Try asking** “Film my character for three seconds. Start six metres behind me, swing
-> around to the right, then give me the MP4 and check that it has sound.”
+| You type | What comes of it |
+|---|---|
+| “Film a red sports car driving past me at sunset.” | The car gets a driver and a clear line, the camera turns along, and you get the video with the game's sound. |
+| “Find a woman in a red dress and have her walk to that bench, sit down and wave.” | Someone who wears it, and one smooth performance, with every foot set down in one place. |
+| “Remember this scene, then blow up the car. Now put it all back.” | People, cars, things, camera, clock and weather are as they were. It even works after a restart of the game. |
+| “Put me on the roof of this building, with my car parked below.” | You stand on a good spot, and the answer says which way leads down, if there is one. |
+| “Make me a mission: meet Marta, take the van, lose the police.” | A mission you can play, with objectives, a checkpoint and a reward. |
 
-[Install on Windows](docs/install.md) · [Example prompts](docs/examples.md) · [Tool reference](docs/language.md) · [Live tests and limits](docs/status.md)
+You need no commands: the agent finds them, and says what it could not do. [More to try](docs/examples.md).
+
+[Install on Windows](docs/install.md) · [Example prompts](docs/examples.md) · [What works and what does not](docs/status.md) · [What is new](docs/release-notes.md)
 
 **Developer preview.** You need Windows, your own game, and [ViceHook](https://github.com/0x000NULL/vicehook), the plugin loader
 Auteur runs on. It is made for one build of the game: GTA VI Xbox Series 1.0.2.1 (`1794606036`), in offline Story Mode.
 Auteur is an independent, non-commercial project.
-
-## What can an AI agent do in GTA VI?
-
-| Ask the agent to… | How Auteur checks the result |
-|---|---|
-| Make a drivable car out of small buildings with pink windows | Read who sits at the wheel and how far each part is from its place, and look for the pink in a picture. |
-| Paint a car a color the game does not have | Compare the car with an untouched twin beside it in a picture. |
-| [Lift a car with a helicopter and set it down](docs/language.md#ropes-towing-and-lifting-ropes) | Read which vehicle hangs on the hook, how high it goes and that it stands upright afterwards. |
-| [Have someone take off, circle and land](docs/language.md#flying-flying) | Read the height, the wheels on the runway and the damage. |
-| Have two people talk in turn while you film them | Find each sentence, in order, in the sound of the clip. |
-| Say what goes on in a diner and who works there | Compare the game's own files with the people who are there. |
-| Start a story mission and give it up again | Read the mission's own stage, and compare every step of the story with how it was before. |
-| [Find a command with the game closed](docs/examples.md) | Search the local command reference for a plan and the checks to run later. |
-
-An agent writes one short script for a whole request: look things up, act, wait, check, and tell you what happened. The reference has
-1,126 entries. 314 of them act on the running game; the other 812 plan and review a shot without it.
-
-[Status and limits](docs/status.md) says for every area what was shown in the game and what was not.
-
-## Record a GTA 6 camera move with game audio
-
-![An AI agent communicates with Auteur over MCP. A local pipe connects Auteur to the ViceHook add-on inside GTA VI.](branding/auteur-flow.svg)
-
-Give Auteur’s `run` tool this script to film the player in one take. The game moves the
-camera frame by frame. The script stops the recording even if the camera move fails.
-
-```js
-const take = await capture.start({ maxSeconds: 30 });
-let clip;
-try {
-  const move = await timeline.start({ duration: 3, tracks: [{
-    name: "cam", kind: "camera", follow: me, aim: me, spline: true,
-    keys: [
-      { at: 0, pos: [0, -6, 2], fov: 50 },
-      { at: 3, pos: [3, -3, 1.5], fov: 45, ease: "smooth" }
-    ]
-  }] });
-  try { await sleep(3200); } finally { await move.stop(); }
-} finally {
-  clip = await capture.stop(take.clip);
-}
-await check("the clip has the game's sound", clip.sound.present);
-return { path: clip.path, frames: clip.file.videoFrames, sound: clip.sound.present };
-```
 
 ## Quick start on Windows
 
@@ -90,6 +52,36 @@ gemini mcp add auteur node "$PWD\mcp\server.mjs"
 
 You can also [try command discovery without the game](docs/examples.md).
 
+## Record a GTA 6 camera move with game audio
+
+![An AI agent communicates with Auteur over MCP. A local pipe connects Auteur to the ViceHook add-on inside GTA VI.](branding/auteur-flow.svg)
+
+An agent writes one short script for a whole request: look things up, act, wait, check, and tell you what happened. You can
+[write them yourself](docs/language.md) too. The reference has 1,203 entries: 391 act on the running game, the other 812 plan and review a shot
+without it.
+
+Give Auteur’s `run` tool this script to film the player in one take. The game moves the
+camera frame by frame. The script stops the recording even if the camera move fails.
+
+```js
+const take = await capture.start({ maxSeconds: 30 });
+let clip;
+try {
+  const move = await timeline.start({ duration: 3, tracks: [{
+    name: "cam", kind: "camera", follow: me, aim: me, spline: true,
+    keys: [
+      { at: 0, pos: [0, -6, 2], fov: 50 },
+      { at: 3, pos: [3, -3, 1.5], fov: 45, ease: "smooth" }
+    ]
+  }] });
+  try { await sleep(3200); } finally { await move.stop(); }
+} finally {
+  clip = await capture.stop(take.clip);
+}
+await check("the clip has the game's sound", clip.sound.present);
+return { path: clip.path, frames: clip.file.videoFrames, sound: clip.sound.present };
+```
+
 ## Documentation
 
 | | |
@@ -107,7 +99,7 @@ You can also [try command discovery without the game](docs/examples.md).
 | [docs/readback.md](docs/readback.md) | Which calls change something, and what the change is read back with. |
 | [docs/release-notes.md](docs/release-notes.md) | What is new, the limits, and what was repaired. |
 | [docs/new-build.md](docs/new-build.md) | What happens after a game update, and how a new build is described. |
-| [docs/roadmap.md](docs/roadmap.md) | The vision for agent control, next steps and how we measure progress. |
+| [docs/roadmap.md](docs/roadmap.md) | Where Auteur is going: six promises, and how we know they hold. |
 | [docs/protocol.md](docs/protocol.md) | The pipe protocol between the MCP server and the addon, and the addon's files beside ViceHook. |
 | [All pages](docs/README.md) | Every page, by subject. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on it: layout, adding capability, checks, conventions, what never goes into a commit. |
@@ -120,7 +112,7 @@ it here, and other rights are reserved. Third-party material keeps its own terms
 
 ## Credits
 
-Auteur runs on ViceHook by 0x000NULL and is built against its SDK v0.32.0.
+Auteur runs on ViceHook by 0x000NULL and is built against its SDK v0.35.0.
 See [third-party credits](THIRD_PARTY_NOTICES.md) for engine adapters, NativeDB and data sources.
 
 Auteur is an unofficial project. It is not affiliated with, endorsed by, or sponsored by Rockstar Games or Take-Two Interactive.

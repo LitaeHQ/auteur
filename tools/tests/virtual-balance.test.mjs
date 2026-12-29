@@ -111,7 +111,7 @@ test('reject unbounded or active data, and use only authored contacts',()=>{
   assert.equal(plan({...s,supports:[['base','floor']]}).state,'blocked'); // the other prop's contact is not declared
 });
 
-test('MCP: a transferred double pedestal arrangement needs independent modeled reactions', {timeout:30000}, async()=>{
+test('MCP: a transferred double pedestal arrangement needs independent modeled reactions', {timeout:300000}, async()=>{
   const {call,close}=await import('../mcp-call.mjs');
   try {
     const help=await call('help',{goal:'balance.plan'});

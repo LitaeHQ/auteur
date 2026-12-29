@@ -443,6 +443,28 @@ Json opMetaPedProbe(const Json& req, std::string& err) {
                     Json::object().set("method", "BuildItemKey+IsMetaPedAssetResident"));
 }
 
+// What was asked for and is not let go of yet, by the 12 bytes of its key, and since when it is in memory (0 = not yet). The
+// game's scripts let go of a piece once it is on; the person holds it from then on. Without that a piece stays in memory for
+// good, and a changed file of it is never read. A piece goes on a moment after it has come in, so it is held for that long.
+std::map<std::string, double> g_asked;
+constexpr double kHeldMs = 500;
+std::string askedAs(const uint8_t key[16]) { return std::string(reinterpret_cast<const char*>(key), 12); }
+void letGo() {
+    const uint64_t base = gameBaseAddr();
+    for (auto it = g_asked.begin(); it != g_asked.end();) {
+        alignas(16) uint8_t key[16] = {};
+        std::memcpy(key, it->first.data(), 12);
+        if (sehIsResident(base, key) != 1) { it->second = 0; ++it; continue; }
+        if (it->second == 0) it->second = nowMs();
+        if (nowMs() - it->second < kHeldMs) { ++it; continue; }
+        uint64_t args[2] = {};
+        std::memcpy(&args[0], key, 8);
+        std::memcpy(&args[1], key + 8, 4);
+        callVoid(b1794606036::nat::kMetaPedReleaseRequest, args, 2);
+        it = g_asked.erase(it);
+    }
+}
+
 // Puts a piece on by its asset key; one whose files are not in memory is only asked for.
 bool wearByKey(Ent ped, const uint8_t key[16]) {
     const uint64_t base = gameBaseAddr();
@@ -452,7 +474,7 @@ bool wearByKey(Ent ped, const uint8_t key[16]) {
         callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &pos);
         alignas(16) float p4[4] = {pos.x, pos.y, pos.z, 0.0f};
         alignas(16) uint8_t reqOut[16] = {};
-        sehRequestAsset(base, reqOut, key, p4);
+        if (!g_asked.count(askedAs(key)) && sehRequestAsset(base, reqOut, key, p4)) g_asked[askedAs(key)] = 0;
     }
     uint64_t klo = 0, khi = 0;
     std::memcpy(&klo, key, 8);
@@ -687,6 +709,11 @@ Json opMetaPedStrip(const Json& req, std::string& err) {
                 }
                 rememberClothes(t.ped, comps);
                 t.plannedCats = planStripCategories(comps, t.hasBase, st->explicitCats);
+                // Also of somebody with nothing to take off now: it is about what they are given later.
+                if (st->stay) {
+                    policyFor(t.ped).stayUndressed = true;
+                    g_stayUndressedPeds.insert(t.ped);
+                }
                 t.beforeRemovable = int(t.plannedCats.size());
                 if (t.plannedCats.empty()) {
                     t.ok = true;
@@ -695,10 +722,6 @@ Json opMetaPedStrip(const Json& req, std::string& err) {
                 }
                 int rem = 0;
                 if (!applyStripToPed(t.ped, t.plannedCats, rem, why)) t.note = why;
-                if (st->stay) {
-                    policyFor(t.ped).stayUndressed = true;
-                    g_stayUndressedPeds.insert(t.ped);
-                }
             }
             st->phase = 1;
             st->settleUntilMs = now + settleMs;
@@ -898,6 +921,8 @@ Json opPolicyGet(const Json& req, std::string& err) {
 }
 
 void tickAppearancePolicies() {
+    static double looked = 0;
+    if (!g_asked.empty() && !simAdapter() && nowMs() - looked > 100) { looked = nowMs(); letGo(); }
     if (g_stayUndressedPeds.empty()) return;
     const double now = nowMs();
     if (now - g_lastPolicyTickMs < 500.0) return;

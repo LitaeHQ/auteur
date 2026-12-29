@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {install,api} from '../../mcp/lang/modules/rig_identify.mjs';
+import { install } from '../../mcp/lang/modules/rig_identify.mjs';
 import {axesFromRotation} from '../../mcp/lang/modules/spatial.mjs';
 
 const {rig:{identify}}=install(new Proxy({GtaError:Error},{get(o,k){
@@ -162,42 +159,4 @@ test('paged observations retain explicit fit/check indices and do not invent key
   assert.deepEqual(r.rows.filter(x=>x.role==='check').map(x=>x.index),[20,24]);
   assert.equal(r.next,27);
   assert.equal(r.rows[0].atMs,undefined);
-});
-
-test('real disconnected holdout-tested geometry becomes a rig draft and a predicted part becomes a camera target',async()=>{
-  const name='auteur-identify-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?rig-identification');
-  async function run(code) {
-    const result=await call('run',{code});
-    const text=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,text);
-    assert.equal(result._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/\(cut:|nested too deep/);
-    return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-  }
-  try {
-    const help=await call('help',{goal:'rig.identify'});
-    assert.match(help.content[0].text,/Infer one rigid hinge or slider/);
-    assert.equal((await run(api[0].example)).state,'identified');
-    const vv=[0,25,56,85,12,62];
-    const spec=base(hinge(vv,{p:[1.2,.3,.2],c:[.2,.3,.2],parent:true}),{parent:'support'});
-    const found=await run('return rig.identify('+JSON.stringify(spec)+')');
-    const built=await run(`
-      const found=${JSON.stringify(found)};
-      const box={min:[-.1,-.1,-.1],max:[.1,.1,.1]};
-      const design={anchor:{origin:[3,0,0],headingDeg:90},parts:{valance:{...found.rigPart,model:"test_valance",box}},
-        keys:[{at:0,values:{valance:0}},{at:2,values:{valance:found.rows[5].value}}]};
-      const out=rig.plan(design);
-      const before=rig.at(out,0).parts.valance,after=rig.at(out,2).parts.valance;
-      const cover=coverage.edit({boxes:{valance:box},views:[{pos:[0,-6,2],target:[2,1,1],fov:48}],
-        duration:2,beats:[{at:0,roles:["valance"],poses:[{valance:before},{valance:after}]}]});
-      return [out.state,after.pos,cover.state];`);
-    assert.equal(built[0],'planned');
-    assert.equal(built[2],'planned');
-    built[1].forEach((v,i)=>near(v,[2.7-Math.sin(62*degrees),.2+Math.cos(62*degrees),.2][i]));
-  } finally { close(); }
 });

@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/edition_impact.mjs';
-import {buildReviewPress} from '../review-press.mjs';
-import {encodeStereoPCM16} from '../render-foley.mjs';
+import {buildReviewPress} from '../post/review-press.mjs';
+import {encodeStereoPCM16} from '../post/render-foley.mjs';
 
 const tool=install({GtaError:Error});
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -22,11 +22,11 @@ function spec(){
       {id:'watched-picture',priorFolder:'old-picture',priorProofSha256:h('c'),from:422,to:424}]};
 }
 function exec(k,a,input,enc=null){
-  const x=spawnSync(k,a,{input,encoding:enc,timeout:95000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
+  const x=spawnSync(k,a,{input,encoding:enc,timeout:300000,maxBuffer:40<<20,windowsHide:true});if(x.error)throw x.error;return x;
 }
 function ok(r){assert.equal(r.status,0,String(r.stderr)+String(r.stdout).slice(0,1200));return r.stdout;}
 function cli(d,name,x,f,n){
-  const p=join(d,name+'-spec.json'),path=join(d,n);writeFileSync(p,JSON.stringify(x));
+  const p=join(d,name.replace('/','-')+'-spec.json'),path=join(d,n);writeFileSync(p,JSON.stringify(x));
   return {path,r:exec(process.execPath,['tools/'+name+'.mjs','--spec',p,f,path],undefined,'utf8')};
 }
 function fixture(d){
@@ -64,33 +64,33 @@ test('inert exact impact plan does not widen disclosure or trust duplicate prior
   const a=spec();a.windows[0].captions='whole-cues';a.windows[0].from=418;
   assert.equal(tool.globals.editionImpact.plan(a).reason,'screening_caption_boundary_not_exact');
 });
-test('real retake and original folders selectively replace exposed audio or changed pictures, not mute copies',{timeout:140000},t=>{
+test('real retake and original folders selectively replace exposed audio or changed pictures, not mute copies',{timeout:420000},t=>{
   if(!['ffmpeg','ffprobe'].every(k=>exec(k,['-version']).status===0))return t.skip('FFmpeg tools unavailable');
   const d=mkdtempSync(join(tmpdir(),'auteur-edition-impact-case-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const q=spec(),binding=fixture(d);Object.assign(q.editionGuard,binding);
-  const ed=cli(d,'check-edition-guard',q.editionGuard,'--out','edition-proof.json');
+  const ed=cli(d,'check/check-edition-guard',q.editionGuard,'--out','edition-proof.json');
   assert.equal(JSON.parse(ok(ed.r)).state,'verified-scoped-edition');
   q.editionProof.sha256=sha(readFileSync(ed.path));
   for(const w of q.windows){
-    const p=cli(d,'export-screening-window',{format:'auteur.screening-window/1',archive:binding.baseline,rate:'24/1',globalStartFrame,frames:N,
+    const p=cli(d,'export/export-screening-window',{format:'auteur.screening-window/1',archive:binding.baseline,rate:'24/1',globalStartFrame,frames:N,
       from:w.from,to:w.to,audio:w.audio??'omit',captions:'omit'},'--out',w.priorFolder);
     assert.equal(JSON.parse(ok(p.r)).state,'verified-local-screening-copy');
     w.priorProofSha256=sha(readFileSync(join(p.path,'local-proof.json')));
   }
   const priors=q.windows.map(w=>sha(readFileSync(join(d,w.priorFolder,'share','screening.mov'))));
-  const result=cli(d,'check-edition-impact',q,'--out','impact.json'),a=JSON.parse(ok(result.r));
+  const result=cli(d,'check/check-edition-impact',q,'--out','impact.json'),a=JSON.parse(ok(result.r));
   assert.equal(a.state,'verified-edition-delivery-impact');assert.deepEqual(a.reuse,['watched-mute']);
   assert.deepEqual(a.replace,['watched-audio','watched-picture']);assert.equal(a.replacedFiles,0);assert.equal(a.approvalInherited,false);
   assert.deepEqual(a.windows[1].change.pictureFrames,[]);assert.equal(a.windows[1].change.audio.changed,true);
   assert.deepEqual(a.windows[2].change.pictureFrames,[422,423]);assert.equal(a.windows[2].change.audio.included,false);
   const widen=structuredClone(q);widen.windows[0].audio='exact-pcm';
-  const wr=cli(d,'check-edition-impact',widen,'--out','widening.json');assert.equal(wr.r.status,1);assert.match(wr.r.stderr,/disclosure scope/);assert.ok(!existsSync(wr.path));
+  const wr=cli(d,'check/check-edition-impact',widen,'--out','widening.json');assert.equal(wr.r.status,1);assert.match(wr.r.stderr,/disclosure scope/);assert.ok(!existsSync(wr.path));
   writeFileSync(join(d,'old-picture','share','source-not-approved.otio'),'never copy this');
-  const fail=cli(d,'check-edition-impact',q,'--out','extra.json');
+  const fail=cli(d,'check/check-edition-impact',q,'--out','extra.json');
   assert.equal(fail.r.status,1);assert.match(fail.r.stderr,/unexpected asset/);assert.ok(!existsSync(fail.path));
   assert.deepEqual(q.windows.map(w=>sha(readFileSync(join(d,w.priorFolder,'share','screening.mov')))),priors);
 });
-test('public supplied analysis finds the accepted-retake impact workflow without reading or sending artifacts',{timeout:30000},async t=>{
+test('public supplied analysis finds the accepted-retake impact workflow without reading or sending artifacts',{timeout:300000},async t=>{
   const n='offline-edition-impact-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
   process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
   const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());

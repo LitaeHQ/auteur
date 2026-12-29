@@ -3,7 +3,7 @@
 //   - the story is as it was: its save was loaded again, or the change never came about;
 //   - somebody says the change is to be kept (saves.hold with keepStory);
 //   - the game is closed. Reloading the addon does not end it: the process remembers it (story.cpp).
-// The rule alone, without the game, so that tools/check-story-lock.mjs can try it offline.
+// The rule alone, without the game, so that tools/check/check-story-lock.mjs can try it offline.
 #pragma once
 #include <cstdint>
 #include <string>

@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -104,19 +103,4 @@ test('analytic ray partition agrees with independent face-intersection oracle on
     }
   }
   assert.ok(hits>300&&misses>300&&interiorMisses>20);
-});
-test('public MCP distinguishes the full reveal/reacquisition from a between-frame concealment miss',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-actor-sight-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-actor-sight-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?actor-sight');
-  try{
-    const h=await call('help',{goal:'actorSight.audit'});assert.match(h.content.map(x=>x.text??'').join('\n'),/actorSight\.audit/);
-    const w=world(),q={...w.geometry,range:[0,2],phases:[{id:'uninterrupted',state:'clear',fromFrame:0,endFrame:2,linear:true}],
-      blockers:{screen:{...w.geometry.blockers.screen,track:[[0,[0,-1.3,1.4]],[1,[0,1.3,1.4]]]}}};
-    const code='const a=storyCasting.audition('+JSON.stringify(w.guide)+'),b=storyCasting.audition('+JSON.stringify(w.guest)+'); const s=ensembleCue.plan({guide:a,guest:b},'+JSON.stringify(w.scene)+'); const p=actorSight.audit(s,'+JSON.stringify(w.geometry)+'),n=actorSight.audit(s,'+JSON.stringify(q)+'); const h=actorSight.handoff(p); return {state:h.state,phases:h.phases.map(x=>x.condition),hidden:actorSight.frame(p,5).attention,negative:n.state,sampled:actorSight.frame(n,0).geometric,chord:actorSight.segment(n,{fromFrame:0}).geometric,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"authored"/);assert.match(s,/"negative":\s*"blocked"/);
-    assert.match(s,/"hidden":\s*"hidden"/);assert.match(s,/"sampled":\s*"clear"/);assert.match(s,/"chord":\s*"mixed"/);
-  }finally{close();}
 });

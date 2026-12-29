@@ -9,7 +9,7 @@ const demo='const p=proxyGlb.plan({format:"auteur.proxy-scene/1",name:"Crate pre
 export const api=[{
   name:'proxyGlb.plan',tags,sig:'proxyGlb.plan({format:"auteur.proxy-scene/1",name,assets?,props?,cameras?})',
   returns:'{state:"planned",name,objects,cameras,meshes,motionTracks,durationS,bytes,visualConfirmed:null}',
-  summary:'Offline. Encode an editable glTF 2.0 proxy using supplied boxes, transform keyframes and perspective cameras, with metric Y-up conversion and normalized quaternions. A prop parent is another prop ID; its keys are parent-local. No game assets or rendered capture. Run tools/export-proxy-glb.mjs to write the local artifact.',
+  summary:'Offline. Encode an editable glTF 2.0 proxy using supplied boxes, transform keyframes and perspective cameras, with metric Y-up conversion and normalized quaternions. A prop parent is another prop ID; its keys are parent-local. No game assets or rendered capture. Run tools/export/export-proxy-glb.mjs to write the local artifact.',
   example:demo+'return p',
 },{
   name:'proxyGlb.key',tags,sig:'proxyGlb.key(originalPlan, id, index)',

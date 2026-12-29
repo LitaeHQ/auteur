@@ -10,7 +10,7 @@ export const api=[
     example:ex+'return p;'},
   {name:'binauralPreview.at',tags,sig:'binauralPreview.at(originalPlan,[atMs,...])',
     returns:'{state:"modeled",rows:[{atMs,sources:[{id,azimuthDeg,distanceM,amplitude,earDelaySamples,interauralDelaySamples,fir}]}],gameVerified:null,executed:false}',
-    summary:'Offline. Inspect interpolated ear filters, propagation timing and left-minus-right arrival delay at authored sample times. For actual mono-WAV to binaural stereo rendering use tools/render-binaural-preview.mjs. No playback or file access in MCP.',
+    summary:'Offline. Inspect interpolated ear filters, propagation timing and left-minus-right arrival delay at authored sample times. For actual mono-WAV to binaural stereo rendering use tools/post/render-binaural-preview.mjs. No playback or file access in MCP.',
     example:ex+'return binauralPreview.at(p,[0,300,599]);'},
 ];
 const fec=48000,rad=180/Math.PI;

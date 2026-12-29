@@ -76,7 +76,7 @@ Save that object as JSON, with the dry **48 kHz mono PCM16** WAV in the
 configuration directory, then run:
 
 ```sh
-node tools/render-binaural-preview.mjs --spec mix.json --out headphone-preview.wav
+node tools/post/render-binaural-preview.mjs --spec mix.json --out headphone-preview.wav
 ```
 
 The output is 48 kHz PCM16 stereo, left then right. Each source emits from

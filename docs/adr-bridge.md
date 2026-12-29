@@ -31,7 +31,7 @@ Call `adrBridge.plan` in Auteur MCP to check a bounded plan without reading file
 - The conform uses bounded waveform-similarity overlap/add, with unscaled edge context around each authored fit interval, not a resampling speed change. It can still produce artifacts outside checked witnesses; listen to the result. If the evidence is ambiguous, don't drop the requirement just to get a render. Choose a clearer independent timing landmark, refine the authored span, or record a closer delivery.
 
 ~~~sh
-node tools/adr-bridge.mjs --spec dub.json --out verified-dub
+node tools/post/adr-bridge.mjs --spec dub.json --out verified-dub
 ~~~
 
 Node and FFmpeg are required. If `requireOtio:true` the local `python3` must also already have official OpenTimelineIO installed to reopen the actual tracks. No installation, upload or automatic replacing occurs.

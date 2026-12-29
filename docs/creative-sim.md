@@ -2,14 +2,14 @@
 
 Can an agent use the observed world, not just a hard-coded cast list, to
 recognise an occupied mark, find an alternative and check what really moved?
-The [creative rehearsal](../tools/creative-sim.mjs) uses the normal stdio
+The [creative rehearsal](../tools/bench/creative-sim.mjs) uses the normal stdio
 server and its `run` tool. It never issues a movement, spawn, camera, lighting
 or material command. It has no live-game mode.
 
 ## Portable replay
 
 ```sh
-node tools/creative-sim.mjs --fixture
+node tools/bench/creative-sim.mjs --fixture
 node --test tools/tests/creative-sim.test.mjs
 ```
 
@@ -30,7 +30,7 @@ Run from the checkout root **after** other tests and clients have finished.
 Omit `--sdk-from $sdk` for an already checked-out, pinned ViceHook submodule.
 
 ```powershell
-node tools/creative-sim.mjs --windows --expect $sha --sdk-from $sdk
+node tools/bench/creative-sim.mjs --windows --expect $sha --sdk-from $sdk
 if ($LASTEXITCODE -ne 0) { throw 'Creative rehearsal failed; keep the error and do not advance.' }
 ```
 
@@ -114,7 +114,7 @@ Use a separate, clean checkout and a local SDK pin, as above. Run alone
 after other Windows tests have stopped:
 
 ```powershell
-node tools/stage-motion-sim.mjs --windows --profile stage-motion-v1 --expect $sha --sdk-from $sdk
+node tools/bench/stage-motion-sim.mjs --windows --profile stage-motion-v1 --expect $sha --sdk-from $sdk
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic simulator stage rehearsal failed.' }
 ```
 

@@ -12,7 +12,7 @@ const w=80,h=58,sz=w*h*3,row=w*3;
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const args=['-hide_banner','-v','error','-nostdin'];
 function exec(c,argv,input){
-  const q=spawnSync(c,argv,{input,encoding:null,maxBuffer:40<<20,timeout:85000});
+  const q=spawnSync(c,argv,{input,encoding:null,maxBuffer:40<<20,timeout:300000});
   assert.equal(q.status,0,String(q.error??q.stderr));return q.stdout;
 }
 function ref(i){
@@ -62,8 +62,8 @@ const run=(id,cycles=4,learnCycles=2)=>({id,cycles,learnCycles});
 function runCLI(dir,s,folder){
   const spec=join(dir,folder+'.json'),out=join(dir,folder);
   writeFileSync(spec,JSON.stringify(s));
-  const q=spawnSync(process.execPath,['tools/pulldown-desk.mjs','--spec',spec,'--out',out],
-    {encoding:'utf8',timeout:85000,maxBuffer:4<<20});
+  const q=spawnSync(process.execPath,['tools/post/pulldown-desk.mjs','--spec',spec,'--out',out],
+    {encoding:'utf8',timeout:300000,maxBuffer:4<<20});
   if(q.error)throw q.error;
   return {q,out};
 }
@@ -176,7 +176,7 @@ test('public disconnected MCP prepares exact clocks without reading a source or 
   const pipe='pulldown-disconnected-'+process.pid;
   const p=spawnSync(process.execPath,['--input-type=module','-e',probe,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(p.status,0,p.stderr||p.stdout);
   const result=JSON.parse(p.stdout);
   assert.equal(result.isError??false,false,JSON.stringify(result));

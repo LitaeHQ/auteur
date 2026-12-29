@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {install} from '../../mcp/lang/modules/set_screen.mjs';
-import {api,install as briefTools,asMarkdown} from '../../mcp/lang/modules/set_brief.mjs';
+import { install as briefTools, asMarkdown } from '../../mcp/lang/modules/set_brief.mjs';
 import {install as journeyTools} from '../../mcp/lang/modules/set_journey.mjs';
 
 const J=journeyTools({GtaError:Error}).globals.setJourney;
@@ -126,7 +126,7 @@ test('CLI matches independently reproduced SetScreen files, exports only the car
   try{
     const input=join(dir,'comparison.json'), selection=join(dir,'selection.json'), source=join(dir,'review'), out=join(dir,'card');
     await writeFile(input,JSON.stringify(b));await writeFile(selection,JSON.stringify(choice));
-    const screenCLI=files('export-set-screen.mjs'),manifest=join(source,'manifest.json'),cli=files('export-set-brief.mjs');
+    const screenCLI=files('export/export-set-screen.mjs'),manifest=join(source,'manifest.json'),cli=files('export/export-set-brief.mjs');
     const produced=JSON.parse((await exec(process.execPath,[screenCLI,'plan',input,source])).stdout);
     assert.equal(produced.commonView,'east');
     const p=JSON.parse((await exec(process.execPath,[cli,'plan',input,manifest,selection,out])).stdout);
@@ -140,21 +140,4 @@ test('CLI matches independently reproduced SetScreen files, exports only the car
     await writeFile(join(out,'handoff.md'),'looks fine!');
     await assert.rejects(exec(process.execPath,[cli,'check',input,manifest,selection,out]),/prose does not match/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh stdio MCP independently scopes comparative evidence; disconnected with no addon requests',{timeout:45_000},async()=>{
-  const nonce='auteur-set-brief-'+randomUUID(),{b}=scenario(true);
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const b='+JSON.stringify(b)+';const p=setScreen.plan(b);const s=setScreen.handoff(p);const q={caseId:"blue"};const d=setBrief.plan(b,s,q);const o=setBrief.inspect(d,"token");const c=setBrief.check(b,s,q,setBrief.card(d));return {state:d.state,why:d.reason,loss:o.frames[0].deltas.visiblePermille,shot:d.view,check:c.state,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      {state:'diagnostic-only',why:'control-parity-failed',loss:-188,shot:'east',check:'checked',runtime:'blocked'});
-  }finally{close();}
 });

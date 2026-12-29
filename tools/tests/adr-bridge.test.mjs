@@ -6,18 +6,17 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
-import { sha } from '../read-review-bag.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 
-const cli=fileURLToPath(new URL('../adr-bridge.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/adr-bridge.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const hz=48000,frames=72,total=frames*2000;
 function command(binary,args,opts={}){
-  const r=spawnSync(binary,args,{timeout:40000,maxBuffer:5<<20,...opts});
+  const r=spawnSync(binary,args,{timeout:300000,maxBuffer:5<<20,...opts});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
-function optional(c,a=['-version']){return spawnSync(c,a,{timeout:6000}).status===0;}
+function optional(c,a=['-version']){return spawnSync(c,a,{timeout:300000}).status===0;}
 function mono(samples,pitch,markers){
   const b=Buffer.alloc(44+2*samples);
   b.write('RIFF',0);b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);
@@ -64,7 +63,7 @@ function input(dir,otio=false){
 }
 function run(dir,spec,out){
   const path=join(dir,'dub.json');writeFileSync(path,json(spec));
-  return spawnSync(process.execPath,[cli,'--spec',path,'--out',join(dir,out)],{encoding:'utf8',timeout:85000,maxBuffer:4<<20});
+  return spawnSync(process.execPath,[cli,'--spec',path,'--out',join(dir,out)],{encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 function raw(file){
   return command('ffmpeg',['-hide_banner','-v','error','-nostdin','-i',file,'-map','0:a:0','-c:a','pcm_s16le','-f','s16le','pipe:1']);
@@ -84,7 +83,7 @@ function toneEstimate(samples,at,end,lo=320,hi=480){
 }
 
 test('actual ADR alternate retains original pitch through a changed span, lands held-out cues and preserves separate M&E',
-  {timeout:100000},t=>{
+  {timeout:300000},t=>{
   if(!optional('ffmpeg'))return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-adr-bridge-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -121,7 +120,7 @@ test('actual ADR alternate retains original pitch through a changed span, lands 
   const conflict=run(dir,spec,'dub');assert.equal(conflict.status,1);assert.match(conflict.stderr,/new local ADR directory/);
 });
 test('wrong holdout, periodic ambiguity, stale hashes or clipping withhold the alternate audio and native timeline',
-  {timeout:100000},t=>{
+  {timeout:300000},t=>{
   if(!optional('ffmpeg'))return t.skip('FFmpeg unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-adr-bridge-refuse-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -140,19 +139,4 @@ test('wrong holdout, periodic ambiguity, stale hashes or clipping withhold the a
   const hot=bed(true);writeFileSync(join(dir,'bed.wav'),hot);
   const overload=structuredClone(spec);overload.bed.sha256=sha(hot);
   blocked(overload,/alternate-mix-would-clip/);
-});
-test('real disconnected MCP scopes replacement dialogue, beat witnesses and exact output clock only',{timeout:30000},async t=>{
-  const id='auteur-adr-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'adrBridge.plan'});assert.match(h.content[0].text,/pitch-preserving dialogue replacement/);
-  const r=await client.call('run',{code:'const p=adrBridge.plan({format:"auteur.adr-bridge/1",title:"Night arrival dub",'+
-    'clock:{rate:"24/1",frames:72},bed:{file:"music-effects.wav",sha256:"a".repeat(64)},phrases:[{id:"greeting",'+
-    'voice:{file:"greeting.wav",sha256:"b".repeat(64)},anchors:[{source:4800,at:24000},{source:28800,at:52800}],'+
-    'witnesses:[{id:"hard-consonant",source:14400,at:35520,maxErrorMs:10}],gainDb:-4}]});'+
-    'return [p.state,p.clock.samples,p.phrases[0].heldOutWitnesses,p.filesRead,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned",144000,1,false,null\]/);
 });

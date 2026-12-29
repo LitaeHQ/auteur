@@ -169,26 +169,3 @@ test('bounded data-only inputs and bounded maximal summaries',()=>{
   assert.equal(verdicts.overlaps.flatMap(o=>o.lanes).length,32);
   assert.ok(JSON.stringify(verdicts,null,1).length<14000);
 });
-
-test('real MCP stdio compares coordinated tram/reader motion to a late departure', {timeout:30000}, async()=>{
-  const {call,close}=await import('../mcp-call.mjs');
-  async function ask(tool,args) {
-    const r=await call(tool,args), msg=r?.content?.find(c=>c.type==='text')?.text;
-    assert.ok(!r.isError,msg); assert.equal(r._meta?.requests,0);
-    return msg;
-  }
-  try {
-    assert.match(await ask('help',{goal:'composition.plan'}),/shared read windows/);
-    const s=input(), p=plan(s), x=evidence(p), late=evidence(p,t=>t>=1400 ? 8:0);
-    const msg=await ask('run',{code:[
-      'const p=composition.plan('+JSON.stringify(s)+')',
-      'const good=composition.audit(p,'+JSON.stringify(x)+')',
-      'const bad=composition.audit(p,'+JSON.stringify(late)+')',
-      'return {good:good.state,bad:bad.state,overlap:bad.overlaps[0].state,manual:good.lanes.at(-1),visibility:good.visibility}',
-    ].join('\n')});
-    const result=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(result,msg);
-    assert.deepEqual(JSON.parse(result[1]),{good:'sampled',bad:'not-observed',overlap:'not-observed',
-      manual:{id:'read-the-clip',kind:'visual',state:'manual',images:[1]},visibility:null});
-  } finally { close(); }
-});

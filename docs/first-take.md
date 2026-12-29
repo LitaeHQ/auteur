@@ -106,8 +106,8 @@ First run without an output to inspect the named choice and copy
 `accepted.attemptSha256`. Then ask for that exact result:
 
 ```sh
-node tools/archive-first-take.mjs --spec take.json --choose west
-node tools/archive-first-take.mjs --spec take.json --choose west --expect ATTEMPT_SHA256 --out review.tar
+node tools/post/archive-first-take.mjs --spec take.json --choose west
+node tools/post/archive-first-take.mjs --spec take.json --choose west --expect ATTEMPT_SHA256 --out review.tar
 ```
 
 For an original view already accepted for review, omit `--choose`.

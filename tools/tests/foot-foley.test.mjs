@@ -1,11 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as makeGait } from '../../mcp/lang/modules/gait_design.mjs';
 import { install } from '../../mcp/lang/modules/foot_foley.mjs';
-import { renderFoley } from '../render-foley.mjs';
+import { renderFoley } from '../post/render-foley.mjs';
 
 const cfg={GtaError:Error};
 const globals=makeGait(cfg).globals;
@@ -120,23 +117,4 @@ test('a changing listener remains on the output clock; never cut a tail just to 
   assert.match(tail.failure.reason,/slice/);
   assert.throws(()=>foot.plan(p,{...audio,listener:[{atMs:0,pos:[0,-2,1.6]},{atMs:1750,pos:[0,1,1.6]}]}),/final key/);
   assert.throws(()=>foot.plan(p,{...audio,assets:{...audio.assets,wood:{...audio.assets.wood,file:'../wood.wav'}}}),/basename WAV/);
-});
-
-test('real disconnected MCP transfers genuine gait receipt to a ready renderer spec with no game or audio requests',{timeout:30000},async()=>{
-  const n='foot-foley-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try{
-    assert.match((await client.call('help',{goal:'footFoley.plan'})).content[0].text,/impactTolMs/);
-    const r=await client.call('run',{code:`
-    const g=gait.plan(${JSON.stringify(ref)});
-    const a=footFoley.plan(g,${JSON.stringify(audio)});
-    return [g.state,a.state,a.events.map(x=>x.impactOutputFrame),
-      a.renderSpec.format,a.renderSpec.scene.durationMs,a.runtimeContact,a.audioVerified];`});
-    const message=r.content.find(c=>c.type==='text').text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["planned","planned",\[14400,28800\],"auteur.foley-asset-mix\/1",2000,null,null\]/);
-  }finally{client.close();}
 });

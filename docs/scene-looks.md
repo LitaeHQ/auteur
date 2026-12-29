@@ -67,5 +67,5 @@ The study checks clock and weather around the callback, not what the callback cl
 `verified` does not mean the requested creative effect is visible.
 
 Offline tests: `node --test tools/tests/scene-looks.test.mjs tools/tests/scene-capture.test.mjs`.
-The separate simulator check is `node tools/verify.mjs --sim --only lighting:`; it uses a
+The separate simulator check is `node tools/check/verify.mjs --sim --only lighting:`; it uses a
 callback, not simulated pixels.

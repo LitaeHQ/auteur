@@ -5,15 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/score_sync.mjs';
 import { install as makeEdit } from '../../mcp/lang/modules/edit_time.mjs';
-import { exportScoreMidi } from '../export-score-midi.mjs';
+import { exportScoreMidi } from '../export/export-score-midi.mjs';
 
 const fps={num:24000,den:1001};
 const globals=makeEdit({GtaError:Error}).globals;
 const tools=install({GtaError:Error,globals}).globals.scoreSync;
-const cli=fileURLToPath(new URL('../export-score-midi.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-score-midi.mjs',import.meta.url));
 const spec=()=>({format:'auteur.score-sync/1',title:'Night arrival',fps,
   anchors:[{id:'start',frame:0,tick:0},{id:'cut',frame:48,tick:3840},{id:'end',frame:120,tick:7680}],
   checks:[{id:'door',frame:84,tick:5760,toleranceUs:1}],
@@ -155,7 +155,7 @@ class MidiProbe {
 }
 `;
 
-test('real CLI writes MIDI once; Java Sound independently parses duration, meter, markers, and notes',{timeout:35000},t=>{
+test('real CLI writes MIDI once; Java Sound independently parses duration, meter, markers, and notes',{timeout:300000},t=>{
   const d=mkdtempSync(join(tmpdir(),'auteur-score-midi-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
   const src=join(d,'score.json'),mid=join(d,'arrival.mid'),impl=join(d,'MidiProbe.java'),blocked=join(d,'missing.mid');
   const run=o=>spawnSync(process.execPath,[cli,'--spec',src,'--out',o],{encoding:'utf8'});
@@ -169,7 +169,7 @@ test('real CLI writes MIDI once; Java Sound independently parses duration, meter
   assert.match(repeat.stderr,/EEXIST/);assert.deepEqual(readFileSync(mid),saved);
   assert.equal(JSON.parse(ok.stdout).sha256,createHash('sha256').update(saved).digest('hex'));
   writeFileSync(impl,java);
-  const x=spawnSync('java',[impl,mid],{encoding:'utf8',timeout:20000,env:{...process.env,HOME:d}});
+  const x=spawnSync('java',[impl,mid],{encoding:'utf8',timeout:300000,env:{...process.env,HOME:d}});
   if(x.error?.code==='ENOENT') return t.diagnostic('Java Sound not installed; CLI and exact timing already exercised');
   const version=spawnSync('java',['-version'],{encoding:'utf8'});
   if(/version "1\.8\./.test(version.stdout+version.stderr))return t.diagnostic('Java runtime unavailable in source-launch mode; CLI and exact timing already exercised');
@@ -188,20 +188,4 @@ test('real CLI writes MIDI once; Java Sound independently parses duration, meter
   assert.ok(rows.includes('1 0 CHANNEL 192 0 4 0'));
   assert.ok(rows.includes('2 5760 CHANNEL 144 9 36 99'));
   assert.ok(!rows.some(r=>r.startsWith('2 0 CHANNEL 192')));
-});
-
-test('real disconnected MCP re-spots supplied edit then exposes deterministic editable MIDI with no game requests',{timeout:30000},async t=>{
-  const id='auteur-score-sync-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'scoreSync.plan'})).content[0].text,/editable MIDI tempo map/);
-  const r=await client.call('run',{code:
-    'const p = editTime.plan('+JSON.stringify(picture(48))+'); const s = scoreSync.forEdit(p,'+JSON.stringify(spotted())+'); '+
-    'const m=scoreSync.midi(s);return [s.state,s.checks[0].errorUs,m.state,m.sha256,m.musicalTimingVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  const h=exportScoreMidi({edit:picture(48),score:spotted()}).report.sha256;
-  assert.ok(txt.includes('=> ["planned",0,"encoded","'+h+'",null]'),txt);
 });

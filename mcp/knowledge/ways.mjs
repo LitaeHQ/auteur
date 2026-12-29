@@ -1,0 +1,78 @@
+// What players ask for that has no call of its own, though something in the game does it or is known not to: fresh agents spent
+// five to ten lookups on each of these (tools/check/check-lookups.mjs), and came out at the same few natives. help says them at
+// once. Each: when (the request in plain English), and what to do. A native named here is known by its description only, and the
+// answer says so; one that was tried in the game belongs in a call. What cannot be done at all stands in cannot.mjs.
+import { spelledOut } from './everyday.mjs';
+
+const OFF = '(?:hide|hides|no|without|turn off|remove|get rid of|get|kill|disable|clear|off|clean)';
+export const WAYS = [
+  { name: 'undoing the last thing', when: /^(?:please |no |oops |wait |ok |can you )*(?:undo|revert|take back|put back|reverse)(?: (?:that|it|this|the last (?:thing|one|change|step)|what you (?:just )?(?:did|made)|everything(?: you did)?|all of it|my last \w+))?(?: please| again)?$/,
+    say: 'To undo what was done: what Auteur made is on a list, newest first: const [last] = await world.find({ limit: 1 }); await last.delete(). Weather, hour, traffic and moods of a cue go back with cue.undo("all"), a car\'s look with car.restore(snapshot), a placed thing with place.undo(token). What an earlier script did stands in this chat: undo that, and ask only when nothing is known.' },
+  { name: 'going on without the agent', when: /\b(?:(?:when|after|if|even if) i (?:close|quit|leave|exit|shut)\b.*\b(?:chat|you|this|agent|window|claude|codex)|(?:from now on|permanently|for good|make (?:it|this|that) (?:stay|permanent)|always on|without you)\b|\b(?:make|turn|save) .*\b(?:a|into a|as a) mod\b)/,
+    say: 'To go on when this chat is closed: stay: true, on routines.start(name, code), mission.play(data), game.every and game.when (a name is needed), or stay: "name" on the run tool. routines.list() and routines.stop(name) work from any later session; the player ends all of it by holding Backspace for three seconds. It ends with the game; setup.prefer({ stays: "every game" }) brings it back in the next one, only when the user says yes to that.' },
+  { name: 'words over somebody\'s head', when: /\b(?:name ?tags?|(?:names?|text|words|labels?|sign|numbers?|countdown|timer|health ?bars?|bubbles?|titles?)\b.*\b(?:over|above|on top of) (?:(?:every|each|all|his|her|their|the|my|your)\w* )*(?:\w+ )?(?:heads?|npcs?|peds?|people|everyone|person|car|cars))\b/,
+    say: 'Words that hang over somebody: picture.hang({ text, background }, { at, widthM: 0.8 }) makes a sign, and sign.entity.attachTo(ped, { bone: "skel_head", offset: [0, 0, 0.45] }) lets it go along. No call draws loose text in the world; lines on the screen are game.hud and hud.title.' },
+  { name: 'a counter on the screen', when: /\b(?:counter|count(?:s|ing)?|countdown|timer|stopwatch|clock|score|tally|speedometer|total|jar)\b.*\b(?:on|across|in)\b.*\b(?:screen|corner|hud)\b|\b(?:timer|countdown|counter|stopwatch|scoreboard) (?:on|up)\b|\bshow (?:me )?(?:a |the )?(?:timer|countdown|counter|stopwatch|score)\b/,
+    say: 'A number on the screen that changes: game.hud([`Score ${n}`], { for: 60000, name: "score" }) again under the same name whenever it changes, each second for a clock; a number a native reads ({0} with values) changes by itself.' },
+  { name: 'crashing', when: /\b(?:crash|crashes|crashed|collide|collides|collision|bump(?:s|ed)? into|hit a (?:wall|car|tree|pole))\b/, not: /\b(?:why|since|after|game|script|mod|crashed again|keeps crashing|crash (?:log|report))\b/,
+    say: 'A crash as a condition: cond.native(["HAS_ENTITY_COLLIDED_WITH_ANYTHING", car], "==", 1) for the car (or me, for bumping into somebody); how bad it was: the health in await car.info() before and after.' },
+  { name: 'the sound of an engine or a gun', when: /\b(?:cars?|engines?|motors?|trucks?|bikes?|guns?|pistols?|rifles?|weapons?|shots?|horn|horns)\b.*\bsounds? (?:like|of|as)\b|\breplace\b.*\bsounds?\b/,
+    say: 'The sound of an engine, a gun or a horn itself: no call and no known native replaces it. What comes near: a sound file of the user played over it, sound.play(file, { on: car, loop: true }), or at each shot with cond.native(["IS_PED_SHOOTING", me], "==", 1). Say so.' },
+  { name: 'what is built into the map', when: /\b(?:delete|remove|get rid of|hide|erase|take away|knock down|demolish|tear down)\b.*\b(?:wall|walls|building|house|fence|tree|trees|bridge|pole|sign|tower)\b/,
+    say: 'A wall, a house or a tree of the map: const thing = await me.lookingAt({ kind: "object" }) finds it when it is a prop of its own, and Entity.delete takes it away. What is one piece with the map cannot be deleted; the native CREATE_MODEL_HIDE([x, y, z], radius, model) hides a model of the map there, and REMOVE_MODEL_HIDE shows it again.' },
+  { name: 'the point one looks at', when: /\b(?:where|what|exactly where|at the (?:spot|point|place)) (?:i ?a?m |i )(?:looking|look|aiming|aim|pointing)\b/,
+    say: 'What the player looks at: me.lookingAt({ kind }) gives the car, person or thing. The point: const c = await native.call("GET_FINAL_RENDERED_CAM_COORD"), r = await native.call("GET_FINAL_RENDERED_CAM_ROT", 2) (radians), then world.raycast(c, a point 100 m along r, { ignore: me }).pos.' },
+  { name: 'street lights', when: /\b(?:street ?lights?|city lights?|lamp ?posts?|street ?lamps?|power (?:cut|outage)|black ?out)\b.*|\blights? (?:out|off) (?:in|across|over) (?:the )?(?:city|town|street)\b/,
+    say: 'The lights of the streets and houses: no call switches them, and the native that did in GTA V is not in this build; DISABLE_LODLIGHTS is only for the lights far away. game.clock and world.look make it darker, practical.take makes a lamp. Do the rest and say so.' },
+  { name: 'something of one\'s own that somebody wears or holds', when: /\b(?:neck brace|bandage|cone|bucket|box|sign|lamp|crown|halo|wings|backpack|basket|costume)\b.*\b(?:on|over|around) (?:(?:his|her|my|their|every\w*|each|the) )?(?:\w+ )?(?:heads?|necks?|backs?|arms?|shoulders?)\b|\bwear(?:s|ing)? an? (?:neck brace|cone|bucket|box|lampshade|traffic cone)\b/,
+    say: 'Something worn that is no clothing: spawn.model(name) (or mesh.spawn for a shape of one\'s own), then thing.attachTo(ped, { bone: "skel_head" | "skel_neck1" | "skel_spine3", offset, rot }); Entity.bones lists the bones. In a hand: Ped.hand.' },
+  { name: 'fading to black', when: /\bfad(?:e|es|ing)\b.*\b(?:black|out|in|screen|white)\b|\bblack screen\b/,
+    say: 'Fading the whole screen: no call of its own; the native _INITIATE_SCREEN_FADE_OUT(name, ms, red, green, blue, ...) goes to a colour and _REVOKE_SCREEN_FADE_OUT(name, ms) comes back (native.find("screen fade") prints their arguments). Always bring it back in a finally. hud.title fades its own words.' },
+  { name: 'black bars', when: /\b(?:black bars?|letterbox\w*|cinema(?:tic)? bars?|widescreen bars?)\b/,
+    say: 'Black bars above and below: no call and no known native draws them over the game. Film without them (film.take, capture.clip) and say that they are put on the finished video in an editor.' },
+  { name: 'a parachute', when: /\bparachutes?\b/,
+    say: 'A parachute: me.give has none under that name among the weapons, and wardrobe.wear("Parachute Bag ...") is only the bag to look at. The native TASK_PARACHUTE(me, true, false) opens one in the air; nobody has tried it here. Name it as tried, not as sure.' },
+  { name: 'a mission played again', when: /\b(?:replay|redo|play .{0,30}again)\b.*\bmission\b|\bmission\b.*\b(?:again|once more)\b/,
+    say: 'A mission that is over: no call plays it again, story.jump only goes forward and an own save (game.restore gives back no story) is the only way back. One that was failed or runs: story.retry, story.restart. An own mission like it: mission.play.' },
+  { name: 'stamina', when: /\bstamina\b|\bout of breath\b/,
+    say: 'Stamina in numbers: the natives _GET_PED_STAMINA(me) and _GET_PED_MAX_STAMINA(me); me.endless keeps it full.' },
+  { name: 'being seen', when: /\b(?:cops?|police|guards?|someone|somebody|he|she|they|anyone|people) (?:sees?|spots?|notices?|can see) (?:me|us)\b/,
+    say: 'Whether somebody sees the player: cond.native(["HAS_ENTITY_CLEAR_LOS_TO_ENTITY", ped, me, true, false], "==", 1) says that nothing stands between them and one person (law.officers() lists the police near); law.status says whether the police look for the player.' },
+  { name: 'the moon', when: /\bmoon\b(?!.*\b(?:gravity|walk|jump|shirt)\b)/,
+    say: 'The moon: no call and no known native moves it, or changes its size or colour. The hour (game.clock) and a clear sky (game.weather) show the game\'s own; mesh.spawn hangs a pale ball in the sky where one is wanted, but it gives no light. Say so.' },
+  { name: 'the game\'s own HUD', when: new RegExp(`\\b${OFF}\\b.*\\b(?:hud|mini ?map|radar|interface|(?:junk|stuff|icons|things) (?:off|on|from) (?:my|the) screen|(?:map|minimap) (?:stuff|thing|and)|health ?bars?|ammo count(?:er)?)\\b|\\b(?:hud|mini ?map|radar|interface) (?:off|away|gone)\\b`),
+    say: 'The game\'s own HUD and minimap: hud.visible(false) takes them off the screen, all together (stars, money, small map, mission texts), until the script ends; with { stay: true } until hud.visible(true). film.shoot and film.take do it by themselves. One part alone, such as only the minimap, cannot be hidden: say so.' },
+  { name: 'the vehicles the player owns', when: /\b(?:(?:car|cars|vehicles?|bikes?|boats?|wheels|sedans?|trucks?|motorcycles?)\b.*\bi (?:already )?(?:own|have in my garage)|(?:own|owned|my own) (?:cars|vehicles|bikes|boats|trucks)|in my garage|my garage)\b/,
+    say: 'Which vehicles the player owns: no call reads it, and the natives for stored vehicles (_GET_ALL_STORED_VEHICLE_STATES) give numbers without a model. Say so; facts.query("vehicle", ...) ranks all there are, and a car the user names can be made with spawn.vehicle.' },
+  { name: 'buying a house', when: /\b(?:buy|purchase|afford|rent)\b.*\b(?:house|home|apartment|flat|property|properties|safehouse|mansion|business)\b/,
+    say: 'Buying a house or a business: no call does it; the player buys in the game. story.addMoney gives the money, facts.query("place", ...) and hud.mark show the way.' },
+  { name: 'how loud the game\'s own sounds are', when: /\b(?:mute|quieter|louder|volume|turn (?:down|up)|turn .* (?:down|up)|lower)\b.*\b(?:music|radio|voices?|engines?|crickets|waves|birds|ambient|talking|noise)\b|\b(?:music|radio|voices?|engines?|noise)\b.*\b(?:quieter|louder|volume|down|mute)\b/, not: /\b(?:turn(?:ed)? (?:it |the radio |the music )?off|sit|sits|lie|lay|slow(?:s|ed)? down|calm)\b/,
+    say: 'The radio of a car: radio.volume(20). How loud voices, engines and the sounds around are: no call sets it, and no native is known to; music and speech have sliders in the game\'s settings menu. sound.set changes what sound.play started.' },
+  { name: 'shallow depth of field', when: /\b(?:shallow (?:focus|depth)|depth of field|rack focus|blurr?(?:y|ed)? background|bokeh)\b/,
+    say: 'After cam.set or cam.lookAt: cam.focus(who, { aperture: 1.4 }) keeps them sharp and makes the rest soft; cam.focus(null) ends it. The lens is fov in degrees: smaller is longer.' },
+  { name: 'gravity', when: /\b(?:gravity|weightless|float like on the moon|moon jump)\b/,
+    say: 'Gravity is taken from one thing at a time: entity.gravity(false), and entity.push moves it from there. The gravity of the whole world is no setting of this game: for everything around, once for each of world.scan().' },
+  { name: 'saving the game', when: /\bsave\b(?=(?: (?:my|the|a|this))?(?: game| progress)?(?: here| now| first| it| before\b.*| and (?:close|quit|exit).*| automatically.*)?\s*(?:$|[,.;]))|\b(?:save|autosave) (?:the |my )?(?:game|progress)\b|\bauto ?save\b|\bnew save\b|\bsave (?:slot|file)\b/, not: /\b(?:clip|video|picture|photo|outfit|look|scene)\b/,
+    say: 'Saving: game.save() asks for the game\'s own autosave (story.holdSaves keeps it waiting). No call picks a save slot, starts a new game or closes the game. For one try only: game.snapshot() and game.restore().' },
+  { name: 'the last car', when: /\b(?:where)\b.*\b(?:my (?:last )?(?:car|bike|truck|boat|ride|vehicle))\b|\b(?:my|the) last (?:car|vehicle|ride)\b|\bwhere did i (?:leave|park|put)\b/,
+    say: 'The vehicle the player drove last: const car = await entity(await native.GET_PLAYERS_LAST_VEHICLE()); then car.pos(), hud.mark(car).' },
+  { name: 'running faster', when: /\b(?:run|runs|running|sprint|walk)\b.*\b(?:faster|quicker|like the flash|really fast|twice as fast|super fast)\b|\bsuper ?speed\b|\bfaster on foot\b/, not: /\b(?:car|truck|bike|boat|horse|time|clock)\b/,
+    say: 'How fast somebody runs cannot be set: the natives for it (SET_PED_MOVE_RATE_OVERRIDE, the scripted multiplier) were tried and change nothing, and setting their speed in every frame did not hold. What comes near: me.endless({ stamina: true }) sprints without a pause, and world.slowMotion makes everything else look slow in a film. For getting somewhere: me.goto.' },
+  { name: 'a silent siren', when: /\b(?:mute|silence|silent|quiet|no sound)\b.*\bsirens?\b|\bsirens?\b.*\b(?:off|mute|silent|quiet)\b/,
+    say: 'A siren without its sound: car.lights({ siren: "silent" }), on each police car around (law.officers, world.vehicles). Another sound in its place: sound.play(file, { at: car }).' },
+  { name: 'parts on a weapon', when: /\b(?:silencer|suppressor|scope|laser sight|extended (?:mag|magazine|clip)|weapon (?:skin|tint|attachments?)|attachments?)\b/,
+    say: 'Parts on a weapon have no call of their own: the natives are _ADD_WEAPON_OBJECT_COMPONENTS(weaponObject, components) and _REMOVE_WEAPON_OBJECT_COMPONENTS, and nobody has tried them. weapons.stats changes the spread and the recoil, entity.setMaterial its colour.' },
+  { name: 'light under a car', when: /\b(?:under ?glow|neons?)\b.*\b(?:car|truck|ride|under)\b|\b(?:car|truck|ride)\b.*\b(?:under ?glow|neons?)\b|\bunder ?glow\b/,
+    say: 'Light under a car: the game has no neon part and no colour for one. A glowing prop hung under it (car as the root of a prefab.build, or entity.attachTo) is what comes near.' },
+  { name: 'skipping a cutscene', when: /\bskip\b.*\b(?:cut ?scene|scene|dialogue|conversation|talking|intro)\b/,
+    say: 'A cutscene is skipped as a player does it: me.press("skip cutscene", { seconds: 2 }). story.skip() is for the running mission.' },
+  { name: 'money that was spent', when: /\b(?:spent|spend|spending)\b.*\b(?:money|today|total|on)\b|\bmoney\b.*\b(?:go|went|spent|spend)\b/, not: /\b(?:time|hour|night|can i|i want to)\b/,
+    say: 'What was spent is not on record: story.status() has only the money there is now. From now on: story.snapshot() and later story.changes().' },
+  { name: 'the look of the game\'s own subtitles', when: /\bsubtitles?\b.*\b(?:big|bigger|larger|size|colou?r|yellow|white|font|in (?:french|german|dutch|spanish|english|italian))\b|\b(?:bigger|larger|yellow)\b.*\bsubtitles?\b/,
+    say: 'The game\'s own subtitles keep the size, colour and language of its settings menu, which no call changes. Lines of your own can have any size, colour and font: hud.title(text, { at: "bottom", size, color }).' },
+];
+// The ways a request asks for, at most two: [{ name, say }].
+export function waysFor(text) {
+  const t = spelledOut(text).trim(), low = String(text).toLowerCase();
+  return WAYS.filter(w => (w.when.test(low) || w.when.test(t)) && !w.not?.test(low) && (!w.also || w.also.test(low))).slice(0, 2);
+}

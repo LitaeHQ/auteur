@@ -11,7 +11,8 @@
 // runs code in the game.
 // A capture stays warm after first use, so a still is a copy of the latest frame, not a new capture.
 //
-// Commands: ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe. Times are milliseconds
+// Commands: ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe,
+// filmStart, filmStatus, filmStop, filmVideo, filmCompare, filmJumps, filmPops, filmTints, filmBlend (film.inl). Times are milliseconds
 // of QueryPerformanceCounter (clockMs), the clock Node's process.hrtime also reads.
 #include "common.h"
 #include "grab.h"
@@ -131,6 +132,7 @@ struct Composed {
     Image img;
     Raw raw;  // only its metadata is kept (px is released)
     int srcW = 0, srcH = 0;
+    RECT bars{};              // what was cut away of black bars around the game's picture, in the frame's pixels
     bool toneMapped = false;  // the frame was HDR
     float white = 0, mapped = 0;  // nits: SDR white, and what became the brightest of the picture
     Nits nits;
@@ -140,7 +142,35 @@ struct Composed {
     std::vector<std::string> overlayDetail, notes;
 };
 
-static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts& o, const Display& disp, Composed& out, std::string& why) {
+// The game draws 16:9. In a window of another shape it puts its picture in the middle, with black bars above and below or at the
+// sides: those are not the picture, and a place on the screen that is worked out from the camera would be off by them. Only bars
+// that are black are cut away; a panel drawn over a corner of one does not count.
+static bool barsAround(const Raw& raw, int cx, int cy, int cw, int ch, int& bx, int& by) {
+    bx = by = 0;
+    const double shape = 16.0 / 9.0, is = double(cw) / ch;
+    if (std::abs(is / shape - 1) < 0.01) return false;
+    if (is < shape) by = (ch - int(std::lround(cw / shape))) / 2;
+    else bx = (cw - int(std::lround(ch * shape))) / 2;
+    if (bx < 2 && by < 2) return false;
+    int seen = 0, black = 0;
+    const auto look = [&](int x, int y) {
+        const uint8_t* row = raw.px.data() + size_t(cy + y) * raw.stride;
+        bool dark = true;
+        if (raw.half) { const auto* v = reinterpret_cast<const uint16_t*>(row) + size_t(cx + x) * 4; for (int i = 0; i < 3; ++i) dark &= (v[i] & 0x8000) || v[i] < 0x1C00; }  // under 0.004
+        else if (raw.pq) { const uint32_t v = reinterpret_cast<const uint32_t*>(row)[cx + x]; for (int i = 0; i < 3; ++i) dark &= (v >> (10 * i) & 1023) < 64; }
+        else { const uint8_t* v = row + size_t(cx + x) * 4; dark = v[0] <= 3 && v[1] <= 3 && v[2] <= 3; }
+        ++seen, black += dark;
+    };
+    // Up to a pixel before the edge, which is mixed with the picture when the frame was read halved.
+    for (int i = 0; i < 64; ++i) for (int k = 0; k < 6; ++k) {
+        if (by) { const int x = (cw - 1) * i / 63, y = (by - 2) * k / 5; look(x, y); look(x, ch - 1 - y); }
+        else { const int y = (ch - 1) * i / 63, x = (bx - 2) * k / 5; look(x, y); look(cw - 1 - x, y); }
+    }
+    return black >= seen * 85 / 100;
+}
+
+static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts& o, const Display& disp, Composed& out, std::string& why,
+                    Raw* given = nullptr) {  // given: a frame that was read already, whole
     // The output size is worked out from the frame's full size first, so the GPU can be asked to halve the frame
     // as often as it can without going below it.
     int fw0 = 0, fh0 = 0;
@@ -153,7 +183,8 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
         while ((fw0 >> (want + 1)) >= pw && (fh0 >> (want + 1)) >= ph && want < 4) ++want;
     }
     Raw raw;
-    if (!game.read(raw, why, want)) return false;
+    if (given) raw = std::move(*given);
+    else if (!game.read(raw, why, want)) return false;
     // The client area inside the frame (in the frame's full-size pixels).
     std::string note;
     const bool whole = game.isTap();  // the game's own frame has no borders to cut away
@@ -170,6 +201,19 @@ static bool compose(Cap& game, HWND hwnd, const Overlays& ovs, const ComposeOpts
         fcw = std::min<int>(cr.right, raw.fullW - fx);
         fch = std::min<int>(cr.bottom, raw.fullH - fy);
         if (fcw <= 0 || fch <= 0) fx = fy = 0, fcw = raw.fullW, fch = raw.fullH;
+    }
+    if (o.clientOnly) {
+        int bx = 0, by = 0;
+        // In a halved frame only the pixels that are wholly inside: one on the edge is mixed with the window's border.
+        const int l = raw.level, up = (1 << l) - 1, x0 = (fx + up) >> l, y0 = (fy + up) >> l;
+        const int w0 = std::min((fx + fcw) >> l, raw.w) - x0, h0 = std::min((fy + fch) >> l, raw.h) - y0;
+        if (w0 > 8 && h0 > 8 && barsAround(raw, x0, y0, w0, h0, bx, by)) {
+            // From the full size, not from the halved one: to the pixel.
+            const int w = by ? fcw : int(std::lround(fch * 16.0 / 9.0)), h = by ? int(std::lround(fcw * 9.0 / 16.0)) : fch;
+            const int left = (fcw - w) / 2, top = (fch - h) / 2;
+            out.bars = {left, top, fcw - w - left, fch - h - top};
+            fx += left, fy += top, fcw = w, fch = h;
+        }
     }
     out.srcW = fcw;
     out.srcH = fch;
@@ -339,6 +383,11 @@ static void addCommon(JOut& o, const Prepared& p, const Composed& c, const std::
     if (extra) h.raw("kept", *extra);
     o.raw("hdr", h.done());
     o.add("sourceWidth", c.srcW).add("sourceHeight", c.srcH).add("warm", p.wasWarm).add("source", p.t.tap ? "game" : "window");
+    if (c.bars.left || c.bars.top || c.bars.right || c.bars.bottom) {
+        JOut b;
+        b.add("left", int(c.bars.left)).add("top", int(c.bars.top)).add("right", int(c.bars.right)).add("bottom", int(c.bars.bottom));
+        o.raw("bars", b.done());
+    }
     if (!p.wasWarm) o.add("warmupMs", round1(p.warmupMs));
     if (!p.cap->borderNote.empty() && p.cap->borderNote != "no border") o.add("border", p.cap->borderNote);
     std::vector<std::string> notes = c.notes;
@@ -400,6 +449,8 @@ static void cmdFile(const JVal& q, JOut& o) {
     deliver(o, img, q, "out", nullptr);
     o.add("sourceWidth", full.w).add("sourceHeight", full.h).add("black", allBlack(img)).add("ms", round1(ms100ns(qpcNow100ns() - t0)));
 }
+
+#include "film.inl"
 
 static void cmdStill(const JVal& q, JOut& o) {
     const int64_t t0 = qpcNow100ns();
@@ -597,7 +648,7 @@ struct Clip {
     std::wstring path;
     std::string pathU8;
     int fps = 30, W = 0, H = 0;
-    int64_t maxMs = 60000;
+    int64_t maxMs = 60000, maxFrames = 0;
     uint64_t maxBytes = 0;
     bool overlay = true;
     std::shared_ptr<Cap> cap;
@@ -648,6 +699,7 @@ static void recordLoop(Clip* c) {
             k += skip;
             due = c->start + k * period;
         }
+        if (c->maxFrames && k >= c->maxFrames) { c->stopReason = "has all its frames"; break; }
         if (k * period >= c->maxMs * 10000) { c->stopReason = "reached its maximum duration"; break; }
         if (now >= nextCheck) {
             nextCheck = now + 10000000;
@@ -772,7 +824,9 @@ static void cmdClipStart(const JVal& q, JOut& o) {
         if (!noTap.empty()) o.add("soundTapWhy", noTap);
     } else c->audioNote = "not asked for (audio: false)";
     if (!c->mp4.open(c->path, c->W, c->H, c->fps, c->audioOn, why)) { c->audio.stop(); throw Fail{why}; }
-    c->start = qpcNow100ns();
+    // leadMs: it begins a moment from now, so that what it shows can be told to begin with it (startClockMs says when).
+    c->maxFrames = int64_t(std::clamp(q.num("frames", 0), 0.0, 200000.0));
+    c->start = qpcNow100ns() + int64_t(std::clamp(q.num("leadMs", 0), 0.0, 5000.0) * 10000);
     c->tl.start = c->start;
     c->audioReady = true;
     // A size cap is also a duration cap at the stream's bitrate (the real file size is checked each second too).
@@ -947,10 +1001,27 @@ static void handle(std::string line) {
             const bool ok = captureInit(why);
             o.add("version", kVersion).add("clockMs", round1(ms100ns(qpcNow100ns()))).add("graphicsCapture", ok).add("initSteps", g_initTimes);
             if (!ok) o.add("why", why);
-        } else if (cmd == "still") cmdStill(q, o);
+        } else if (cmd == "still") {
+            try { cmdStill(q, o); } catch (const Fail&) {
+                // The driver took the graphics device away: on a new one the same picture is there a moment later.
+                if (!dropLostCaps()) throw;
+                o = JOut{};
+                o.add("id", id).add("ok", true).add("cmd", cmd).add("newDevice", true);
+                cmdStill(q, o);
+            }
+        } else if (cmd == "dropDevice" && GetEnvironmentVariableW(L"AUTEUR_CAPTURE_TEST", nullptr, 0)) o.add("dropped", dropDevicesForTest());
         else if (cmd == "file") cmdFile(q, o);
         else if (cmd == "burst") cmdBurst(q, o);
         else if (cmd == "sheet") cmdSheet(q, o);
+        else if (cmd == "filmStart") cmdFilmStart(q, o);
+        else if (cmd == "filmStatus") cmdFilmStatus(q, o);
+        else if (cmd == "filmStop") cmdFilmStop(q, o);
+        else if (cmd == "filmVideo") cmdFilmVideo(q, o);
+        else if (cmd == "filmCompare") cmdFilmCompare(q, o);
+        else if (cmd == "filmJumps") cmdFilmJumps(q, o);
+        else if (cmd == "filmPops") cmdFilmPops(q, o);
+        else if (cmd == "filmTints") cmdFilmTints(q, o);
+        else if (cmd == "filmBlend") cmdFilmBlend(q, o);
         else if (cmd == "clipStart") cmdClipStart(q, o);
         else if (cmd == "clipStop") cmdClipStop(q, o);
         else if (cmd == "clipStatus") cmdClipStatus(q, o);
@@ -959,7 +1030,7 @@ static void handle(std::string line) {
         else if (cmd == "track") cmdTrack(q, o);
         else if (cmd == "windows") cmdWindows(q, o);
         else if (cmd == "probe") cmdProbe(q, o);
-        else throw Fail{"unknown command \"" + cmd + "\" (ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe)"};
+        else throw Fail{"unknown command \"" + cmd + "\" (ping, windows, still, file, burst, sheet, clipStart, clipStop, clipStatus, clipSheet, sound, track, probe, filmStart, filmStatus, filmStop, filmVideo, filmCompare, filmJumps, filmBlend)"};
         o.add("doneClockMs", round1(ms100ns(qpcNow100ns())));
         send(o.done());
     } catch (const Fail& f) {
@@ -1014,6 +1085,7 @@ int main() {
         g_clips.clear();
     }
     for (auto& c : left) { c->stopReason = "the helper was closed"; finishClip(*c); }
+    endFilms();
     closeAllCaps();
     timeEndPeriod(1);
     ExitProcess(0);

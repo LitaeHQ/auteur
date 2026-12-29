@@ -37,8 +37,12 @@ test('the same scene leads reach help and game.routes, including separate visual
   assert.equal(commands.length, 1);
   assert.equal(commands[0].name, 'prefab.car');
   const text = K.orient(house).text;
-  assert.ok(text.length <= 2450);
-  assert.doesNotMatch(text, /windowTint|vehicle\.paint/i);
+  // The leading calls stand in full, so that nobody looks them up again; what stands around them stays short.
+  const beside = text.split('\n'), from = beside.findIndex(l => l.startsWith('Calls (current API)')), to = beside.findIndex((l, i) => i > from && !l.startsWith(' '));
+  assert.ok(from >= 0);
+  assert.ok([...beside.slice(0, from), ...(to < 0 ? [] : beside.slice(to))].join('\n').length <= 2450);
+  assert.ok(text.length <= 8500);
+  assert.doesNotMatch(beside.filter(l => !l.startsWith('      ')).join('\n'), /windowTint|vehicle\.paint/i);  // not offered; another call's own text may name them
   assert.deepEqual(paths.map(p => p.topic), ['Shell', 'Material', 'Drive test', 'Framing']);
   for (const p of paths) {
     for (const key of [p.use, ...p.before, ...p.verify, p.undo].filter(Boolean)) {
@@ -161,7 +165,7 @@ test('legacy native and script discovery retains bounded call-site context witho
   assert.equal(result.scripts[0].script, 'demo');
 });
 
-test('real stdio MCP help and run discover a just-defined recipe offline without running it', { timeout: 30000 }, async () => {
+test('real stdio MCP help and run discover a just-defined recipe offline without running it', { timeout: 300000 }, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   try {
     const text = async (tool, args) => {

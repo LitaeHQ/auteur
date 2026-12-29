@@ -33,7 +33,7 @@ Save a UTF-8 manifest beside your media. Example (replace the digest with that o
 ~~~
 
 ~~~sh
-node tools/pulldown-desk.mjs --spec pulldown.json --out restored-night-arrival
+node tools/post/pulldown-desk.mjs --spec pulldown.json --out restored-night-arrival
 ~~~
 
 `pulldownDesk.plan(manifest)` is the MCP entry point for checking the manifest shape and seeing exact input/output frame spans. It does not open files or tell you whether the cadence is actually present. Only the local command reads the named file, within the manifest directory, and creates the new output on success. An evidence refusal exits 2 and leaves no output. Setup, decoder, invalid arguments or existing-output errors exit 1.

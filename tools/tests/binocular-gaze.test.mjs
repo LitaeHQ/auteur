@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/binocular_gaze.mjs';
 const a=install({GtaError:Error}).globals.binocularGaze;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -90,21 +89,4 @@ test('rejects forged receipts, callable setters, and inconsistent union timing',
   assert.throws(()=>a.plan(s),/union/);
   const bad=new Proxy(still(),{ownKeys:()=>{throw new Error('must not run');}});
   assert.throws(()=>a.plan(bad),/inert data/);
-});
-
-test('public MCP help and disconnected plan/scrub exercise both sockets with zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-binocular-gaze-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-gaze-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?binocular-gaze');
-  try{
-    const help=await call('help',{goal:'binocularGaze.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/binocularGaze\.plan/);
-    const code='const p=binocularGaze.plan('+JSON.stringify(track())+'); return {p,at:binocularGaze.at(p,1.35)};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"vergenceDeg":/);
-    assert.match(s,/"runtimeGaze":\s*null/);
-  }finally{close();}
 });

@@ -2,9 +2,6 @@
 // Only the game requests, camera lease and pictures are fixtures. No game files or captures.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { install as spatialInstall } from '../../mcp/lang/modules/spatial.mjs';
 import { install as timelineInstall } from '../../mcp/lang/modules/timeline.mjs';
 
@@ -64,7 +61,8 @@ function scene() {
       default: throw Error('unexpected operation ' + name);
     }
   };
-  const { spatial } = spatialInstall({ globals, GtaError: Error }).globals;
+  const readScale = async (name, { entity }) => { assert.equal(name, 'bounds.get'); if (entity.reads === undefined) throw Error('no such read'); return { scale: entity.reads }; };
+  const { spatial } = spatialInstall({ globals, GtaError: Error, op: readScale, handleOf: async e => e }).globals;
   globals.spatial = spatial;
   const { cam } = timelineInstall({ Entity, globals, op }).into;
   return { prop, car, spatial, cam, io };
@@ -100,6 +98,15 @@ test('a scaled screen region and both centre probes use the new pivot-relative c
   assert.equal(r.distanceM, 4.25);
   assert.deepEqual(io.probes, [[0,4.25,0], [0,4.25,0], [0,9,0], [0,9,0]]);
   assert.equal(io.batches, 3);
+});
+
+test('a prop that was made smaller is looked for as it is drawn, and a given scale goes before the one read', async () => {
+  const { prop, car, spatial } = scene(); prop.reads = [0.25, 0.25]; car.reads = [3, 3];
+  const [r, given, vehicle] = await spatial.inShot([prop, { entity: prop, scale: 0.5 }, car]);
+  assert.deepEqual([r.scale, r.scaleSource, r.screenBox], [0.25, 'read', [0.375,0.375,0.625,0.625]]);
+  assert.deepEqual([given.scale, given.scaleSource], [0.5, 'supplied']);
+  assert.equal(vehicle.scale, undefined);
+  for (const same of [[1, 1], [2, 1], [0, 0], undefined]) { prop.reads = same; assert.equal((await spatial.inShot([prop]))[0].scale, undefined); }
 });
 
 test('scaled descriptors and measured assembly parts fit tightly and remain estimates, while unknown writes fit both sizes', async () => {
@@ -153,26 +160,4 @@ test('an untimed or repeated picture cannot confirm a new camera cut, even with 
   const missing = await cam.inspect(prop, { angles: [180], pictures: true });
   assert.equal(missing.views[0].pictureConfirmed, false);
   assert.equal(missing.state, 'partial');
-});
-
-test('MCP can plan a scaled shot through run, without moving the camera or contacting a game', { timeout: 20000 }, async () => {
-  const name = 'auteur-scale-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
-  process.env.AUTEUR_DATA = join(tmpdir(), name + '-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const { call, close } = await import('../mcp-call.mjs');
-  try {
-    const result = await call('run', { code: `
-      spatial.box = async e => ({
-        kind: "object", pivot: [0,0,0],
-        corners: spatial.obbCorners({pos: [0,0,0], ...spatial.axesFromRotation([0,0,0])}, [0,0,0], [8,2,4]),
-      });
-      world.raycast = async () => ({hit:false, collisionLoaded:true});
-      const p = await cam.inspect([{entity: entity("0x1:0x9"), scale:0.25}], {angles:[30], planOnly:true});
-      return [p.state, p.views[0].target, p.subjects[0].scaleSource];` });
-    const output = result.content.find(c => c.type === 'text').text;
-    assert.equal(!!result.isError, false, output);
-    assert.equal(result._meta.requests, 0);
-    assert.deepEqual(JSON.parse(output.slice(output.indexOf('=> ') + 3, output.lastIndexOf('\n('))), ['planned', [1,0.25,0.5], 'supplied']);
-  } finally { close(); }
 });

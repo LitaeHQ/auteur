@@ -205,9 +205,10 @@ export function install({E,s,req,calls,Entity,globals,GtaError,sleep}) {
       const camera=await wire('camera.status');
       need(cameraIdle(camera),'camera is busy or unreadable');
       const jobs=await wire('job.list');
+      // The key that ends what stays only listens: it moves nothing (docs/resident.md).
       // The list keeps jobs that have ended (done, fired, stopped, failed...): those never run again and don't stand in the way.
-      const list=Array.isArray(jobs?.jobs) ? jobs.jobs : null, on=(list ?? []).filter(j => j?.state === 'running').map(j => j.name);
-      need(list && list.every(j => typeof j?.state === 'string' && j.state && j.state !== 'running'),
+      const list=Array.isArray(jobs?.jobs) ? jobs.jobs : null, own=j => j?.name === 'stay:key' && j.client === 'stay:resident', on=(list ?? []).filter(j => j?.state === 'running' && !own(j)).map(j => j.name);
+      need(list && list.every(j => typeof j?.state === 'string' && j.state && (j.state !== 'running' || own(j))),
         'other jobs are active or unreadable' + (on.length ? ': ' + on.join(', ').slice(0,120) + ' (game.stopJob(name) ends one)' : ''));
     }
     async function measure() {

@@ -63,9 +63,9 @@ frames, not two captures, continuity or motion.
 
 ## Export and give it to the next agent
 
-    node tools/export-set-screen.mjs check comparison.json existing-review
-    node tools/export-set-brief.mjs plan comparison.json existing-review/manifest.json selection.json new-card-folder
-    node tools/export-set-brief.mjs check comparison.json existing-review/manifest.json selection.json new-card-folder
+    node tools/export/export-set-screen.mjs check comparison.json existing-review
+    node tools/export/export-set-brief.mjs plan comparison.json existing-review/manifest.json selection.json new-card-folder
+    node tools/export/export-set-brief.mjs check comparison.json existing-review/manifest.json selection.json new-card-folder
 
 Send **handoff.md**, **card.json**, and the existing SetScreen review location.
 The card binds the reviewed camera, baseline and alternate roles, two authored

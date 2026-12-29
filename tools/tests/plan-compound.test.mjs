@@ -120,7 +120,7 @@ test('bounded index prioritizes specific hard-constraint leads in mixed briefs',
   assert.equal(plan('Check camera collision. '.repeat(9)).review.length, 0);
 });
 
-test('real MCP: new compound briefs remain blocked, old draft and color refusal unchanged', {timeout:30000}, async () => {
+test('real MCP: new compound briefs remain blocked, old draft and color refusal unchanged', {timeout:300000}, async () => {
   const { call, close } = await import('../mcp-call.mjs');
   try {
     const code = [

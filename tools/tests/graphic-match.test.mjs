@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/graphic_match.mjs';
+import { install } from '../../mcp/lang/modules/graphic_match.mjs';
 import {install as setInstall} from '../../mcp/lang/modules/set_layout.mjs';
 
 const setLayout=setInstall({GtaError:Error}).globals.setLayout;
@@ -100,25 +97,4 @@ test('a hidden face, collinear marks, role alias, and executable fields fail clo
   s=base();s.replacement.marks.seal=s.replacement.marks.left;assert.throws(()=>plan(s),/alias/);
   s=base();Object.defineProperty(s.reference,'camera',{enumerable:true,get(){throw new Error('executed');}});
   assert.throws(()=>plan(s),/not getters/);
-});
-
-test('real disconnected MCP carries the fitted replacement into a two-source proxy match cut', {timeout:45_000},async()=>{
-  const id='auteur-graphic-match-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'graphicMatch.plan'})).content[0].text.includes(api[0].sig));
-    const s=base();s.replacement.camera.pos[0]=24;s.replacement.camera.target[0]=24;
-    const result=await call('run',{code:'const s='+JSON.stringify(s)+';const p=graphicMatch.plan(s);'+
-      'const e=editTime.plan({fps:24,sources:{a:{fps:24,frames:24},b:{fps:24,frames:24}},segments:[{id:"first",source:"a",outputFrames:9,holdFrame:6},{id:"cut",source:"b",outputFrames:12,holdFrame:0}]});'+
-      'const a=animatic.render(e,{a:{view:s.reference.camera,boxes:{sign:{...p.proxies.reference,colour:"#34aabb"}}},b:{view:s.replacement.camera,boxes:{sign:{...p.proxies.replacement,colour:"#f95084"}}}},{fps:8,width:160,height:90,strip:false});'+
-      'const b=setLayout.export(p.spec,{anchor:"matchStage"});'+
-      'return {plan:p.state,visual:p.visualVerdict,withheld:p.worstWithheldUV,cut:e.cuts[0].atFrame,ready:b.state,animatic:a.state,word:a.visualConfirmed,sources:[...new Set(a.samples.map(q=>q.source))]};'});
-    const t=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,t);assert.equal(result._meta.requests,0);
-    const q=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(q,{plan:'planned',visual:null,withheld:0,cut:9,ready:'ready',animatic:'proxy_rendered',word:null,sources:['a','b']});
-    assert.equal(result.content.filter(c=>c.type==='image').length,1);
-  } finally { close(); }
 });

@@ -32,13 +32,13 @@ const START = await me.pos(), FACING = await me.heading(); await me.teleport([-2
 const dims = async e => { const { min, max } = await spatial.box(e); if (!max.every((v, k) => v - min[k] > 0.01)) throw new Error('the model has no size: nothing would be measured'); return [min, max]; };
 const put = async (m, at, heading = 0) => { const e = await spawn.model(m, { at, heading }); await e.freeze(true); await e.setPos(at); await sleep(250); return e; };
 const project = async (p, [lo, hi], s) => { const c = [0, 1, 2, 3, 4, 5, 6, 7].map(i => [0, 1, 2].map(k => p[k] + s * (i >> k & 1 ? hi : lo)[k])), r = await native.batch(c.map(q => ({ name: 'GET_SCREEN_COORD_FROM_WORLD_COORD', args: [q, { buf: 8 }, { buf: 8 }] }))), x = r.map(q => q.bufs[0].floats[0]), y = r.map(q => q.bufs[1].floats[0]); return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)]; };
-const pic = async n => (await shot({ format: 'png', maxWidth: 640, overlay: false, attach: false, save: dir + '/' + n + '.png' })).saved;
+const pic = async n => (await shot({ format: 'png', maxWidth: 640, overlay: false, fresh: true, attach: false, verdict: false, save: dir + '/' + n + '.png' })).saved;
 // The box of what changes when the prop is hidden, looked for in the part of the picture round it. Shown, hidden, hidden, shown:
 // both pairs must be alike, else the take is worthless and is made again, six times at most (a bird, a car behind it, a camera
 // not at rest yet, or a picture taken before the prop was gone). Frames are waited for, not time alone: a busy lane draws few.
-const frames = async n => { await sleep(200); for (let k = 0; k < n; k++) await native.batch([['GET_FRAME_COUNT']]); };
-const drawn = async (e, n, part = [0, 0.13, 1, 1]) => { for (let k = 0; k < 6; k++) { const on = await pic(n); await e.visible(false); await frames(10); const off = await pic(n + '-hidden'), off2 = await pic(n + '-hidden2'); await e.visible(true); await frames(10); const back = await pic(n + '-back');
-  if (vision.diff(on, back, part).changedBox || vision.diff(off, off2, part).changedBox) { await sleep(700); continue; } return vision.diff(on, off, part).changedBox; } throw new Error(n + ': something kept moving behind the prop'); };
+const frames = async n => { for (let k = 0; k < n; k++) await native.batch([['GET_FRAME_COUNT']]); };
+const drawn = async (e, n, part = [0, 0.13, 1, 1]) => { for (let k = 0; k < 6; k++) { const on = await pic(n); await e.visible(false); await frames(8); const off = await pic(n + '-hidden'), off2 = await pic(n + '-hidden2'); await e.visible(true); await frames(8); const back = await pic(n + '-back');
+  if (vision.diff(on, back, part).changedBox || vision.diff(off, off2, part).changedBox) { await cam.steady({ box: part, timeout: 6 }); continue; } return vision.diff(on, off, part).changedBox; } throw new Error(n + ': something kept moving behind the prop'); };
 const round13 = b => { const w = (b[2] - b[0]) * 0.3 + 0.03, h = (b[3] - b[1]) * 0.3 + 0.03; return [Math.max(0, b[0] - w), Math.max(0.13, b[1] - h), Math.min(1, b[2] + w), Math.min(1, b[3] + h)]; };
 const overlap = (a, b) => { const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]), i = Math.max(0, w) * Math.max(0, h), size = q => (q[2] - q[0]) * (q[3] - q[1]); return i / (size(a) + size(b) - i); };
 // Where a grid of 147 rays, 49 along each axis and right through, meets the prop first, in metres of the unscaled model (null:

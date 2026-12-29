@@ -58,6 +58,7 @@ public:
     ~Mp4Writer();
     std::string encoder;  // "hardware" or "software" H.264
     int bitrate = 0;
+    int askBitrate = 0;   // set before open: bits a second; 0: by the size and rate, for a recording
 
 private:
     void* w_ = nullptr;  // IMFSinkWriter

@@ -10,7 +10,7 @@ const limits='Synthetic slate signals and supplied encoded presentation coordina
 export const api=[{
   name:'avSlate.plan',tags,sig:'avSlate.plan({frameRate="24/1",offsetMs=0,driftPpm=0}={})',
   returns:'{state:"planned",frames,frameRate,marks:[{id,frame,pictureMs,soundMs,toneHz}],captureLatencyVerified:null}',
-  summary:'Offline. Design an irregularly spaced coded picture/tone slate, with optional deliberately injected offset and drift. No image, audio or file access. Use tools/av-slate.mjs for actual MOV and encoded-media audit.',
+  summary:'Offline. Design an irregularly spaced coded picture/tone slate, with optional deliberately injected offset and drift. No image, audio or file access. Use tools/post/av-slate.mjs for actual MOV and encoded-media audit.',
   example:'return avSlate.plan({frameRate:"24000/1001",offsetMs:40,driftPpm:2000})',
 },{
   name:'avSlate.audit',tags,sig:'avSlate.audit({picture:[{id,atMs}], sound:[{id,fromMs,toMs}], toleranceMs=2})',

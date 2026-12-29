@@ -1,4 +1,4 @@
-// Roadmap acceptance test: "Make a drivable car out of scaled-down buildings with pink windows."
+// Acceptance test: "Make a drivable car out of scaled-down buildings with pink windows."
 //   node tools/acceptance/car-from-buildings.mjs [--stage N] [--keep | --dry]
 // A successful mechanical run still needs visual review; it does not exit zero.
 // Runs stages 1..N (default 6) against the running game through the same LanguageHost as tools/gta-run.mjs,

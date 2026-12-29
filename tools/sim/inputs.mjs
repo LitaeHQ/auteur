@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here
 // every header they can reach, the natives database.
 export function inputs(from = root) {
   const list = (dir, re) => { const d = path.join(from, dir); return fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).filter(f => re.test(f)).map(f => path.join(dir, f)) : []; };
-  return [...list('tools/sim', /\.(cpp|h|inc|bat)$|^(gen|inputs)\.mjs$/), ...list('addon/src', /\.(h|inc)$/), ...list('upstream/vicehook/sdk/inc', /\.h$/), ...list('upstream/vicehook/data', /^natives-\d+\.json$/)]
+  return [...list('tools/sim', /\.(cpp|h|inc|bat)$|^(gen|inputs)\.mjs$|^truth[\\/]ids\.json$/), ...list('addon/src', /\.(h|inc)$/), ...list('upstream/vicehook/sdk/inc', /\.h$/), ...list('upstream/vicehook/data', /^natives-\d+\.json$/)]
     .map(f => f.replace(/\\/g, '/')).sort();
 }
 

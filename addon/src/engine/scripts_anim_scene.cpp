@@ -543,35 +543,15 @@ bool parseTypeFilter(const Json& req, TypeFilter& f, std::string& err, const cha
 }
 
 // ---- Animation dictionaries -----------------------------------------------------------------
-// The game takes the dictionary's name hash. The simulator keeps dictionaries by name, so there the cell is the
-// name itself (and a bare hash cannot be used).
-struct DictArg {
-    uint32_t hash = 0;
-    std::string name;  // owns the text the simulator's cell points at
-    bool simUsable = true;
-};
-
-DictArg parseDict(const Json& v) {
-    DictArg d;
-    d.hash = parseHash(v);
-    const bool isHex = v.isStr() && v.s.size() > 2 && v.s[0] == '0' && (v.s[1] == 'x' || v.s[1] == 'X');
-    if (v.isStr() && !isHex) d.name = v.s;
-    else d.simUsable = false;
-    return d;
-}
-
-uint64_t dictCell(const DictArg& d) {
-    return simAdapter() ? reinterpret_cast<uint64_t>(d.name.c_str()) : uint64_t(d.hash);
-}
-
-bool dictLoaded(const DictArg& d) {
+// The game takes the dictionary's name hash.
+bool dictLoaded(uint32_t d) {
     bool loaded = false;
-    const uint64_t a1[1] = {dictCell(d)};
+    const uint64_t a1[1] = {d};
     return callBool(nat::kHasAnimDictLoaded, a1, 1, &loaded) && loaded;
 }
 
-Json dictValue(const DictArg& d, const std::string& action, bool exists, bool loaded) {
-    return Json::object().set("hash", hex32(d.hash)).set("exists", exists).set("loaded", loaded).set("action", action);
+Json dictValue(uint32_t d, const std::string& action, bool exists, bool loaded) {
+    return Json::object().set("hash", hex32(d)).set("exists", exists).set("loaded", loaded).set("action", action);
 }
 
 // ---- AnimScenes -----------------------------------------------------------------------------
@@ -1287,6 +1267,12 @@ bool engineMethodCall(uint64_t obj, const Json& method, const uint64_t* args, si
     if (!engineMethodsOf(obj, all, typeToken, typeHash, err)) return false;
     EngineMethod m;
     if (!pickMethod(all, method, nargs + 1, m, err)) return false;
+    // ActivateContext of the interface: a name it does not know makes it write past its table, and the game ends soon after.
+    // These three were tried: a mission cutscene, a scripted cutscene in the game, the camera of an activity.
+    if (m.hash == 0x20741624 && (!nargs || (uint32_t(args[0]) != 0x788B10BD && uint32_t(args[0]) != 0xE4C91EEC && uint32_t(args[0]) != 0x00050288))) {
+        err = "refused: ActivateContext with a name the interface does not know ends the game; hud.visible(false) hides the game's own signs";
+        return false;
+    }
     uint64_t cells[32] = {};
     if (nargs + 1 > 32) { err = "more than 31 argument cells"; return false; }
     cells[0] = obj;
@@ -1308,6 +1294,21 @@ bool engineMethodCall(uint64_t obj, const Json& method, const uint64_t* args, si
     return true;
 }
 
+// An object a native without arguments makes, held for a module of the addon and in no list a client sees.
+bool heldMake(uint64_t native, uint64_t (&holder)[4], std::string& why) {
+    if (!gcPinAvailable(&why)) return false;
+    uint64_t r[16] = {};
+    if (!hasNative(native) || rawCall(native, nullptr, 0, r) != 0 || !r[0]) { why = "the native that makes it gave nothing"; return false; }
+    const unsigned fault = sehGcPin(gameBaseAddr(), holder, r[0]);
+    if (fault || !uint32_t(holder[0])) { why = "the object could not be held"; return false; }
+    return true;
+}
+uint64_t heldAt(const uint64_t (&holder)[4]) { return resolvePinned(uint32_t(holder[0])); }
+void heldDrop(uint64_t (&holder)[4]) {
+    if (uint32_t(holder[0])) sehGcUnpin(gameBaseAddr(), holder);
+    std::memset(holder, 0, sizeof holder);
+}
+
 // Calls a method of a tracked AnimScene by name. False with why when it cannot (no scene, no method, a fault).
 static bool sceneCall(const Json& req, const char* name, std::initializer_list<uint64_t> args, uint64_t* out16, std::string& label, std::string& why) {
     uint64_t obj = 0;
@@ -1326,16 +1327,13 @@ Json opAnimDictionary(const Json& req, std::string& err) {
         err = "anim.dictionary: unknown action \"" + action + "\" (use \"status\", \"request\", \"load\" or \"remove\")";
         return {};
     }
-    const DictArg d = parseDict(*dv);
-    const std::string target = hex32(d.hash);
-    if (simAdapter() && !d.simUsable) {
-        return envelope("unsupported", "engine.animation", target, {}, {}, {}, "the simulator keeps dictionaries by name: pass the dictionary's name, not its hash");
-    }
+    const uint32_t d = parseHash(*dv);
+    const std::string target = hex32(d);
     if (!hasNative(nat::kHasAnimDictLoaded) || (action == "request" && !hasNative(nat::kRequestAnimDict)) ||
         (action == "load" && !hasNative(nat::kRequestAnimDict)) || (action == "remove" && !hasNative(nat::kRemoveAnimDict))) {
         return envelope("unsupported", "engine.animation", target, {}, {}, {}, "an animation dictionary streaming native is absent in this build");
     }
-    const uint64_t a1[1] = {dictCell(d)};
+    const uint64_t a1[1] = {d};
     bool exists = false;
     const bool knowExists = hasNative(nat::kDoesAnimDictExist) && callBool(nat::kDoesAnimDictExist, a1, 1, &exists);
     if (!knowExists) exists = true;  // unknown: let the request decide
@@ -1365,23 +1363,19 @@ Json opAnimDictionary(const Json& req, std::string& err) {
     if (loaded) return envelope("verified", "engine.animation", target, dictValue(d, action, true, true).set("waitedMs", 0), method);
     const double timeoutMs = std::max(100.0, std::min(30000.0, req.num("timeoutMs", 3000.0)));
     const char* const timedOut = "the dictionary did not finish loading in time; it stays requested (action \"remove\" drops the request)";
-    if (simAdapter()) {  // nothing streams in the simulator: one check is the whole wait
-        return envelope("timed_out", "engine.animation", target, dictValue(d, action, true, false).set("waitedMs", 0), method, {}, timedOut);
-    }
 
-    auto st = std::make_shared<DictArg>(d);
     const double startedMs = nowMs();
     AsyncOp aop;
     aop.op = "anim.dictionary";
     aop.provider = "engine.animation";
     aop.target = target;
-    aop.step = [st, startedMs, timeoutMs, timedOut](AsyncOp& self, double) -> bool {
+    aop.step = [d, startedMs, timeoutMs, timedOut](AsyncOp& self, double) -> bool {
         const double waited = nowMs() - startedMs;
-        const bool nowLoaded = dictLoaded(*st);
+        const bool nowLoaded = dictLoaded(d);
         if (!nowLoaded && waited < timeoutMs) return false;
         self.state = nowLoaded ? "verified" : "timed_out";
         self.result = envelope(self.state, "engine.animation", self.target,
-                               dictValue(*st, "load", true, nowLoaded).set("waitedMs", std::floor(waited)),
+                               dictValue(d, "load", true, nowLoaded).set("waitedMs", std::floor(waited)),
                                Json::object().set("method", "REQUEST_ANIM_DICT + HAS_ANIM_DICT_LOADED"), {}, nowLoaded ? "" : timedOut);
         return true;
     };
@@ -1403,21 +1397,21 @@ Json opAnimPlay(const Json& req, std::string& err) {
         err = "anim.play requires dict, clip and action play, stop or status";
         return {};
     }
-    const DictArg d = parseDict(*dv);
+    const uint32_t d = parseHash(*dv);
     const uint32_t clip = parseHash(*cv);
     const std::string target = ledgerIdOf(ped);
-    Json value = Json::object().set("dict", hex32(d.hash)).set("clip", hex32(clip)).set("action", action);
+    Json value = Json::object().set("dict", hex32(d)).set("clip", hex32(clip)).set("action", action);
     auto reject = [&](const char* state, const char* reason) {
         return envelope(state, "engine.animation", target, value, {}, {}, reason);
     };
     constexpr uint64_t kNatPlayScripted = 0xB818030E885E113Aull;  // PLAY_ENTITY_SCRIPTED_ANIM
     constexpr uint64_t kNatPlaying = 0x593B6EB7211B62A3ull;  // IS_ENTITY_PLAYING_ANIM
     constexpr uint64_t kNatStopClip = 0x79216EA6879A6E26ull;  // STOP_ENTITY_ANIM
-    if (simAdapter() || !checkBuild1794606036(nullptr) || !hasNative(kNatPlaying) ||
+    if ((!simAdapter() && !checkBuild1794606036(nullptr)) || !hasNative(kNatPlaying) ||
         !hasNative(kNatPlayScripted) || !hasNative(kNatStopClip))
         return reject("unsupported", "clip playback requires build 1794606036 and its task natives; try ped.scenario");
     if (!entityExists(ped)) return reject("failed", "actor is no longer present");
-    const uint64_t pair[5] = {ped.a, ped.b, d.hash, clip, 1};
+    const uint64_t pair[5] = {ped.a, ped.b, d, clip, 1};
     bool playing = false;
     if (!callBool(kNatPlaying, pair, 5, &playing)) return reject("failed", "could not read clip state");
     value.set("playing", playing);
@@ -1426,7 +1420,7 @@ Json opAnimPlay(const Json& req, std::string& err) {
 
     uint64_t result[16]{};
     if (action == "stop") {
-        const uint64_t stop[5] = {ped.a, ped.b, d.hash, clip, 0x3f800000}; // 1.0f
+        const uint64_t stop[5] = {ped.a, ped.b, d, clip, 0x3f800000}; // 1.0f
         if (rawCall(kNatStopClip, stop, 5, result)) return reject("failed", "STOP_ENTITY_ANIM faulted");
     } else {
         if (!dictLoaded(d)) return reject("failed", "load the dictionary with anim.dictionary first");
@@ -1438,10 +1432,10 @@ Json opAnimPlay(const Json& req, std::string& err) {
         filter.byIdentity = true;
         filter.identityHash = 0x01666BEF06C0E884ull;
         TypeScan scan;
-        const uint64_t prog = discoverScriptProgram();
+        const uint64_t prog = simAdapter() ? 0 : discoverScriptProgram();
         if (prog) scanTypes(prog, filter, 0, 1, scan);
-        if (scan.types.a.size() != 1 || scan.truncated) return reject("unsupported", "no unique scripted animation type in this program");
-        const Json& type = scan.types.a.front();
+        if (!simAdapter() && (scan.types.a.size() != 1 || scan.truncated)) return reject("unsupported", "no unique scripted animation type in this program");
+        const Json type = simAdapter() ? Json::object() : scan.types.a.front();
         // Synchronous input block (type_01666BEF06C0E884, 0x90 bytes). The game's scripts construct it with
         // f_14 = 1, f_18 = 1, f_20 = f_24 = 0.125, f_28 = -1, f_50 = -1 and then set fields from their arguments
         // (headerdata.cs func_173E7A). Measured in the game on build 1794606036 (2026-12-18, a spawned ped, phase read
@@ -1468,10 +1462,10 @@ Json opAnimPlay(const Json& req, std::string& err) {
         static_assert(sizeof(Params) == 0x90 && offsetof(Params, flags) == 0x38 && offsetof(Params, unknown50) == 0x50 &&
                       offsetof(Params, filter) == 0x1C && offsetof(Params, rate) == 0x14);
         Params p{};
-        if (type.num("instanceSize", 0) != sizeof p || type.boolean("isForwarded", true) || type.boolean("isValueType", true) ||
-            !parseCell(type.str("record"), p.record) || !p.record)
+        if (!simAdapter() && (type.num("instanceSize", 0) != sizeof p || type.boolean("isForwarded", true) || type.boolean("isValueType", true) ||
+            !parseCell(type.str("record"), p.record) || !p.record))
             return reject("unsupported", "the animation parameter layout does not match this build");
-        p.dictionary = d.hash;
+        p.dictionary = d;
         p.name = clip;
         const double rate = req.num("rate", 1), phase = req.num("phase", 0);
         if (!(rate >= 0 && rate <= 10 && phase >= 0 && phase <= 1))
@@ -1529,7 +1523,7 @@ Json opAnimPlay(const Json& req, std::string& err) {
     op.op = "anim.play";
     op.provider = "engine.animation";
     op.target = target;
-    op.step = [kNatPlaying, ped, dict = d.hash, clip, want = action == "play", playing, value, start = nowMs()](AsyncOp& self, double) mutable {
+    op.step = [kNatPlaying, ped, dict = d, clip, want = action == "play", playing, value, start = nowMs()](AsyncOp& self, double) mutable {
         const uint64_t args[5] = {ped.a, ped.b, dict, clip, 1};
         bool active = false;
         const double elapsed = nowMs() - start;

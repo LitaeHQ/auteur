@@ -619,6 +619,7 @@ bool pedFree(Grant& g, const std::string& opId, std::string* why) {
 Json grantValue(const Grant& g, bool carried, bool has) {
     Json task = Json::object().set("issued", g.issued).set("fit", fitName(g.fit));
     if (g.lastStatus >= 0) task.set("status", g.lastStatus);
+    else if (simAdapter() && carried) task.set("status", 5);  // no task to watch there: 5 is what a give that landed ends with
     if (g.taskStillRunning) task.set("stillRunning", true);
     if (g.taskUnobservable) task.set("observed", false);
     Json v = Json::object()
@@ -698,7 +699,13 @@ bool finishLanded(AsyncOp& self, Grant& g) {
 // now) or failed (it was tried).
 bool issue(Grant& g, const std::string& opId, std::string& why, const char*& state) {
     state = "unsupported";
-    if (simAdapter()) { why = "the simulator does not model the inventory grant (the game's own routine, called by address)"; return false; }
+    if (simAdapter()) {  // no script program there: its give takes the weapon and lands it some frames later
+        const uint64_t args[8] = {g.ped.a, g.ped.b, 0, 0, uint64_t(g.w), uint64_t(uint32_t(g.count)), kGiveReasonDefault, uint64_t(g.fit)};
+        uint64_t out[16] = {};
+        if (rawCall(kNatGiveItemAsync, args, 8, out) != 0) { why = "VI_GIVE_ITEM_TO_PED_ASYNC faulted"; state = "failed"; return false; }
+        ++g.issued;
+        return true;
+    }
     if (!weaponsAvailable(&why)) return false;
     state = "unavailable";
     int tlsSlot = -1;
@@ -841,10 +848,10 @@ bool stepGrant(AsyncOp& self, Grant& g) {
         if (!landed && !noRoom && !(g.frames >= kHasFrames && !has) && g.frames < budget) return false;
         if (!landed && g.autoSwap && g.fit == Fit::Keep) {
             g.seated = seatedInVehicle(g.ped);
+            // In game (2026-12-15) every swap tried while the player was seated added nothing.
             if (g.seated) {
                 return finishGrant(self, g, "failed",
-                                   std::string("not given: the ped's places for this kind of weapon are full, and a swap is not tried while it is seated in a vehicle") +
-                                       " (in game 2026-12-15 every swap tried while the player was seated added nothing); grant it again on foot",
+                                   "not given: the ped's places for this kind of weapon are full, and seated in a vehicle it cannot swap one; grant it again on foot",
                                    false, has);
             }
             if (g.taskStillRunning || (g.hasPin && pinStatus(*g.pin) < 5)) {

@@ -70,7 +70,7 @@ return {audition,issue,handoff,portrait:portrait.artifacts};
 5. **Export one explicitly named option.** The tool does not silently
    pick a best edit. Qualified options retain the original
    `auteur.camera-editorial/1` handoff, native source trims and cues.
-   Feed its `turnover` to `tools/export-edit-otio.mjs --spec` to get a
+   Feed its `turnover` to `tools/export/export-edit-otio.mjs --spec` to get a
    draft with missing-media references. For another program or a file,
    return the handoff or its `turnover` **alone** in a public MCP run.
    Do not copy a nested copy of several manifests from one display: MCP

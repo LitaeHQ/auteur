@@ -25,8 +25,8 @@ an original name in `calibration.views`. For example, the
 [lens-warp recipe](lens-warp.md) uses the view ID `stage`.
 
 ```sh
-node tools/export-lens-stmap.mjs --spec lens.json --mode undistort --out shot-undistort.exr
-node tools/export-lens-stmap.mjs --spec lens.json --mode redistort --out shot-redistort.exr
+node tools/export/export-lens-stmap.mjs --spec lens.json --mode undistort --out shot-undistort.exr
+node tools/export/export-lens-stmap.mjs --spec lens.json --mode redistort --out shot-redistort.exr
 ```
 
 Read the maps as **raw data**, not display color. Use R/G as UV in the

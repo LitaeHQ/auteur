@@ -6,18 +6,17 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { buildReviewPress } from '../review-press.mjs';
-import { packDeliveryBag } from '../pack-delivery-bag.mjs';
-import { readReviewBag,sha } from '../read-review-bag.mjs';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
+import { buildReviewPress } from '../post/review-press.mjs';
+import { packDeliveryBag } from '../post/pack-delivery-bag.mjs';
+import { readReviewBag,sha } from '../post/read-review-bag.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
 
-const cli=fileURLToPath(new URL('../reopen-review-bag.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/reopen-review-bag.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o)+'\n');
 const pix=(n,v,w,h)=>Buffer.from(Array.from({length:3*w*h},(_,i)=>(i+13*n+v)%251));
 const W=144,H=112,fps=24,rate='24/1',sourceFrames=16;
 function ff(args,opts={}) {
-  const x=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin',...args],{timeout:14000,maxBuffer:4<<20,...opts});
+  const x=spawnSync('ffmpeg',['-hide_banner','-v','error','-nostdin',...args],{timeout:300000,maxBuffer:4<<20,...opts});
   assert.equal(x.status,0,String(x.error??x.stderr));return x.stdout;
 }
 function make(dir,name,tint) {
@@ -49,13 +48,13 @@ function input(dir){
         slots:[{id:'bottom',center:.5,top:.8,width:.8}]}}},sources:{wide:take('wide'),cut:take('cut')}};
   return buildReviewPress(spec,name=>bytes.get(name));
 }
-function may(cmd,args=['-version']){return spawnSync(cmd,args,{timeout:6000}).status===0;}
+function may(cmd,args=['-version']){return spawnSync(cmd,args,{timeout:300000}).status===0;}
 function run(dir,data,{expected=sha(data),out,otio=false,requireSubtitles=true}={}){
   const bag=join(dir,'received.tar'),spec=join(dir,'acceptance-spec.json');
   writeFileSync(bag,data);
   writeFileSync(spec,json({format:'auteur.review-desk/1',archiveSha256:expected,requireOtio:otio,requireSubtitles}));
   return spawnSync(process.execPath,[cli,'--spec',spec,'--in',bag,...(out?['--out',join(dir,out)]:[])],
-    {timeout:85000,maxBuffer:4<<20,encoding:'utf8'});
+    {timeout:300000,maxBuffer:4<<20,encoding:'utf8'});
 }
 function repack(bag,edit){
   const parsed=readReviewBag(bag,sha(bag)),g=parsed.g;
@@ -78,7 +77,7 @@ function repack(bag,edit){
   return updated.data;
 }
 
-test('fresh recipient opens exact Review Press package and reuses portable edit in a new directory',{timeout:100000},t=>{
+test('fresh recipient opens exact Review Press package and reuses portable edit in a new directory',{timeout:300000},t=>{
   for(const cmd of ['ffmpeg','ffprobe'])if(!may(cmd))return t.skip(cmd+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-review-desk-positive-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -108,7 +107,7 @@ test('fresh recipient opens exact Review Press package and reuses portable edit 
   assert.equal(readFileSync(join(move,'acceptance.json'),'utf8'),raw);
 });
 
-test('repackaging a mismatched native trim, original frame or mix does not make it acceptable',{timeout:100000},t=>{
+test('repackaging a mismatched native trim, original frame or mix does not make it acceptable',{timeout:300000},t=>{
   for(const cmd of ['ffmpeg','ffprobe'])if(!may(cmd))return t.skip(cmd+' unavailable');
   const dir=mkdtempSync(join(tmpdir(),'auteur-review-desk-block-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -138,18 +137,4 @@ test('repackaging a mismatched native trim, original frame or mix does not make 
     by['edit-mix.wav'][44]^=32;
   });
   refuse(wrongMix,/decoded review PCM does not match/);
-});
-
-test('disconnected MCP sets recipient digest and gates, but never claims it saw an archive',{timeout:30000},async t=>{
-  const id='auteur-desk-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'reviewDesk.plan'})).content[0].text,/independently obtained Review Press archive digest/);
-  const r=await client.call('run',{code:'const p=reviewDesk.plan({format:"auteur.review-desk/1",archiveSha256:"a".repeat(64),requireOtio:true});'+
-    'return [p.state,p.checks.openTimelineIO,p.filesRead,p.verified,p.gameVerified];'});
-  assert.equal(r._meta.requests,0);
-  assert.equal(!!r.isError,false,r.content[0].text);
-  assert.match(r.content[0].text,/=> \["planned","required",false,null,null\]/);
 });

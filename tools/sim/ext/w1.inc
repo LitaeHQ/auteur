@@ -44,12 +44,8 @@ W1Test w1Probe(float x0, float y0, float z0, float x1, float y1, float z1, int f
             const float t = (plane - z0) / dz;
             if (t < 0.0f || t > 1.0f) return;
             const float px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t;
-            if (site) {
-                if (!site->covers(px, py)) return;
-                if (!simZoneLoaded(site->zone) || (s->interior && !simInteriorReady(s->interior))) return;
-            } else {
-                for (const SimSite& other : g_sites) if (other.ownGround && other.covers(px, py)) return;
-            }
+            if (!site->covers(px, py)) return;
+            if (!simZoneLoaded(site->zone) || (s->interior && !simInteriorReady(s->interior))) return;
             consider(plane, topFace ? 1.0f : -1.0f, t, px, py, material, 0);
         };
         for (const SimSite& site : g_sites)
@@ -57,7 +53,31 @@ W1Test w1Probe(float x0, float y0, float z0, float x1, float y1, float z1, int f
                 tryPlane(s.z, true, s.material, &site, &s);
                 if (s.kind == 1 || s.kind == 2 || s.kind == 4) tryPlane(s.z - 0.4f, false, s.material, &site, &s);
             }
-        tryPlane(5.0f, true, kMatAsphalt, nullptr, nullptr);
+    }
+    // The land itself is not level: the ray is followed from square to square until it is under it, and that step is halved.
+    {
+        bool sea = false;
+        auto over = [&](float t) {
+            float z = 5;
+            sea = !truth::landAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z);
+            return z0 + dz * t - (sea ? -8.0f : z);
+        };
+        const int steps = std::max(1, std::min(400, int(std::hypot(x1 - x0, y1 - y0) / 8) + 1));
+        float from = 0;
+        for (int i = 1; over(0) >= 0 && i <= steps; ++i) {
+            const float to = float(i) / float(steps);
+            if (over(to) > 0) { from = to; continue; }
+            float lo = from, hi = to;
+            for (int k = 0; k < 24; ++k) { const float mid = (lo + hi) / 2; (over(mid) > 0 ? lo : hi) = mid; }
+            const float px = x0 + (x1 - x0) * hi, py = y0 + (y1 - y0) * hi;
+            if (sea && !simSeaLoaded(px, py)) break;
+            bool own = false;
+            for (const SimSite& other : g_sites) own = own || (other.ownGround && other.covers(px, py));
+            const float down = over(hi);
+            if (!own) consider(z0 + dz * hi - down, 1.0f, hi, px, py, sea ? kMatSand : kMatAsphalt, 0);
+            else { from = to; continue; }
+            break;
+        }
     }
     // Vehicles (flag 2) as boxes 2.2 x 4.8 m with their roof 0.8 m over their position; peds (flag 4) as 0.7 m wide
     // columns with their head 0.9 m over theirs. Only their tops, from above, or their sides along a level ray.
@@ -179,6 +199,7 @@ void w1WaterHeight(const uint64_t* a, uint64_t* r, int, Ent*) {
 struct W1Array { uint64_t head[5]; uint32_t elems[256]; };
 W1Array g_w1Arrays[8];
 void w1RadarBlips(const uint64_t* a, uint64_t*, int, Ent*) {
+    ::truth::cannot("marks");  // only what scripts made is here
     for (int c = 0; c < 8; ++c) {
         W1Array& arr = g_w1Arrays[c];
         std::memset(&arr, 0, sizeof arr);

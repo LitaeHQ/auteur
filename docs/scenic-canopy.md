@@ -79,8 +79,8 @@ analytic panel is known to satisfy any world clearance.
   independently rebuilds them and the actual mesh.
 - Export a new folder; never overwrite existing review files:
 
-      node tools/export-scenic-canopy.mjs plan BRIEF.json new-review-folder
-      node tools/export-scenic-canopy.mjs check BRIEF.json new-review-folder
+      node tools/export/export-scenic-canopy.mjs plan BRIEF.json new-review-folder
+      node tools/export/export-scenic-canopy.mjs check BRIEF.json new-review-folder
 
 The folder contains **canopy.obj** plus **handoff.json**. Open the OBJ in
 Blender or another modeler with local XYZ and split panel objects for

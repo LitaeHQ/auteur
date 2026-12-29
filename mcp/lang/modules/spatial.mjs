@@ -271,7 +271,7 @@ export const api = [{
   name: 'spatial.inShot', sig: 'await spatial.inShot(entities, { occlusion = true, camera } = {})',
   returns: '[{ entity, onScreen, centreOnScreen, cornersVisible (0..1), screenBox: [x0,y0,x1,y1] or null, coverage, silhouetteCoverage, coverageConfidence, occluded (true/false/null), occludedBy?, distanceM, scale?, scaleSource?, partial?, screenBoxFrom?, coverageLowerBound?, cameraInside?, cameraWarning?, warning? }], camera: { pos } or spatial.view({ camera })',
   tags: ['in shot', 'on screen', 'visible', 'framing', 'camera', 'occluded', 'line of sight', 'spatial', 'scaled prop'],
-  summary: 'Is it visible from the camera? Compare the onScreen flag (IS_ENTITY_ON_SCREEN), framing and occlusion separately. coverage is the fraction of screen in the enclosing rectangle, silhouetteCoverage the fraction in the clipped convex projection of the model box, not visible mesh pixels. For a scaled prop, pass { entity: prop, scale } instead of the prop (including in a mixed array). This scales the box, centre and probe target about the pivot. scaleSource is supplied: even a directly projected box does not measure scale. coverageConfidence: "projected" for eight valid GET_SCREEN_COORD_FROM_WORLD_COORD corners; "estimated" for a partial view rebuilt by modelScreenFootprint with a rendering camera model (16:9, near 5 cm, gameplay pose and FOV approximate); "lower bound" from only the valid projected samples when no consistent model is available; "unknown" for insufficient data (screenBox null, coverage 0 for compatibility, silhouetteCoverage null). cameraInside flags a camera in or within 5 cm of the box. A non-rendering scripted camera affects distance and occlusion, never projections. occluded tests only the line to the box centre (world, vehicles, peds, objects), skipping the player on a second probe if needed. Unknown or disabled probes give null. occludedBy is the handle hit or "world" when known.',
+  summary: 'Is it visible from the camera? Compare the onScreen flag (IS_ENTITY_ON_SCREEN), framing and occlusion separately. coverage is the fraction of screen in the enclosing rectangle, silhouetteCoverage the fraction in the clipped convex projection of the model box, not visible mesh pixels. A prop made larger or smaller is taken as it is drawn: its scale is read from the game (scaleSource "read"). To ask how it would be at another scale, pass { entity: prop, scale } instead of the prop (also in a mixed array; scaleSource "supplied"). Either scales the box, centre and probe target about the pivot. coverageConfidence: "projected" for eight valid GET_SCREEN_COORD_FROM_WORLD_COORD corners; "estimated" for a partial view rebuilt by modelScreenFootprint with a rendering camera model (16:9, near 5 cm, gameplay pose and FOV approximate); "lower bound" from only the valid projected samples when no consistent model is available; "unknown" for insufficient data (screenBox null, coverage 0 for compatibility, silhouetteCoverage null). cameraInside flags a camera in or within 5 cm of the box. A non-rendering scripted camera affects distance and occlusion, never projections. occluded tests only the line to the box centre (world, vehicles, peds, objects), skipping the player on a second probe if needed. Unknown or disabled probes give null. occludedBy is the handle hit or "world" when known.',
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.inShot([car, me])',
 }, {
   name: 'spatial.relation', sig: 'await spatial.relation(a, b, { touchM = 0.05 })  |  spatial.relationOf(boxA, boxB)',
@@ -281,7 +281,7 @@ export const api = [{
   example: 'const car = (await world.vehicles(30))[0]; return await spatial.relation(me, car)',
 }];
 
-export function install({ globals, GtaError, s, req, handleOf, sleep }) {
+export function install({ globals, GtaError, s, req, op, handleOf, sleep }) {
   // Same units as the timeline adapter: the game reports entity rotations in radians, w8.inc in degrees.
   // Camera rotation is in radians on both; all public spatial angles are degrees.
   const degrees = rot => rot.map(v => v / D2R);
@@ -309,11 +309,22 @@ export function install({ globals, GtaError, s, req, handleOf, sleep }) {
       kind: ({ 1: 'ped', 2: 'vehicle', 3: 'object' })[type] || 'entity', min: r3(min), max: r3(max), size: r3(sub(max, min)),
       centre: r3(toWorld(frame, mid)), pivot: r3(pos), pivotFromCentre: r3(mul(mid, -1)), corners: corners.map(r3), frame };
   };
-  const boxes = async list => {
-    const subjects = Array.from(list, boxSubject);
+  const boxes = async list => await boxesOf(Array.from(list, boxSubject));
+  const boxesOf = async subjects => {
     const calls = []; subjects.forEach(({ entity }, i) => calls.push(...boxCalls(need(entity), i * 6)));
     const r = await native.batch(calls);
     return subjects.map((subject, i) => boxOf(subject, r.slice(i * 6, i * 6 + 6)));
+  };
+  // As the things stand in the picture: an object that was made larger or smaller is drawn so, and its model's box does not say
+  // it. Its scale is read from the game, unless one was given. (A crate at 1.4 was looked for in two thirds of its width.)
+  const drawnBoxes = async list => {
+    const plain = await boxes(list);
+    return await Promise.all(plain.map(async b => {
+      if (b.kind !== 'object' || b.scaleSource) return b;
+      const [xy, z] = await Promise.resolve().then(async () => (await op('bounds.get', { entity: await handleOf(b.entity) })).scale).catch(() => null) ?? [];
+      if (!(xy > 0) || Math.abs(xy - z) > 0.001 || Math.abs(xy - 1) < 0.001) return b;
+      return { ...(await boxesOf([{ entity: b.entity, scale: xy }]))[0], scaleSource: 'read' };
+    }));
   };
   const withFns = f => ({ ...f, toWorld: l => r3(toWorld(f, l)), toLocal: w => r3(toLocal(f, w)) });
   // Rectangles on screen: [left, top, right, bottom], normalized.
@@ -545,7 +556,7 @@ export function install({ globals, GtaError, s, req, handleOf, sleep }) {
     },
     inShot: async (entities, { occlusion = true, camera } = {}) => {
       const list = asList(entities);
-      const bx = await boxes(list);
+      const bx = await drawnBoxes(list);
       const view = camera !== undefined && camera !== null ? await spatial.view({ camera }) : null;
       const cam = view ? view.pos : (await native.batch([['GET_FINAL_RENDERED_CAM_COORD']]))[0];
       // Probe flags: world | vehicles | peds | objects (1 | 2 | 4 | 16 in GTA V numbering) so props count as blockers.
@@ -668,7 +679,7 @@ export function install({ globals, GtaError, s, req, handleOf, sleep }) {
 }
 
 // The picture checks stage themselves on open ground with no traffic, at noon (shadows short, the picture bright).
-const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); await sleep(5000); } const was = await game.clock(); await game.setClock(12, 0); await sleep(2500); return was; };`;
+const STAGE = `const stage = async () => { const p = await me.pos(); if (Math.hypot(p[0] + 3118.5, p[1] + 3378.4) > 150) { await me.goto("Boone Speedway"); } const was = await game.clock(); await game.setClock(12, 0); await cam.steady({ timeout: 8 }); return was; };`;
 export const checks = [{
   name: 'camera estimate and whole-model fallback are explicit', in: ['sim'],
   code: `const view = await spatial.view();

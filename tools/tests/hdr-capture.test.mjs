@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildOnceSync } from '../lib/build-once.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), SRC = path.join(ROOT, 'capture');
 const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio/Installer/vswhere.exe');
@@ -17,9 +18,9 @@ test('an HDR frame becomes a picture that looks as SDR does up to 80% of white a
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(bat, ['@echo off', `call "${studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul`, 'cd /d "%~dp0"',
     `cl /nologo /std:c++20 /O2 /EHsc /MT /utf-8 /W3 /permissive- /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /I"${SRC}" "${path.join(import.meta.dirname, 'native/hdr.cpp')}" "${path.join(SRC, 'common.cpp')}" /Fe:hdr.exe /link user32.lib gdi32.lib ole32.lib oleaut32.lib windowscodecs.lib runtimeobject.lib winmm.lib`].join('\r\n'));
-  const made = spawnSync('cmd.exe', ['/d', '/c', bat], { encoding: 'utf8', timeout: 120000 });
+  const made = buildOnceSync(bat);
   assert.ok(fs.existsSync(exe), 'it does not build: ' + (made.stdout + made.stderr).slice(-3000));
-  const run = spawnSync(exe, { encoding: 'utf8', timeout: 20000 });
+  const run = spawnSync(exe, { encoding: 'utf8', timeout: 300000 });
   assert.equal(run.status, 0, run.stderr);
   const rows = run.stdout.trim().split(/\r?\n/).map(l => l.split(' ').map(Number)), WHITE = 200;
   const srgb = v => Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));

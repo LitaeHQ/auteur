@@ -73,8 +73,8 @@ A blocked gauge emits its specific recess/edge witness but no accepted
 artifact. **scenicReveal.check(brief,handoff)** regenerates the exact
 authored geometry and bytes.
 
-    node tools/export-scenic-reveal.mjs plan BRIEF.json new-review-folder
-    node tools/export-scenic-reveal.mjs check BRIEF.json new-review-folder
+    node tools/export/export-scenic-reveal.mjs plan BRIEF.json new-review-folder
+    node tools/export/export-scenic-reveal.mjs check BRIEF.json new-review-folder
 
 The folder contains **reveal.obj** and **handoff.json**. A modeler can import
 the OBJ with Y-forward/Z-up and split layer names for independent edits.

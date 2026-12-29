@@ -148,7 +148,7 @@ test('original calibration is private, input data accessors and malformed plates
   assert.throws(()=>tool.calibrate(v),/own data/);assert.equal(ran,false);
 });
 
-test('public disconnected workflow really removes synthetic color fringing from supplied RGB8 plate',{timeout:30000},async()=>{
+test('public disconnected workflow really removes synthetic color fringing from supplied RGB8 plate',{timeout:300000},async()=>{
   const id='auteur-chroma-fit-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

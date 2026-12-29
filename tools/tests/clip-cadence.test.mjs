@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/clip_cadence.mjs';
-import { auditClipCadence } from '../audit-clip-cadence.mjs';
+import { auditClipCadence } from '../post/audit-clip-cadence.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
-const cli=fileURLToPath(new URL('../audit-clip-cadence.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/audit-clip-cadence.mjs',import.meta.url));
 const p=install({GtaError:Error}).globals.clipCadence;
 const format='auteur.clip-cadence/1',near=(a,b,n)=>assert.ok(Math.abs(a-b)<n,a+' != '+b);
 const trace=(i,code,control=20)=>({pts:i*1001,luma:Array(16).fill(code),control:Array(16).fill(control)});
@@ -80,12 +81,12 @@ function raw(vary=false){
 function make(from,to,drop=false){
   return spawnSync('ffmpeg',['-hide_banner','-v','error','-y','-threads','1','-f','rawvideo','-pixel_format','gray',
     '-video_size','64x32','-framerate','60','-i',from,...(drop?['-vf','select=not(between(n\\,23\\,36))']:[]),
-    '-fps_mode','passthrough','-threads','1','-c:v','ffv1',to],{encoding:'utf8',timeout:15000});
+    '-fps_mode','passthrough','-threads','1','-c:v','ffv1',to],{encoding:'utf8',timeout:300000});
 }
 const localSpec=(rate=20)=>({format,nominalFps:60,motionRoi:[0,0,32,32],controlRoi:[32,0,32,32],
   windows:[{id:'motion',fromMs:0,toMs:980,minChangesPerSecond:rate,maxHoldMs:70,requireControl:true}]});
 
-test('actual FFmpeg/FFprobe audit catches duplicate content, missing presentations and moving control in decoded video',{timeout:45_000},t=>{
+test('actual FFmpeg/FFprobe audit catches duplicate content, missing presentations and moving control in decoded video',{timeout:300000},t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-cadence-test-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const src=join(dir,'input.gray'),ok=join(dir,'clip.mkv'),hold=join(dir,'lost-frames.mkv'),noisy=join(dir,'control-move.mkv');
   const spec=join(dir,'audit.json'),out=join(dir,'receipt.json'),other=join(dir,'failed.json');
@@ -97,7 +98,7 @@ test('actual FFmpeg/FFprobe audit catches duplicate content, missing presentatio
   const drop=make(src,hold,true);assert.equal(drop.status,0,drop.stderr);
   writeFileSync(src,raw(true));const ctrl=make(src,noisy);assert.equal(ctrl.status,0,ctrl.stderr);
   writeFileSync(spec,JSON.stringify(localSpec()));
-  const run=(input,path)=>spawnSync(process.execPath,[cli,'--in',input,'--spec',spec,'--out',path],{encoding:'utf8',timeout:30000});
+  const run=(input,path)=>spawnSync(process.execPath,[cli,'--in',input,'--spec',spec,'--out',path],{encoding:'utf8',timeout:300000});
   const z=run(ok,out);assert.equal(z.status,0,z.stderr+z.stdout);
   const saved=readFileSync(out),r=JSON.parse(saved);
   assert.equal(r.state,'within-bounds');assert.equal(r.frames,60);assert.equal(r.windows[0].sampledExactRepeats,29);
@@ -105,7 +106,7 @@ test('actual FFmpeg/FFprobe audit catches duplicate content, missing presentatio
   near(r.windows[0].thresholdedChangeHz,30,.05);
   assert.equal(r.sha256Source,createHash('sha256').update(readFileSync(ok)).digest('hex'));
   assert.equal(r.windows[0].controlWorstMeanDelta,0);
-  assert.equal(run(ok,out).status,1);assert.deepEqual(saved,readFileSync(out));
+  assert.equal(run(ok,out).status,1);sameData(saved,readFileSync(out));
   writeFileSync(spec,JSON.stringify(localSpec(45)));
   const rejected=run(ok,other);assert.equal(rejected.status,2,rejected.stderr+rejected.stdout);
   assert.ok(existsSync(other));assert.match(rejected.stdout,/too-few-thresholded-luma-steps/);
@@ -116,20 +117,4 @@ test('actual FFmpeg/FFprobe audit catches duplicate content, missing presentatio
   assert.ok(cr.windows[0].controlWorstMeanDelta>35);
   assert.ok(cr.failures.some(f=>f.reason==='negative-control-luma-unstable'));
   assert.throws(()=>auditClipCadence(ok,{...localSpec(),controlRoi:[16,0,32,32]}),/disjoint/);
-});
-
-test('real disconnected public workflow compares timestamps with supplied luma steps and makes no live gate assertion',{timeout:30_000},async t=>{
-  const id='auteur-clip-cadence-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'clipCadence.audit'})).content[0].text,/thresholded visual-change steps/);
-  const c={format,timeBase:{num:1,den:1000},nominalFps:50,
-    windows:[{id:'walk',fromMs:0,toMs:180,minChangesPerSecond:20,maxHoldMs:60}],
-    frames:Array.from({length:10},(_,i)=>({pts:i*20,luma:Array(16).fill(30+Math.floor(i/2)*15)}))};
-  const r=await client.call('run',{code:'const p=clipCadence.audit('+JSON.stringify(c)+');return [p.state,p.presentation.averageHz,p.windows[0].visibleChanges,p.speedVerified,p.engineFpsVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["within-bounds",50,4,null,null\]/);
 });

@@ -145,9 +145,9 @@ test('attaches real before and corrected PNGs, not an evidenceless metadata clai
   const a=L.handoff(v).artifact;
   const bad=structuredClone(a);bad.firstTake.spec.views.side.pos[0]+=1;
   assert.equal(L.check(d,brief(),bad).state,'blocked');
-  assert.equal(a.firstTake.localProxyArchive.command[1],'tools/archive-first-take.mjs');
+  assert.equal(a.firstTake.localProxyArchive.command[1],'tools/post/archive-first-take.mjs');
 });
-test('public disconnected First Look chooses, suspends and replays cross-script exact portable evidence',{timeout:45000},async ()=>{
+test('public disconnected First Look chooses, suspends and replays cross-script exact portable evidence',{timeout:300000},async ()=>{
   const t='offline-first-look-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+t:join(tmpdir(),t);
   process.env.AUTEUR_DATA=join(tmpdir(),t+'-missing');

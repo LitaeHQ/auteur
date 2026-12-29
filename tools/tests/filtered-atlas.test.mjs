@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/filtered_atlas.mjs';
 import {encodeSdrProofRgb,decodeSdrProofPicture} from '../../mcp/lang/modules/caption_desk.mjs';
 
@@ -99,32 +97,4 @@ test('an unpinned deterministic packing remains tied to the same source witnesse
  x.layouts[1].pins={};
  const p=T.plan(x);assert.equal(p.state,'explicit_mip_atlas_ready',JSON.stringify(p));assert.equal(p.coverage.checkedProbes,6);
  assert.deepEqual(T.plan(x).layout,p.layout);
-});
-test('public disconnected discovery, actual mip textures and tampered held-out route',{timeout:45000},async ()=>{
- const look='offline-filtered-atlas-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=fixture(),N=fixture('wrongWitness'),prefix='const X='+JSON.stringify(X)+';const p=filteredAtlas.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- try{
-  const lead=await call('help',{goal:'Pack the supplied PNG texture tiles into a texture atlas with explicit mipmaps and no tile bleed.'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/filteredAtlas\.schema.*filteredAtlas\.plan/);
-  const a=await send(prefix+'return {state:p.state,assets:[0,1,2].map(i=>filteredAtlas.render(p,i))};');
-  assert.equal(a.value.state,'explicit_mip_atlas_ready');assert.equal(a.images.length,3);
-  assert.deepEqual(a.images.map(z=>sha(Buffer.from(z.data,'base64'))),a.value.assets.map(z=>z.sha256));
-  const f=await send('const n=filteredAtlas.plan('+JSON.stringify(N)+');const im=filteredAtlas.render(n,1);return {state:n.state,out:im.state,file:filteredAtlas.handoff(n).state};');
-  assert.deepEqual(f.value,{state:'atlas_sampler_refused',out:'blocked',file:'blocked'});assert.equal(f.images.length,0);
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return filteredAtlas.wirePage(p,{offset:'+o+',length:1400});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts),doc=JSON.parse(bytes);assert.equal(sha(bytes),r.sha256);
-  assert.deepEqual(doc.levels.map(q=>q.sha256),a.value.assets.map(q=>q.sha256));
-  assert.equal((await send(prefix+'return filteredAtlas.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

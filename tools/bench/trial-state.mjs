@@ -1,7 +1,8 @@
 // The addon lists jobs globally. Names and a timestamp are not proof of ownership.
 // Refuse a busy session and report leaks; never call stopJob() on somebody else's work.
+// stay:key is Auteur's own: the key that ends what was made to stay, watched for a while after the last of it has gone.
 const idleCode = `
-const jobs = (await game.jobs()).filter(j => j.state === "running").map(j => j.name);
+const jobs = (await game.jobs()).filter(j => j.state === "running" && !(j.name === "stay:key" && j.client === "stay:resident")).map(j => j.name);
 const c = await cam.status();
 if (c?.ok !== true || c.state !== "verified" || typeof c.value?.leaseHeld !== "boolean")
   throw Error("cannot check camera lease");

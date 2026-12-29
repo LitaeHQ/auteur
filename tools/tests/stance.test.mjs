@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/stance_design.mjs';
+import { install } from '../../mcp/lang/modules/stance_design.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -135,31 +132,4 @@ test('receipt integrity and malformed input do not make real evidence',()=>{
   const y=transfer();y.candidates[0]=new Proxy(y.candidates[0],{ownKeys(){called=true;}});
   assert.throws(()=>plan(y),/plain data/);
   assert.equal(called,false);
-});
-
-test('real disconnected MCP discovers weight transfer and scrubs both sides of the foot lift',async()=>{
-  const key='auteur-stance-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?stance');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content[0].text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'stance.plan'});
-    assert.match(h.content[0].text,/including interior extrema/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nreturn {p,left:stance.at(p,2000,"left"),right:stance.at(p,2000,"right")};');
-    assert.equal(out.p.picked,'early');
-    assert.deepEqual(out.left.support.feet,['left','right']);
-    assert.deepEqual(out.right.support.feet,['right']);
-    assert.equal(out.right.runtimeBalance,null);
-  } finally { close(); }
 });

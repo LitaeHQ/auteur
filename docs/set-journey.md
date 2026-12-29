@@ -146,8 +146,8 @@ Use the local exporter for exact bytes rather than copying rounded
 chat coordinates. Save the original JSON brief independently:
 
 ```sh
-node tools/export-set-journey.mjs plan brief.json new-placement
-node tools/export-set-journey.mjs check brief.json new-placement/placement.json
+node tools/export/export-set-journey.mjs plan brief.json new-placement
+node tools/export/export-set-journey.mjs check brief.json new-placement/placement.json
 ```
 
 The first command writes a new directory containing exact

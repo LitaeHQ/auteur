@@ -212,10 +212,13 @@ uint32_t hdrFramesSpace(void* swapChain) {
 
 }  // namespace ks
 
+namespace ks { void soundSilentStart(); }  // ownoutput.h
+
 // ViceHook calls it when it has loaded this plugin, outside the loader lock.
 extern "C" __declspec(dllexport) void ViceHookOnLoad() {
     wchar_t v[8] = L"";
     const DWORD n = GetEnvironmentVariableW(L"AUTEUR_HDR_FRAMES", v, 8);
     ks::g_wanted = n > 0 && n < 8 && (!_wcsicmp(v, L"on") || !wcscmp(v, L"1"));
     if (ks::g_wanted) ks::start();
+    ks::soundSilentStart();
 }

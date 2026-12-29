@@ -56,8 +56,8 @@ FFmpeg and FFprobe. Set `requireOtio:true` if official Python OpenTimelineIO
 checking is mandatory for each accepted archive.
 
 ~~~sh
-node tools/check-edition-guard.mjs --spec edition.json --out NEW-proof.json
-node tools/check-edition-guard.mjs --spec edition.json --verify EXISTING-proof.json
+node tools/check/check-edition-guard.mjs --spec edition.json --out NEW-proof.json
+node tools/check/check-edition-guard.mjs --spec edition.json --verify EXISTING-proof.json
 ~~~
 
 Both archives are reopened through Review Desk first. Frames found

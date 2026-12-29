@@ -60,9 +60,9 @@ test('what cannot take a colour says why', () => {
 test('a material without a name is refused, and the step that gives names is named and exists', () => {
   const s = { hash: '0x476AC73A', name: null, textures: tex('0x346394EA', '0x7D4F12E2'), params: [] };
   const p = colourPlan(s, false);
-  assert.equal(p.via, null); assert.match(p.why, /node tools\/extract-material-names\.mjs/);
-  assert.ok(existsSync(new URL('../extract-material-names.mjs', import.meta.url)));
-  assert.match(readFileSync(new URL('../../docs/install.md', import.meta.url), 'utf8'), /node tools\\extract-material-names\.mjs/);
+  assert.equal(p.via, null); assert.match(p.why, /node tools\/data\/extract-material-names\.mjs/);
+  assert.ok(existsSync(new URL('../data/extract-material-names.mjs', import.meta.url)));
+  assert.match(readFileSync(new URL('../../docs/install.md', import.meta.url), 'utf8'), /node tools\\data\\extract-material-names\.mjs/);
   // With the list in place such a one is a material nobody knows: refused too, without a step that would not help.
   assert.equal(colourPlan(s, true).via, null); assert.doesNotMatch(colourPlan(s, true).why, /extract/);
   // Control: the few names the addon itself knows are enough.

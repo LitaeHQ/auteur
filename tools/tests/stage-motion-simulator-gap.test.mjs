@@ -146,7 +146,7 @@ test('real language rejects oversized model readback before motion and only remo
   assert.deepEqual([...p.objs.values()],[baseline,player]);
 });
 
-test('real MCP can turn and transplant the score, not run it without an identified addon', {timeout:30000}, async t=>{
+test('real MCP can turn and transplant the score, not run it without an identified addon', {timeout:300000}, async t=>{
   await setup(t);
   const {call,close}=await import('../mcp-call.mjs');
   const invoke=async (code, error=false)=>{

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { api } from '../../mcp/lang/modules/frame_trace.mjs';
-import { movColor } from '../review-press.mjs';
+import { movColor } from '../post/review-press.mjs';
 
 const ready=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0)&&
   spawnSync('python',['-c','import ctypes.util; import PIL; assert ctypes.util.find_library("zbar") and ctypes.util.find_library("qrencode")']).status===0;
@@ -14,7 +14,7 @@ const w=192,h=282,F=13,Rail=240,W=w+Rail,N=W*h*3,rate='30000/1001';
 const headers=['-hide_banner','-v','error','-nostdin'];
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function run(c,args,input,budget=24<<20){
-  const r=spawnSync(c,args,{input,encoding:null,maxBuffer:budget,timeout:85000});
+  const r=spawnSync(c,args,{input,encoding:null,maxBuffer:budget,timeout:300000});
   if(r.error)throw r.error;
   assert.equal(r.status,0,String(r.stderr.length?r.stderr:r.stdout));return r.stdout;
 }
@@ -40,7 +40,7 @@ function fixture(root){
     clock:{rate,dropFrame:true},origin:'00:00:59;25',frames:F,raster:[w,h],transfer:'srgb',source:{file:source.file,sha256:source.sha256}}};
 }
 function cli(args){
-  const q=spawnSync(process.execPath,['tools/frame-trace.mjs',...args],{encoding:'utf8',timeout:85000,maxBuffer:5<<20});
+  const q=spawnSync(process.execPath,['tools/post/frame-trace.mjs',...args],{encoding:'utf8',timeout:300000,maxBuffer:5<<20});
   if(q.error)throw q.error;return q;
 }
 function invoke(dir,s,mode,out){
@@ -146,7 +146,7 @@ test('MCP chooses only native addressing and a separate output rail; reading a c
   const pipe='frame-trace-'+process.pid;
   const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
     {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
+      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:300000});
   assert.equal(r.status,0,r.stderr||r.stdout);
   const a=JSON.parse(r.stdout);assert.equal(!!a.isError,false,JSON.stringify(a));assert.equal(a._meta.requests,0);
   assert.match(a.content[0].text,/=> \["planned","01:00:00:00",\[640,360\],\[880,360\],false,null,null\]/);

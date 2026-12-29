@@ -3,7 +3,7 @@
 //
 // The files give an opening's place, its size, how high its sill lies and the models hung in it, but not whether one
 // can walk through: a shop window from the floor up has the size of a doorway, and a door can be painted on. The addon
-// measures that in the world (world.opening: rays through it, the floor on both sides). tools/survey-arrivals.mjs does
+// measures that in the world (world.opening: rays through it, the floor on both sides). tools/data/survey-arrivals.mjs does
 // so for all of them, once per game build, into data/openings-survey-<build>.json; build.mjs --facts then lets the
 // entrances and arrival points of places and interiors go by what was measured.
 //

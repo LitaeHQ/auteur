@@ -11,6 +11,7 @@ AskWindows::AskWindows() : was(false) {}
 AskWindows::~AskWindows() {}
 bool outputGive(std::string&) { return false; }
 bool tapWanted() { return false; }
+bool silenceAsked() { return false; }
 void tapSource() {}
 void soundTapLate(uint64_t) {}
 // Called while the game ends a pass: here that can take Windows as long as the test wants.

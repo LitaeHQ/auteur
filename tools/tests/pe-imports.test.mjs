@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { peImports, missingOnCleanWindows } from '../pe-imports.mjs';
+import { peImports, missingOnCleanWindows } from '../data/pe-imports.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // The smallest x64 library with one section, at address 0x1000 and file offset 0x200, that holds both import tables.

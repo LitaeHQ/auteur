@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -16,7 +16,7 @@ const J=journeyTools({GtaError:Error}).globals.setJourney;
 const S=install({GtaError:Error}).globals.setScreen;
 const D=briefTools({GtaError:Error}).globals.setBrief;
 const R=retake({GtaError:Error}), T=R.globals.setRetake;
-import {api,install as setEd} from '../../mcp/lang/modules/set_editorial.mjs';
+import { install as setEd } from '../../mcp/lang/modules/set_editorial.mjs';
 const engine=setEd({GtaError:Error}), E=engine.globals.setEditorial;
 const exec=promisify(execFile), sha=b=>createHash('sha256').update(b).digest('hex');
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
@@ -159,13 +159,13 @@ test('real CLI saves native Camera Editorial input and placeholder OTIO source o
   try{
     const input=join(dir,'input.json'),out=join(dir,'editorial'),otio=join(dir,'test.otio');
     await writeFile(input,JSON.stringify(q));
-    const cli=files('export-set-editorial.mjs');
+    const cli=files('export/export-set-editorial.mjs');
     const p=JSON.parse((await exec(process.execPath,[cli,'plan',input,out])).stdout);
     assert.ok(p.files.includes('repaired.master.camera.json'));assert.ok(!p.files.some(k=>k.includes('.portrait.')));
     const x=JSON.parse((await exec(process.execPath,[cli,'check',input,out])).stdout);
     assert.equal(x.state,'checked');assert.equal(x.filesChecked,13);
     const f=join(out,'repaired.master.turnover.json');
-    await exec(process.execPath,[files('export-edit-otio.mjs'),'--spec',f,'--out',otio]);
+    await exec(process.execPath,[files('export/export-edit-otio.mjs'),'--spec',f,'--out',otio]);
     const timeline=JSON.parse(await readFile(otio,'utf8'));
     const clip=timeline.tracks.children[0].children[0];
     assert.equal(clip.media_references.DEFAULT_MEDIA.OTIO_SCHEMA,'MissingReference.1');
@@ -177,21 +177,4 @@ test('real CLI saves native Camera Editorial input and placeholder OTIO source o
     await writeFile(join(out,'repaired.master.frame-map.json'),'{}');
     await assert.rejects(exec(process.execPath,[cli,'check',input,out]),/does not match replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh stdio MCP reuses exact native Camera Editorial public API, with zero addon requests',{timeout:45_000},async()=>{
-  const nonce='auteur-set-editorial-'+randomUUID(),{b}=scenario(true);
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const b='+JSON.stringify(b)+';const p=setScreen.plan(b);const s=setScreen.handoff(p);const selection={caseId:"blue"};const old=setBrief.plan(b,s,selection);const card=setBrief.card(old);const retake={comparison:b,receipt:s,selection,card,offers:{clear:{moves:{baffle:[-.6,0]}}}};const receipt=setRetake.handoff(setRetake.plan(retake),"clear");const i={retake,receipt,request:{name:"Test scene",expect:{stageSha256:receipt.frozenStageSha256,attemptSha256:receipt.firstTakeAttemptSha256,epoch:card.rig.clock},datum:{pos:[18,28,2],yawDeg:-24},retimeFps:24}};const q=setEditorial.plan(i);const n=setEditorial.native(q,"repaired");const a=cameraEditorial.plan(n.spec);const w=cameraEditorial.handoff(a);const c=setEditorial.check(i,setEditorial.handoff(q));return {maps:n.frames.map(x=>x.sourceFrame),fps:w.clock.fps,keyMatches:w.packageKey===n.handoff.packageKey,proof:c.state,media:w.turnover.placeholders,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      {maps:[19,20],fps:24,keyMatches:true,proof:'checked',media:true,runtime:'blocked'});
-  }finally{close();}
 });

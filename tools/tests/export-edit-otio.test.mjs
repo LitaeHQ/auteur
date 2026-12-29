@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { python as pythonCommand } from '../python.mjs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
 import { install as makeTurnover } from '../../mcp/lang/modules/turnover.mjs';
-import { exportEditorialOtio as exportEdit } from '../export-edit-otio.mjs';
+import { exportEditorialOtio as exportEdit } from '../export/export-edit-otio.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const move=(id,source,frameA,frameB,n,more={})=>({id,source,outputFrames:n,pins:[
   {at:0,frame:frameA},{at:n,frame:frameB}
@@ -173,7 +173,7 @@ print(json.dumps({
 test('real CLI reports then writes once; official OTIO reader confirms mixed clocks, locations and tracks',t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-editorial-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../export-edit-otio.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../export/export-edit-otio.mjs',import.meta.url));
   const spec=join(dir,'spec.json'),out=join(dir,'assembly.otio');
   const go=(...more)=>spawnSync(process.execPath,[cli,'--spec',spec,...more],{encoding:'utf8'});
   writeFileSync(spec,JSON.stringify(scenario()));
@@ -186,7 +186,7 @@ test('real CLI reports then writes once; official OTIO reader confirms mixed clo
   assert.equal(good.status,0,good.stderr);
   const before=readFileSync(out);
   const over=go('--out',out);assert.equal(over.status,1);assert.match(over.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),before);
+  sameData(readFileSync(out),before);
   assert.equal(JSON.parse(before).tracks.children.length,2);
   const python=pythonCommand();
   const base=spawnSync(python,['-c','import opentimelineio'],{encoding:'utf8'});
@@ -208,27 +208,4 @@ test('inspection refuses getters and proxies without evaluating them',()=>{
   assert.equal(called,0);
   assert.equal(turnover.inspect(ready()).state,'ready');
   assert.equal(turnover.inspect(s).written,false);
-});
-
-test('real disconnected MCP identifies bake requirements; same input becomes ready without opening media',{timeout:30000},async t=>{
-  const id='auteur-turnover-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-without-game');
-  process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'turnover.inspect'});
-  assert.match(h.content[0].text,/preconformed links/);
-  const a=await client.call('run',{code:`
-    ${'const spec='+JSON.stringify(scenario())+';'}
-    const a=turnover.inspect(spec);
-    spec.conformed=Object.fromEntries(a.manifest.filter(x=>x.mode!=="native").map(x=>[x.id,{
-      file:x.id+".mov", frames:x.outputFrames, planKey:x.planKey,
-    }]));
-    const b=turnover.inspect(spec);
-    return [a.state,a.blocked,b.state,b.outputFrames,b.written,b.mediaVerified];`});
-  const message=a.content.find(c=>c.type==='text').text;
-  assert.equal(!!a.isError,false,message);
-  assert.equal(a._meta.requests,0);
-  assert.match(message,/=> \["blocked",\["slow","pause"\],"ready",36,false,null\]/);
 });

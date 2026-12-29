@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WordSearch } from './word_search.mjs';
+import { NATIVE_WORDS } from './native_words.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MASK = (1n << 64n) - 1n;
@@ -71,7 +73,10 @@ const round = (x, d = 3) => Number.isFinite(x) ? Number(x.toFixed(d)) : x;
 
 // ---- the database ----------------------------------------------------------------------------
 const RANK = { 'verified-high': 0, 'verified-medium': 0, 'verified-descriptive': 0, 'verified-deny': 1, corroborated: 1, 'inferred-high': 2,
-  'inferred-medium': 3, guide: 3, 'guide-order-conflict': 4, unnamed: 9 };
+  'inferred-medium': 3, guide: 3, 'inferred-descriptive': 3, 'guide-order-conflict': 4, unnamed: 9 };
+
+// The tables read so far, with their names: several engines in one process (the tests) read the files once.
+const tables = new Map();
 
 export class Natives {
   checkLayout(read, sizes) { return layout(read, sizes); }
@@ -93,6 +98,13 @@ export class Natives {
     }
     for (const file of candidates) {
       try {
+        const stamp = [file, path.join(HERE, 'knowledge', 'data', 'natives.json'), path.join(path.dirname(file), 'native-names.json')]
+          .map(f => { const st = fs.statSync(f, { throwIfNoEntry: false }); return `${f} ${st?.mtimeMs} ${st?.size}`; }).join('\n');
+        const had = tables.get(stamp);
+        if (had && !(live && String(had.dbBuild) !== String(gameBuild))) {
+          Object.assign(this, { byName: new Map(had.byName), list: [...had.list], named: had.named, meta: undefined, file, build: gameBuild, dbBuild: had.dbBuild });
+          return true;
+        }
         const db = JSON.parse(fs.readFileSync(file, 'utf8'));
         if (live && String(db.build?.pe_timestamp) !== String(gameBuild)) continue;
         if (!db.natives || !Object.keys(db.natives).length) continue;
@@ -108,6 +120,8 @@ export class Natives {
         this.build = gameBuild;
         this.dbBuild = db.build && db.build.pe_timestamp;
         this.#names();
+        this.#hostNames();
+        tables.set(stamp, { byName: new Map(this.byName), list: [...this.list], named: this.named, dbBuild: this.dbBuild });
         return true;
       } catch { /* try the next */ }
     }
@@ -163,6 +177,27 @@ export class Natives {
     }
   }
 
+  // The names ViceHook gave natives that had none (native-names.json beside its database, since 0.33), with a line on what
+  // each does. They are read from the game's code, mostly not tried. One without a name takes it. One that has a name keeps
+  // it, so that what was written with it still works, and is found by this one too; `was` marks a name ViceHook found wrong.
+  #hostNames() {
+    let given;
+    try { given = JSON.parse(fs.readFileSync(path.join(path.dirname(this.file), 'native-names.json'), 'utf8')); } catch { return; }
+    if (!Array.isArray(given?.names) || String(given.build?.pe_timestamp) !== String(this.dbBuild)) return;
+    const byId = new Map(this.list.map(n => [BigInt(n.id), n]));
+    for (const x of given.names) {
+      const n = byId.get(BigInt(x.id)), key = String(x.name).toUpperCase();
+      if (!n || n.name.toUpperCase() === key) continue;
+      if (this.byName.get(key) && this.byName.get(key) !== n) continue;  // another native has it
+      if (x.about && !n.desc) n.desc = x.about;
+      if (x.was) n.note = `ViceHook found the name ${x.was} wrong and calls it ${x.name}.${x.about ? ' ' + x.about : ''}`;
+      const other = n.conf === 'unnamed' ? n.name : x.name;
+      if (n.conf === 'unnamed') { n.name = x.name; n.conf = x.confidence || 'inferred-descriptive'; }
+      if (!(n.also ??= []).includes(other)) n.also.push(other);
+      this.byName.set(key, n);
+    }
+  }
+
   details(n) {
     if (this.meta === undefined) {
       this.meta = {};
@@ -215,6 +250,9 @@ export class Natives {
     return `${n.name}(${params.join(', ')})${n.also ? ` (also ${n.also.slice(0, 3).join(', ')})` : ''}${n.ret ? ' -> ' + n.ret : ''}${d.returnUnit && d.returnUnit !== n.ret ? ' ' + d.returnUnit : ''}  [${n.ns}${n.conf ? ', ' + n.conf : ''}]${d.unit ? `  {unit: ${d.unit}; prefer ${d.preferred}}` : ''}`;
   }
 
+  // The parameters by type and name, for an error: hint() has how the game's scripts call it as well.
+  brief(n) { return `${n.name}(${this.details(n).params.map(p => [p.type, p.name !== p.type && p.name, p.unit && p.unit !== p.type && `[${p.unit}]`].filter(Boolean).join(' ')).join(', ')})`; }
+
   hint(n) {
     const d = this.details(n);
     return this.signature(n) + (d.examples ? ' Example: ' + d.examples[0] : '') +
@@ -222,8 +260,13 @@ export class Natives {
   }
 
   byId(id) {
-    const want = BigInt(id);
-    return this.list.find(n => BigInt(n.id) === want) || null;
+    // Asked for every native a script calls, among some thousands: found by number, once per list.
+    let of = this.numbered;
+    if (of?.list !== this.list || of.size !== this.list.length) {
+      of = this.numbered = { list: this.list, size: this.list.length, by: new Map() };
+      for (const n of this.list) if (n.id !== undefined) { const k = BigInt(n.id); if (!of.by.has(k)) of.by.set(k, n); }
+    }
+    return of.by.get(BigInt(id)) || null;
   }
 
   find(name) {
@@ -232,19 +275,20 @@ export class Natives {
     return this.byName.get(u) || this.byName.get('_' + u) || null;
   }
 
-  search(query, limit = 25) {
-    const words = String(query).toUpperCase().split(/[\s,]+/).filter(Boolean);
-    if (!words.length) return [];
-    const hits = [];
-    for (const n of this.list) {
-      const hay = n.name.toUpperCase() + ' ' + n.ns;
-      if (!words.every(w => hay.includes(w)) && !(n.also && words.every(w => (n.also.join(' ').toUpperCase() + ' ' + hay).includes(w)))) continue;
-      const nameHits = words.filter(w => n.name.toUpperCase().includes(w)).length;
-      const rank = RANK[n.conf] ?? (n.borrowed ? (/proven|verified|official|high/.test(n.conf) ? 4 : /low|guess|stub/.test(n.conf) ? 8 : 6) : 5);
-      hits.push({ n, score: rank * 10 - nameHits * 3 + n.name.length / 100 });
-    }
-    hits.sort((a, b) => a.score - b.score);
-    return hits.slice(0, limit).map(h => h.n);
+  // The natives a few words fit: [{ item: native, missing: [words it does not fit] }], best first (word_search.mjs).
+  look(query, { limit = 25, partial = true } = {}) {
+    this.index();
+    return this.words.search(query, { limit, partial }).map(h => ({ item: h.item.n, missing: h.missing }));
+  }
+  // Only those that fit every word.
+  search(query, limit = 25) { return this.look(query, { limit, partial: false }).map(h => h.item); }
+  // Built at the first question, once per database.
+  index() {
+    if (this.words && this.indexed === this.list) return this.words;
+    const rank = n => RANK[n.conf] ?? (n.borrowed ? (/proven|verified|official|high/.test(n.conf) ? 4 : /low|guess|stub/.test(n.conf) ? 8 : 6) : 5);
+    this.words = new WordSearch(this.list.map(n => ({ n, name: n.name, other: n.also, group: n.ns, about: n.desc, rank: rank(n) })), NATIVE_WORDS, 'natives');
+    this.indexed = this.list;
+    return this.words;
   }
 }
 
@@ -417,7 +461,7 @@ function encode(type, value, where, need, ref, sizes = new Map(), depth = 0) {
       if (value && typeof value === 'object' && typeof value.entity === 'string') return encode(type, value.entity, where, need, ref, sizes, depth);
       if (value && typeof value === 'object' && typeof value.handle === 'string') return encode(type, value.handle, where, need, ref, sizes, depth);
       if (typeof value === 'string' && value.trim()) return [{ ledger: value, part: 0 }, { ledger: value, part: 1 }];
-      return bad('expects an entity: "player", "vehicle", "none", or a handle like "0x1234:0x5678" from an earlier result');
+      return bad(`expects an entity (me, a Ped, a Vehicle, a handle or "none"), got ${value === undefined ? 'undefined' : typeof value === 'number' ? value : JSON.stringify(value)}`);
     }
     case 'vector3': {
       if (value === 'here' || value === 'player') return need('here');
@@ -614,7 +658,7 @@ export function buildCalls(natives, calls) {
     if (!call.name) { if (call.wait_ms) { plan.push({ step: -1 }); return; } throw new Error(`${where0}: "name" is missing`); }
     const raw = /^0x[0-9a-f]{1,16}$/i.test(String(call.name).trim());
     const n = raw ? { name: call.name.trim(), id: call.name.trim(), params: null, ret: call.ret ?? 'cells4', ns: '', conf: 'raw id' } : natives.find(call.name);
-    if (!n) throw new Error(`${where0}: no native named "${call.name}" in this game build's database (native_search finds names)`);
+    if (!n) throw new Error(`${where0}: no native named "${call.name}" in this game build`);
     const args = n.params ? resolveArgs(n, call.args || [], natives, where0) : (call.args || []);
     const ref = (k, width, where) => {
       const target = plan[k - 1];
@@ -624,7 +668,7 @@ export function buildCalls(natives, calls) {
     const cells = [], warnings = [];
     if (!Array.isArray(args)) throw new Error(where0 + ': expected an argument array');
     if (n.params) {
-      if (args.length !== n.params.length) throw new Error(`${where0}: ${natives.hint(n)} takes ${n.params.length} argument(s), got ${args.length}`);
+      if (args.length !== n.params.length) throw new Error(`${where0}: ${natives.brief(n)} takes ${n.params.length} argument(s), got ${args.length}. native.info("${n.name}") has examples`);
       const details = natives.details(n);
       try {
         n.params.forEach((type, i) => {
@@ -642,7 +686,7 @@ export function buildCalls(natives, calls) {
           if (call.unsafe !== true) wantsPlace(p, own, `${where0} argument ${i + 1}`);
           cells.push(...own);
         });
-      } catch (e) { throw new Error(e.message + '. ' + natives.hint(n)); }
+      } catch (e) { throw new Error(`${e.message}. ${natives.brief(n)}. native.info("${n.name}") has examples`); }
       for (let i = cells.length; i < n.cells; i++) cells.push(0);  // cells the database counts beyond the named parameters
     } else {
       const kindOf = a => (Array.isArray(a) ? 'vector3' : a === '$e' || (a && typeof a === 'object' && (typeof a.handle === 'string' || typeof a.entity === 'string')) || (typeof a === 'string' && ENTITY_RE.test(a)) ? 'entity' : 'any');

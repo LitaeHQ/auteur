@@ -171,8 +171,8 @@ Json fxJson(const Fx& f) {
 }
 
 bool available(std::string* why) {
-    if (hasNative(kNatRequest) && hasNative(kNatAt) && hasNative(kNatExists) && !simAdapter()) return true;
-    if (why) *why = simAdapter() ? "the simulator has no particle effects" : "this game build has no particle effect natives";
+    if (hasNative(kNatRequest) && hasNative(kNatAt) && hasNative(kNatExists)) return true;
+    if (why) *why = "this game build has no particle effect natives";
     return false;
 }
 

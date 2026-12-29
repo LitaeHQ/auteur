@@ -58,8 +58,8 @@ final pose could be built.
 
 ## Editable motion
 
-    node tools/export-turn-stage.mjs plan INPUT.json new-review-folder
-    node tools/export-turn-stage.mjs check INPUT.json new-review-folder
+    node tools/export/export-turn-stage.mjs plan INPUT.json new-review-folder
+    node tools/export/export-turn-stage.mjs check INPUT.json new-review-folder
 
 INPUT.json holds **{layout,brief}**. The output contains
 **destination.layout.json**, **handoff.json**, and **scenic-turn.glb**.

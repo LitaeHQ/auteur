@@ -26,8 +26,8 @@ This is downstream of [Subtitle Layout](subtitle-layout.md) and [Caption Desk](c
 ```
 
 ```sh
-node tools/caption-transmission.mjs --spec caption-manifest.json --out fresh-cc-directory
-node tools/caption-transmission.mjs --spec caption-manifest.json --verify received.scc
+node tools/post/caption-transmission.mjs --spec caption-manifest.json --out fresh-cc-directory
+node tools/post/caption-transmission.mjs --spec caption-manifest.json --verify received.scc
 ```
 
 The public MCP `captionTransmission.plan` returns the display spans, explicit packet budget and windows or a blocking constraint. It writes no files and does not claim that a decoder has seen the result. The local master command emits `captions.scc`, an independent-playout `captions-review.vtt` view on the programme-relative clock, and a technical receipt with exact digests. Both commands refuse on evidence mismatch, returning exit 2 with no newly exported files. `--verify` reports only and does not modify the received carrier.

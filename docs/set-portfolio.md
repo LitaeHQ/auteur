@@ -134,9 +134,9 @@ For portable local files, save the original portfolio brief and
 optionally one paired replacement packet in JSON:
 
 ```sh
-node tools/export-set-portfolio.mjs portfolio.json new-comparison
-node tools/export-set-portfolio.mjs portfolio.json revised-comparison replacement.json
-node tools/export-set-journey.mjs check revised-comparison/blue.brief.json revised-comparison/blue.placement.json
+node tools/export/export-set-portfolio.mjs portfolio.json new-comparison
+node tools/export/export-set-portfolio.mjs portfolio.json revised-comparison replacement.json
+node tools/export/export-set-journey.mjs check revised-comparison/blue.brief.json revised-comparison/blue.placement.json
 ```
 
 The exporter writes the scoped `case.brief.json`, exact

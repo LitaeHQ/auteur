@@ -1,11 +1,13 @@
 // Bounded compact same-colour component centroids shared by supplied-plate tools.
 export function markerComponents(pixels,markers,frame,w,h,detector){
   const lists=markers.map(()=>[]),J=new Int8Array(w*h).fill(-1),{tolerance8,minPixels,maxPixels,maxDiameter,minFill}=detector;
-  for(let i=0;i<J.length;i++){
-    const L=i*3;
-    for(const [j,z] of markers.entries()){
-      if(Math.abs(pixels[L]-z.rgb[0])>tolerance8||Math.abs(pixels[L+1]-z.rgb[1])>tolerance8||
-        Math.abs(pixels[L+2]-z.rgb[2])>tolerance8)continue;
+  // Every pixel of a plate against every marker: plain numbers side by side, for this is where the time goes.
+  const count=markers.length,want=new Float64Array(count*3);
+  markers.forEach((z,j)=>want.set(z.rgb,j*3));
+  for(let i=0,L=0;i<J.length;i++,L+=3){
+    const r=pixels[L],g=pixels[L+1],b=pixels[L+2];
+    for(let j=0,k=0;j<count;j++,k+=3){
+      if(Math.abs(r-want[k])>tolerance8||Math.abs(g-want[k+1])>tolerance8||Math.abs(b-want[k+2])>tolerance8)continue;
       J[i]=j;
       if(lists[j].length<=maxPixels)lists[j].push(i);
       break;

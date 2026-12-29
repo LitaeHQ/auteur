@@ -4,7 +4,7 @@
 // themselves, not guessed from GTA V alone: the hash is the joaat of GTA V's member name where one matched
 // (archetypes, entities, rooms, portals, corners), else by its values across many files (a box minimum is always
 // below its maximum, an archetype's sphere radius matches the vi-data dump's bs_radius, a portal's two room
-// indices stay inside the interior's room list). tools/extract-assets.mjs reports how many records each name read.
+// indices stay inside the interior's room list). tools/data/extract-assets.mjs reports how many records each name read.
 import fs from 'node:fs';
 
 export const MEMBERS = {

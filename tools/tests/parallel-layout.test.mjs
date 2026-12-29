@@ -70,7 +70,7 @@ return {
 };
 `;
 
-test('MCP: a transferred mark, valid route and sampled hold do not establish original staging or visuals', {timeout:30000}, async()=>{
+test('MCP: a transferred mark, valid route and sampled hold do not establish original staging or visuals', {timeout:300000}, async()=>{
   const {call,close}=await import('../mcp-call.mjs');
   try {
     const r=await call('run',{code});

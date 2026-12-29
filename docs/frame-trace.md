@@ -25,9 +25,9 @@ A readable QR is **an address, not proof of the pixels around it**. A still can 
 ```
 
 ```sh
-node tools/frame-trace.mjs --spec trace.json --out fresh-trace-folder
-node tools/frame-trace.mjs --spec trace.json --verify received.mov
-node tools/frame-trace.mjs --scan received-still.jpg \
+node tools/post/frame-trace.mjs --spec trace.json --out fresh-trace-folder
+node tools/post/frame-trace.mjs --spec trace.json --verify received.mov
+node tools/post/frame-trace.mjs --scan received-still.jpg \
   --registry frame-trace-registry.json --sha256 <approved-registry-digest>
 ```
 

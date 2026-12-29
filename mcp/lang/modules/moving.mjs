@@ -1,15 +1,20 @@
 // People on their own feet: walking somewhere, following, getting in and out of vehicles as a person does it, a thing
 // in their hand, and the game's own answer to "can one walk from here to there" (its navigation mesh).
 import { endFlight } from './flying.mjs';
+import { tidy } from '../check_tidy.mjs';
 
 export const api = [
   { name: 'Ped.goTo', sig: 'ped.goTo(where, { pace = "walk" | "jog" | "run", withinM = 1.5, wait = true, seconds = 60 } = {})', returns: '{ arrived, distanceM, seconds, to, state, reason? }', changes: 'the ped\'s task', required: ['state'],
     tags: ['walk to', 'run to', 'go over to', 'go to', 'send him to', 'walk over', 'come here', 'come to me', 'move to', 'path', 'step'],
     summary: 'A person walks (or runs) to a point, an entity or a named place on their own feet, around obstacles, by the game\'s navigation. Waits for the arrival inside the game and says how near they came; wait: false only sends them. "partial" when time ran out, with the distance left. A held ped is let go first. For the player use me.goto / me.teleport; for driving ped.drive or journey.drive.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.goTo(me, { withinM: 2 })' },
-  { name: 'Ped.follow', sig: 'ped.follow(target = me, { distanceM = 2, pace = "jog", seconds = 0 } = {})', returns: '{ following, distanceM, state, reason? }', changes: 'the ped\'s task', required: ['state'],
+  { name: 'Ped.goAway', sig: 'ped.goAway({ from = me, distanceM = 25, pace = "walk", wait = true, seconds } = {})', returns: '{ away, distanceM, was, to, state, reason? }', changes: 'the ped\'s task', required: ['state'],
+    tags: ['walk away', 'leave me', 'go away', 'walk off', 'send him away', 'back off', 'step away', 'run away from me'],
+    summary: 'A person turns their back on somebody and walks (or runs) off, distanceM metres further away, along a way that can be walked: straight away from them when that is free, else more to a side. wait: false only sends them. "verified": they stand at least two thirds of that further off.',
+    example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.goAway({ distanceM: 8, seconds: 12 })' },
+  { name: 'Ped.follow', sig: 'ped.follow(target = me, { distanceM = 2, pace = "jog", seconds = 0, keepUp = false } = {})', returns: '{ following, distanceM, state, reason? }', changes: 'the ped\'s task', required: ['state'],
     tags: ['follow me', 'follow someone', 'come with me', 'stay with me', 'escort', 'tag along', 'companion', 'walk behind'],
-    summary: 'A person keeps going after someone (or something) until ped.stop(): asked again inside the game every two seconds, for seconds (0: ten minutes). Checks that they came nearer or were already near.',
+    summary: 'A person keeps going after someone (or something) until ped.stop(): asked again inside the game every two seconds, for seconds (0: ten minutes). keepUp: true, for a dog or a companion that must never be lost: more than 40 m behind (the player drove off or was teleported) it is put beside them, once they are on foot. Checks that they came nearer or were already near.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.follow(me)' },
   { name: 'Ped.getIn', sig: 'ped.getIn(vehicle, { seat = "driver", pace = "jog", seconds = 20 } = {})  |  ped.getOut({ seconds = 8 } = {})', returns: '{ inVehicle, seat?, seconds, state, reason? }', changes: 'the ped\'s seat', required: ['state'],
     tags: ['get in the car', 'get out', 'enter vehicle', 'leave vehicle', 'walk to the car', 'open the door', 'step out', 'exit car'],
@@ -35,7 +40,10 @@ export function install(ctx) {
   const spot = async where => { const p = await point(where); const g = await globals.world.ground(p).catch(() => null); return g && Math.abs(g.z - p[2]) < 3 ? [p[0], p[1], g.z + 1] : p; };
   const ready = async ped => {
     if (await ped.isPlayer?.()) throw new GtaError('That is the player: me.goto / me.teleport move the player.');
+    if (!await ped.exists()) throw new GtaError('this person does not exist (any more). world.find() lists what is there.');  // else the whole wait passes
     await ped.freeze(false);
+    // Who had their hands up and is sent somewhere takes them down: the raised arms are a layer that a new order leaves up.
+    if (await call1('_IS_PED_INTIMIDATED', ped).catch(() => false)) { await call1('CLEAR_PED_TASKS', ped, true, true); await globals.anim.stop(ped, 'gameplay@locomotion@male_type@arrest@handsup@unarmed@normal', 'loop').catch(() => {}); }
     await call1('SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', ped, true);
     await call1('SET_PED_KEEP_TASK', ped, true);
   };
@@ -70,20 +78,40 @@ export function install(ctx) {
         const left = round(dist(await this.pos(), to), 2), arrived = !why;
         return { arrived, distanceM: left, seconds: round((Date.now() - t0) / 1000, 1), to: to.map(v => round(v, 2)), state: arrived ? 'verified' : 'partial', ...(arrived ? {} : { reason: `${left} m left after ${seconds} s: blocked, no way there (world.path tells), or it needs longer` }) };
       },
-      async follow(target = me, { distanceM = 2, pace = 'jog', seconds = 0 } = {}) {
+      async goAway(o = {}) {
+        const bad = Object.keys(o).filter(k => !['from', 'distanceM', 'pace', 'wait', 'seconds'].includes(k)); if (bad.length) throw new GtaError(`ped.goAway: unknown option ${bad.join(', ')}. It takes from, distanceM, pace, wait, seconds.`);
+        if ('from' in o && (o.from === undefined || o.from === null)) throw new GtaError(`ped.goAway: from was given but empty (${o.from}). Leave it out for the player.`);
+        const { distanceM = 25, pace = 'walk', wait = true } = o, from = 'from' in o ? o.from : me;
+        if (!(distanceM >= 2 && distanceM <= 200)) throw new GtaError('ped.goAway: distanceM is 2 to 200.');
+        const at = await spot(from), p = await this.pos(), was = dist(p, at), back = Math.atan2(p[0] - at[0], p[1] - at[1]) , speed = paceOf(pace);
+        let to = null;
+        for (const turn of [0, 35, -35, 70, -70, 110, -110]) {
+          const a = back + turn / 57.29578, q = [p[0] + Math.sin(a) * distanceM, p[1] + Math.cos(a) * distanceM, p[2]];
+          const way = await globals.world.path(this, q).catch(() => null);
+          if (way?.walkable && way.lengthM < distanceM * 1.8) { to = way.points?.at(-1) ?? q; break; }
+          to ??= q;
+        }
+        const w = await this.goTo(to, { pace, withinM: 2, wait, seconds: o.seconds ?? Math.min(120, 6 + distanceM / Math.max(speed, 1) * 1.6) });
+        const now = dist(await this.pos(), at), away = now - was >= distanceM * 0.66;
+        return { away, distanceM: round(now, 1), was: round(was, 1), to, state: !wait ? 'dispatched' : away ? 'verified' : 'partial', ...(!wait || away ? {} : { reason: w.reason ?? `${round(now - was, 1)} m further off` }) };
+      },
+      async follow(target = me, { distanceM = 2, pace = 'jog', seconds = 0, keepUp = false } = {}) {
         const speed = paceOf(pace);
         await ready(this);
         const call = ['TASK_GO_TO_ENTITY', this, target, -1, distanceM, speed];
         const d0 = await this.distance(target);
         await call1(...call);
         await globals.game.every(2000, [call], { name: await job(this), for: (seconds || 600) * 1000, until: cond.gone(this) });
+        // A second program for those who are lost easily: beside whoever they follow, on the side they come from.
+        await globals.game.stopJob(await job(this) + ':keepUp').catch(() => {});
+        if (keepUp) await globals.game.every(2000, [['SET_ENTITY_COORDS_NO_OFFSET', this, { circle: target, of: this, radiusM: Math.max(3, distanceM), aheadDeg: 1, up: 0.2 }, false, false, false, -1], ['CLEAR_PED_TASKS_IMMEDIATELY', this, false, true], call], { name: await job(this) + ':keepUp', for: (seconds || 600) * 1000, until: { gone: cond.gone(this), dead: cond.dead(this) }, while: [cond.far(this, target, 40), ...(typeof target.vehicle === 'function' ? [cond.inVehicle(target, false)] : [])] });
         let d = d0;
         for (let i = 0; i < 12 && d > distanceM + 1.5 && d > d0 - 1.5; i++) { await sleep(400); d = await this.distance(target); }
         const good = d <= distanceM + 1.5 || d <= d0 - 1.5;
         return { following: good, distanceM: round(d, 2), state: good ? 'verified' : 'partial', ...(good ? {} : { reason: `still ${round(d, 1)} m away after 5 s` }) };
       },
       async stop(...args) {
-        await globals.game.stopJob(await job(this)).catch(() => {});
+        await globals.game.stopJob(await job(this)).catch(() => {}); await globals.game.stopJob(await job(this) + ':keepUp').catch(() => {});
         await endFlight(globals.game, await handleOf(this)).catch(() => {});
         return await stop.apply(this, args);
       },
@@ -158,6 +186,8 @@ export function install(ctx) {
 }
 
 export const checks = [
+  { name: 'who had their hands up takes them down when sent away', in: ['game'], changes: true, timeoutS: 40, code: tidy('const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { at: await me.spot({ ahead: 4 }) }); const drop = async () => { const b = (await p.bones(["SKEL_Head", "SKEL_L_Hand"])).bones; return b[0].pos[2] - b[1].pos[2]; }; await p.handsUp(); const up = await drop(); await p.goAway({ distanceM: 8, seconds: 10 }); const down = await drop(); log(up, down); return up < 0.45 && down > 0.5;') },
+  { name: 'somebody walks away, and a follower is there again after a teleport', in: ['game'], changes: true, timeoutS: 75, code: tidy('const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { at: await me.spot({ ahead: 3 }) }); const a = await p.goAway({ distanceM: 12 }); log(a); const f = await p.follow(me, { keepUp: true, seconds: 60 }); const at = await me.pos(); await me.teleport([at[0] + 70, at[1] + 10]); await until(async () => await p.distance(me) < 8, { timeout: 9000 }).catch(() => {}); const near = await p.distance(me); await p.stop(); const jobs = (await game.jobs()).filter(j => j.state === "running" && j.name.includes("keepUp")).length; log(f, near, jobs); return a.state === "verified" && near < 8 && jobs === 0') },
   { name: 'game: a person walks a path the game found, follows, and arrives where it was sent', in: ['game'], changes: true, code: `
       const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00");
       try {

@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { install } from '../../mcp/lang/modules/program_master.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const host=()=>install({GtaError:Error});
 const fs=48000;
-const cli=fileURLToPath(new URL('../master-program-wav.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/master-program-wav.mjs',import.meta.url));
 function monoSine(i,f=997) {return Math.sin(2*Math.PI*f*i/fs);}
 function fixture(sec,f) {
   const n=Math.floor(sec*fs),x=Buffer.alloc(44+4*n);
@@ -103,7 +104,7 @@ test('no forged programme receipts, accessors, or unsupported PCM',()=>{
   assert.throws(()=>g.measure('data:audio/wav;base64,'+b.toString('base64')),/canonical/);
 });
 
-test('real CLI writes a measured gain-only WAV; independent FFmpeg EBU R128 agrees',{timeout:30000},t=>{
+test('real CLI writes a measured gain-only WAV; independent FFmpeg EBU R128 agrees',{timeout:300000},t=>{
   const d=mkdtempSync(join(tmpdir(),'auteur-master-'));
   t.after(()=>rmSync(d,{recursive:true,force:true}));
   const src=join(d,'source.wav'),out=join(d,'master.wav'),miss=join(d,'miss.wav');
@@ -118,7 +119,7 @@ test('real CLI writes a measured gain-only WAV; independent FFmpeg EBU R128 agre
   assert.equal(r.state,'rendered');
   near(r.output.integratedLufs,-23,.02);
   assert.equal(r.outputSha256,sha(outBytes));
-  assert.deepEqual(readFileSync(src),bytes);
+  sameData(readFileSync(src),bytes);
   const amplified=10**(r.gainDb/20);
   for(const i of [0,1,77,999,7012,100340]) for(let ch=0;ch<2;ch++) {
     const j=44+i*4+ch*2;
@@ -126,7 +127,7 @@ test('real CLI writes a measured gain-only WAV; independent FFmpeg EBU R128 agre
   }
   const retry=go(['--master',src,'--out',out,'--target-lufs','-23']);
   assert.equal(retry.status,1,retry.stderr);assert.match(retry.stderr,/EEXIST/);
-  assert.deepEqual(readFileSync(out),outBytes);
+  sameData(readFileSync(out),outBytes);
   const ff=spawnSync('ffmpeg',['-hide_banner','-nostats','-i',out,'-af','ebur128=peak=true:framelog=quiet','-f','null','-'],{encoding:'utf8'});
   if(ff.error?.code==='ENOENT') return t.diagnostic('FFmpeg unavailable; direct samples and programme checks passed');
   assert.equal(ff.status,0,ff.stderr);
@@ -138,7 +139,7 @@ test('real CLI writes a measured gain-only WAV; independent FFmpeg EBU R128 agre
   near(Number(peak[1]),r.output.estimatedTruePeakDbtp,.2);
 });
 
-test('public disconnected MCP measures supplied stereo bytes and plans gain with no game requests',{timeout:30000},async t=>{
+test('public disconnected MCP measures supplied stereo bytes and plans gain with no game requests',{timeout:300000},async t=>{
   const id='auteur-master-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';

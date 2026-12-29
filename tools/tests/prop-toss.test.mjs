@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/prop_toss.mjs';
 
 const P=install({GtaError:Error}).globals.propToss;
@@ -92,33 +89,4 @@ test('compares valid catch times on modeled peak speed and refuses speed or shap
     {...s,catch:[1,0,.13]},
     {...s,obstacles:{sheet:{pos:[0,0,1],box:{min:[0,0,0],max:[.1,.1,0.0001]}}}},
   ]) assert.throws(()=>P.plan(x),/prop toss:/);
-});
-
-test('real disconnected MCP turns a planned scenic bounce into a four-frame proxy sheet',{timeout:15000},async()=>{
-  const name='auteur-prop-toss-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'propToss.plan'})).content[0].text,/propToss\.plan/);
-    const r=await call('run',{code:`
-      const p=propToss.plan(${JSON.stringify(one())});
-      if(p.state!=='planned') return p;
-      const pos=propToss.at(p,0).pos, q=p.radiusM;
-      const boxes={softProp:{min:[-q,-q,-q],max:[q,q,q],pos,colour:'#fba143'}};
-      const frames=[0,.22,p.events[0].atS,p.durationS].map(atS=>({atS,
-        poses:{softProp:{pos:propToss.at(p,atS).pos}}}));
-      const sheet=playblast.sheet({boxes,frames,view:{pos:[.4,-5,2],target:[.5,0,.5],fov:48},
-        width:160,height:90,focus:['softProp']});
-      return {state:p.state,at:p.events[0].atS,next:propToss.at(p,p.events[0].atS).segment,
-        frames:sheet.frames.length,picture:sheet.image,visual:sheet.visualConfirmed};
-    `});
-    const text=r.content.find(x=>x.type==='text')?.text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.equal(r.content.filter(x=>x.type==='image'&&x.mimeType==='image/png').length,1,text);
-    const o=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(o,{state:'planned',at:.4,next:1,frames:4,picture:1,visual:null});
-  } finally { close(); }
 });

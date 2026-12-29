@@ -127,7 +127,8 @@ export const checks = [
       const weather = async () => (await game.weather()).name, near = (a, b, t) => Math.abs(a - b) < t, wrong = [], rows = [];
       const same = (a, b, t) => typeof a === "string" ? a === b : near(a, b, t);
       // The weather and the hour the check starts from are none of those it asks for.
-      const kept = await game.snapshot(); await game.weather("OVERCAST", { freeze: true }); await game.setClock(9, 30);
+      // In the rush hour cars come down the very street the player stands in.
+      const kept = await game.snapshot(); await me.invincible(true); await game.weather("OVERCAST", { freeze: true }); await game.setClock(9, 30);
       try {
         for (const [name, opts, read, want, tol] of [
           ["storm", {}, weather, v => /THUNDER/.test(v)], ["sunny", {}, weather, v => /SUNNY/.test(v)], ["fog", {}, weather, v => /FOG/.test(v)],
@@ -140,7 +141,7 @@ export const checks = [
           const bad = [want(b, b) && "it was so before", !want(v, b) && "not in the game", on.state !== "verified" && "says " + on.state, off.state !== "verified" && "undo says " + off.state, !same(a, b, tol) && "not as it was"].filter(Boolean);
           if (bad.length) wrong.push(name + ": " + bad.join(", "));
         }
-      } finally { await cue.undo("all").catch(() => {}); await game.restore(kept, { only: ["weather", "clock"] }); }
+      } finally { await cue.undo("all").catch(() => {}); await game.restore(kept, { only: ["weather", "clock"] }); await world.clear({ radius: 60, kinds: ["vehicles"] }).catch(() => {}); await me.invincible(false); }
       log(rows); await expect("nine cues change the game and are undone" + (wrong.length ? ", not: " + wrong.join(" | ") : ""), !wrong.length);
       return true` },
 ];

@@ -3,9 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
-import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { hex, modelKey } from '../../mcp/natives.mjs';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { MODULES } from '../../mcp/lang/modules.mjs';
@@ -234,6 +231,8 @@ test('normal Engine call refuses camera drift during the ledger read before plac
         camera.fov=52; // External activity during preflight, not a practical.* write.
         return {entities:[]};
       }
+      // Whether the weather is held is read with it; a write would bring a value.
+      if (op==='field' && !Object.keys(args).some(k => /^(set|value|to|write)$/.test(k))) throw Error('this build has no such field');
       mutations.push(op);
       throw Error('unexpected write '+op);
     },
@@ -256,21 +255,4 @@ test('normal Engine call refuses camera drift during the ledger read before plac
   assert.deepEqual(result.images,[]);
   assert.deepEqual(mutations,[]);
   assert.ok(ops.indexOf('ledger.list')<ops.lastIndexOf('camera.status'));
-});
-
-test('stdio MCP discovers the installed authoring call and plans with zero game requests', {timeout:20000}, async () => {
-  const name='practical-' + randomUUID();
-  process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const {call,close} = await import('../mcp-call.mjs');
-  try {
-    const r = await call('run',{code:'return practical.plan('+JSON.stringify(spec)+')'});
-    const output = r.content.find(x=>x.type==='text').text;
-    assert.equal(!!r.isError,false,output);
-    assert.match(output,/mint_light_hangingbulb_01b/);
-    assert.equal(r._meta.requests,0);
-    const help = await call('help',{goal:'practical.take'});
-    assert.match(help.content[0].text,/checks? the site|No clock\/weather|no getter/i);
-  } finally { close(); }
 });

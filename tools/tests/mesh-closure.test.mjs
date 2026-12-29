@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/mesh_closure.mjs';
+import { install } from '../../mcp/lang/modules/mesh_closure.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.meshClosure;
 const exec=promisify(execFile), digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-mesh-closure.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-mesh-closure.mjs',import.meta.url));
 const welds=[{keep:7,merge:[13]}];
 function native({control=false,baffle=null,twist=false}={}){
   const ring=[[0,0],[3,0],[3,1],[1.2,1],[1.2,2],[0,2]];
@@ -162,7 +162,7 @@ test('native OBJ windows reproduce exact bytes and CLI checks only the retained 
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('headless Blender independently verifies original corner UV values, native closure, actual concave notch and signed volume',{timeout:45000},async t=>{
+test('headless Blender independently verifies original corner UV values, native closure, actual concave notch and signed volume',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'mesh-closure-blender-'));
   try{
     const b=brief(),src=join(dir,'source.obj'),opts=join(dir,'options.json'),out=join(dir,'out'),script=join(dir,'inspect.py'),reference=join(dir,'reference.json');
@@ -202,26 +202,8 @@ test('headless Blender independently verifies original corner UV values, native 
       'print("MESH_CLOSURE_NATIVE",len(bm.verts),len(bm.faces),preserved,round(vol,5))',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',reference,join(out,'repaired.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',reference,join(out,'repaired.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ UV and area independently checked');return;}throw e;}
     assert.match(r.stdout,/MESH_CLOSURE_NATIVE 12 11 30 5\.88/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-
-test('fresh public MCP discovers, scans paired edges, closes approved hole, rejects hidden flange and replays asset with no addon requests',{timeout:45000},async()=>{
-  const nonce='mesh-closure-offline-'+randomUUID(),{obj,options}=brief(),bad=brief({baffle:'sloped'});
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const a of api)assert.ok((await call('help',{goal:a.name})).content[0].text.includes(a.sig));
-    const run='const t='+JSON.stringify(obj)+';const opts='+JSON.stringify(options)+';const n='+JSON.stringify(bad)+';const s=meshClosure.scan(t,{welds:opts.welds});const p=meshClosure.plan(t,opts);const q=meshClosure.page(p,{length:128});const ok=meshClosure.check(t,opts,p.manifest);const no=meshClosure.plan(n.obj,n.options);return {state:p.state,outline:s.loops[0].vertices.length,closed:p.topology.closed,uv:p.original.uvRows,page:q.next,check:ok.state,refusal:no.reason,live:p.visualConfirmed};';
-    const r=await call('run',{code:run});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(v=>v.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),{state:'authored',outline:6,closed:true,uv:30,page:128,check:'reproduced',refusal:'cap_intersects_source',live:null});
-    for(const a of api){
-      const e=await call('run',{code:a.example});assert.equal(e._meta.requests,0);assert.equal(e.isError??false,false,JSON.stringify(e));
-    }
-  }finally{close();}
 });

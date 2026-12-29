@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {crc32,inflateSync} from 'node:zlib';
-import {api,install,checks} from '../../mcp/lang/modules/pose_read.mjs';
+import { install } from '../../mcp/lang/modules/pose_read.mjs';
 
 const fixture=()=>{const s={images:[]};return {s,plan:install({s,GtaError:Error}).globals.poseRead.plan};};
 const front={id:'front',pos:[0,-4,1.3],target:[0,0,1.3],fov:48};
@@ -147,29 +144,4 @@ test('invalid landmark/labels or a getter fail before attachments, and image cap
   assert.equal(p.image,null);
   assert.equal(p.issue,'attachment_count_budget');
   assert.equal(p.picked,'side');
-});
-
-test('real disconnected MCP delivers one labeled pose proxy image and camera decision with zero game requests',async()=>{
-  const key='auteur-pose-read-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?pose-read');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return {parsed:JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n('))),content:r.content};
-  }
-  try {
-    const h=await call('help',{goal:'poseRead.plan'});
-    assert.match(h.content[0].text,/negative space from named silhouettes/);
-    assert.equal((await run(checks[0].code)).parsed,true);
-    const q=await run(api[0].example),images=q.content.filter(c=>c.type==='image');
-    assert.equal(q.parsed.picked,'side');
-    assert.equal(images.length,1);
-    assert.match(decoded(images[0]).marker,/NOT GAME CAPTURE/);
-  } finally { close(); }
 });

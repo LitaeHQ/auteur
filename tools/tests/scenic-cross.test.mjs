@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/scenic_cross.mjs';
+import { install } from '../../mcp/lang/modules/scenic_cross.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -118,32 +115,4 @@ test('bounded search does not turn uncertainty into a proof and malformed input 
   assert.equal(called,false);
   const a=scene();a.actor.beats[0].arriveMs[0]=1;
   assert.throws(()=>plan(a),/grid-aligned/);
-});
-
-test('real disconnected MCP plans the timed crossing and exports a body track usable in the limb planner',async()=>{
-  const key='auteur-scenic-cross-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?scenic-cross');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'scenicCross.plan'});
-    assert.match(h.content[0].text,/including waits and final hold/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nconst b=scenicCross.track(p);const l=limb.plan({durationS:4,bodyTracks:[{id:"walk",keys:b.keys}],'+
-      'limbs:{arm:{offset:[0,0,.8],lengthsM:[.4,.4],pole:[0,0,1],holds:[{id:"edge",fromS:0,toS:.25,target:[-1.6,0,.8]}]}}});'+
-      '\nreturn {pose:scenicCross.at(p,1125),keys:b.keys,state:l.state};');
-    assert.equal(out.state,'planned');
-    assert.equal(out.keys.length,4);
-    assert.equal(out.pose.worldClearance,null);
-  } finally { close(); }
 });

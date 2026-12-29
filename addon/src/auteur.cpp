@@ -59,7 +59,7 @@ constexpr const char* kBuiltStamp = AUTEUR_BUILT;
 #endif
 constexpr int kProtocol = 4;
 constexpr const wchar_t* kPipeName = L"\\\\.\\pipe\\auteur";
-constexpr int kConns = 12;                // clients at once (an agent's MCP server each)
+constexpr int kConns = 24;                // clients at once (an agent's MCP server each, and each thing that stays)
 constexpr DWORD kPipeBuffer = 1 << 20;
 constexpr size_t kMaxLine = 8u << 20;     // a request line longer than this drops the client
 constexpr double kFrameBudgetMs = 8.0;    // requests are served until this much of a frame is used
@@ -193,7 +193,13 @@ struct Marker {
     // game does its own work between their steps, so when it dies there no native marker is set: this is what says
     // which operations were in flight. Cleared on a clean unload.
     char flight[160];
+    // How often each native came back in this process, up to 255 (a place per hash of its id). A process that is closed
+    // from outside stops inside whatever runs just then, most likely the native that is called most: one that came back
+    // this often is not what stopped it.
+    uint8_t returned[4096];
 };
+constexpr uint8_t kProven = 50;
+size_t returnedSlot(uint64_t id) { return size_t((id ^ (id >> 13) ^ (id >> 31)) & 4095); }
 constexpr uint32_t kMarkerMagic = 0x574E534B;  // "KSNW"
 Marker g_noMarker{};
 Marker* g_marker = &g_noMarker;
@@ -219,14 +225,21 @@ void markerOpen() {
     if (!v) return;
     Marker* mk = static_cast<Marker*>(v);
     if (mk->magic == kMarkerMagic && mk->state == 1 && mk->pid != GetCurrentProcessId()) {
-        if (mk->native && insertRefusal(g_refused, mk->native)) saveRefusals();
-        journal("#", 0, "died process " + std::to_string(mk->pid) + " stopped inside native " + hex(mk->native) + " build " + std::to_string(mk->build));
+        const unsigned times = mk->returned[returnedSlot(mk->native)];
+        if (times >= kProven) {
+            journal("#", 0, "closed process " + std::to_string(mk->pid) + " while native " + hex(mk->native) + " ran, which had come back " + std::to_string(times) +
+                                (times == 255 ? " times or more" : " times") + ": not refused");
+        } else {
+            if (mk->native && insertRefusal(g_refused, mk->native)) saveRefusals();
+            journal("#", 0, "died process " + std::to_string(mk->pid) + " stopped inside native " + hex(mk->native) + " build " + std::to_string(mk->build));
+        }
     }
     if (mk->magic == kMarkerMagic && mk->pid != GetCurrentProcessId() && mk->flight[0]) {
         mk->flight[sizeof mk->flight - 1] = 0;
         journal("#", 0, "ended process " + std::to_string(mk->pid) + " with operations in flight: " + mk->flight + " build " + std::to_string(mk->build));
     }
     mk->flight[0] = 0;
+    memset(mk->returned, 0, sizeof mk->returned);
     mk->magic = kMarkerMagic;
     mk->pid = GetCurrentProcessId();
     mk->native = 0;
@@ -261,6 +274,10 @@ unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, 
         if (!code) code = 1;
     }
     g_marker->state = 0;
+    if (!code) {
+        uint8_t& back = g_marker->returned[returnedSlot(id)];
+        back += back != 255;
+    }
     return code;
 }
 std::string faultText(uint64_t id, unsigned code) {
@@ -460,10 +477,13 @@ int clients() {
 // (the answer to `reload`): so it reads that, and then hears that the pipe is gone.
 void closePipes() {
     g_pipesClosed = true;
-    for (Conn& c : g_conns) {
-        if (c.h != INVALID_HANDLE_VALUE) CloseHandle(c.h);
-        c = Conn{};
-    }
+    // The ones nobody is on go first: a client that hears it and comes back at once must not get one that is about to close.
+    for (const bool connected : {false, true})
+        for (Conn& c : g_conns) {
+            if (c.connected != connected) continue;
+            if (c.h != INVALID_HANDLE_VALUE) CloseHandle(c.h);
+            c = Conn{};
+        }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1019,6 +1039,13 @@ Json opSpawn(const Json& req, std::string& err) {
     else if (kind == "object") ok = spawnObject(key, p, &e);
     else { err = "spawn: \"kind\" must be vehicle, ped or object"; return {}; }
     if (!ok) { err = "the game refused to create it (ViceHook.log says why)"; return {}; }
+    // The game creates an object facing north, whatever was asked: turned here, in the frame it is made. In radians.
+    if (kind == "object" && heading != 0) {
+        float turn = heading;
+        uint64_t a[3] = {e.a, e.b, 0}, r[16] = {};
+        memcpy(&a[2], &turn, sizeof turn);
+        rawCall(ks::b1794606036::nat::kSetEntityHeading, a, 3, r);
+    }
     // Directly created GTA VI peds/vehicles can start invisible until shown.
     {
         uint64_t vis[3] = {e.a, e.b, 1};
@@ -1381,6 +1408,19 @@ bool evalCondsRaw(const Json& holder, const Batch* batch, int& fired, double& va
     return true;
 }
 
+// All of them at once: `missing` is the first that does not hold, -1 when every one does.
+bool evalAllRaw(const Json& holder, const Batch* batch, int& missing, double& value, uint64_t rawOut[4], std::string& err) {
+    missing = -1;
+    const Json* list = holder.get("conds");
+    if (!list || !list->isArr() || list->a.empty() || list->a.size() > 16) { err = "\"conds\" must be an array of 1 to 16 conditions"; return false; }
+    for (size_t i = 0; i < list->a.size(); ++i) {
+        bool truth = false;
+        if (!evalCondRaw(list->a[i], batch, truth, value, rawOut, err)) return false;
+        if (!truth) { missing = int(i); return true; }
+    }
+    return true;
+}
+
 uint32_t colour(const Json& req, uint32_t def) {
     const Json* c = req.get("rgba");
     if (!c) return def;
@@ -1424,6 +1464,7 @@ Json opDraw(const Json& req, const Batch* batch, bool isText, std::string& err) 
 double g_frameMs = 16.7;
 size_t parkedCount();
 size_t runningJobs();
+size_t stayingJobs();
 
 Json opHello(const Json& req, int conn, uint64_t connGen) {
     static const std::string kModsDir = folderOfModule(L"ViceHook.dll");
@@ -1439,6 +1480,13 @@ Json opHello(const Json& req, int conn, uint64_t connGen) {
     if (conn >= 0) {
         ks::runtimeNameConn(conn, connGen, req.str("client", ""));
         out.set("client", ks::runtimeConnClient(conn, connGen)).set("conn", conn);
+        if (const Json* t = req.get("stays"); t && t->isStr()) ks::runtimeStays(conn, connGen, t->s);
+    }
+    // What goes on in this game without an agent, by name, so that whoever comes knows of it.
+    if (const auto staying = ks::runtimeStaying(); !staying.empty() || stayingJobs()) {
+        Json names = Json::array();
+        for (const std::string& n : staying) names.push(n);
+        out.set("stays", std::move(names)).set("stay_rules", double(stayingJobs()));
     }
     out.set("auteur", kVersion).set("protocol", kProtocol).set("multi", true);
     out.set("instance", ks::runtimeInstanceId()).set("capability_rev", ks::kCapabilityRevision);
@@ -1481,7 +1529,7 @@ Json dispatch(const Json& req, Batch* batch, StepCells* cellsOut, std::string& e
         if (err.empty() && !simulated && state && state->isStr() && (state->s == "verified" || state->s == "dispatched" || state->s == "partial") && !out.has("operationId")) {
             Json unread = Json::array();
             for (const auto& kv : req.o)
-                if (!kv.second.read && kv.first != "op" && kv.first != "id" && !kv.second.isNull()) unread.push(kv.first);
+                if (!kv.second.read && kv.first != "op" && kv.first != "id" && kv.first != "noted" && !kv.second.isNull()) unread.push(kv.first);
             if (!unread.a.empty()) out.set("unread", std::move(unread));
         }
         return out;
@@ -1506,11 +1554,16 @@ Json dispatch(const Json& req, Batch* batch, StepCells* cellsOut, std::string& e
     if (op == "job.start") return opJobStart(req, err);
     if (op == "job.list") return opJobList(req);
     if (op == "job.stop") return opJobStop(req, err);
+    if (op == "journal.note") {  // a line for whoever reads the journal after a crash: what stays writes its beginnings and ends
+        journal("#", 0, req.str("text").substr(0, 400));
+        return Json::object();
+    }
     if (op == "key") {  // a press for the conditions here only: tries out what waits for a key; the game doesn't see it
         int vk = 0;
         if (!keyOfCond(req, vk, err)) return {};
-        onKey(DWORD(vk), 1, 0, FALSE, FALSE, FALSE, FALSE);
-        onKey(DWORD(vk), 1, 0, FALSE, FALSE, TRUE, TRUE);
+        const std::string only = req.str("only");  // "down" or "up": one half of it, for a key that is held
+        if (only != "up") onKey(DWORD(vk), 1, 0, FALSE, FALSE, FALSE, FALSE);
+        if (only != "down") onKey(DWORD(vk), 1, 0, FALSE, FALSE, TRUE, TRUE);
         return Json::object().set("key", vk);
     }
     err = "unknown op \"" + op + "\"";
@@ -1552,6 +1605,7 @@ struct Run {
     std::string asyncOpId;   // for W_ASYNC_OP
     double t0 = 0, deadline = 0, nextPoll = 0, every = 0;
     uint64_t frames = 0;
+    uint64_t held = 0;       // frames in a row that all conditions of a "steady" wait have held
 };
 std::list<Run> g_runs;  // the parked ones
 uint64_t g_runSeq = 0;
@@ -1561,7 +1615,7 @@ bool isWaitOp(const std::string& op) { return op == "wait" || op == "until"; }
 
 void startWait(Run& r, const Json& step, const std::string& op) {
     r.t0 = nowMs();
-    r.frames = 0;
+    r.frames = r.held = 0;
     if (op == "wait") {
         r.waiting = W_TIME;
         r.deadline = r.t0 + std::max(0.0, std::min(600000.0, step.num("ms", 0)));
@@ -1578,8 +1632,9 @@ bool pollWait(Run& r, const Json& step, Json& out, std::string& err) {
     const double now = nowMs();
     ++r.frames;
     if (r.waiting == W_TIME) {
-        if (now < r.deadline) return false;
-        out = Json::object().set("waited_ms", std::floor(now - r.t0));
+        // {"op": "wait", "frames": n}: so many frames of the game, however long one takes.
+        if (step.has("frames") ? double(r.frames) <= std::max(1.0, std::min(600.0, step.num("frames", 1))) : now < r.deadline) return false;
+        out = Json::object().set("waited_ms", std::floor(now - r.t0)).set("frames", double(r.frames));
         return true;
     }
     if (now < r.nextPoll && now < r.deadline) return false;
@@ -1588,13 +1643,21 @@ bool pollWait(Run& r, const Json& step, Json& out, std::string& err) {
     double value = 0;
     uint64_t raw[4] = {};
     g_condSince = r.t0;
-    if (!evalCondsRaw(step, &r.batch, fired, value, raw, err)) return true;
+    // "steady": n: the wait is over when all of the conditions, not just one, have held for n frames in a row.
+    const uint64_t steady = uint64_t(std::max(0.0, std::min(600.0, step.num("steady", 0))));
+    int missing = -1;
+    if (steady) {
+        if (!evalAllRaw(step, &r.batch, missing, value, raw, err)) return true;
+        r.held = missing < 0 ? r.held + 1 : 0;
+        if (r.held >= steady) fired = 0;
+    } else if (!evalCondsRaw(step, &r.batch, fired, value, raw, err)) return true;
     if (fired < 0 && now < r.deadline) return false;
     Json cells = Json::array();
     cells.a.reserve(4);
     for (int i = 0; i < 4; ++i) cells.push(hex(raw[i]));
     out = Json::object().set("fired", fired).set("timed_out", fired < 0).set("value", value).set("waited_ms", std::floor(now - r.t0)).set("frames", double(r.frames));
     out.set("cells", std::move(cells));
+    if (steady) out.set("held", double(r.held)).set("missing", missing);
     return true;
 }
 
@@ -1627,6 +1690,7 @@ bool advance(Run& r) {
             if (!r.single && op == "batch") e = "a batch can't hold a batch";
             else {
                 result = dispatch(step, &r.batch, &cells, e, r.conn, r.connGen);
+                if (e.empty() && r.conn >= 0) ks::sceneNote(step);
                 if (e.empty() && result.isObj() && !result.str("_asyncOpId").empty()) {
                     r.waiting = W_ASYNC_OP;
                     r.asyncOpId = result.str("_asyncOpId");
@@ -1829,6 +1893,15 @@ size_t runningJobs() {
     return n;
 }
 
+// The rules that stay (mcp/resident/): started by the resident program, but for its watch on the key that stops everything.
+size_t stayingJobs() {
+    size_t n = 0;
+    for (const Job& j : g_jobs) n += j.state == "running" && j.client == "stay:resident" && j.name.rfind("stay:", 0) != 0 ? 1 : 0;
+    return n;
+}
+// Whose job this is, when it stays in the game and somebody else asks: "" when nothing stands in the way.
+std::string jobStaysFor(const Job& j) { return j.state == "running" ? ks::runtimeStaysFor(j.client) : std::string(); }
+
 bool jobStepAllowed(const std::string& op) {
     return op == "call" || op == "each" || op == "text" || op == "rect" || op == "read" || op == "nearby" || op == "notify";
 }
@@ -1969,7 +2042,7 @@ void tickJobs(double deadline) {
     }
 }
 
-Json jobJson(const Job& j, bool full) {
+Json jobJson(const Job& j, bool full, bool spec = false) {
     const double now = nowMs();
     Json o = Json::object();
     o.set("name", j.name).set("state", j.state).set("ticks", double(j.ticks));
@@ -1982,6 +2055,20 @@ Json jobJson(const Job& j, bool full) {
     }
     if (!j.lastError.empty()) o.set("error", j.lastError);
     if (!j.client.empty()) o.set("client", j.client);
+    if (spec) {  // what it was started with, for whoever starts it again later
+        Json whiles = Json::array();
+        for (const Json& w : j.whiles)
+            if (const Json* c = w.get("conds"); c && c->isArr()) whiles.push(c->a[0]);
+        Json r = Json::object().set("name", j.name).set("steps", j.steps).set("every", j.every).set("keep", double(j.keep));
+        r.set("for_ms", std::floor(std::max(0.0, j.endAt - now)));
+        if (j.onStop.isArr()) r.set("on_stop", j.onStop);
+        if (const Json* c = j.conds.get("conds")) r.set("conds", *c);
+        if (const Json* c = j.when.get("conds")) {
+            r.set("when", Json::object().set("conds", *c).set("times", j.times).set("cooldown_ms", j.cooldown).set("held_ms", j.heldFor));
+        }
+        if (!whiles.a.empty()) r.set("while", std::move(whiles));
+        o.set("spec", std::move(r));
+    }
     if (full) {
         o.set("last", j.last);
         if (j.keep) {
@@ -2009,6 +2096,9 @@ Json opJobStart(const Json& req, std::string& err) {
         for (const Json& s : list->a)
             if (!jobStepAllowed(s.str("op"))) { err = "job.start: a job's steps can be call, each, read, nearby, text, rect or notify; not \"" + s.str("op") + "\""; return {}; }
     }
+    for (const Job& j : g_jobs)
+        if (j.name == name)
+            if (const std::string stays = jobStaysFor(j); !stays.empty()) { err = "job.start: \"" + name + "\" is the name of a job of " + stays + ", which stays in the game without an agent: take another name, or end that with routines.stop(name)"; return {}; }
     for (Job& j : g_jobs)
         if (j.name == name) endJob(j, "replaced");
     g_jobs.remove_if([&](const Job& j) { return j.name == name; });
@@ -2050,8 +2140,14 @@ Json opJobStart(const Json& req, std::string& err) {
 Json opJobList(const Json& req) {
     const std::string name = req.str("name");
     Json list = Json::array();
+    // renew_ms: the jobs of who asks get so much time from now. A rule that stays is held this way for a minute or two at a
+    // time, so that it ends by itself, and puts back what it held, when the program that keeps it is gone.
+    if (const double renew = req.num("renew_ms", 0); renew > 0)
+        for (Job& j : g_jobs)
+            if (j.state == "running" && !j.client.empty() && j.client == ks::runtimeRequestClient()) j.endAt = nowMs() + std::min(7200000.0, renew);
+    const bool mine = req.boolean("mine", false);
     for (const Job& j : g_jobs)
-        if (name.empty() || j.name == name) list.push(jobJson(j, !name.empty() || req.boolean("full", false)));
+        if (mine ? j.client == ks::runtimeRequestClient() : name.empty() || j.name == name) list.push(jobJson(j, !name.empty() || req.boolean("full", false), req.boolean("spec", false)));
     return Json::object().set("jobs", std::move(list));
 }
 
@@ -2059,10 +2155,19 @@ Json opJobStop(const Json& req, std::string& err) {
     const std::string name = req.str("name");
     const bool all = req.boolean("all", false);
     if (name.empty() && !all) { err = "job.stop: \"name\", or \"all\": true"; return {}; }
-    int n = 0;
-    for (Job& j : g_jobs)
-        if (j.state == "running" && (all || j.name == name)) { endJob(j, "stopped"); ++n; }
-    return Json::object().set("stopped", n);
+    const bool force = req.boolean("force", false);
+    int n = 0, kept = 0;
+    for (Job& j : g_jobs) {
+        if (j.state != "running" || !(all || j.name == name)) continue;
+        if (const std::string stays = force ? std::string() : jobStaysFor(j); !stays.empty()) {
+            if (!all) { err = "job.stop: \"" + name + "\" belongs to " + stays + ", which stays in the game without an agent: routines.stop(name) ends that"; return {}; }
+            ++kept;
+            continue;
+        }
+        endJob(j, "stopped");
+        ++n;
+    }
+    return Json::object().set("stopped", n).set("kept", kept);
 }
 
 // Requests are taken from the clients in turn until the slice is used or a whole round found nothing.
@@ -2231,6 +2336,8 @@ void scriptMain() {
 }
 
 }  // namespace
+void ks::lateNotice(const std::string& text) { notice("late", text); }
+bool ks::condsHold(const Json& holder, int& missing, std::string& err) { double value = 0; return evalAllRaw(holder, nullptr, missing, value, nullptr, err); }
 
 HMODULE ksModule() { return g_module; }
 unsigned ksRawCallNative(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe) {

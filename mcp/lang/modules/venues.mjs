@@ -36,7 +36,7 @@ const NOT_OURS = /pole|lap_?dance|strip|sex/i;
 const DEFAULT = ['a_f_x_aa_genpopbasic_mixed_mixed_low_00', 'a_m_x_aa_genpopbasic_mixed_mixed_low_00'];
 
 export function install({ calls, call1, point, me, sleep, GtaError, Entity, round, globals }) {
-  const need = () => { const M = venueMap(); if (!M) throw new GtaError('world.venue: the map of venues is not built on this machine: node tools/extract-venues.mjs'); return M; };
+  const need = () => { const M = venueMap(); if (!M) throw new GtaError('world.venue: the map of venues is not built on this machine: node tools/data/extract-venues.mjs'); return M; };
   const clockHour = async () => { const [h, m] = await calls([{ name: 'GET_CLOCK_HOURS', args: [] }, { name: 'GET_CLOCK_MINUTES', args: [] }]); return Number(h) + Number(m) / 60; };
   const hourOf = async h => { if (h === undefined) return round(await clockHour(), 2); if (!(h >= 0 && h < 24)) throw new GtaError('hour is 0 to 24, in the game\'s time.'); return h; };
 
@@ -153,12 +153,13 @@ export function install({ calls, call1, point, me, sleep, GtaError, Entity, roun
 }
 
 export const checks = [
-  { name: 'game: what runs at a venue matches its map, and not the map of another hour or another gym', in: ['game'], changes: true, code: `
+  { name: 'game: what runs at a venue matches its map, and not the map of another hour or another gym', in: ['game'], changes: true, waits: 'by night nobody with day hours may come', code: `
       const from = await me.pos(), was = await game.clock(), v = await world.venue("Ajax Gym"), bank = await world.venue("Druthers State Bank");
-      const settled = async () => { let l; for (let i = 0; i < 4; i++) { await sleep(6000); l = await v.live(); } return l; };
       try {
         await game.setClock(10, 30); await v.goto();
-        const day = await settled(), c = await v.check({ live: day }), wrongHour = await v.check({ live: day, hour: 4.5 }), gym = await world.venue("Dynamix Fitness");
+        // By day until its people are at their posts, 36 s at most. By night it is asked who does not come: half as long again as they took by day.
+        const t0 = Date.now(); let day, c; do { await sleep(2500); day = await v.live(); c = await v.check({ live: day }); } while (!(c.cast >= 3 && c.timed >= 4 && c.closed === 0 && c.extra <= 3) && Date.now() - t0 < 36000);
+        const cameMs = Date.now() - t0, wrongHour = await v.check({ live: day, hour: 4.5 }), gym = await world.venue("Dynamix Fitness");
         // Another gym has the same activities. Its map is laid over this place so that one of its spots lies exactly on one
         // of the people seen, for every such pair, and the best fit counts: a match by kind or by luck would show here.
         const others = day.people.filter(p => p.type && !p.id).map(({ id, ...p }) => p), pairs = others.flatMap(p => gym.spots().filter(s => s.type === p.type || s.of?.includes(p.type)).map(s => s.pos.map((x, i) => x - p.at[i])));
@@ -174,8 +175,8 @@ export const checks = [
         await expect("another gym's map could be laid over it in at least one way", pairs.length > 0);
         await expect("and at its best fits less than half as many people as the venue's own map", fit * 2 < c.spot);
         // The hour itself: away, so that the place empties, and back in the night.
-        await bank.goto(); await game.setClock(4, 30); await sleep(3000); await v.goto();
-        const night = await v.check({ live: await settled() });
+        await bank.goto(); await game.setClock(4, 30); await sleep(3000); await v.goto(); await sleep(Math.max(9000, cameMs * 1.5));
+        const night = await v.check({ live: await v.live() });
         log("at night", { hour: night.hour, cast: night.cast, timed: night.timed, closed: night.closed, spot: night.spot });
         await expect("in the night the spots with day hours are empty", night.timed + night.closed <= 1 && night.timed + night.closed < c.timed);
         return true;

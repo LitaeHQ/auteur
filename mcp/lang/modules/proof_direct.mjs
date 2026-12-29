@@ -1,7 +1,7 @@
 // Checks for things a person asks for in one breath (jobs, time and weather, lines, scenes, fights, clips, faces, shots,
 // a car's looks) that until now were only shown by the answer of the call itself. Each reads the game's own natives,
 // bones, camera or picture before, during and after, and has a control beside it that must not change. They add no calls.
-//   node tools/verify.mjs --all --only "proof_direct:"
+//   node tools/check/verify.mjs --all --only "proof_direct:"
 const START = `
       const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
       const MAN = "a_m_x_aa_activewear_casual_mixed_mid_00";
@@ -264,7 +264,7 @@ export const checks = [
       const fields = (file, [l, t, r, b]) => { const c = []; for (let v = 0; v < 4; v++) for (let u = 0; u < 5; u++) { const X = q => l + (r - l) * (0.1 + 0.8 * q / 5), Y = q => t + (b - t) * (0.1 + 0.8 * q / 4); c.push(vision.tones(file, [X(u), Y(v), X(u + 1), Y(v + 1)]).mean); } const m = [0, 1, 2].map(k => c.reduce((n, q) => n + q[k], 0) / c.length); return c.map(q => q.map((n, k) => n - m[k])); };
       const unlike = (a, b) => a.reduce((n, q, i) => n + far(q, b[i]), 0) / a.length;
       try {
-        await game.setClock(12, 0); await cam.set({ pos: eye, rot: [-12, 0, 0], fov: 50 }); await sleep(1500); await shot({ maxWidth: 320, overlay: false, attach: false, save: dir + "/direct-sheet-first.jpg" }); await cam.release();
+        await game.setClock(12, 0); await cam.set({ pos: eye, rot: [-12, 0, 0], fov: 50 }); await cam.steady(); await shot({ maxWidth: 320, overlay: false, fresh: true, attach: false, save: dir + "/direct-sheet-first.jpg" }); await cam.release();
         const t = await cam.trace({ seconds: 25 }); h = await timeline.start({ duration: 12, tracks: [{ name: "cam", kind: "camera", keys: [0, 1, 2, 3, 4, 5, 6].map(i => ({ at: i * 2, pos: eye, rot: [-12, 0, ((i * 80 + 180) % 360) - 180], fov: 50 })) }] }); await sleep(300);
         const s = await capture.sheet({ frames: 6, everyMs: 700, columns: 3, width: 960, format: "png", overlay: false, save: dir + "/direct-sheet.png" }); await h.stop(); h = null; const rows = (await t.stop()).rows.filter(r => r.script);
         // Where the camera was at the moment of each frame, from the trace; then a still from there, taken afterwards.
@@ -339,7 +339,7 @@ export const checks = [
   // B73 Picture-based checks: a shell of panels round a car, from three angles. One check a side: a script may attach
   // twelve pictures and each comparison takes five. Crates, as a wall with a window in it hardly hides anything.
   ...["front", "left", "right"].map(side => game('a car shelled with panels, seen from the ' + side + ': the panel of that side is in the picture where its box says, and a crate beside it does not pass for it', `
-      const side = "${side}", p0 = await me.pos(); if (flat(p0, [-3118.5, -3378.4]) > 150) { await me.goto("Boone Speedway"); await sleep(5000); } const was = await game.clock(); await game.setClock(12, 0);
+      const side = "${side}", p0 = await me.pos(); if (flat(p0, [-3118.5, -3378.4]) > 150) { await me.goto("Boone Speedway"); await sleep(5000); } const was = await game.clock(); await game.setClock(12, 0); await cam.steady();
       const p = await me.pos(), car = await spawn.vehicle("emerus", { inside: false, keepPrevious: true, at: [p[0] + 9, p[1], p[2]] }), walls = {}; let crate, r;
       try {
         await car.freeze(true); for (const [i, f] of ["front", "left", "right"].entries()) { walls[f] = await spawn.model("prop_am_con_crate_01a", { at: [p[0] + 9, p[1], p[2] + 25 + i * 6] }); await walls[f].freeze(true); }
@@ -362,9 +362,10 @@ export const checks = [
       // Measured against the same door painted white, or the warm sun and the blue sky would count as paint.
       const under = (c, white) => c.map((v, i) => v / Math.max(1, white[i])), pink = ([r, g, b]) => r - g > 0.15 && (b - g) / (r - g) > 0.2;
       try {
+        if (flat(from, place.coords) < 400) await me.teleport([-2530, -3225, 8.4]);  // whatever ran before may have left them there
         const a = flat(await native.GET_ENTITY_COORDS(me, false), place.coords); await me.goto("Boone Speedway"); const b = flat(await native.GET_ENTITY_COORDS(me, false), place.coords), ground = Number(await native.GET_ENTITY_HEIGHT_ABOVE_GROUND(me, true)); await sleep(2500);
         car = await spawn.vehicle("lowline", { inside: false }); const slot = async () => (await car.parts()).value.parts.find(q => q.slot === "0xFDB508CB")?.item, door = async (n, side) => { await cam.lookAt(car, { distance: 6, angleDeg: side, height: 0.8 }); await sleep(900); const [f] = await spatial.inShot([car], { occlusion: false }), [l, t, r, b] = f.screenBox, u = await shot({ maxWidth: 640, format: "png", overlay: false, fresh: true, attach: false, save: dir + "/direct-paint-" + n + ".png" }); return vision.tones(u.saved, [l + (r - l) * 0.35, t + (b - t) * 0.45, l + (r - l) * 0.65, t + (b - t) * 0.7]).mean; };
-        await car.paint("red"); await game.setClock(10, 0);
+        await car.paint("red"); await game.setClock(10, 0); await cam.steady();
         // From the side the sun is on: in the shade the paint shows the sky more than its own colour.
         const sides = [[90, await door("red-90", 90)], [-90, await door("red-270", -90)]].sort((q, w) => w[1][0] - q[1][0]), [side, red] = sides[0]; await car.paint("white"); const white = await door("white", side), p0 = await slot(), paint = await car.paint("hot pink"), after = await door("pink", side), p1 = await slot(); await cam.release();
         const d = await anim.perform(me, "hiphop headbobbing"), on = d.selected && !!(await native.IS_ENTITY_PLAYING_ANIM(me, /^0x/i.test(d.selected.dict) ? Number(d.selected.dict) : { joaat: d.selected.dict }, /^0x/i.test(d.selected.clip) ? Number(d.selected.clip) : { joaat: d.selected.clip }, 1)); if (d.selected) await anim.stop(me, d.selected.dict, d.selected.clip);

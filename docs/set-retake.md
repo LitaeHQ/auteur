@@ -65,9 +65,9 @@ input; another editor does not need to reconstruct a camera from a note.
 
 ## Transfer & verify
 
-    node tools/export-set-retake.mjs review retake-input.json
-    node tools/export-set-retake.mjs plan retake-input.json new-handoff-folder westGap
-    node tools/export-set-retake.mjs check retake-input.json new-handoff-folder
+    node tools/export/export-set-retake.mjs review retake-input.json
+    node tools/export/export-set-retake.mjs plan retake-input.json new-handoff-folder westGap
+    node tools/export/export-set-retake.mjs check retake-input.json new-handoff-folder
 
 The folder contains only new, pinned JSON: **comparison.json**,
 **screen-manifest.json**, **selection.json**, **card.json**, **first-take.json**

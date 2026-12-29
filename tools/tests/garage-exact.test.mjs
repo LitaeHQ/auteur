@@ -5,14 +5,24 @@ import assert from 'node:assert/strict';
 import { install, api } from '../../mcp/lang/modules/garage.mjs';
 
 const PRIMARY = '0xFDB508CB', UNDER = '0xACE68306', PAINTS = ['0xC1000001:#4EC553', '0xC1000002:#CA3DCC', '0xC1000003:#FFFFFF'];
-function garage({ filled = true, matches = true, body = 3, left = 0, fit = null, restored = {}, endsAfterFit = false, under = null, sticks = false, fender = null } = {}) {
+function garage({ filled = true, matches = true, body = 3, left = 0, fit = null, restored = {}, endsAfterFit = false, under = null, sticks = false, fender = null, doors = null } = {}) {
   let ended = false;
-  const orders = [];
+  const orders = [], sizes = [];
   let own = false, item = '0xC1000003';
   const answers = {
     'garage.catalog': () => ({ value: { paintsIn: { [PRIMARY]: PAINTS } } }),
-    'garage.inspect': () => ({ value: { slots: [{ slot: PRIMARY, item }, ...(under === null ? [] : [{ slot: UNDER, item: under }]), ...(fender ? [{ slot: '0x15C4CA9B', item: fender, ownColour: true }, { slot: '0x4FD7AD01', item: '0x1771567A', ownColour: true }] : [])] } }),
-    'garage.fit': ({ fits }) => { if (fits[0].slot === UNDER) { if (!sticks) under = fits[0].item ?? '0x00000000'; return { value: { fits: [{ slot: UNDER, took: !sticks }] } }; } if (fit) return fit; item = fits[0].item; ended = endsAfterFit; return { value: { fits: [{ slot: PRIMARY, item, took: true, after: item }] } }; },
+    'garage.inspect': () => ({ value: { slots: [{ slot: PRIMARY, item }, ...(under === null ? [] : [{ slot: UNDER, item: under }]), ...(fender ? [{ slot: '0x15C4CA9B', item: fender, ownColour: true }, { slot: '0x4FD7AD01', item: '0x1771567A', ownColour: true }] : []), ...(doors ? [{ slot: '0x00137DC6', item: doors, ownColour: true }] : [])] } }),
+    // Every fit of a request is answered, as the addon does it; one that did not take makes the whole answer partial.
+    'garage.fit': ({ fits }) => {
+      sizes.push(fits.length);
+      if (fit && fits[0].slot !== UNDER) return fit;
+      const done = fits.map(f => {
+        if (f.slot === UNDER) { if (!sticks) under = f.item ?? '0x00000000'; return { slot: UNDER, took: !sticks, after: under }; }
+        item = f.item; ended = endsAfterFit;
+        return { slot: PRIMARY, item, took: true, after: item };
+      });
+      return { state: done.every(f => f.took) ? 'verified' : 'partial', value: { fits: done } };
+    },
     'garage.restore': ({ snapshot }) => ({ state: restored.state ?? 'verified', reason: restored.reason, value: { fits: [], exact: snapshot?.exact ?? null } }),
     'paint.exact': p => {
       orders.push(p.do);
@@ -25,11 +35,13 @@ function garage({ filled = true, matches = true, body = 3, left = 0, fit = null,
   };
   const ctx = {
     req: async (op, params) => ({ ok: true, state: 'verified', warnings: [], ...answers[op](params) }),
-    handleOf: async () => '0x1', GtaError: Error, sleep: ms => new Promise(r => setTimeout(r, Math.min(ms, 1))), files: {}, E: {},
+    handleOf: async () => '0x1', GtaError: Error, sleep: async ms => { ahead += ms; }, files: {}, E: {},
   };
   const made = install(ctx), paint = find(made, 'paint'), restore = find(made, 'restore');
-  return { orders, own: () => own, under: () => under, paint: (...a) => paint.call({ handle: '0x1' }, ...a), restore: (...a) => restore.call({ handle: '0x1' }, ...a) };
+  return { orders, fitted: () => sizes, own: () => own, under: () => under, paint: (...a) => paint.call({ handle: '0x1' }, ...a), restore: (...a) => restore.call({ handle: '0x1' }, ...a) };
 }
+// A sleep only moves the clock on: the paint waits three seconds for an answer that never comes.
+let ahead = 0; const now = Date.now; Date.now = () => now() + ahead; test.after(() => { Date.now = now; });
 function find(o, name, depth = 0) {
   if (!o || typeof o !== 'object' || depth > 4) return null;
   if (typeof o[name] === 'function') return o[name];
@@ -153,5 +165,19 @@ test('a panel from another car keeps the paint from being verified, and is named
     assert.deepEqual(r.value.panels, [{ slot: '0x15C4CA9B', name: 'a front fender', item: '0xCD671A2F' }]);
     assert.equal(r.value.under.fresh, true);
   }
+  const doors = await garage({ under: '0x9C6EA4FB', doors: '0x4FE9B07D' }).paint('#4EC553');
+  assert.equal(doors.state, 'partial');
+  assert.match(doors.reason, /the front doors of this car are panels from another car and keep another colour: vehicle\.fit\("none", \{ slot: "0x00137DC6" \}\)/);
   assert.equal((await garage({ under: '0x9C6EA4FB' }).paint('#4EC553')).value.panels, undefined);
+});
+
+test('the paint under it goes in the same request as the new one', async () => {
+  const g = garage({ under: '0x9C6EA4FB' }), r = await g.paint('#4EC553');
+  assert.equal(r.state, 'verified');
+  assert.deepEqual(g.fitted(), [2]);
+});
+test('putting an exact colour back leaves the paint under it as the snapshot has it', async () => {
+  const g = garage({ under: '0x9C6EA4FB' }), r = await g.restore({ slots: {}, exact: [0, 255, 192] });
+  assert.equal(r.state, 'verified');
+  assert.equal(g.under(), '0x9C6EA4FB');
 });

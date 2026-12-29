@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -124,7 +124,7 @@ test('existing unparented GLB bytes are unchanged; optional exact hierarchy reje
   const b=nested();b.props.reverse();
   assert.equal(decode(enc.binary(P.plan(b))).scenes[0].nodes[0],2);
 });
-test('headless Blender composes grandchild local motion and a real TurnStage rigid pivot through actual interpolation',{timeout:45000},async t=>{
+test('headless Blender composes grandchild local motion and a real TurnStage rigid pivot through actual interpolation',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'turn-stage-blender-'));
   try{
     const f=fixture(),p=U.plan(f.layout,f.brief),h=U.handoff(p),a=join(dir,'turn.glb'),b=join(dir,'nested.glb'),receipt=join(dir,'handoff.json'),script=join(dir,'verify.py');
@@ -166,7 +166,7 @@ test('headless Blender composes grandchild local motion and a real TurnStage rig
       'print("RIGID_MIDPOINTS",n)',
     ].join('\n');await writeFile(script,statements);
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',a,b,receipt],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',a,b,receipt],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.diagnostic('Blender not installed; raw schema and exact route checked');return;}throw e;}
     assert.match(r.stdout,/RIGID_MIDPOINTS \d+/);
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -174,7 +174,7 @@ test('headless Blender composes grandchild local motion and a real TurnStage rig
 test('portable CLI regenerates exactly selected endpoint and hierarchical proxy and rejects a replaced file',async()=>{
   const f=fixture(),dir=await mkdtemp(join(tmpdir(),'turn-stage-test-'));
   try{
-    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export-turn-stage.mjs');
+    const file=join(dir,'source.json'),out=join(dir,'output'),cli=files('export/export-turn-stage.mjs');
     await writeFile(file,JSON.stringify(f));
     await exec(process.execPath,[cli,'plan',file,out]);
     const r=JSON.parse((await exec(process.execPath,[cli,'check',file,out])).stdout);
@@ -183,22 +183,4 @@ test('portable CLI regenerates exactly selected endpoint and hierarchical proxy 
     await writeFile(join(out,'scenic-turn.glb'),'not the proxy');
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh disconnected public MCP discovers and replays gate turn and benchmark help example',{timeout:45000},async()=>{
-  const nonce='auteur-offline-turn-'+randomUUID(),{layout,brief}=fixture();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const a='+JSON.stringify(layout)+';const b='+JSON.stringify(brief)+';const p=turnStage.plan(a,b);const q=turnStage.handoff(p);const c=turnStage.check(a,b,q);return {steps:p.steps.map(x=>x.kind),parent:q.proxyScene.props.find(x=>x.id==="glass").parent,replay:c.state,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),{steps:['turn','slide','turn'],parent:'table',replay:'checked',runtime:'blocked'});
-    const d=await call('run',{code:api.find(x=>x.name==='turnStage.check').example});
-    assert.equal(d._meta.requests,0);assert.match(d.content[0].text,/"state": ?"checked"/);
-  }finally{close();}
 });

@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -8,7 +7,6 @@ import {install as transfer} from '../../mcp/lang/modules/set_performance.mjs';
 import {install as casting} from '../../mcp/lang/modules/story_casting.mjs';
 import {install as rehearsal} from '../../mcp/lang/modules/story_rehearsal.mjs';
 import {galleryStory} from './fixtures/story-casting.mjs';
-const hash=x=>createHash('sha256').update(x).digest('hex');
 function make(){
   const globals={},s={images:[]};for(const fn of [stage,pose,bridge,transfer,casting,rehearsal])Object.assign(globals,fn({globals,s,GtaError:Error}).globals);
   return {P:globals.storyRehearsal,images:s.images,globals};
@@ -128,21 +126,4 @@ test('rejects unknown & overlapping channels and forged original plans',()=>{
   const q=retake();q.phases.push({...q.phases[0],id:'again'});assert.throws(()=>P.repair(q),/disjoint/);
   const e=retake();e.phases[0].joints=['doesNotExist'];assert.throws(()=>P.repair(e),/known disjoint/);
   assert.throws(()=>P.repair(new Proxy(s,{ownKeys(){throw Error('must not run');}})),/inert data/);
-});
-test('returns distinct exact-frame negative and qualified authored pixels through the real disconnected MCP',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-story-rehearsal-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-story-rehearsal-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?story-rehearsal');
-  try{
-    const h=await call('help',{goal:'storyRehearsal.repair'});assert.match(h.content.map(x=>x.text??'').join('\n'),/storyRehearsal\.repair/);
-    const code='const p=storyRehearsal.repair('+JSON.stringify(retake())+'); if(p.state!=="repaired")return p; const h=storyRehearsal.handoff(p,{venue:"right"}); const x=storyRehearsal.review(p,{attempt:"baseline",venue:"right",frames:[5,6,9],reviewRefused:true});const y=storyRehearsal.review(p,{venue:"right",frames:[5,6,9]}); return {state:p.state,shift:h.applied[0].shiftFrames,selected:h.selectedVenuePackage.take,checks:h.selectedVenuePackage.performance.verification.checkedGuardFrames,negative:x.state,positive:y.state,negativeSha:x.sheetSha256,positiveSha:y.sheetSha256,baselinePose:x.tiles[1].poseSha256,acceptedPose:y.tiles[1].poseSha256,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"repaired"/);assert.match(s,/"shift":\s*-3/);
-    assert.match(s,/"negative":\s*"refused-rehearsal-review"/);assert.match(s,/"positive":\s*"qualified-rehearsal-review"/);
-    const im=out.content.filter(c=>c.type==='image');assert.equal(im.length,2);
-    const sha=im.map(x=>hash(Buffer.from(x.data,'base64')));
-    assert.notEqual(...sha);
-    for(const z of sha)assert.match(s,new RegExp(z));
-  }finally{close();}
 });

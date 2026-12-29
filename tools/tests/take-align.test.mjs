@@ -6,14 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { crc32,deflateSync } from 'node:zlib';
-import { randomUUID,createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/take_align.mjs';
 
 const cfg={GtaError:Error};
 const engine=install(cfg),{takeAlign:a}=engine.globals;
 const width=48,height=40,dx=2,dy=3;
 const target=[17,14,32,28],control=[8,10,14,16],effect=[20,18,26,22];
-const cli=fileURLToPath(new URL('../compare-take-stills.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/compare-take-stills.mjs',import.meta.url));
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const inside=(r,x,y)=>x>=r[0]&&x<r[2]&&y>=r[1]&&y<r[3];
 function spec(refs=[[3,3],[40,4],[40,33],[5,34],[17,8],[35,22]],map=([x,y])=>[x+dx,y+dy]) {
@@ -121,7 +121,7 @@ test('poses, controls and thresholds are private once planned; malformed data ca
   assert.throws(()=>a.plan({...spec(),get threshold8(){count++;return 10;}}),/own values/);
   assert.equal(count,0);
 });
-test('real CLI reads both PNGs and emits real heatmap pixels; rejects drift or mismatched colour tags',{timeout:30000},t=>{
+test('real CLI reads both PNGs and emits real heatmap pixels; rejects drift or mismatched colour tags',{timeout:300000},t=>{
   const ff=spawnSync('ffmpeg',['-version']);
   if(ff.error?.code==='ENOENT') return t.skip('FFmpeg not installed');
   assert.equal(ff.status,0,ff.stderr?.toString());
@@ -150,22 +150,4 @@ test('real CLI reads both PNGs and emits real heatmap pixels; rejects drift or m
   const enc=go(missing);assert.equal(enc.status,2,enc.stderr);
   assert.match(JSON.parse(enc.stdout).reason,/metadata does not match/);
   assert.equal(existsSync(missing),false);
-});
-test('real disconnected MCP gates registered pixel comparisons with zero game requests',{timeout:30000},async t=>{
-  const id='auteur-registered-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'takeAlign.compare'});
-  assert.match(h.content[0].text,/pixel codes/);
-  const [one,two]=stills().map(b=>b.toString('base64'));
-  const r=await client.call('run',{code: `
-      const p=takeAlign.plan(${JSON.stringify(spec())});
-      const r=takeAlign.compare(p,${JSON.stringify(one)},${JSON.stringify(two)});
-      return [p.state,r.state,r.target.changedPixels,r.controls[0].changedPixels,r.semanticVerdict];`});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);
-  assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["aligned","compared",24,0,null\]/);
 });

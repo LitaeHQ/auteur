@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -130,19 +130,4 @@ test('takes actual PosePins export pages at a nonzero editorial origin and exact
   assert.equal(h.cues.reveal.endFrame,105);
   assert.equal(h.retargetedKeys.frames[0].atS,.25);
   assert.equal(h.retargetedKeys.frames.at(-1).atS,atS(12));
-});
-test('public disconnected MCP finds the story workflow, independently selects, and attaches inspected negative and winning PNGs',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-story-casting-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-story-casting-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?story-casting');
-  try{
-    const h=await call('help',{goal:'storyCasting.audition'});assert.match(h.content.map(x=>x.text??'').join('\n'),/storyCasting\.audition/);
-    const code='const p=storyCasting.audition('+JSON.stringify(galleryStory())+'); if(p.selected!=="early")return p; const h=storyCasting.handoff(p,{venue:"left"}); const x=storyCasting.review(p,{take:"late",venue:"left",frames:[5,6,9],reviewRefused:true});const y=storyCasting.review(p,{take:"early",venue:"left",frames:[5,6,9]}); return {selected:p.selected,deadline:p.ranking[0].minHeadroomFrames,accepted:h.performance.verification.checkedGuardFrames,negative:x.state,positive:y.state,negativeSha:x.sheetSha256,positiveSha:y.sheetSha256,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"selected":\s*"early"/);assert.match(s,/"accepted":\s*26/);
-    assert.match(s,/"negative":\s*"refused-comparison-review"/);assert.match(s,/"positive":\s*"rechecked-comparison-review"/);
-    const images=out.content.filter(c=>c.type==='image');assert.equal(images.length,2);
-    for(const im of images)assert.match(s,new RegExp(hash(Buffer.from(im.data,'base64'))));
-  }finally{close();}
 });

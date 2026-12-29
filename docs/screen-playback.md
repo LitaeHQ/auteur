@@ -69,7 +69,7 @@ complete probe sets in a real brief.
 ```
 
 ```sh
-node tools/export-screen-playback.mjs --spec inputs.json --out NEW_review --frame 413
+node tools/export/export-screen-playback.mjs --spec inputs.json --out NEW_review --frame 413
 ```
 
 The optional frame argument selects exact original/insert/support PNGs;

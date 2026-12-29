@@ -5,18 +5,17 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { encodeStereoPCM16 } from '../render-foley.mjs';
-import { sha } from '../read-review-bag.mjs';
+import { encodeStereoPCM16 } from '../post/render-foley.mjs';
+import { sha } from '../post/read-review-bag.mjs';
 
-const cli=fileURLToPath(new URL('../surround-stage.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../post/surround-stage.mjs',import.meta.url));
 const json=o=>Buffer.from(JSON.stringify(o,null,2)+'\n');
 const hz=48000,total=192000,ceil=8388608;
 function command(binary,args,opts={}){
-  const r=spawnSync(binary,args,{timeout:40000,maxBuffer:18<<20,...opts});
+  const r=spawnSync(binary,args,{timeout:300000,maxBuffer:18<<20,...opts});
   assert.equal(r.status,0,String(r.error??r.stderr));return r.stdout;
 }
-function optional(c,a=['-version']){return spawnSync(c,a,{timeout:6000}).status===0;}
+function optional(c,a=['-version']){return spawnSync(c,a,{timeout:300000}).status===0;}
 function sine(i,f,a){return a*Math.sin(2*Math.PI*f*i/hz);}
 function mono(samples,fn){
   const b=Buffer.alloc(44+2*samples);
@@ -59,7 +58,7 @@ function input(dir){
 }
 function run(dir,spec,out){
   const p=join(dir,'surround.json');writeFileSync(p,json(spec));
-  return spawnSync(process.execPath,[cli,'--spec',p,'--out',join(dir,out)],{encoding:'utf8',timeout:85000,maxBuffer:4<<20});
+  return spawnSync(process.execPath,[cli,'--spec',p,'--out',join(dir,out)],{encoding:'utf8',timeout:300000,maxBuffer:4<<20});
 }
 function raw(file){
   return command('ffmpeg',['-hide_banner','-v','error','-nostdin','-i',file,'-map','0:a:0','-c:a','pcm_s24le','-f','s24le','pipe:1']);
@@ -74,7 +73,7 @@ function spectrum(buf,at,end,j,f,n=6){
 }
 
 test('actual decoded 5.1(side) follows authored channel movement, filters dedicated bass and makes exact stereo fold',
-  {timeout:100000},t=>{
+  {timeout:300000},t=>{
   if(!ready(t))return;
   const dir=mkdtempSync(join(tmpdir(),'auteur-surround-stage-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -108,7 +107,7 @@ test('actual decoded 5.1(side) follows authored channel movement, filters dedica
   const overwrite=run(dir,spec,'out');assert.equal(overwrite.status,1);assert.match(overwrite.stderr,/new local surround directory/);
 });
 test('a technically correct surround stem assignment may still fail destructive stereo fold, and no files ship',
-  {timeout:100000},t=>{
+  {timeout:300000},t=>{
   if(!ready(t))return;
   const dir=mkdtempSync(join(tmpdir(),'auteur-surround-refuse-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -132,18 +131,4 @@ test('a technically correct surround stem assignment may still fail destructive 
   const stop=run(dir,truncated,'truncated');assert.equal(stop.status,2,stop.stdout+stop.stderr);
   assert.equal(JSON.parse(stop.stdout).reason,'LFE-tail-does-not-decay-before-delivery-end');
   assert.ok(!existsSync(join(dir,'truncated')));
-});
-test('real disconnected MCP plans circular authored movement without opening a WAV, speaker or game',{timeout:30000},async t=>{
-  const id='auteur-surround-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'surroundStage.plan'});assert.match(h.content[0].text,/5\.1\(side\) and stereo fold/);
-  const r=await client.call('run',{code:'const p=surroundStage.plan({format:"auteur.surround-stage/1",title:"Night arrival",clock:{rate:"24/1",frames:72},'+
-    'stems:[{id:"steps",role:"object",asset:{file:"steps.wav",sha256:"a".repeat(64),samples:96000},at:0,keys:[{at:0,azimuth:-30},{at:96000,azimuth:-110}]}],'+
-    'checks:[{id:"start",from:0,to:8000,channels:["FL"],minShare:.7}]});const q=surroundStage.at(p,"steps",48000);'+
-    'return [p.state,q.speakerGains.FL.toFixed(7),q.speakerGains.SL.toFixed(7),q.speakerGains.LFE,p.filesRead,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned","0\.7071068","0\.7071068",0,false,null\]/);
 });

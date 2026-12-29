@@ -51,7 +51,7 @@ const manifestFields=[
 ];
 const archiveContract={
   tool:'firstTake.archivePlan',location:'local CLI, not an MCP file write',
-  command:['node','tools/archive-first-take.mjs','--spec','SPEC.json','--expect','ATTEMPT_SHA256','--out','REVIEW.tar'],
+  command:['node','tools/post/archive-first-take.mjs','--spec','SPEC.json','--expect','ATTEMPT_SHA256','--out','REVIEW.tar'],
   choiceFlags:['--choose','AUTHORED_VIEW_ID'],
   notes:['Use the rejected/accepted model evidence before selecting a candidate.',
     'The JSON file must be the same authored spec used for rehearsal. Use exactly the accepted attemptSha256.',
@@ -335,7 +335,7 @@ export function install({GtaError,E,s}){
     if(!a.pass)return {state:'blocked',reason:'resolve-all-hard-witnesses-before-archive',
       specSha256:v.m.specSha256,attemptSha256:a.attemptSha256,promoted:false,...scope()};
     const replaced=a!==v.baseline;
-    const command=['node','tools/archive-first-take.mjs','--spec','SPEC.json',
+    const command=['node','tools/post/archive-first-take.mjs','--spec','SPEC.json',
       ...(replaced?['--choose',a.choice]:[]),'--expect',a.attemptSha256,'--out','REVIEW.tar'];
     return structuredClone({state:'ready-for-offline-draft-archive',specSha256:v.m.specSha256,
       attemptSha256:a.attemptSha256,command,members:['initial-proxy.png',...(replaced?['selected-proxy.png']:[]),'first-take-review.json'],

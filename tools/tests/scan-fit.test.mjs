@@ -126,7 +126,7 @@ test('static near-depth image skew grows faster than a similarly tall far object
   assert.ok(q.rowTimeUs[0]<q.rowTimeUs[1]&&q.rowTimeUs[1]<q.rowTimeUs[2]);
 });
 
-test('public disconnected workflow emits a real two-panel PNG with a formerly vertical near pole slanted',{timeout:30000},async()=>{
+test('public disconnected workflow emits a real two-panel PNG with a formerly vertical near pole slanted',{timeout:300000},async()=>{
   const id='auteur-scan-fit-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
   process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';

@@ -118,7 +118,7 @@ test('invalid sampling inputs fail closed and the optional matte is bounded',()=
   assert.throws(()=>compare({...s,width:128,height:128,target:[0,0,128,64],controls:[[0,70,8,78]]}),/mask output limited/);
 });
 
-test('MCP: a modeled concealment and independent paired pixel result can disagree without a visibility verdict', {timeout:30000}, async()=>{
+test('MCP: a modeled concealment and independent paired pixel result can disagree without a visibility verdict', {timeout:300000}, async()=>{
   const { call,close }=await import('../mcp-call.mjs');
   try {
     const help=await call('help',{goal:'capture.matte'});

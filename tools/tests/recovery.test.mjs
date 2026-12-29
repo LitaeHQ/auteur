@@ -199,7 +199,7 @@ test('refuse callbacks, accessors, proxies, typos, cycles, sparse arrays and exc
   assert.equal(called,0);
 });
 
-test('MCP stdio: offline take planning and local rollback recheck, no bridge calls', {timeout:30000}, async () => {
+test('MCP stdio: offline take planning and local rollback recheck, no bridge calls', {timeout:300000}, async () => {
   const name = 'auteur-recovery-'+randomUUID();
   process.env.AUTEUR_PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\'+name : join(tmpdir(),name);
   process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');

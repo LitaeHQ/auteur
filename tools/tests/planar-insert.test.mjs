@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {crc32,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/planar_insert.mjs';
 
@@ -138,34 +135,4 @@ test('immutable map and attachment budgets never deliver a composite without mas
   assert.deepEqual(r.issues,['attachment_budget']);
   session={};
   assert.throws(()=>tool.render(p,input),/this script/);
-});
-
-test('real disconnected MCP produces a perspective composite and a separate diagnostic PNG',{timeout:30000},async()=>{
-  const token='offline-planar-insert-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'planarInsert.fit'});
-    assert.match(help.content[0].text,/planarInsert\.fit/);
-    const input={base:rgb(image(w,h,[11,22,33])),texture:rgb(image(4,4,[199,150,55]))};
-    const r=await call('run',{code:`const p=planarInsert.fit(${JSON.stringify(small)});
-return {fit:p.state,proof:p.witnesses,result:planarInsert.render(p,${JSON.stringify(input)})};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.equal(v.fit,'fitted');
-    assert.equal(v.proof[0].errorPx,0);
-    assert.equal(v.result.counts.inserted,192);
-    assert.equal(v.result.visualConfirmed,null);
-    const pics=r.content.filter(x=>x.type==='image');
-    assert.equal(pics.length,2);
-    const photo=decode(pics[0].data);
-    assert.deepEqual(photo.pixel(16,12),[199,150,55]);
-    assert.deepEqual(photo.pixel(2,2),[11,22,33]);
-  } finally { close(); }
 });

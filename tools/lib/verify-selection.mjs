@@ -23,7 +23,7 @@ export function verifyOptions(args) {
     if (only?.length !== 1 || !/^[0-9a-f]{40}$/.test(expect ?? ''))
       throw Error('--one needs --only ONE_FRAGMENT and --expect FULL_COMMIT_SHA');
   } else if (expect !== undefined) throw Error('--expect requires --one game or --one sim');
-  // --part 2/4: the second of four shares of the checks, for simulators that run side by side (tools/verify-sim.mjs), or
+  // --part 2/4: the second of four shares of the checks, for simulators that run side by side (tools/check/verify-sim.mjs), or
   // with --all for a run in the game that goes on in pieces: a game that ends then costs one piece, not the whole run.
   const part = values.part === undefined ? null : /^([1-9]\d?)\/([1-9]\d?)$/.exec(values.part)?.slice(1).map(Number);
   if (values.part !== undefined && (!part || part[0] > part[1] || !sim && !all || only || one !== undefined))

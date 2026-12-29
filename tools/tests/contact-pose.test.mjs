@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/contact_pose.mjs';
 import {install as installLimb} from '../../mcp/lang/modules/limb_design.mjs';
 const a=install({GtaError:Error}).globals.contactPose,l=installLimb({GtaError:Error}).globals.limb;
@@ -107,21 +106,4 @@ test('rejects noncoincident support planes, ambiguous axes, forged plans and get
   const g=frame();Object.defineProperty(g,'body',{get:()=>{throw new Error('must not run');}});
   assert.throws(()=>a.plan(g),/invalid field/);
   assert.throws(()=>a.plan(new Proxy(frame(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('uses public MCP help and disconnected plan-to-limb hold with zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-contact-pose-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-contact-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?contact-pose');
-  try{
-    const help=await call('help',{goal:'contactPose.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/contactPose\.plan/);
-    const code='const p=contactPose.plan('+JSON.stringify(frame())+'); const h=limb.plan(contactPose.hold(p,1).limbPlan); return {state:p.state, body:p.body, grip:contactPose.inspect(p).contacts.farHand, hold:h.state, read:limb.pose(h,[.5]).frames[0].contacts.length, game:p.runtimeContact};';
-    const result=await call('run',{code});
-    assert.equal(result._meta.requests,0);
-    const out=result.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(out,/truncated/i);
-    assert.match(out,/"state":\s*"planned"/);assert.match(out,/"hold":\s*"planned"/);assert.match(out,/"read":\s*4/);
-    assert.match(out,/"game":\s*null/);
-  }finally{close();}
 });

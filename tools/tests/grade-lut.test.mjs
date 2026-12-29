@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install as makeGrade } from '../../mcp/lang/modules/colour_grade.mjs';
-import { exportGradeLut as bake } from '../export-sdr-lut.mjs';
+import { exportGradeLut as bake } from '../export/export-sdr-lut.mjs';
+import { sameData } from '../lib/same-data.mjs';
 
 const cfg={GtaError:Error};
 const bank=[[.2,.2,.2],[.4,.15,.1],[.15,.42,.18],[.11,.22,.52],[.42,.51,.39],[.31,.2,.36],[.12,.33,.41],[.30,.37,.45]];
@@ -123,7 +124,7 @@ test('both grade and LUT receipts are authentic; export never reads mutated head
 test('real CLI writes exactly once; FFmpeg reads asymmetric and out-of-support pixels with both interpolation modes',t=>{
   const dir=mkdtempSync(join(tmpdir(),'auteur-grade-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const cli=fileURLToPath(new URL('../export-sdr-lut.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../export/export-sdr-lut.mjs',import.meta.url));
   const specPath=join(dir,'grade.json'),dest=join(dir,'look.cube'),guard=join(dir,'guard.cube');
   const go=(s,out=dest)=>{
     writeFileSync(specPath,JSON.stringify(s));
@@ -134,7 +135,7 @@ test('real CLI writes exactly once; FFmpeg reads asymmetric and out-of-support p
   let x=go(spec());assert.equal(x.status,0,x.stderr);
   const data=readFileSync(dest);
   assert.equal(JSON.parse(x.stdout).bytes,data.length);
-  x=go(spec());assert.equal(x.status,1);assert.match(x.stderr,/EEXIST/);assert.deepEqual(readFileSync(dest),data);
+  x=go(spec());assert.equal(x.status,1);assert.match(x.stderr,/EEXIST/);sameData(readFileSync(dest),data);
   b.options.maxInterpolationError8=2;x=go(b,guard);assert.equal(x.status,0,x.stderr);
 
   const ff=spawnSync('ffmpeg',['-version']);
@@ -154,22 +155,4 @@ test('real CLI writes exactly once; FFmpeg reads asymmetric and out-of-support p
     const expected=apply(samples[4].map(v=>lin(v/255)),diagonal([1.03,.96,1.02])).map(v=>255*srgb(v));
     expected.forEach((value,k)=>assert.ok(Math.abs(value-z.stdout[3*4+k])<1.6));
   }
-});
-
-test('public disconnected MCP bakes and inspects a private LUT with zero game requests',{timeout:30000},async t=>{
-  const n='auteur-grade-lut-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'grade.lut'})).content[0].text,/Bake a normalized SDR/);
-  const testSpec=spec({options:{size:17}});
-  const result=await client.call('run',{code: `
-    const s=${JSON.stringify(testSpec)}, m=grade.fit(s.fit), l=grade.lut(m,s.options);
-    const q=grade.lutRows(l,{from:16,count:1});
-    return [l.state,q.total,q.rows[0][0],l.visualConfirmed];`});
-  const message=result.content.find(r=>r.type==='text').text;
-  assert.equal(!!result.isError,false,message);
-  assert.equal(result._meta.requests,0);
-  assert.match(message,/=> \["ready",4913,0\.72,null\]/);
 });

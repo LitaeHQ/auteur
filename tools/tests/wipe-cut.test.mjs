@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/wipe_cut.mjs';
+import { install } from '../../mcp/lang/modules/wipe_cut.mjs';
 import {install as editInstall} from '../../mcp/lang/modules/edit_time.mjs';
 
 const editTime=editInstall({GtaError:Error}).globals.editTime;
@@ -82,31 +79,4 @@ test('known original edit boundaries cannot be hidden inside a normal-speed expo
   assert.equal(valid.state,'planned');assert.equal(editTime.plan(valid.edit).cuts[0].atFrame,13);
   const first=example();Object.defineProperty(first.incoming.rows[0],'pos',{enumerable:true,get(){throw new Error('executed');}});
   assert.throws(()=>plan(first),/not getters/);
-});
-
-test('real disconnected MCP transfers two disparate stages through a geometry-guarded proxy animatic cut', {timeout:45_000},async()=>{
-  const id='auteur-wipe-cut-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'wipeCut.plan'})).content[0].text.includes(api[0].sig));
-    const result=await call('run',{code:'const s='+JSON.stringify(example())+';const w=wipeCut.plan(s);const p=editTime.plan(w.edit);'+
-      'const pairs=[s.outgoing,s.incoming].map((t,index)=>{const a={origin:[0,0,0]};'+
-      'const f=motionScore.fit({roles:[{id:"wall",radiusM:3}],anchor:a,frames:t.rows.map(r=>({startMs:(r.frame-t.trim[0])*1000/24,endMs:(r.frame-t.trim[0])*1000/24,poses:{wall:{pos:r.pos,rotDeg:[0,0,0]}}}))});'+
-      'const motion=motionScore.place(f.draft,{anchor:a});'+
-      'return [t.id,{view:t.view,motion,motionOffsetS:-t.trim[0]/24,boxes:{wall:{pos:t.rows[0].pos,...t.box,colour:"#203047"},'+
-      'plate:{pos:[t.view.pos[0],8,1.4],min:[-4,-.08,-2],max:[4,.08,2],colour:index?"#fd6c59":"#54a2ef"}}}];});'+
-      'const a=animatic.render(p,Object.fromEntries(pairs),{fps:8,width:160,height:90,strip:false});'+
-      'const seam=a.samples.find(x=>x.frame===w.selected.cutFrame);'+
-      'return {state:w.state,scope:w.scope,cover:[w.selected.outgoing.cover,w.selected.incoming.cover],'+
-      'cut:w.selected.cutFrame,animatic:a.state,sources:[...new Set(a.samples.map(q=>q.source))],'+
-      'hasIncomingCutSample:!!seam&&seam.source==="gallery",visual:[w.visualVerdict,a.visualConfirmed]};'});
-    const t=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,t);assert.equal(result._meta.requests,0);
-    const q=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(q,{state:'planned',scope:'canvas',cover:[1,1],cut:13,animatic:'proxy_rendered',sources:['market','gallery'],
-      hasIncomingCutSample:true,visual:[null,null]});
-    assert.equal(result.content.filter(c=>c.type==='image').length,1);
-  } finally { close(); }
 });

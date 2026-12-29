@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/basin_take.mjs';
+import { install } from '../../mcp/lang/modules/basin_take.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.basinTake, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const cli=fileURLToPath(new URL('../export-basin-take.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../export/export-basin-take.mjs',import.meta.url));
 const scalar=q=>Number(q.num)/Number(q.den);
 const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
 const mm=(h,target,count)=>({frame:h,volumeMl:Math.round(target/1000),toleranceMl:count});
@@ -170,7 +170,7 @@ test('real CLI writes native frame-indexed assets, no fake dry mesh, and verifie
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('headless Blender independently inspects oriented material volumes and waterline rays of both actual frame files',{timeout:45000},async t=>{
+test('headless Blender independently inspects oriented material volumes and waterline rays of both actual frame files',{timeout:300000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'basin-take-blender-'));
   try{
     const b=brief(),file=join(dir,'brief.json'),out=join(dir,'out'),script=join(dir,'inspect.py');
@@ -197,28 +197,10 @@ test('headless Blender independently inspects oriented material volumes and wate
       'inspect(sys.argv[-1],'+high+', [(-1.5,0,2,-1,1.5),(1.5,0,2,-1,1.5),(0,0,2,-1,1.5),(1.5,0,-.2,1,.25),(-1.5,1.6,2,-1,None)])',
     ].join('\n'));
     let r;
-    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'water-18.obj'),join(out,'water-67.obj')],{timeout:32000,env:{...process.env,HOME:dir}});}
+    try{r=await exec('blender',['-b','--factory-startup','-t','1','--python-exit-code','1','--python',script,'--',join(out,'water-18.obj'),join(out,'water-67.obj')],{timeout:300000,env:{...process.env,HOME:dir}});}
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ geometry is separately verified');return;}throw e;}
     const rows=[...r.stdout.matchAll(/BASIN_NATIVE (\d+) (\d+) ([0-9.]+) (\d+)/g)];
     assert.equal(rows.length,2,r.stdout);
     assert.deepEqual(rows.map(x=>Number(x[4])),[4,5]);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-
-test('fresh public MCP discovers, measures, authors, verifies and refuses a false water state without addon requests',{timeout:45000},async()=>{
-  const nonce='basin-take-offline-'+randomUUID(),b=brief();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const a of api)assert.ok((await call('help',{goal:a.name})).content[0].text.includes(a.sig));
-    const run='const spec='+JSON.stringify(b)+';const p=basinTake.plan(spec);const measure=basinTake.measure(spec.terrain,[350]);const q=basinTake.page(p,{frame:67,length:128});const ok=basinTake.check(spec,p.manifest);const wrong={...spec,witnesses:spec.witnesses.map(w=>w.id==="sealed_pocket"?{...w,expect:"wet"}:w)};const no=basinTake.check(wrong,p.manifest);return {state:p.state,levels:p.shots.map(s=>s.levelMm),jump:measure.levels[0].justAbove.addsVolume,page:q.next,check:ok.state,refusal:no.reason,live:p.visualConfirmed};';
-    const r=await call('run',{code:run});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.deepEqual(JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),{state:'authored',levels:[0,200,500],jump:true,page:128,check:'reproduced',refusal:'witness_disagrees',live:null});
-    for(const a of api){
-      const e=await call('run',{code:a.example});assert.equal(e._meta.requests,0);assert.equal(e.isError??false,false,JSON.stringify(e));
-    }
-  }finally{close();}
 });

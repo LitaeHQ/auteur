@@ -108,7 +108,7 @@ outlines, material colours and optional seam marks. For an actual
 local vector file from a JSON copy of the brief:
 
 ```sh
-node tools/export-surface-inlay.mjs brief.json new-finish.svg
+node tools/export/export-surface-inlay.mjs brief.json new-finish.svg
 ```
 
 The exporter refuses to overwrite an existing destination. No game

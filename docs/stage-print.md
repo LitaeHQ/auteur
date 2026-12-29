@@ -64,7 +64,7 @@ Put the example `set` and `options` into a small JSON file as
 same planner locally and refuses to overwrite an existing output:
 
 ```sh
-node tools/stage-print.mjs brief.json new-sheet.svg
+node tools/post/stage-print.mjs brief.json new-sheet.svg
 ```
 
 For a large model the normal MCP reply can be shorter than the whole SVG.

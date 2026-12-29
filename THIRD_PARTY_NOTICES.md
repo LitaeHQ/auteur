@@ -5,7 +5,7 @@ Auteur's own code has no license yet (see the README). The material below is oth
 ## ViceHook (MIT)
 
 [ViceHook](https://github.com/0x000NULL/vicehook) by 0x000NULL and contributors: `upstream/vicehook` is a git submodule
-pinned to a release (v0.32.0), with its own `LICENSE` and `NOTICE.md`. None of its files are copied here. The addon builds
+pinned to a release (v0.35.0), with its own `LICENSE` and `NOTICE.md`. None of its files are copied here. The addon builds
 against its SDK headers (`upstream/vicehook/sdk/inc`); `addon/ViceHook.def` lists the function names that header
 declares, and `tools/sim/` implements the same interface as a stand-in for testing.
 
@@ -63,7 +63,7 @@ SOFTWARE.
 Native names, ids and parameter lists come from the GTA VI NativeDB of
 ScriptHook VI (`github.com/modpapi/scripthook-vi`, no longer online), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as shipped by ViceHook
-(`upstream/vicehook/data/natives-1794606036.json`, license in `upstream/vicehook/data/LICENSE-nativedb`). The database
+(`upstream/vicehook/data/natives-1794606036.json`, with ViceHook's own names in `native-names.json`; license in `upstream/vicehook/data/LICENSE-nativedb`). The database
 is read from the submodule; the names and ids of the natives Auteur calls appear in its source
 (`addon/src/engine/builds/b1794606036.h`, `mcp/natives.mjs`, `mcp/lang/`, `tools/sim/gen.mjs`).
 

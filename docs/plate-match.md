@@ -11,7 +11,7 @@ OpenTimelineIO draft, exact measurements, and two PNG pairs of actual
 decoded frames:
 
 ```sh
-node tools/match-action-plates.mjs --spec plates.json --name gallery-match
+node tools/post/match-action-plates.mjs --spec plates.json --name gallery-match
 ```
 
 All sources must be explicit, bounded local MOV/MP4/M4V files inside the

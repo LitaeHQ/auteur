@@ -9,7 +9,7 @@
   folder, tools\sync.ps1 installs from prebuilt\. Publishing the file is up to you.
 
   It stops when a program needs something a clean Windows does not have, or when a file holds this computer's user
-  folder or the email address git commits with. tools\check-release.mjs then installs the zip the way a newcomer does.
+  folder or the email address git commits with. tools\check\check-release.mjs then installs the zip the way a newcomer does.
 
 .PARAMETER NoBuild
   Pack the programs that are already built. They must be newer than their sources.
@@ -29,6 +29,7 @@ function Sha($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.T
 $asi = Join-Path $Root 'addon\build\Auteur.asi'
 $cap = Join-Path $Root 'capture\build\auteur-capture.exe'
 if (-not $NoBuild) {
+    $env:AUTEUR_FULL = '1'  # a release is compiled whole, from nothing that was kept
     foreach ($bat in 'addon\build.bat', 'capture\build.bat') {
         $out = & cmd.exe /d /c "`"$(Join-Path $Root $bat)`" < NUL" 2>&1
         if ($LASTEXITCODE -ne 0) { throw "$bat failed:`n$($out | Select-Object -Last 15 | Out-String)" }
@@ -44,7 +45,7 @@ if ($NoBuild) {
     }
     if ($stale -and -not $AllowStale) { throw "The built programs are older than $($stale.Count) source(s): $($stale[0..4] -join ', '). Build again (without -NoBuild)." }
 }
-$need = & node (Join-Path $PSScriptRoot 'pe-imports.mjs') $asi $cap 2>&1
+$need = & node (Join-Path $PSScriptRoot 'data\pe-imports.mjs') $asi $cap 2>&1
 if ($LASTEXITCODE -ne 0) { throw "A program needs more than a clean Windows has:`n$($need | Out-String)" }
 
 $version = (Select-String -LiteralPath (Join-Path $Root 'mcp\server.mjs') -Pattern "const VERSION = '([^']+)'").Matches[0].Groups[1].Value
@@ -92,4 +93,4 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 "$(Sha $zip)  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
 Write-Host "$zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB, $(@($files).Count + @($vice).Count + 3) files)"
 if ($stale) { Write-Host "REHEARSAL ONLY: $($stale.Count) source(s) are newer than the programs in it, for example $($stale[0])." }
-else { Write-Host "Now try it as a newcomer would: node tools\check-release.mjs `"$zip`" --vicehook <a ViceHook.dll>" }
+else { Write-Host "Now try it as a newcomer would: node tools\check\check-release.mjs `"$zip`" --vicehook <a ViceHook.dll>" }

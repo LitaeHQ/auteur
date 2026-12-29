@@ -3,7 +3,7 @@
 // FRESH was written afterwards and is only measured: a miss there is reported, not tuned away.
 // LATER was written on December 23, before the calls added since then (controls, shooting, sides, rules on a key, venues) had
 // phrases of their own: 30 of the 40 were named then, 37 with the list of all calls. It was looked at while they got them.
-// tools/check-discovery.mjs reports both; no game is needed.
+// tools/check/check-discovery.mjs reports both; no game is needed.
 export const TUNE = [
   ['make the police stop chasing me', 'law.setWanted|law.clear'],
   ['give me five stars', 'law.setWanted'],

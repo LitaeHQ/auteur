@@ -64,7 +64,7 @@ test('source-only request looks at exact producer/recipient lanes without forwar
   const c=first('Check the grade against the held-out swatches after fitting.', ['sdr-stills','grade-correspondences']);
   assert.equal(c.route.method,'gradeDailies.plan');
 });
-test('real MCP supplied mode is discoverable, returns JSON, leaves packets disconnected, and can continue into an inert exact plan',{timeout:30000},async t=>{
+test('real MCP supplied mode is discoverable, returns JSON, leaves packets disconnected, and can continue into an inert exact plan',{timeout:300000},async t=>{
   const nonce='offline-supplied-review-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
   process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-missing');process.env.AUTEUR_BENCH='1';

@@ -338,14 +338,15 @@ export function install(ctx) {
     load,
     async spawn(source, { at, heading = 0, collision = false, name, ...opts } = {}) {
       if (!at) { const p = await me.pos(), h = (await me.heading()) * Math.PI / 180; at = [p[0] - Math.sin(h) * 4, p[1] + Math.cos(h) * 4, p[2] - 1]; } else if (!Array.isArray(at)) at = await ctx.point(at);
-      let r, entity, far, boxed = null, reads = 0, dressed = 0;
+      let r, entity, far, stood, boxed = null, reads = 0, dressed = 0;
       for (let tries = 0; tries < 2 && !reads; tries++) {
         r = await prepare(source, opts, true);
         entity = await globals.spawn.model(r.model, { at, heading });
         if (name) await entity.name(name);
         await entity.freeze(true);
         if (!collision) await entity.appearance({ collision: false }).catch(() => {});
-        await entity.setPos(at);
+        // With the heading again: the game makes every prop facing north, and this reads back that it was turned.
+        stood = await entity.setPos(at, { heading });
         // The donor fades out at 30 to 60 m, which is close by for a shape of ten metres.
         far = Math.round(Math.min(1500, Math.max(60, 40 * Math.max(...r.sizeM))));
         await entity.$.SET_ENTITY_LOD_DIST(far);
@@ -361,7 +362,7 @@ export function install(ctx) {
         if (!reads && tries === 0) { await entity.delete(); fs.writeFileSync(tag(DONORS.find(d => d.model === r.model)), 'not shown'); }
       }
       const { geo, dress, ...told } = r;
-      return { entity, ...told, at: at.map(v => round(v, 2)), seenToM: far, ...(boxed ? { boxNote: `it can go out of the picture while part of it is in view: ${boxed}` } : {}), state: !reads ? 'failed' : dressed && !boxed ? 'verified' : 'partial', ...(!reads ? { reason: `the game did not read the shape for ${r.model}: it still has that prop in memory` } : dressed ? {} : { reason: 'the shape is there; its picture has not been read yet (it is, once the shape is in view), or the game still had the old one in memory' }) };
+      return { entity, ...told, at: at.map(v => round(v, 2)), heading: round(stood.value?.headingDeg ?? heading, 1), ...(stood.state === 'verified' ? {} : { placeNote: stood.warnings?.[0] ?? stood.reason ?? 'the game did not leave it exactly there' }), seenToM: far, ...(boxed ? { boxNote: `it can go out of the picture while part of it is in view: ${boxed}` } : {}), state: !reads ? 'failed' : dressed && !boxed && stood.state === 'verified' ? 'verified' : 'partial', ...(!reads ? { reason: `the game did not read the shape for ${r.model}: it still has that prop in memory` } : dressed ? {} : { reason: 'the shape is there; its picture has not been read yet (it is, once the shape is in view), or the game still had the old one in memory' }) };
     },
     async list() {
       const now = await loaded(), was = await used();
@@ -387,5 +388,6 @@ const seen = []; for (const [shape, colour] of [[{ vertices: v, triangles: t }, 
   for (let i = 0; i < 8; i++) { const far = i > 5, pic = await shot({ focus: m.entity, distance: far ? 70 : 6, height: far ? 6 : 1.6, angleDeg: far ? 20 : 110, ...(far ? { fov: 5 } : {}), format: "png", maxWidth: 480, overlay: false, attach: false, save: dir + "/check-mesh.png" }); seen.push(+vision.colourIn(pic.saved, [0.3, 0.2, 0.7, 0.9], colour).fraction.toFixed(3)); } } finally { await m.entity.delete(); } }
 // Not drawn reads 0. In every picture it is as large as in the others from the same distance, to a tenth.
 const alike = l => Math.min(...l) >= 0.9 * Math.max(...l); log(seen); return seen.length === 16 && [0, 8].every(k => { const near = seen.slice(k, k + 6), far = seen.slice(k + 6, k + 8); return near.every(s => s > 0.1) && far.every(s => s > 0.015) && alike(near) && alike(far); })` },
+  { name: 'a shape stands at the heading asked for, frozen and let go', in: ['game'], changes: true, code: 'const p = await me.pos(), v = [[-1, -0.3, 0], [1, -0.3, 0], [1, 0.3, 0], [-1, 0.3, 0], [0, 0, 1.6]], s = { vertices: v, triangles: [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4], [0, 2, 1], [0, 3, 2]] }; const off = (a, b) => Math.abs((a - b + 540) % 360 - 180), seen = []; for (const heading of [70, 215]) { const m = await mesh.spawn(s, { at: [p[0] + 4, p[1], p[2] - 1], heading, picture: "#D4AF37" }); try { seen.push([heading, m.heading, await m.entity.heading()]); await m.entity.freeze(false); await sleep(300); seen.push([heading, m.heading, await m.entity.heading()]); } finally { await m.entity.delete(); } } log(seen); return seen.every(([want, told, is]) => off(want, told) < 1 && off(want, is) < 3)' },
   { name: 'what is no shape is refused', code: 'let n = 0; for (const x of [null, "C:/nothing/here.obj", { vertices: [[0, 0, 0]], triangles: [[0, 1, 2]] }, { vertices: [[0, 0, 0]], triangles: [] }]) try { await mesh.load(x) } catch { n++ } return n === 4' },
 ];

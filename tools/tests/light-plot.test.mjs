@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/light_plot.mjs';
+import { install } from '../../mcp/lang/modules/light_plot.mjs';
 
 const lp=install({GtaError:Error}).globals.lightPlot;
 const near=(x,y,e=1e-8)=>assert.ok(Math.abs(x-y)<e,x+' != '+y);
@@ -98,32 +95,4 @@ test('malformed scene data and accessor properties are refused without invoking 
   let ran=false;
   Object.defineProperty(b.patches.face,'pos',{get(){ran=true;return z;}});
   assert.throws(()=>lp.plan(b),/data fields/);assert.equal(ran,false);
-});
-
-test('real disconnected MCP turns geometry-derived lighting into a protected dimmer cue',async()=>{
-  const n='auteur-light-plot-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const src=api.find(x=>x.name==='lightPlot.plan').example.replace('return p','');
-    const r=await call('run',{code:src+`
-      const cue=lightCue.plan({...p.cueModel,durationS:4,maxDraw:p.maxDraw,
-        protect:{wall:{min:[0,0,0],max:[.09,.09,.09]}},
-        beats:[{id:"reveal",fromS:1.5,toS:2.5,patches:{face:{min:[.12,.10,.08],max:[.24,.22,.2]}}}]});
-      const hold=lightCue.frame(cue,2);
-      const control=lightCue.frame(cue,0);
-      return {plan:p.state,rig:p.choice,patch:p.patches.face.fine,hold,control,
-        visual:p.visualConfirmed};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);assert.equal(q.visual,null);
-    assert.equal(q.plan,'planned');assert.equal(q.rig.key.option,'frontal');
-    assert.equal(q.rig.key.level,.5);assert.equal(q.hold.levels.key,.5);
-    assert.equal(q.control.levels.key,0);
-    near(q.hold.patches.face.linearRGB[0],q.patch[0],.001);
-  } finally {close();}
 });

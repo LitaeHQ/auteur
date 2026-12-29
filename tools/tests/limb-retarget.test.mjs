@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/limb_retarget.mjs';
+import { install } from '../../mcp/lang/modules/limb_retarget.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -139,31 +136,4 @@ test('the displayed pose and copied source data cannot change a selected draft',
   const z=scene();Object.defineProperty(z.trace[0],'pos',{get(){called=true;}});
   assert.throws(()=>plan(z),/plain values/);
   assert.equal(called,false);
-});
-
-test('a real disconnected MCP exports different target proportions and a held point without any game calls',async()=>{
-  const key='auteur-limb-retarget-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?limb-retarget');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content[0].text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'limbRetarget.plan'});
-    assert.match(h.content[0].text,/Preserve body-local bone directions/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nreturn {score:p,frame:limbRetarget.at(p,400),rail:limbRetarget.track(p,"arm",1,9)};');
-    assert.equal(out.score.picked,'near');
-    assert.equal(out.frame.limbs.arm.tip[1],3.8);
-    assert.equal(out.rail.rows[1].weight,.5);
-    assert.equal(out.rail.visualConfirmed,null);
-  } finally { close(); }
 });

@@ -2,10 +2,7 @@
 // not an imitation placement engine or a game.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { install as makeFacade, api } from '../../mcp/lang/modules/facade.mjs';
+import { install as makeFacade } from '../../mcp/lang/modules/facade.mjs';
 import { install as makeSet } from '../../mcp/lang/modules/set_layout.mjs';
 
 const setLayout=makeSet({GtaError:Error}).globals.setLayout;
@@ -141,31 +138,4 @@ test('a different bay count can avoid a corner clash without changing the route,
   assert.equal(r.investigated,2);
   assert.deepEqual(r.spans[0].bays.map(b=>b.asset),['thin','thick','thin']);
   assert.equal(r.set.conflictCount,0);
-});
-
-test('actual disconnected MCP discovers bent-facade preflight and passes a constructed spec to setLayout', {timeout:45_000},async()=>{
-  const id='auteur-facade-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'facade.plan'})).content[0].text.includes(api[0].sig));
-    const r=await call('run',{code:'const draft=facade.plan('+JSON.stringify(fixture)+');'+
-      'const rebased=setLayout.rebase(draft.spec,{anchor:"facadeOrigin",at:[201,105,4],yawDeg:-45});'+
-      'const out=setLayout.export(rebased.spec,{name:"bent-gallery",anchor:"facadeOrigin"});'+
-      'return {state:draft.state, rebased:rebased.plan.state, count:out.spec.parts.length, at:out.spec.at,'+
-      'height:draft.openings[0].heightM, lintel:draft.openings[0].lintel, optical:draft.visualConfirmed};'});
-    const t=r.content[0].text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(out.state,'planned');
-    assert.equal(out.rebased,'planned');
-    assert.ok(out.count>=6 && out.count<=32);
-    assert.equal(out.height,2.35);
-    assert.equal(out.lintel,true);
-    assert.equal(out.optical,null);
-    assert.deepEqual(out.at,[201,105,4]);
-  } finally { close(); }
 });

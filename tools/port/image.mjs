@@ -5,7 +5,8 @@ import { decode, ins, s32, s8 } from './x86.mjs';
 const MAX = 9000;  // no function is read further than this many instructions
 const mix = (h, x) => { h = Math.imul(h ^ x, 0x9E3779B1); return h ^ (h >>> 15); };
 
-export function openImage(source) {
+// memory: the file is a copy of the image as it stood in memory, at this address ("0x..."), and not the exe itself.
+export function openImage(source, { memory = null } = {}) {
     const b = Buffer.isBuffer(source) ? source : fs.readFileSync(source);
     if (b.length < 0x400 || b.readUInt16LE(0) !== 0x5A4D) throw new Error('not an exe: no MZ header');
     const pe = b.readUInt32LE(0x3C);
@@ -14,10 +15,15 @@ export function openImage(source) {
     const count = b.readUInt16LE(pe + 6), optional = b.readUInt16LE(pe + 20), dirs = pe + 24 + 112;
     const sections = [];
     for (let i = 0, p = pe + 24 + optional; i < count; ++i, p += 40)
-        sections.push({ name: b.toString('latin1', p, p + 8).replace(/\0+$/, ''), rva: b.readUInt32LE(p + 12), size: b.readUInt32LE(p + 8), at: b.readUInt32LE(p + 20), raw: b.readUInt32LE(p + 16) });
+        sections.push({ name: b.toString('latin1', p, p + 8).replace(/\0+$/, ''), rva: b.readUInt32LE(p + 12), size: b.readUInt32LE(p + 8), at: b.readUInt32LE(p + 20), raw: b.readUInt32LE(p + 16), flags: b.readUInt32LE(p + 36) });
+    if (memory !== null) for (const s of sections) { s.at = s.rva; s.raw = Math.max(0, Math.min(s.size, b.length - s.rva)); }
     const text = sections.find(s => s.name === '.text'), rdata = sections.find(s => s.name === '.rdata');
     if (!text) throw new Error('no .text section');
-    const img = { b, stamp: b.readUInt32LE(pe + 8), imageSize: b.readUInt32LE(pe + 24 + 56), base: b.readBigUInt64LE(pe + 24 + 24), sections, text, rdata, pe };
+    const img = { b, stamp: b.readUInt32LE(pe + 8), imageSize: b.readUInt32LE(pe + 24 + 56), base: memory === null ? b.readBigUInt64LE(pe + 24 + 24) : BigInt(memory), memory: memory !== null, sections, text, rdata, pe };
+    // The size of the game's own part. A layer that runs the game can have put sections of its own behind it: the linker puts
+    // nothing behind the relocations but what is dropped after loading (0x02000000). The addon has to know that they are there.
+    const moves = b.readUInt32LE(dirs + 5 * 8), last = sections.findIndex(s => moves && moves >= s.rva && moves < s.rva + s.size), added = last < 0 ? null : sections.slice(last + 1).find(s => !(s.flags & 0x02000000));
+    img.ownSize = added ? added.rva : img.imageSize;
     // Where an address of the image stands in the file, or -1 (zeroed memory, or none of it).
     img.off = rva => {
         for (const s of sections) if (rva >= s.rva && rva < s.rva + Math.max(s.size, s.raw)) return rva - s.rva < s.raw ? s.at + rva - s.rva : -1;
@@ -29,15 +35,15 @@ export function openImage(source) {
     const from = Number(img.base), high = Math.floor(from / 2 ** 32), low = from % 2 ** 32;
     img.pointerAt = rva => {
         const p = img.off(rva);
-        if (p < 0 || p + 8 > b.length || b.readUInt32LE(p + 4) !== high) return 0;
-        const v = b.readUInt32LE(p) - low;
+        if (p < 0 || p + 8 > b.length) return 0;
+        const v = (b.readUInt32LE(p + 4) - high) * 2 ** 32 + b.readUInt32LE(p) - low;
         return v > 0 && v < img.imageSize ? v : 0;
     };
     // Where the data keeps the addresses asked for: [where, address].
     img.pointersTo = set => {
         const out = [];
         for (const s of sections) if (s.name === '.rdata' || s.name === '.data')
-            for (let p = s.at; p + 8 <= s.at + s.raw; p += 8) if (b.readUInt32LE(p + 4) === high && set.has(b.readUInt32LE(p) - low)) out.push([p - s.at + s.rva, b.readUInt32LE(p) - low]);
+            for (let p = s.at; p + 8 <= s.at + s.raw; p += 8) { const v = (b.readUInt32LE(p + 4) - high) * 2 ** 32 + b.readUInt32LE(p) - low; if (v > 0 && v < img.imageSize && set.has(v)) out.push([p - s.at + s.rva, v]); }
         return out;
     };
     return img;

@@ -126,7 +126,7 @@ test('coefficient ceilings are binding and do not inflate a too-dim candidate fo
   assert.ok(a.fit.every(q=>q.predicted.every(x=>x<=.0200001)));
 });
 
-test('public disconnected workflow fits one scene-light proxy, runs an unseen check and makes zero game calls',{timeout:30000},async()=>{
+test('public disconnected workflow fits one scene-light proxy, runs an unseen check and makes zero game calls',{timeout:300000},async()=>{
   const token='offline-diffuse-rig-'+randomUUID();
   process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
   process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
