@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -183,22 +183,4 @@ test('portable CLI regenerates exactly selected endpoint and hierarchical proxy 
     await writeFile(join(out,'scenic-turn.glb'),'not the proxy');
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh disconnected public MCP discovers and replays gate turn and benchmark help example',{timeout:45000},async()=>{
-  const nonce='auteur-offline-turn-'+randomUUID(),{layout,brief}=fixture();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const a='+JSON.stringify(layout)+';const b='+JSON.stringify(brief)+';const p=turnStage.plan(a,b);const q=turnStage.handoff(p);const c=turnStage.check(a,b,q);return {steps:p.steps.map(x=>x.kind),parent:q.proxyScene.props.find(x=>x.id==="glass").parent,replay:c.state,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),{steps:['turn','slide','turn'],parent:'table',replay:'checked',runtime:'blocked'});
-    const d=await call('run',{code:api.find(x=>x.name==='turnStage.check').example});
-    assert.equal(d._meta.requests,0);assert.match(d.content[0].text,/"state": ?"checked"/);
-  }finally{close();}
 });

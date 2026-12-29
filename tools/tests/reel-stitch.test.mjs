@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { buildReviewPress } from '../review-press.mjs';
 import { encodeStereoPCM16 } from '../render-foley.mjs';
 import { sha } from '../read-review-bag.mjs';
@@ -125,16 +124,4 @@ test('reject fractional PCM seams on an NTSC grid instead of shaving or insertin
   assert.equal(r.chapters[1].atSample,152152);
   assert.equal(r.clock.containerSamples,307508);
   assert.equal(r.filesRead,false);assert.equal(r.verified,null);
-});
-
-test('real disconnected MCP plans chapter assembly without opening an archive or using game tools',{timeout:30000},async t=>{
-  const id='auteur-stitch-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'reelStitch.plan'});assert.match(h.content[0].text,/2–3 exact known accepted review chapters/);
-  const r=await client.call('run',{code:'const p=reelStitch.plan({format:"auteur.reel-stitch/1",title:"Night arrival",revision:"feature-03",rate:"24/1",transfer:"srgb",chapters:[{id:"arrival",file:"arrival.tar",sha256:"a".repeat(64),packageKey:"b".repeat(64),frames:96},{id:"meeting",file:"meeting.tar",sha256:"c".repeat(64),packageKey:"d".repeat(64),frames:95}]});return [p.state,p.clock.frames,p.chapters[1].atSample,p.filesRead,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned",191,192000,false,null\]/);
 });

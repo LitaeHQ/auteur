@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install} from '../../mcp/lang/modules/rhythm.mjs';
+import { install } from '../../mcp/lang/modules/rhythm.mjs';
 
 const {rhythm:{plan,grid}}=install(new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -147,48 +144,4 @@ test('strict musical inputs reject private accessors, invalid meters, fake recei
   assert.throws(()=>grid({state:'planned'}),/original rhythm plan/);
   const x={...ex(),durationFrames:20,cues:[{id:'head',beat:0,window:[0,10]}],links:[]}, p=plan(x);
   assert.equal(grid(p,{start:16}).ticks[0].inHorizon,false);
-});
-
-test('real disconnected rhythm slate places a music hit in a new editorial ramp and its choreographed reaction',async()=>{
-  const name='auteur-rhythm-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?rhythm');
-  async function run(code) {
-    const result=await call('run',{code});
-    const text=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,text);
-    assert.equal(result._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/\(cut:|nested too deep/);
-    return JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-  }
-  try {
-    const help=await call('help',{goal:'rhythm.plan'});
-    assert.match(help.content[0].text,/Fit all cue and cut marks together/);
-    const example=await run(api[0].example);
-    assert.equal(example.state,'planned');
-    assert.equal((await run(api[1].example)).ticks[0].tick,7);
-    // Fictional gallery reveal: keep the follow-up turn offbeat after the
-    // exact visual source moment that starts the timed rehearsal phase.
-    const result=await run(`
-      const p=rhythm.plan(${JSON.stringify(ex())});
-      const [reveal,turn]=p.cues;
-      const edit=editTime.plan({fps:24,sources:{gallery:{fps:24,frames:101}},
-        segments:[{id:"gallery",source:"gallery",outputFrames:100,pins:[{at:0,frame:0},{at:100,frame:100}]}],
-        beats:[{id:"reveal",segment:"gallery",atFrame:reveal.frame,sourceFrame:48}]});
-      const a=Math.round(reveal.frameUs/1000), b=Math.round(turn.frameUs/1000);
-      const rehearsalPlan=rehearsal.solve({durationMs:4000,phases:[
-        {id:"reveal",lengthMs:[0,0],startMs:[a,a]},
-        {id:"turn",lengthMs:[400,800],startMs:[b,b]}],
-        rules:[{id:"wait",from:"reveal.start",to:"turn.start",gapMs:[600,700]}]});
-      return {edit:edit.state,pin:edit.beats[0],phase:rehearsalPlan.state,
-        beatState:p.audioVerified,shift:p.links[0].frameGap};`);
-    assert.equal(result.edit,'planned');
-    assert.equal(result.pin.atFrame,48);
-    assert.equal(result.phase,'planned');
-    assert.equal(result.beatState,null);
-    assert.equal(result.shift,16);
-  } finally { close(); }
 });

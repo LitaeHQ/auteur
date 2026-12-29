@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/torso_rehearse.mjs';
 const a=install({GtaError:Error}).globals.torsoRehearse;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -69,21 +68,4 @@ test('rejects unknown joint targets, forged receipts and callable input',()=>{
   const s=spec();s.beats[0].targets.neck={at:[0,.7]};
   assert.throws(()=>a.plan(s),/unknown target/);
   assert.throws(()=>a.plan(new Proxy(spec(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP help and disconnected plan/scrub exercise articulated clearance with zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-torso-rehearse-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-torso-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?torso-rehearse');
-  try{
-    const help=await call('help',{goal:'torsoRehearse.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/torsoRehearse\.plan/);
-    const code='const p=torsoRehearse.plan('+JSON.stringify(spec())+'); return {p,at:torsoRehearse.at(p,.75)};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"minimumPlanarClearanceM":/);
-    assert.match(s,/"runtimePose":\s*null/);
-  }finally{close();}
 });

@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {crc32,deflateSync} from 'node:zlib';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/motion_witness.mjs';
 
 const tool=install({GtaError:Error});
@@ -86,16 +86,4 @@ test('real opaque calibrated source frames produce exact native GLB samples and 
   assert.ok(g2.failures.some(x=>x.frame===first+3&&x.why==='withheld-camera-disagrees'));
   const stale=structuredClone(q);stale.frames[1].images.east.sha256='b'.repeat(64);
   const s=cli(d,stale,'--out','stale');assert.equal(s.r.status,1);assert.match(s.r.stderr,/pinned PNG digest differs/);assert.ok(!existsSync(s.path));
-});
-test('actual public disconnected source discovery offers pinned fixed-camera track without opening any media',{timeout:30000},async t=>{
-  const n='offline-motion-witness-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const goal='Use our supplied native PNGs from fixed calibrated views to triangulate the moving 3D markers, with a withheld third camera.';
-  const h=await call('help',{goal});assert.equal(h._meta.requests,0);assert.match(h.content[0].text,/^Offline production leads/);assert.match(h.content[0].text,/motionWitness\.plan/);
-  const a=await call('help',{scope:'supplied',goal,sources:['pinned-marker-view-stills']});
-  assert.equal(a._meta.requests,0);const v=JSON.parse(a.content[0].text);assert.equal(v.stages[0].route.method,'motionWitness.plan');
-  assert.deepEqual(v.stages[0].route.missing,['fixed-multiview-calibration']);assert.equal(v.filesRead,false);
-  const r=await call('run',{code:'return motionWitness.plan('+JSON.stringify(spec())+');'});
-  assert.equal(r._meta.requests,0);assert.ok(!r.isError,r.content[0].text);assert.match(r.content[0].text,/"filesRead":\s*false/);
 });

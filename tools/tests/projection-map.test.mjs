@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
-import {randomUUID} from 'node:crypto';
-import {checks,install} from '../../mcp/lang/modules/projection_map.mjs';
+import { install } from '../../mcp/lang/modules/projection_map.mjs';
 
 const {projectionMap}=install({GtaError:Error}).globals;
 const hero={pos:[0,0,0],target:[0,1,0],fov:90,aspect:1};
@@ -139,54 +136,4 @@ test('reject nonplanar, concave, overlapping or nondata inputs; bounded work nev
   for(const r of [projectionMap.plan(dense),projectionMap.preview(dense,hero)]){
     honest(r);assert.equal(r.state,'incomplete');assert.equal(r.reason,'work-budget');assert.equal(r.regions,null);assert.ok(r.work<=100);
   }
-});
-
-test('normal disconnected MCP reads supplied set faces, maps a two-depth graphic and measures the second view',{timeout:45_000},async()=>{
-  const name='auteur-offline-projection-map-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');process.env.AUTEUR_BENCH='1';
-  const{call,close}=await import('../mcp-call.mjs');
-  async function ask(tool,args){
-    const r=await call(tool,args),t=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,t);assert.equal(r._meta.requests,0,t);
-    assert.equal(r.content.length,1,t);assert.doesNotMatch(t,/\(cut:|nested too deep/);
-    return t;
-  }
-  try{
-    assert.match(await ask('help',{goal:'projectionMap.plan'}),/frontmost regions/);
-    assert.match(await ask('run',{code:checks[0].code}),/=> true/);
-    const t=await ask('run',{code:`
-      const set=setLayout.plan({anchors:{axis:{pos:[0,0,0]}},
-        assets:{panel:{model:"wood_display",source:"model",box:{min:[-3,-.05,-5],max:[3,.05,5]}}},
-        props:{near:{asset:"panel",anchor:"axis",offset:[-3,5,0]},far:{asset:"panel",anchor:"axis",offset:[3,9,0]}}});
-      const surface=role=>{
-        const {box:b}=set.marks[role],{pos:p}=b.frame;
-        return {use:"receive",outline:[[b.min[0],b.max[2]],[b.max[0],b.max[2]],[b.max[0],b.min[2]],[b.min[0],b.min[2]]]
-          .map(([x,z])=>[p[0]+x,p[1]+b.min[1],p[2]+z])};
-      };
-      const hero={pos:[0,0,0],target:[0,1,0],fov:90,aspect:1};
-      const s={hero,surfaces:{near:surface("near"),far:surface("far")},art:{logo:[[.25,.25],[.75,.25],[.75,.75],[.25,.75]]}};
-      const plan=projectionMap.plan(s,{region:"logo",limit:8});
-      const side=projectionMap.preview(s,{...hero,pos:[2.5,0,0],target:[0,7,0]});
-      return {plan,side};
-    `});
-    const result=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    honest(result.plan);honest(result.side);
-    assert.equal(result.plan.state,'planned');
-    assert.equal(result.plan.mesh.total,4);
-    assert.deepEqual(result.plan.regions[0].receivingFaces,['far','near']);
-    assert.equal(result.side.regions[0].heroMapped,1);
-    assert.ok(result.side.regions[0].inFrameIoU<.94);
-    const many=await ask('run',{code:`
-      const quad=(l,t,r,b)=>[[l,t],[r,t],[r,b],[l,b]], hero={pos:[0,0,0],target:[0,1,0],fov:90,aspect:1};
-      const surfaces=Object.fromEntries(Array.from({length:12},(_,i)=>["receiver-long-name-"+i,{use:"receive",
-        outline:quad(i/12,0,(i+1)/12,1).map(([u,v])=>[(2*u-1)*8,8,(1-2*v)*8])}]));
-      const art=Object.fromEntries(Array.from({length:8},(_,i)=>["graphic-region-"+i,quad(.02,.01+i/8,.98,(i+1)/8-.01)]));
-      return projectionMap.plan({hero,surfaces,art},{region:"graphic-region-7",limit:8});
-    `});
-    const page=JSON.parse(many.slice(many.indexOf('=> ')+3,many.lastIndexOf('\n(')));
-    assert.equal(page.state,'planned');assert.equal(page.regions.length,8);
-    assert.equal(page.mesh.total,24);assert.equal(page.mesh.triangles.length,8);assert.equal(page.mesh.nextOffset,8);
-
-  }finally{close();}
 });

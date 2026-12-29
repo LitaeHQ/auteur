@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {crc32,inflateSync} from 'node:zlib';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -103,25 +103,6 @@ test('specific supplied fixed-camera gap directs to exact motion fill, not a gam
   const q='Use the supplied fixed-camera opaque masks for witnessed motion fill across a native gap.';
   assert.deepEqual(productionClauses(q).flatMap(x=>x.specs.map(r=>r.use)),['motionFill.plan']);
   assert.equal(productionClauses(q.replace('gap.','gap and move the camera in story mode.')).length,0);
-});
-test('fresh disconnected public MCP emits independently verified real PNG evidence and a transparent negative, zero game calls',async()=>{
-  process.env.AUTEUR_BENCH='1';const uid='auteur-witnessed-motion-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+uid:join(tmpdir(),uid+'.sock');
-  process.env.AUTEUR_DATA=join(tmpdir(),uid+'-data');
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const mode of [null,'double']){
-      const x=cameraFixture(mode);
-      const code='const p=motionFill.plan('+JSON.stringify(x.spec)+');const f=motionFill.frame(p,'+(mode?104:101)+');const h=motionFill.handoff(p);return [p.state,f.reason,h.state,p.fillKey];';
-      const r=await call('run',{code});
-      assert.equal(r._meta.requests,0);
-      assert.match(r.content.find(c=>c.type==='text').text,mode?/blocked[\s\S]*visible_double_hidden_disocclusion[\s\S]*blocked/:/checked[\s\S]*verified/);
-      const images=r.content.filter(c=>c.type==='image');
-      assert.equal(images.length,mode?2:3);
-      if(mode)assert.deepEqual(PNG(Buffer.from(images[0].data,'base64')).pixel(48,31),[0,0,0,0]);
-      else assert.deepEqual(PNG(Buffer.from(images[0].data,'base64')).out,PNG(Buffer.from(images[2].data,'base64')).out);
-    }
-  }finally{close();}
 });
 function disk(root,mode=null){
   const x=cameraFixture(mode),a=join(root,mode??'pass');mkdirSync(a);

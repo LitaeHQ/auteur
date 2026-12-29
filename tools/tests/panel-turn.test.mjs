@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/panel_turn.mjs';
 const a=install({GtaError:Error}).globals.panelTurn;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -88,21 +87,4 @@ test('rejects malformed/untrusted authored geometry and tolerates shot-end round
   const end=spec();end.durationS=2.2;end.bodyTracks[0].keys.at(-1)[0]=2.2;
   const p=a.plan(end);assert.equal(p.state,'planned');
   assert.ok(a.at(p,2.2).hand);
-});
-
-test('public MCP help and disconnected plan/scrub execute zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-panel-turn-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-panel-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?panel-turn');
-  try{
-    const help=await call('help',{goal:'panelTurn.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/panelTurn\.plan/);
-    const code='const p=panelTurn.plan('+JSON.stringify(spec())+'); return {p, at:panelTurn.at(p,1.35)};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"angleDeg":\s*-37\.5/);
-    assert.match(s,/"runtimeContact":\s*null/);
-  }finally{close();}
 });

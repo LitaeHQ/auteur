@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname,join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { python } from '../python.mjs';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/delivery_bag.mjs';
 import { packDeliveryBag } from '../pack-delivery-bag.mjs';
 import { exportEditorialOtio } from '../export-edit-otio.mjs';
@@ -166,17 +166,4 @@ test('real CLI writes deterministic BagIt USTAR; independent Python verifies bot
   const x=spawnSync(python(),[py,source],{encoding:'utf8',timeout:15000});
   if(x.error?.code==='ENOENT') return t.diagnostic('Python not installed; exact deterministic TAR bytes, local checks and CLI exercised');
   assert.equal(x.status,0,x.stdout+'\n'+x.stderr);assert.match(x.stdout,/verified tags, 6 payload files, 1 timeline link/);
-});
-
-test('real disconnected MCP finds delivery planning without reading package bytes or reaching the game',{timeout:30_000},async t=>{
-  const id='auteur-delivery-bag-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'deliveryBag.plan'})).content[0].text,/reproducible production bag/);
-  const r=await client.call('run',{code:'const p=deliveryBag.plan('+JSON.stringify(assemble().spec)+');return [p.state,p.entries.length,p.integrityVerified,p.gameVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",6,null,null\]/);
 });

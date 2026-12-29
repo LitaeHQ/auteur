@@ -1,8 +1,6 @@
 // Analyze entire linear segments, reconstruct original supplied contacts, and exercise real offline MCP.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/limb_design.mjs';
 
@@ -135,44 +133,4 @@ test('independent dense oracle checks 120 analytic window decisions with adversa
     }
   }
   assert.ok(yes>12&&no>12,yes+' vs '+no);
-});
-
-test('real disconnected MCP grounds a foot on a stage step while the hand reaches a separate rail mark',async()=>{
-  const suffix='auteur-contact-ik-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+suffix:join(tmpdir(),suffix);
-  process.env.AUTEUR_DATA=join(tmpdir(),suffix+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:`
-      const set=setLayout.plan({anchors:{floor:{pos:[0,0,0]}},
-        assets:{step:{label:"mock step",source:"placeholder",box:{min:[-.28,-.13,0],max:[.28,.13,.38]}},
-          rail:{label:"mock rail",source:"placeholder",box:{min:[-.10,-.04,0],max:[.10,.04,1.34]}}},
-        props:{step:{asset:"step",anchor:"floor",offset:[-.2,.11,0]},rail:{asset:"rail",anchor:"floor",offset:[.44,.55,0]}}});
-      const top=k=>{const x=set.marks[k];return [x.pos[0],x.pos[1],x.pos[2]+x.box.max[2]]};
-      const p=limb.plan({durationS:2,
-        bodyTracks:[{id:"tall",keys:[[0,[-.12,0,1.45]],[2,[.23,0,1.45]]]},
-           {id:"lowered",keys:[[0,[-.12,0,1.05]],[2,[.23,0,1.05]]]}],
-        limbs:{boot:{lengthsM:[.48,.45],offset:[-.14,0,-.08],pole:[0,1,0],holds:[{id:"step",fromS:0,toS:2,target:top("step")}]},
-          reach:{lengthsM:[.36,.34],offset:[.24,0,.26],pole:[1,0,0],holds:[{id:"rail",fromS:0,toS:2,target:top("rail")}]}}
-      });
-      const pose=p.state==="planned"?limb.pose(p,[0,1,2]):null;
-      return {p,frames:pose?.frames};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const z=JSON.parse(m[1]);
-    assert.equal(z.p.state,'planned',msg);
-    assert.equal(z.p.track,'lowered');
-    assert.equal(z.p.candidates[0].counterexample.why,'overreach');
-    assert.equal(z.p.runtimeContact,null);
-    assert.equal(z.p.visualConfirmed,null);
-    for(const f of z.frames) {
-      assert.deepEqual(f.contacts.find(a=>a.role==='boot').tip,[-.2,.11,.38]);
-      assert.deepEqual(f.contacts.find(a=>a.role==='reach').tip,[.44,.55,1.34]);
-    }
-  } finally {close();}
 });

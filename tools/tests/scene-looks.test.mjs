@@ -54,7 +54,6 @@ function fixture() {
 }
 
 test('Engine.run: discover, plan, compare three fixed views, choose nearest median, restore only clock and weather', async t => {
-  assert.match(byName.get('game.lightStudy').summary, /semantic/);
   const f = fixture();
   const engine = new Engine();
   engine.hello = async () => ({ pid: 123 });

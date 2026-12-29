@@ -1,9 +1,6 @@
 // Independent corner projection, interior-only crop failure and actual disconnected MCP integration.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/handheld_design.mjs';
 const h=install({GtaError:Error}).globals.handheld;
 const z=[0,0,0],camera={pos:[0,0,0],target:[0,1,0],vfovDeg:45,aspect:1};
@@ -126,40 +123,4 @@ test('dense independent projections agree with certified sweeps across compound 
     }
   }
   assert.ok(yes>12&&no>12,yes+' vs '+no);
-});
-
-test('actual disconnected MCP preserves a narrow title mark while retaining restrained shake around a nominal push',async()=>{
-  const name='auteur-handheld-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:`
-      const set=setLayout.plan({anchors:{stage:{pos:[0,0,0]}},
-        assets:{card:{label:"mock sign",source:"placeholder",box:{min:[-.25,-.07,0],max:[.25,.07,.45]}},
-          bust:{label:"mock exhibit",source:"placeholder",box:{min:[-.22,-.18,0],max:[.22,.18,.9]}}},
-        props:{title:{asset:"card",anchor:"stage",offset:[-.55,6,1.18],yawDeg:12},
-          exhibit:{asset:"bust",anchor:"stage",offset:[1.5,9,.9],yawDeg:28}}});
-      const z=[0,0,0], m=handheld.plan({durationS:2,
-        camera:{pos:[0,0,1.4],target:[0,1,1.4],vfovDeg:45,aspect:1.78},
-        track:[[0,z,z],[2,[.15,.3,0],z]],shake:[[0,z,z],[1,[.15,.05,0],[10,0,5]],[2,z,z]],
-        styles:[{id:"rough",translate:1,rotate:1},{id:"restrained",translate:.3,rotate:[.25,.25,0]}],
-        subjects:{title:set.marks.title.box,exhibit:set.marks.exhibit.box},
-        windows:[{id:"read",fromS:0,toS:2,targets:{title:{rect:[.35,.32,.52,.65]},exhibit:{rect:[.4,.28,.84,.72]}}}]});
-      return {p:m,frames:handheld.sample(m,[0,1,2]).frames};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const q=JSON.parse(m[1]);
-    assert.equal(q.p.style,'restrained');
-    assert.equal(q.p.attempts[0].state,'blocked');
-    assert.equal(q.p.visualConfirmed,null);
-    assert.deepEqual(q.frames[2].pos,[.15,.3,1.4]);
-    assert.equal(q.frames[1].yawPitchRollDeg[2],0);
-    assert.ok(q.frames.every(f=>f.regions.find(x=>x.role==='title').right<=.52));
-  } finally {close();}
 });

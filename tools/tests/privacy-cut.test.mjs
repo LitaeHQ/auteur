@@ -5,7 +5,6 @@ import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync,readdirSync } 
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { api } from '../../mcp/lang/modules/privacy_cut.mjs';
 import { movColor } from '../review-press.mjs';
 
 const ready=['ffmpeg','ffprobe'].every(c=>spawnSync(c,['-version']).status===0);
@@ -151,18 +150,3 @@ test('same-clock MOV retaining one private pixel, an extra audio stream or invis
     assert.equal(sha(reopen(hidden)),sha(reopened),'ordinary reader opens exactly the same visible pixels');
     rejection(dir,spec,hidden,'received-movie-is-not-canonical-even-though-visible-picture-matches',true);
   });
-
-test('fresh public MCP offers only the exact intended redaction schedule, making no privacy or game claim',t=>{
-  const dir=mkdtempSync(join(tmpdir(),'privacy-cut-mcp-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const bridge="import {call,close} from './tools/mcp-call.mjs';const r=await call('run',{code:process.argv[1]});console.log(JSON.stringify(r));close();";
-  const code=api[0].example.replace('return privacyCut.plan','const a=privacyCut.plan')+
-    'return [a.state,a.tracks[0].span,a.policy.borderPx,a.policy.retainAudio,a.filesRead,a.verified,a.gameVerified];';
-  const pipe='privacy-cut-'+process.pid;
-  const r=spawnSync(process.execPath,['--input-type=module','-e',bridge,code],
-    {env:{...process.env,AUTEUR_PIPE:process.platform==='win32'?'\\\\.\\pipe\\'+pipe:join(dir,pipe),
-      AUTEUR_DATA:join(dir,'missing'),AUTEUR_BENCH:'1'},encoding:'utf8',timeout:25000});
-  assert.equal(r.status,0,r.stderr||r.stdout);
-  const result=JSON.parse(r.stdout);
-  assert.equal(!!result.isError,false,JSON.stringify(result));assert.equal(result._meta.requests,0);
-  assert.match(result.content[0].text,/=> \["planned",\[4,19\],2,false,false,null,null\]/);
-});

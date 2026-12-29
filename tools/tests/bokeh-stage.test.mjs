@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/bokeh_stage.mjs';
 
@@ -158,30 +155,4 @@ test('refuse over-budget/unbounded optics; blocked support still emits evidence 
   s.images.push(...Array(10).fill({data:'small',mimeType:'image/jpeg'}));
   const b=tool.render(p2,{one:raw(plate())});
   assert.equal(b.state,'blocked');assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,11);
-});
-
-test('zero-game public MCP aperture workflow renders image and mask with opaque foreground verified by decoded bytes',{timeout:30000},async()=>{
-  const token='offline-bokeh-stage-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'bokehStage.plan'});
-    assert.match(help.content[0].text,/bokehStage\.plan/);
-    const input=fixture({aperture:{blades:3}}),
-      far=plate([[16,12,[255,255,255,255]]],[0,0,0,255]),
-      front=plate([[9,10,[200,20,40,255]]]);
-    const r=await call('run',{code:'const p=bokehStage.plan('+JSON.stringify(input)+');'
-      +' const b=bokehStage.render(p,'+JSON.stringify({far:raw(far),front:raw(front)})+');'
-      +' return {ready:p.state,result:b.state,counts:b.counts,visualConfirmed:b.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(v.ready,'planned');assert.equal(v.result,'rendered');assert.equal(v.counts.opaque,180);assert.equal(v.visualConfirmed,null);
-    const pics=r.content.filter(q=>q.type==='image').map(q=>decode(q.data));
-    assert.equal(pics.length,2);assert.deepEqual(pics[0].pixel(2,3),[200,20,40,255]);
-    assert.ok(pics[0].pixel(9,5)[0]>0);assert.deepEqual(pics[1].pixel(2,3),[228,238,208]);
-  } finally { close(); }
 });

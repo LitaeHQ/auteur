@@ -1,10 +1,7 @@
 // Independent corner projection, wrong-layer controls and real offline MCP.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { install as makeScreen,api } from '../../mcp/lang/modules/screen_stage.mjs';
+import { install as makeScreen } from '../../mcp/lang/modules/screen_stage.mjs';
 import { install as makeSet } from '../../mcp/lang/modules/set_layout.mjs';
 import { axesFromRotation,obbCorners,modelScreenBox } from '../../mcp/lang/modules/spatial.mjs';
 
@@ -146,24 +143,4 @@ test('reports bounded search limits and genuine frame infeasibility without issu
   const duplicate=structuredClone(pair);
   duplicate.assets.wall.box.scale=.5;
   assert.throws(()=>f(duplicate),/UNSCALED/);
-});
-
-test('real disconnected MCP turns a fixed composition into verified offline set and prefab inputs', {timeout:45_000},async()=>{
-  const id='auteur-screen-stage-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.ok((await call('help',{goal:'screenStage.plan'})).content[0].text.includes(api[0].sig));
-    const r=await call('run',{code:'const p=screenStage.plan('+JSON.stringify(example)+');'+
-      'const audit=setLayout.plan(p.spec);const out=setLayout.export(p.spec,{name:"reverse-framing"});'+
-      'return {state:p.state,checked:audit.state,portable:out.state,pivot:out.spec.at,parts:out.spec.parts.length,'+
-      'height:p.subjects.statue.screen.height,visual:p.visualConfirmed,world:p.worldClearance};'});
-    const t=r.content[0].text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);
-    const actual=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(actual,{state:'planned',checked:'planned',portable:'ready',pivot:[0,-9,1],parts:2,height:.335,visual:null,world:null});
-  } finally { close(); }
 });

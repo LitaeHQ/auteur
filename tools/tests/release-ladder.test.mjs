@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join,dirname } from 'node:path';
 import { existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { buildReviewPress } from '../review-press.mjs';
 import { buildReelStitch } from '../reel-stitch.mjs';
 import { encodeStereoPCM16 } from '../render-foley.mjs';
@@ -137,17 +136,4 @@ test('real verified programme produces two fast-start Rec.709 MP4s, exact presen
   assert.equal(no.status,1);assert.match(no.stderr,/programme proof SHA-256 disagrees/);
   assert.ok(!existsSync(join(dir,'failed-proof')));
   const dup=run(dir,q.root,spec);assert.equal(dup.status,1);assert.match(dup.stderr,/fresh release folder/);
-});
-test('real disconnected MCP plans release gates without reading, encoding or publishing files',{timeout:30000},async t=>{
-  const id='auteur-release-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'releaseLadder.plan'});assert.match(h.content[0].text,/one or two portable MP4 deliveries/);
-  const r=await client.call('run',{code:'const p=releaseLadder.plan({format:"auteur.release-ladder/1",programmeKey:"a".repeat(64),'+
-    'proofSha256:"b".repeat(64),renditions:[{id:"screen",width:960,height:540,crf:18,minYPSNR:32,minSSIM:.95,minAudioSNR:18}]});'+
-    'return [p.state,p.checks.decodedLumaPSNREveryFrame,p.filesRead,p.published,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned",true,false,false,null\]/);
 });

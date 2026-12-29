@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/platform_ride.mjs';
 const a=install({GtaError:Error}).globals.platformRide;
 
@@ -94,20 +93,4 @@ test('rejects fake plan, unsupported levels, non-monotone readback, sparse keys,
   const getter=spec();Object.defineProperty(getter,'stage',{get:()=>{throw new Error('must not run');}});
   assert.throws(()=>a.plan(getter),/invalid field/);
   assert.throws(()=>a.plan(new Proxy(spec(),{ownKeys:()=>{throw new Error('must not run');}})),/plain data/);
-});
-
-test('published MCP help and invocation run the transfer and comparisons with zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-platform-pipe-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-platform-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?platform-ride');
-  try{
-    const help=await call('help',{goal:'platformRide.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/platformRide\.plan/);
-    const code='const p=platformRide.plan('+JSON.stringify(spec())+'); const atS=[0,3,6]; return {p,rider:platformRide.at(p,3),audit:platformRide.compare(p,{samples:atS.map(t=>{const s=platformRide.at(p,t);return {atS:t,position:s.position,yawDeg:s.yawDeg,platform:s.platform}})})};';
-    const result=await call('run',{code});
-    assert.equal(result._meta.requests,0);
-    const out=result.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(out,/truncated/i);
-    assert.match(out,/"state":\s*"planned"/);assert.match(out,/"phase":\s*"ride"/);assert.match(out,/"state":\s*"inconclusive"/);
-  }finally{close();}
 });

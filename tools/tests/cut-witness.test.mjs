@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { install } from '../../mcp/lang/modules/coverage.mjs';
 
 const {edit,audit,cutWindows,auditCuts}=install({GtaError:Error}).globals.coverage;
@@ -97,28 +94,4 @@ test('exact boundaries and attachment budget stay explicit', () => {
   assert.equal(r.state,'inconclusive');
   assert.equal(r.cuts.length,11);
   assert.ok(JSON.stringify(r,null,1).length<14000);
-});
-
-test('real disconnected MCP separates in-beat evidence from a bounded edit witness', {timeout:30000}, async()=>{
-  const text = randomUUID();
-  process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\cut-witness-'+text:join(tmpdir(),'cut-witness-'+text);
-  process.env.AUTEUR_DATA = join(tmpdir(),'cut-witness-'+text+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    const ready=await client.call('help',{goal:'coverage.auditCuts'});
-    assert.match(ready.content[0].text,/one uninterrupted 1x take/i);
-    const r=await client.call('run',{code:`
-      const e=coverage.edit(${JSON.stringify(spec)});
-      const clock=${JSON.stringify(clock)}, known=${JSON.stringify(good())};
-      const missing=JSON.parse(JSON.stringify(known)); missing.frames[1].requestedMs=1990;
-      const before=coverage.auditCuts(e,{clock,observation:known});
-      const after=coverage.auditCuts(e,{clock,observation:missing});
-      return [before.state,before.source,before.semanticVerdict,before.cuts.map(c=>c.frameGapMs),
-        after.state,after.cuts.map(c=>c.state),after.frames[1].issue];`});
-    const message=r.content[0].text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["sampled","provided",null,\[180,140\],"inconclusive",\["missing-witness","sampled"\],"request spans beat boundary"\]/);
-  } finally { client.close(); }
 });

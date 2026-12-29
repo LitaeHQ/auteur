@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { install, api } from '../../mcp/lang/modules/aisle.mjs';
+import { install } from '../../mcp/lang/modules/aisle.mjs';
 import { install as layouts } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -192,27 +189,4 @@ test('independent swept polygon separation agrees on 250 deterministic varying a
     if (separate) through++; else blocked++;
   }
   assert.ok(through>20&&blocked>20);
-});
-
-test('public MCP help and disconnected run: repair, recheck, export and reject the stale path', {timeout:45_000},async()=>{
-  const id='auteur-aisle-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    for (const {name,sig} of api) {
-      const help=(await call('help',{goal:name})).content[0].text;
-      assert.ok(help.includes(sig),help.slice(0,500));
-    }
-    const r=await call('run',{code:'const s='+JSON.stringify(stage)+', t='+JSON.stringify(t)+'; '+
-      'const fix=aisle.refit(s,t,[{shelf:[0,.45]}]); const c=aisle.check(fix.spec,t,fix.route.path); '+
-      'const stale=aisle.check(s,t,fix.route.path); const e=setLayout.export(fix.spec,{anchor:"deck",allowEstimates:true}); '+
-      'return {before:aisle.plan(s,t).state, state:fix.state,checked:c.state, original:stale.state,visual:fix.visualConfirmed,parts:e.spec.parts.length};'});
-    const message=r.content[0].text;
-    assert.ok(!r.isError,message);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(message.slice(message.indexOf('=> ')+3,message.lastIndexOf('\n(')));
-    assert.deepEqual(out,{before:'inconclusive',state:'refit',checked:'clear',original:'blocked',visual:null,parts:2});
-  } finally { close(); }
 });

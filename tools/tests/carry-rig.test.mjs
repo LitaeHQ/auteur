@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/carry_rig.mjs';
+import { install } from '../../mcp/lang/modules/carry_rig.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -129,31 +126,4 @@ test('validate author constraints without calling getters or accepting duplicate
   assert.throws(()=>plan(u),/distinct short names/);
   const v=take();v.cast.usher.arms.hand.choices.push('east');
   assert.throws(()=>plan(v),/distinct declared grips/);
-});
-
-test('real disconnected MCP finds the carry contract and exports an exact held pose',async()=>{
-  const key='auteur-carry-rig-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?carry-rig');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content[0].text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'carryRig.plan'});
-    assert.match(h.content[0].text,/Conservative continuous interval checks/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nreturn {choice:p.assignment,at:carryRig.at(p,805.5)};');
-    assert.equal(out.at.atMs,805.5);
-    assert.equal(out.at.hands.length,2);
-    assert.equal(out.choice[0].grip,'west');
-    assert.equal(out.at.runtimeGrip,null);
-  } finally { close(); }
 });

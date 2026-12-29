@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { MODULES } from '../../mcp/lang/modules.mjs';
 import { install as continuity } from '../../mcp/lang/modules/continuity.mjs';
@@ -128,27 +125,4 @@ test('an original continuity take stays its own evidence tier when exported rows
   assert.equal(result.ok,true,result.error);
   assert.deepEqual([...result.value],['observed','simulator','observed','provided']);
   assert.equal(result.calls,0);
-});
-
-test('distinguish a contradiction in independent supplied data from a guessed exchange through real stdio', {timeout:30000}, async()=>{
-  const key='prop-exchange-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    const help=await client.call('help',{goal:'exchange.audit'});
-    assert.match(help.content[0].text,/watchOrFrames/);
-    const bad=readback(); bad[5].poses.case=pose(.23);
-    const r=await client.call('run',{code:`
-      const p=exchange.plan(${JSON.stringify(spec)});
-      const a=exchange.audit(p.spec,${JSON.stringify(readback())},${JSON.stringify(host)});
-      const b=exchange.audit(p.spec,${JSON.stringify(bad)},${JSON.stringify(host)});
-      return [p.state,a.state,a.source,a.phases.map(p=>p.state),a.visualConfirmed,
-        b.state,b.phases[1].counterexample.sample];`});
-    const message=r.content[0].text;
-    assert.equal(!!r.isError,false,message);
-    assert.equal(r._meta.requests,0);
-    assert.match(message,/=> \["planned","observed","provided",\["observed","observed","observed"\],null,"contradicted",5\]/);
-  } finally { client.close(); }
 });

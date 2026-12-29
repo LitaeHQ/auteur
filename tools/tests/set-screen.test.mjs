@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {api,install} from '../../mcp/lang/modules/set_screen.mjs';
+import { install } from '../../mcp/lang/modules/set_screen.mjs';
 import {install as journeyTools} from '../../mcp/lang/modules/set_journey.mjs';
 import {firstTakeArchiveDraft} from '../../mcp/lang/modules/first_take.mjs';
 
@@ -164,24 +164,4 @@ test('real export/check CLI on disk, no overwrite, original-brief replay and rej
     await writeFile(join(output,'amber.east.proxy.png'),Buffer.from('not the emitted PNG'));
     await assert.rejects(exec(process.execPath,[cli,'check',input,output]),x=>x.code===2&&x.stderr.includes('artifact does not match replay'));
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh stdio MCP loads discovery examples and independently routes to standard FirstTake with no addon calls',{timeout:45_000},async()=>{
-  const nonce='auteur-world-screen-'+randomUUID(), b=fixture();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const src='const b='+JSON.stringify(b)+';const p=setScreen.plan(b);const input=setScreen.firstTake(p,"amber");const t=firstTake.rehearse(input,{attach:false});const checked=setScreen.check(b,setScreen.handoff(p));return {shared:p.commonView,shot:t.state,world:t.worldGeometryConfirmed,replay:checked.state,runtime:checked.runtime}';
-    const r=await call('run',{code:src});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      {shared:'east',shot:'accepted-for-offline-review',world:null,replay:'checked',runtime:'blocked'});
-    const demo=await call('run',{code:api.find(x=>x.name==='setScreen.check').example});
-    assert.equal(demo._meta.requests,0);assert.match(demo.content[0].text,/"state": ?"checked"/);
-  }finally{close();}
 });

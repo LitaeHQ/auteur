@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { select, takeSlot } from '../test.mjs';
+import { behindShims, longestFirst, select, takeSlot } from '../test.mjs';
 
 const temp = t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-slots-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
@@ -14,6 +14,17 @@ test('shards share every file out once', () => {
   assert.deepEqual([1, 2, 3].flatMap(k => select(files, [], k + '/3')).sort(), [...files].sort());
   assert.deepEqual(select(files, ['t3', 't10']), [files[3], files[10]]);
   for (const bad of ['0/3', '4/3', '1', 'a/b']) assert.throws(() => select(files, [], bad), /--shard/);
+});
+
+test('a file nobody timed goes first, then the slowest', () => {
+  assert.deepEqual(longestFirst(['a', 'b', 'c', 'd', 'e'], { a: 5, c: 90, d: 5 }), ['b', 'e', 'c', 'a', 'd']);
+});
+
+test('the real program behind a Scoop shim is found; one without a shim is left alone', t => {
+  const dir = temp(t), at = (...f) => path.join(dir, ...f), put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
+  put(at('shims', 'a.exe'), ''); put(at('apps', 'a.exe'), ''); put(at('shims', 'a.shim'), `path = "${at('apps', 'a.exe')}"\r\n`);
+  put(at('bin', 'b.exe'), ''); put(at('shims', 'gone.exe'), ''); put(at('shims', 'gone.shim'), `path = ${at('nowhere', 'gone.exe')}`);
+  assert.deepEqual(behindShims(['a', 'b', 'gone', 'none'], [at('shims'), at('bin')].join(path.delimiter)), [at('apps')]);
 });
 
 test('no more slots than there are, and a freed one is given again', t => {

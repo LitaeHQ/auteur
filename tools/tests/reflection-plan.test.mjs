@@ -119,27 +119,3 @@ test('bounded static results preserve every failed condition without reading acc
   assert.ok(r.candidates.every(x=>x.failed.length===16));
   assert.ok(JSON.stringify(r,null,1).length<13000);
 });
-
-test('MCP: a supplied layout and off-axis mirror produce a new reflection-only shot draft', {timeout:30000}, async()=>{
-  const { call,close }=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'reflection.plan'});
-    assert.match(help.content[0].text,/actual aperture/);
-    const reply=await call('run',{code:[
-      'const layout=setLayout.plan({anchors:{hall:{pos:[0,0,1]}},assets:{art:{model:"practice-bust",source:"model",box:{min:[-.5,-.5,-.5],max:[.5,.5,.5]}}},',
-      'props:{bust:{asset:"art",anchor:"hall",offset:[2,-2,0]}}})',
-      'const p='+JSON.stringify({...spec(),mirror:mirror(1),views:[view('centred'),view('offset',-1.5)]}),
-      'p.subjects={bust:layout.marks.bust.box}',
-      'const r=reflection.plan(p)',
-      'return {mark:layout.state,plan:r.state,chosen:r.chosen,covered:r.inspection.roles[0].reflectedFraction,',
-      'direct:r.inspection.roles[0].directFraction,rejected:r.candidates[0].failed,visibility:r.visibility,executed:r.executed}',
-    ].join('\n')});
-    const message=reply?.content?.find(c=>c.type==='text')?.text;
-    assert.ok(!reply?.isError,message);
-    assert.equal(reply?._meta?.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);
-    assert.deepEqual(JSON.parse(m[1]),{mark:'planned',plan:'planned',chosen:'offset',covered:1,direct:0,
-      rejected:['mirror-only'],visibility:null,executed:false});
-  } finally { close(); }
-});

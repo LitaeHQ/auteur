@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -121,18 +121,4 @@ test('preserves quaternion sign continuity of the exported prop when the authori
   assert.equal(rows.length,12);
   assert.ok(rows.every((f,i)=>i===0||rows[i-1].prop.quatXYZW.reduce((v,n,j)=>v+n*f.prop.quatXYZW[j],0)>.99999));
   assert.equal(P.frame(p,6).motion.spinDegps,0);
-});
-test('real disconnected public MCP returns approved dock and refused reversed grip, with exact rendered proxy',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-prop-custody-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-prop-custody-data-'+randomUUID();process.env.AUTEUR_BENCH=1;
-  const {call,close}=await import('../mcp-call.mjs?prop-custody');
-  try{
-    const h=await call('help',{goal:'propCustody.audit'});assert.match(h.content.map(x=>x.text??'').join('\n'),/propCustody\.audit/);
-    const w=exhibit(),code='const a=storyCasting.audition('+JSON.stringify(w.giver)+'),b=storyCasting.audition('+JSON.stringify(w.receiver)+'); const e=ensembleCue.plan({courier:a,conservator:b},'+JSON.stringify(w.scene)+'); const o='+JSON.stringify(w.prop)+'; const p=propCustody.audit(e,o); const h=propCustody.handoff(p,{fromFrame:8}); const m=propCustody.review(p,{frames:[0,4,8,11],proxy:'+JSON.stringify(w.proxy)+'}); o.sockets.far.quatXYZW=[0,0,0,1];const n=propCustody.audit(e,o);return {state:h.state,dock:h.frames.at(-1).primary,negative:n.reason,after:m.sheetSha256,source:h.evidenceSha256,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"authored"/);assert.match(s,/"dock":\s*"stand"/);assert.match(s,/"negative":\s*"independent-holder-pose-disagrees"/);
-    const im=out.content.filter(c=>c.type==='image');assert.equal(im.length,1);
-    assert.match(s,new RegExp(hash(Buffer.from(im[0].data,'base64'))));
-  }finally{close();}
 });

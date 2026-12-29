@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {crc32,deflateSync} from 'node:zlib';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
@@ -110,35 +110,4 @@ test('public local CLI emits real v2 float32 EXR bytes once, refuses stale proof
   assert.equal(cli(path,join(dir,'stale'),'f'.repeat(64)).status,2);assert.equal(existsSync(join(dir,'stale')),false);
   assert.equal(cli(badpath,join(dir,'bad')).status,2);assert.equal(existsSync(join(dir,'bad')),false);
  }finally{rmSync(dir,{recursive:true,force:true});}
-});
-test('public disconnected discovery, live bytes out as selected grayscale and portable proof',{timeout:45000},async ()=>{
- const look='offline-matte-ledger-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=assemble(),N=assemble('wrong'),prefix='const X='+JSON.stringify(X)+';const p=matteLedger.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- try{
-  const lead=await call('help',{goal:'Pack these supplied named object ID coverage masks into a Cryptomatte EXR without dropping overlapping ranks.'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/matteLedger\.schema.*matteLedger\.plan/);
-  const a=await send(prefix+'return {state:p.state,mask:matteLedger.mask(p,13,["Café/Sign"])};');
-  assert.equal(a.value.state,'cryptomatte_ready');assert.equal(a.images.length,1);
-  assert.equal(sha(Buffer.from(a.images[0].data,'base64')),a.value.mask.sha256);
-  const row=(await send(prefix+'return matteLedger.inspect(p,13);')).value,bad=(await send('return matteLedger.inspect(matteLedger.plan('+JSON.stringify(N)+'),13);')).value;
-  assert.equal(row.frame,13);assert.equal(row.stats.pixels,X.viewport[0]*X.viewport[1]);assert.equal(row.stats.rankPixelOverflow,0);
-  assert.notDeepEqual(row.witnesses,bad.witnesses);
-  const f=await send('const n=matteLedger.plan('+JSON.stringify(N)+');const im=matteLedger.mask(n,13,["Café/Sign"]);return {state:n.state,out:im.state,file:matteLedger.handoff(n).state};');
-  assert.deepEqual(f.value,{state:'matte_ledger_refused',out:'blocked',file:'blocked'});assert.equal(f.images.length,0);
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return matteLedger.wirePage(p,{offset:'+o+',length:1400});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts),doc=JSON.parse(bytes);assert.equal(sha(bytes),r.sha256);
-  assert.equal(doc.assets[1].sha256,a.value.mask.sourceExrSha256);
-  assert.equal((await send(prefix+'return matteLedger.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

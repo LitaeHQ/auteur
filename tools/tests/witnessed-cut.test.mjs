@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/witnessed_cut.mjs';
 import {witnessTake} from '../witness-take.mjs';
 import {encodeStereoPCM16} from '../render-foley.mjs';
@@ -111,16 +111,4 @@ test('stale proof, rescued partial trim and VFR source cannot produce a native r
   const v=await fixture(d,{irregular:true});assert.ok(v.proof.windows[2].rows[0].pts!==v.proof.windows[2].rows[0].frame*1000);bad=cli(d,v.args,'--out','vfr');
   assert.equal(bad.status,1,bad.stdout+bad.stderr);assert.match(bad.stderr,/frame rate|variable|irregular|source clock/i);
   assert.ok(!existsSync(join(d,'vfr')));
-});
-test('fresh public MCP exposes exact source ownership without byte access', {timeout:30000},async t=>{
-  const n='offline-witnessed-cut-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const q={format:'auteur.witnessed-cut/1',title:'Local original',revision:'r1',witness:makeReview('original.mov','a'.repeat(64),false,clipRange(false)),
-    witnessSha256:'b'.repeat(64),from:2,to:26,encoding:'full-rgb',transfer:'srgb',rate:'24/1',sound:{file:'source.wav',sha256:'c'.repeat(64)}};
-  const find=await call('find',{kind:'api',query:'witnessed cut',limit:4});assert.match(find.content[0].text,/witnessedCut\.plan/);
-  const help=await call('help',{goal:'Use my Take Witness report for a native trim with independently supplied audio.'});
-  assert.match(help.content[0].text,/witnessedCut\.plan/);
-  const r=await call('run',{code:'return witnessedCut.plan('+JSON.stringify(q)+');'});
-  assert.equal(r._meta.requests,0);assert.equal(!!r.isError,false,r.content[0].text);assert.match(r.content[0].text,/"filesRead":\s*false/);
 });

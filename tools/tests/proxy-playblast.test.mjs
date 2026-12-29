@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { crc32,inflateSync } from 'node:zlib';
 import { install as rigInstall } from '../../mcp/lang/modules/rig.mjs';
 import { install } from '../../mcp/lang/modules/playblast.mjs';
@@ -141,47 +138,4 @@ test('refuse forged or unsupported inputs before attaching an image',()=>{
   assert.throws(()=>render({...spec,boxes,frames:[{atS:2},{atS:1}]}),/nondecreasing/);
   assert.throws(()=>render({...spec,boxes,frames:[{atS:0,poses:{other:{pos:[0,0,1]}}}]}),/static boxes/);
   assert.equal(s.images.length,0);
-});
-
-test('real disconnected MCP sends one labelled PNG with zero game requests',{timeout:30000},async()=>{
-  const n='playblast-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-absent');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  try {
-    assert.match((await client.call('help',{goal:'playblast.sheet'})).content[0].text,/wholly offline|Offline|Depth-order/);
-    const input={...spec,focus:['door'],boxes:{door:box([0,0,1],'#c0f1b3')}};
-    const q=await client.call('run',{code:`
-      const p=playblast.sheet(${JSON.stringify(input)});
-      let refused=false;
-      try {capture.colourChange({before:p,after:p,target:[0,0,.4,1],control:[.6,0,1,1],colour:"pink"});}
-      catch(e) {refused=e.message.includes("original capture.observe");}
-      return [p.state,p.source,p.image,p.visualConfirmed,p.frames[0].stats[0][1]>0,refused];
-    `});
-    const message=q.content.find(c=>c.type==='text').text;
-    assert.equal(!!q.isError,false,message);
-    assert.equal(q._meta.requests,0);
-    assert.match(message,/=> \["proxy_rendered","supplied-proxy",1,null,true,true\]/);
-    const pictures=q.content.filter(c=>c.type==='image');
-    assert.equal(pictures.length,1);
-    assert.equal(pictures[0].mimeType,'image/png');
-    assert.match(decoded(pictures[0]).marker,/NOT GAME CAPTURE/);
-    const rig={anchor:{origin:[0,0,0]},parts:{gate:{model:'gate_fake',offset:[3,0,0],
-      box:{min:[-.75,-.1,0],max:[.75,.1,1.5]},joint:{kind:'hinge',axis:[0,0,1],pivot:[0,0,0]}}},
-      keys:[{at:0,values:{gate:0}},{at:2,values:{gate:90}}]};
-    const multi=await client.call('run',{code:`
-      const rig=${JSON.stringify(rig)};
-      const shot=rigShot.plan({rig,lead:"gate",stations:[0,2],
-        camera:{offsets:[[0,-4,1]],lenses:[40],minHeight:0,maxSpeedMps:30,maxTurnDegSec:350}});
-      const frames=[0,1,2].map(atS=>({atS,view:rigShot.frame(shot,atS).view}));
-      const p=playblast.sheet({rig,width:128,height:72,frames,focus:["gate"]});
-      return [shot.state,shot.blocked.stage,p.source,p.image,
-        p.frames.map(f=>f.stats[0][1]>0),p.visualConfirmed];
-    `});
-    const meta=multi.content.find(c=>c.type==='text').text;
-    assert.equal(!!multi.isError,false,meta);
-    assert.equal(multi._meta.requests,0);
-    assert.match(meta,/=> \["blocked","true-rig-screening","supplied-proxy",1,\[true,true,true\],null\]/);
-    assert.equal(multi.content.filter(c=>c.type==='image').length,1);
-  } finally {client.close();}
 });

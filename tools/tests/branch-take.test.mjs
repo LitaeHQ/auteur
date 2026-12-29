@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -9,7 +8,6 @@ import {install as casting} from '../../mcp/lang/modules/story_casting.mjs';
 import {install as play} from '../../mcp/lang/modules/playblast.mjs';
 import {install as branch} from '../../mcp/lang/modules/branch_take.mjs';
 import {rehearsal} from './fixtures/branch-take.mjs';
-const sha=x=>createHash('sha256').update(x).digest('hex');
 function make(opt,edit){
   const globals={},s={images:[]};for(const fn of [stage,pose,bridge,transfer,casting,play,branch])
     Object.assign(globals,fn({globals,s,GtaError:Error}).globals);
@@ -116,30 +114,4 @@ test('rejects fake plan handles, getters, and missing phase samples without rend
   const p=T.plan(m,b,q);
   assert.equal(T.inspect(p,{branch:'left',trial:0}).reason,'alternate-frame-or-custody-unavailable');
   assert.equal(images.length,0);
-});
-test('actual disconnected MCP keeps the same supplied view for left, right, and failed phase',async()=>{
-  const old=Object.fromEntries(['AUTEUR_PIPE','AUTEUR_DATA','AUTEUR_BENCH'].map(k=>[k,process.env[k]]));
-  process.env.AUTEUR_PIPE='absent-branch-take-'+randomUUID();process.env.AUTEUR_DATA='/tmp/absent-branch-take-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?branch-disconnected-v1');
-  try{
-    const b=JSON.stringify(rehearsal()),r=await call('run',{code:`const x=${b};
-const m=storyCasting.audition(x.master),l=storyCasting.audition(x.left),r=storyCasting.audition(x.right);
-const p=branchTake.plan(m,{left:l,right:r},x.brief);
-if(p.state!=="rehearsed")return p;
-const a=branchTake.review(p,{branch:"left",frames:[3,8,16]}),d=branchTake.review(p,{branch:"right",frames:[3,9,16]});
-const z=branchTake.review(p,{branch:"left",trial:0,reviewFailed:true,frames:[3,8,16]});
-const h=branchTake.handoff(p,{branch:"left",limit:1});
-return JSON.stringify({state:p.state,counts:h.verification,a:{state:a.state,hash:a.sheetSha256,tiles:a.tiles},d:{state:d.state,hash:d.sheetSha256},z:{state:z.state,hash:z.sheetSha256},proof:h.keysSha256});`});
-    assert.equal(r._meta.requests,0);
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(msg.startsWith('=> '),msg);assert.doesNotMatch(msg,/truncated/);
-    const p=JSON.parse(JSON.parse(msg.slice(3,msg.lastIndexOf('\n('))));
-    assert.equal(p.state,'rehearsed');assert.equal(p.a.state,'rehearsed-branch-review');assert.equal(p.z.state,'refused-branch-review');
-    assert.equal(new Set([p.a.hash,p.d.hash,p.z.hash]).size,3);
-    const images=r.content.filter(c=>c.type==='image');assert.equal(images.length,3);
-    for(const [i,v] of [p.a,p.d,p.z].entries()){
-      assert.equal(images[i].mimeType,'image/png');assert.equal(sha(Buffer.from(images[i].data,'base64')),v.hash);
-    }
-    assert.equal(p.a.tiles[1].frame,8);assert.equal(p.counts.seamReads,4);
-  }finally{close();for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });

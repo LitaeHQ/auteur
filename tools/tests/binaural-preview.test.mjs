@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/binaural_preview.mjs';
 import { renderBinauralPreview } from '../render-binaural-preview.mjs';
 
@@ -121,18 +121,4 @@ test('CLI makes real 48 kHz stereo; external FFmpeg recovers moving-ear timing r
   assert.equal(at(emission[1]+3,0),at(3,1));assert.equal(at(emission[1]+9,1),at(9,0));
   assert.equal(at(emission[2]+10,1),at(10,0));
   assert.equal(at(2,1),0);assert.equal(at(emission[1]+2,0),0);
-});
-
-test('real disconnected MCP samples a moving listening perspective with zero game requests',{timeout:30_000},async t=>{
-  const id='auteur-binaural-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'binauralPreview.plan'})).content[0].text,/direction-indexed horizontal per-ear FIR/);
-  const r=await client.call('run',{code:'const p=binauralPreview.plan('+JSON.stringify(scene())+'); const a=binauralPreview.at(p,[0,300,550]);'+
-    'return [p.state,a.rows.map(x=>x.sources[0].interauralDelaySamples),a.hearingVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",\[6,0,-6\],null\]/);
 });

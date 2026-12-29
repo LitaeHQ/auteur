@@ -4,7 +4,7 @@ import {mkdtempSync,writeFileSync,readFileSync,readdirSync,existsSync,rmSync} fr
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/screening_window.mjs';
 import {buildReviewPress} from '../review-press.mjs';
 import {encodeStereoPCM16} from '../render-foley.mjs';
@@ -85,16 +85,4 @@ test('new asset-only share folder has exact output pixels, default track omissio
   writeFileSync(join(v.path,'share','original-media.tar'),'not for sharing');
   const tampered=cli(d,s,'--verify','view-only');assert.equal(tampered.r.status,1);assert.match(tampered.r.stderr,/unexpected assets/);
   assert.equal(sha(readFileSync(join(d,archive.file))),archive.archiveSha256);
-});
-test('public supplied screening route is discoverable without contacting game or opening archive',{timeout:30000},async t=>{
-  const n='offline-screening-window-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const goal='Extract a view-only screening copy of one approved window from our review archive, no source takes.';
-  const h=await call('help',{goal});assert.equal(h._meta.requests,0);assert.match(h.content[0].text,/^Offline production leads/);assert.match(h.content[0].text,/screeningWindow\.plan/);
-  const a=await call('help',{scope:'supplied',goal,sources:['review-archive']});
-  assert.equal(a._meta.requests,0);const v=JSON.parse(a.content[0].text);assert.equal(v.stages[0].route.method,'screeningWindow.plan');
-  assert.deepEqual(v.stages[0].route.missing,['approved-screening-window']);assert.equal(v.filesRead,false);
-  const r=await call('run',{code:'return screeningWindow.plan('+JSON.stringify(spec())+');'});
-  assert.equal(r._meta.requests,0);assert.ok(!r.isError,r.content[0].text);assert.match(r.content[0].text,/"filesRead":\s*false/);
 });

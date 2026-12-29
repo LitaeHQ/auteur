@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/set_portfolio.mjs';
+import { install } from '../../mcp/lang/modules/set_portfolio.mjs';
 import {install as makeJourney} from '../../mcp/lang/modules/set_journey.mjs';
 
 const host=install({GtaError:Error}),{setPortfolio:f}=host.globals;
@@ -256,29 +256,4 @@ test('local variant artifact export shows the exact unaffected bytes after remea
     assert.equal(j.check(exactBrief,exactPlacement).state,'checked');
     await assert.rejects(exec(process.execPath,[cli,brief,B]),/already exists/);
   }finally{await rm(root,{recursive:true,force:true});}
-});
-
-test('real disconnected public workflow compares, remeasures and preserves an exact unaffected handoff with no addon calls',{timeout:45_000},async()=>{
-  const id='auteur-set-portfolio-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const b=fixture(),packet=update(f.plan(b),b);
-    const p=await call('run',{code:'const b='+JSON.stringify(b)+',u='+JSON.stringify(packet)+';const p=setPortfolio.plan(b);'+
-      'const q=setPortfolio.remeasure(p,u);const before=setPortfolio.handoff(p,"blue"),after=setPortfolio.handoff(q,"blue");'+
-      'const check=setJourney.check(setPortfolio.scope(q,"amber"),setPortfolio.handoff(q,"amber"));'+
-      'return {mode:q.state,repair:q.variants[0].repair,replay:q.replayed,reuse:q.reused,unchanged:before.sha256===after.sha256,check:check.state,'+
-      'version:after.format,runtime:q.runtime,visual:q.visualConfirmed};'});
-    const msg=p.content.find(x=>x.type==='text')?.text??'';
-    assert.ok(!p.isError,msg);
-    assert.equal(p._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'compared',repair:'south',replay:['amber'],reuse:['blue'],unchanged:true,
-      version:'auteur.set-placement/1',runtime:'blocked',visual:null,check:'checked'});
-  }finally{close();}
 });

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/spline_ribbon.mjs';
+import { install } from '../../mcp/lang/modules/spline_ribbon.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.splineRibbon, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -178,23 +178,4 @@ test('headless Blender independently inspects a genuinely warped native thick ri
     catch(e){if(e.code==='ENOENT'){t.skip('Blender not installed; raw OBJ dimensions and UVs independently checked');return;}throw e;}
     assert.match(r.stdout,/SPLINE_NATIVE 188 372 0\.1256251 28/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-
-test('fresh public MCP discovers, authors, probes, pages, verifies and refuses a truly intersecting virtual guide without add-on requests',{timeout:45000},async()=>{
-  const nonce='spline-ribbon-offline-'+randomUUID(),s=brief(),m=cubic(s.segments[0],.5);
-  const hidden={id:'hidden',min:m.map(x=>x-.01),max:m.map(x=>x+.01),clearanceM:.02};
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const a of api)assert.ok((await call('help',{goal:a.name})).content[0].text.includes(a.sig));
-    const run='const s='+JSON.stringify(s)+';const hidden='+JSON.stringify(hidden)+';const p=splineRibbon.plan(s);const k=splineRibbon.ring(p,0);const q=splineRibbon.page(p,{length:128});const ok=splineRibbon.check(s,p.manifest);const no=splineRibbon.plan({...s,keepOut:[...s.keepOut,hidden]});return {state:p.state,rings:p.rings,start:k.centerM,clear:p.keepOut.every(x=>x.lowerMarginM>0),page:q.next,check:ok.state,refusal:no.reason,live:p.visualConfirmed};';
-    const r=await call('run',{code:run});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.deepEqual(JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),{state:'authored',rings:47,start:[0,0,1],clear:true,page:128,check:'reproduced',refusal:'guide_enters_reserved_region',live:null});
-    for(const a of api){
-      const e=await call('run',{code:a.example});assert.equal(e._meta.requests,0);assert.equal(e.isError??false,false,JSON.stringify(e));
-    }
-  }finally{close();}
 });

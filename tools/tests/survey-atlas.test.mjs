@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/survey_atlas.mjs';
 import {install as worldInstall} from '../../mcp/lang/modules/survey.mjs';
 
@@ -120,31 +117,4 @@ test('accepts structurally genuine world.survey output from a deterministic prov
   assert.equal(a.counts.completePages,1);
   assert.equal(tool.find(a,{kind:'object'}).rows[0].id,'prop:1');
   assert.equal(tool.area(a,[p('set',[5,0,3],['object'])]).rows[0].scope[0].status,'sampled_reported_complete');
-});
-
-test('public disconnected workflow indexes, checks gaps, retains identity cautions and plans bounded surveys',{timeout:30000},async()=>{
-  const token='offline-survey-atlas-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'surveyAtlas.build'});
-    assert.match(help.content[0].text,/surveyAtlas\.build/);
-    const input=[makeSurvey(1000,{nearby:[n(2,'object',[4,0,0],'prop:1')]}),
-      makeSurvey(2000,{center:[1,0,0],nearby:[n(2,'object',[4,0,0],'prop:1')]})];
-    const main=[p('old',[4,0,0],['object']),p('new',[15,0,0],['object'])];
-    const r=await call('run',{code:'const m=surveyAtlas.build('+JSON.stringify(input)+');'
-      +' const a=surveyAtlas.area(m,'+JSON.stringify(main)+');'
-      +' const f=surveyAtlas.find(m,{kind:"object"});'
-      +' const p=surveyAtlas.plan(m,'+JSON.stringify({points:main,centers:[center('next',16)],radius:5})+');'
-      +' return {rows:a.counts,id:f.rows[0].identity,plan:p.suggested[0].query,live:a.liveConfirmed,absence:p.absenceProven};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(v.rows,{sampled_reported_complete:1,sampled_partial:0,aged:0,not_sampled:1});
-    assert.equal(v.id,'repeated_ledger_handle');assert.deepEqual(v.plan,{center:[16,0,0],radius:5,limit:8,kinds:'objects'});
-    assert.equal(v.live,null);assert.equal(v.absence,false);
-  } finally { close(); }
 });

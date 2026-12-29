@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/gait_join.mjs';
+import { install } from '../../mcp/lang/modules/gait_join.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -131,31 +129,4 @@ test('copied reports and display edits cannot falsify the original registration'
   const z=scene();Object.defineProperty(z.before.left,'holds',{get(){ran=true;}});
   assert.throws(()=>plan(z),/plain values/);
   assert.equal(ran,false);
-});
-
-test('real disconnected MCP splices an independently registered gait and reports zero addon calls',async()=>{
-  const key='auteur-gait-join-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?gait-join');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'gaitJoin.plan'});
-    assert.match(h.content[0].text,/shared planted foot/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[0].example.replace('return p','')+
-      '\nreturn {score:p,inside:gaitJoin.at(p,825)};');
-    assert.equal(out.score.state,'planned');
-    assert.equal(out.inside.feet.left.planted,true);
-    assert.deepEqual(out.inside.feet.left.pos,[0,0,0]);
-    assert.equal(out.inside.worldBalance,null);
-  } finally { close(); }
 });

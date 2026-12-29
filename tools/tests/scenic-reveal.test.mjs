@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {api,install} from '../../mcp/lang/modules/scenic_reveal.mjs';
+import { install } from '../../mcp/lang/modules/scenic_reveal.mjs';
 
 const engine=install({GtaError:Error}), U=engine.globals.scenicReveal;
 const exec=promisify(execFile), sha=b=>createHash('sha256').update(b).digest('hex');
@@ -177,23 +177,4 @@ test('real CLI keeps the exact watertight mesh and proof, rejects substituted by
     await writeFile(join(out,'reveal.obj'),'not the staged mesh');
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh disconnected public MCP discovers, checks layered opening and refuses a hidden virtual lip without addon requests',{timeout:45000},async()=>{
-  const nonce='auteur-offline-reveal-'+randomUUID(),q=fixture();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const q='+JSON.stringify(q)+';const p=scenicReveal.plan(q);const g=scenicReveal.gauge(p,"fullPass");const c=scenicReveal.check(q,scenicReveal.handoff(p));q.gauges.fullPass.rect=[-1.65,.29,1.65,1.55];const b=scenicReveal.plan(q);return {state:p.state,lip:g.gauge.throat.layer,check:c.state,blocked:b.reason,front:b.gauges.find(x=>x.name==="frontFace").passes,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      {state:'planned',lip:'recessed',check:'checked',blocked:'depthGaugeBlocked',front:true,runtime:'blocked'});
-    const d=await call('run',{code:api.find(x=>x.name==='scenicReveal.check').example});
-    assert.equal(d._meta.requests,0);assert.match(d.content[0].text,/"state": ?"checked"/);
-  }finally{close();}
 });

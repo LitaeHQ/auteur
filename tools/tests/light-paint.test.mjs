@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {crc32,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/light_paint.mjs';
 
@@ -139,33 +136,4 @@ test('sample and attachment limits refuse cleanly; malformed inputs cannot execu
   assert.equal(ran,0);
   assert.throws(()=>tool.plan({...spec,blockers:{inside:{min:[-1,-1,1],max:[1,1,2]}}}),/inside/);
   assert.throws(()=>tool.render({...p}),/original/);
-});
-
-test('public disconnected MCP attaches an actual exposure preview after precise interval review',{timeout:30000},async()=>{
-  const token='offline-light-paint-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'lightPaint.plan'});
-    assert.match(help.content[0].text,/lightPaint\.plan/);
-    const r=await call('run',{code:`
-const s=${JSON.stringify(spec)},p=lightPaint.plan(s);
-return {check:lightPaint.inspect(p,{track:"stroke"}), render:lightPaint.render(p,{width:192,height:108})};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(v.check.windows.map(q=>q.type),['visible','occluded','visible']);
-    assert.equal(v.render.byTrack.stroke.visibleS,1.64);
-    assert.equal(v.render.visualConfirmed,null);
-    const imgs=r.content.filter(v=>v.type==='image');
-    assert.equal(imgs.length,1);
-    const photo=image(imgs[0].data);
-    assert.deepEqual(photo.pixel(96,54),[13,16,23]);
-    assert.ok(photo.pixel(72,54)[0]>60);
-  } finally { close(); }
 });

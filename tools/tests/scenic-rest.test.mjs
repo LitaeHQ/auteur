@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api,install } from '../../mcp/lang/modules/scenic_rest.mjs';
+import { install } from '../../mcp/lang/modules/scenic_rest.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -169,25 +166,4 @@ test('rotated, individually posed supports retain the same measured patch areas 
   assert.equal(c.ok,true);
   assert.ok(Math.abs(c.balanceMarginM-a.screen.balanceMarginM)<1e-7);
   assert.notDeepEqual(c.worldFootprint,a.screen.worldFootprint);
-});
-
-test('real disconnected MCP discovers fit, rechecks both contacts and exports only the addition',{timeout:45_000},async()=>{
-  const id='auteur-scenic-rest-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const s='+JSON.stringify(layout)+',b='+JSON.stringify(brief)+';\n'+
-      'const p=scenicRest.plan(s,b),c=scenicRest.check(p.spec,b); const e=setLayout.export(p.pieceSpec,{anchor:"deck"});'+
-      'return {mode:p.state,rechecked:c.state,contacts:c.supportCount,margin:Math.round(c.balanceMarginM*100),parts:e.spec.parts.length,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'screened',rechecked:'screened',contacts:2,margin:30,parts:1,visual:null});
-  }finally{close();}
 });

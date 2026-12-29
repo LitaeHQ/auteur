@@ -1,9 +1,6 @@
 // Independent thin-lens oracle and no-game MCP integration for authoring a rack focus.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {install} from '../../mcp/lang/modules/focus_design.mjs';
 
 const focus=install({GtaError:Error}).globals.focus;
@@ -176,40 +173,4 @@ test('bounded sampled oracle catches incorrect interval feasibility across rando
     }
   }
   assert.ok(nyes>10&&nno>10);
-});
-
-test('real disconnected MCP turns a setLayout drawing into a rack without making a game request',async()=>{
-  const slot='auteur-focus-design-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+slot:join(tmpdir(),slot);
-  process.env.AUTEUR_DATA=join(tmpdir(),slot+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const r=await call('run',{code:`
-      const stage=setLayout.plan({anchors:{stage:{pos:[0,0,0]}},
-        assets:{engraving:{label:"mock exhibition plaque",source:"placeholder",box:{min:[-.35,-.02,0],max:[.35,.02,.4]}},
-          model:{label:"mock glass bird",source:"placeholder",box:{min:[-.45,-.2,0],max:[.45,.2,.9]}}},
-        props:{plate:{asset:"engraving",anchor:"stage",offset:[-.5,2,0],yawDeg:10},
-          exhibit:{asset:"model",anchor:"stage",offset:[.7,7,0],yawDeg:24}}});
-      const p=focus.plan({durationS:5,camera:{pos:[0,0,1.6],target:[0,1,1.6]},
-        lens:{focalMm:55,fNumbers:[8,2.8],minM:1,maxM:15,maxPullPerS:.22,startM:2},
-        subjects:{plate:stage.marks.plate.box,exhibit:stage.marks.exhibit.box},
-        beats:[{id:"plate",fromS:0,toS:1,goals:{plate:{maxBlurUm:24},exhibit:{minBlurUm:150}}},
-          {id:"exhibit",fromS:3,toS:5,goals:{plate:{minBlurUm:150},exhibit:{maxBlurUm:24}}}]});
-      return {p,projection:focus.sample(p,[0,2,5])};
-    `});
-    const msg=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(msg);
-    assert.ok(m,msg);
-    const a=JSON.parse(m[1]);
-    assert.equal(a.p.state,'planned');
-    assert.equal(a.p.fNumber,2.8);
-    assert.equal(a.p.candidates[0].state,'blocked');
-    assert.equal(a.p.visualConfirmed,null);
-    assert.equal(a.projection.frames[1].active.length,0);
-    assert.ok(a.projection.frames[0].roles.find(x=>x.role==='plate').maxBlurUm<=24,msg);
-    assert.ok(a.projection.frames[2].roles.find(x=>x.role==='plate').minBlurUm>=150,msg);
-  } finally {close();}
 });

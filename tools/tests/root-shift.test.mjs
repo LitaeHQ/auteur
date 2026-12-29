@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/root_shift.mjs';
 import {install as installLimb} from '../../mcp/lang/modules/limb_design.mjs';
 const a=install({GtaError:Error}).globals.rootShift,l=installLimb({GtaError:Error}).globals.limb;
@@ -80,21 +79,4 @@ test('does not silently drop body keys to fit the downstream limb track limit',(
   const p=a.plan(s);assert.equal(p.state,'planned');const q=a.track(p);
   assert.equal(q.limbCompatible,false);assert.equal(q.limbPlan,null);
   assert.equal(q.bodyTrack.keys.length,p.keysS.length);assert.ok(p.keysS.length>12);
-});
-
-test('public MCP help and disconnected plan-to-limb interoperability use zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-root-shift-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-root-shift-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?root-shift');
-  try{
-    const help=await call('help',{goal:'rootShift.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/rootShift\.plan/);
-    const code='const p=rootShift.plan('+JSON.stringify(spec())+'); const x=limb.plan(rootShift.track(p).limbPlan); return {state:p.state,at:rootShift.at(p,.8),ref:x.state};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"ref":\s*"planned"/);
-    assert.match(s,/"runtimeContact":\s*null/);
-  }finally{close();}
 });

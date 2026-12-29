@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/score_sync.mjs';
 import { install as makeEdit } from '../../mcp/lang/modules/edit_time.mjs';
 import { exportScoreMidi } from '../export-score-midi.mjs';
@@ -188,20 +188,4 @@ test('real CLI writes MIDI once; Java Sound independently parses duration, meter
   assert.ok(rows.includes('1 0 CHANNEL 192 0 4 0'));
   assert.ok(rows.includes('2 5760 CHANNEL 144 9 36 99'));
   assert.ok(!rows.some(r=>r.startsWith('2 0 CHANNEL 192')));
-});
-
-test('real disconnected MCP re-spots supplied edit then exposes deterministic editable MIDI with no game requests',{timeout:30000},async t=>{
-  const id='auteur-score-sync-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'scoreSync.plan'})).content[0].text,/editable MIDI tempo map/);
-  const r=await client.call('run',{code:
-    'const p = editTime.plan('+JSON.stringify(picture(48))+'); const s = scoreSync.forEdit(p,'+JSON.stringify(spotted())+'); '+
-    'const m=scoreSync.midi(s);return [s.state,s.checks[0].errorUs,m.state,m.sha256,m.musicalTimingVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  const h=exportScoreMidi({edit:picture(48),score:spotted()}).report.sha256;
-  assert.ok(txt.includes('=> ["planned",0,"encoded","'+h+'",null]'),txt);
 });

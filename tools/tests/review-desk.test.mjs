@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { buildReviewPress } from '../review-press.mjs';
 import { packDeliveryBag } from '../pack-delivery-bag.mjs';
 import { readReviewBag,sha } from '../read-review-bag.mjs';
@@ -138,18 +137,4 @@ test('repackaging a mismatched native trim, original frame or mix does not make 
     by['edit-mix.wav'][44]^=32;
   });
   refuse(wrongMix,/decoded review PCM does not match/);
-});
-
-test('disconnected MCP sets recipient digest and gates, but never claims it saw an archive',{timeout:30000},async t=>{
-  const id='auteur-desk-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'reviewDesk.plan'})).content[0].text,/independently obtained Review Press archive digest/);
-  const r=await client.call('run',{code:'const p=reviewDesk.plan({format:"auteur.review-desk/1",archiveSha256:"a".repeat(64),requireOtio:true});'+
-    'return [p.state,p.checks.openTimelineIO,p.filesRead,p.verified,p.gameVerified];'});
-  assert.equal(r._meta.requests,0);
-  assert.equal(!!r.isError,false,r.content[0].text);
-  assert.match(r.content[0].text,/=> \["planned","required",false,null,null\]/);
 });

@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import test from 'node:test';
-import {api,install} from '../../mcp/lang/modules/set_tolerance.mjs';
+import { install } from '../../mcp/lang/modules/set_tolerance.mjs';
 const {setTolerance:t}=install({GtaError:Error}).globals;
 const approx=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
 const basic=()=>({
@@ -163,25 +160,4 @@ test('invalid uncertainty, collateral targets, and a nominally overconstrained b
   assert.throws(()=>t.probe(a,{...b,roles:{left:{yawDeg:2}}},{roles:{left:{yawDeg:2.1}}}),/exceeds/);
   assert.throws(()=>t.probe(a,b,{roles:{right:{yawDeg:1}}}),/unknown independent error role/);
   assert.equal(t.fit(a,{...b,clearanceM:.4}).reason,'nominalBudget');
-});
-
-test('real disconnected MCP certifies a repaired budget and produces an actual counterexample only on the supplied probe',{timeout:45_000},async()=>{
-  const id='auteur-set-tolerance-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const p=await call('run',{code:'const s='+JSON.stringify(basic())+';const b={anchor:"deck",roles:{left:{translationM:[.2,0,0]},right:{translationM:[.2,0,0]}}};'+
-      'const a=setTolerance.audit(s,b);const f=setTolerance.fit(s,b);const q=setTolerance.probe(s,b,{roles:{left:{translationM:[.2,0,0]},right:{translationM:[-.2,0,0]}}});'+
-      'return {mode:a.state,ppm:f.factorPPM,fit:f.certificate,counterexample:q.state,gap:q.critical[0].observedM,visual:a.visualConfirmed};'});
-    const msg=p.content[0].text;
-    assert.ok(!p.isError,msg);
-    assert.equal(p._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'unproven',ppm:500000,fit:true,counterexample:'counterexample',gap:-.1,visual:null});
-  }finally{close();}
 });

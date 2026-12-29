@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { install as block } from '../../mcp/lang/modules/blocking.mjs';
 import { install as solver } from '../../mcp/lang/modules/blocking_solver.mjs';
 
@@ -98,26 +95,4 @@ test('strict expressions, actor references and shape bounds reject unsupported i
     {...input,spacing:[...input.spacing,{roles:['guest','host'],minM:2}]},
     {...input,aisles:[{from:[0,0],to:[0,0],widthM:1}]},
   ]) assert.throws(()=>solveMarks(s),/blocking.solveMarks/);
-});
-
-test('real disconnected MCP produces a canonical blocking spec with zero addon requests',{timeout:15000},async()=>{
-  const endpoint='auteur-marks-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+endpoint:join(tmpdir(),endpoint);
-  process.env.AUTEUR_DATA=join(tmpdir(),endpoint+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    assert.match((await call('help',{goal:'blocking.solveMarks'})).content[0].text,/blocking\.solveMarks/);
-    const r=await call('run',{code:`
-      const p=blocking.solveMarks(${JSON.stringify(input)});
-      return {ready:blocking.plan(p.choices[0].spec).ok,fit:p.choices[0].assignment,
-        executed:p.executed,visualConfirmed:p.visualConfirmed};
-    `});
-    const text=r.content[0].text;
-    assert.equal(!!r.isError,false,text);
-    assert.equal(r._meta.requests,0);
-    assert.deepEqual(JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n('))),{
-      ready:true,fit:{guest:'right',host:'left',usher:'wing'},executed:false,visualConfirmed:null,
-    });
-  } finally { close(); }
 });

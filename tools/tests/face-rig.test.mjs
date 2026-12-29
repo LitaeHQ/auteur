@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/face_rig.mjs';
 const a=install({GtaError:Error}).globals.faceRig;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -131,21 +130,4 @@ test('solves 24 generated coupled signed rigs with authored feasible witnesses',
       assert.ok(measured>=lo-1e-6&&measured<=hi+1e-6);
     }
   }
-});
-
-test('public MCP help and disconnected run solve a protected expression with zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-face-rig-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-face-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?face-rig');
-  try{
-    const help=await call('help',{goal:'faceRig.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/faceRig\.plan/);
-    const code='const p=faceRig.plan('+JSON.stringify(reaction())+'); return {p,frame:faceRig.at(p,1),exported:faceRig.curve(p,{fromS:.5,toS:1.5})};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"lipGap":\s*0\.12/);
-    assert.match(s,/"interpolation":\s*"linear"/);assert.match(s,/"visualConfirmed":\s*null/);
-  }finally{close();}
 });

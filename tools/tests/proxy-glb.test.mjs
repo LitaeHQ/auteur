@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/proxy_glb.mjs';
 import { exportProxyGlb } from '../export-proxy-glb.mjs';
 
@@ -161,23 +161,4 @@ test('real CLI writes exclusively, and headless Blender imports the actual 3D as
   p.first.forEach((v,i)=>approx(v,[1,2,3][i],1e-5));
   p.last.forEach((v,i)=>approx(v,[3,4,5][i],1e-5));
   p.cameraForward.forEach((v,i)=>approx(v,[0,4/Math.sqrt(17),1/Math.sqrt(17)][i],1e-5));
-});
-
-test('real disconnected MCP turns a sampled rig into the proxy plan without touching a game',{timeout:30000},async t=>{
-  const id='auteur-proxy-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'proxyGlb.plan'});
-  assert.match(h.content[0].text,/editable glTF/);
-  const r=await client.call('run',{code: `
-      const p=rig.plan({anchor:{origin:[0,0,0]},parts:{piece:{model:'piece_fake',offset:[0,0,0],box:{min:[-.1,-.1,-.1],max:[.1,.1,.1]},joint:{kind:'slider',axis:[1,0,0]}}},keys:[{at:0,values:{piece:0}},{at:1,values:{piece:2}}]});
-      const k=[0,1].map(atS=>{const a=rig.at(p,atS).parts.piece;return {atS,pos:a.pos,rotDeg:a.rotDeg}});
-      const x=proxyGlb.plan({format:'auteur.proxy-scene/1',name:'Glide',assets:{piece:{min:[-.1,-.1,-.1],max:[.1,.1,.1]}},props:[{id:'piece',asset:'piece',keys:k}]});
-      return [x.state,x.motionTracks,JSON.stringify(proxyGlb.key(x,'piece',1).translation),x.gameVerified];`});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);
-  assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned",1,"\[2,0,0\]",null\]/);
 });

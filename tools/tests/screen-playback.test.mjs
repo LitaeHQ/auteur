@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {crc32,inflateSync} from 'node:zlib';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -128,23 +128,6 @@ test('moving-practical request surfaces the exact offline workflow, not a game a
   const text='Conform the supplied native artwork to a moving practical screen using separate bezel marks and a foreground mask.';
   assert.deepEqual(productionClauses(text).flatMap(x=>x.specs.map(r=>r.use)),['screenPlayback.plan']);
   assert.equal(productionClauses(text.replace('mask.','mask and move the camera in story mode.')).length,0);
-});
-test('fresh disconnected public MCP emits real original, insert and mask images; refusal retains the original only',async()=>{
-  process.env.AUTEUR_BENCH='1';const uid='auteur-practical-screen-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+uid:join(tmpdir(),uid+'.sock');
-  process.env.AUTEUR_DATA=join(tmpdir(),uid+'-data');
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const mode of [null,'omitted']){
-      const x=cameraFixture(mode);
-      const code='const p=screenPlayback.plan('+JSON.stringify(x.spec)+');const f=screenPlayback.frame(p,413);const h=screenPlayback.handoff(p);return [p.state,f.reason,h.state,p.renderKey];';
-      const r=await call('run',{code});
-      assert.equal(r._meta.requests,0);
-      assert.match(r.content.find(c=>c.type==='text').text,mode?/blocked[\s\S]*foreground_holdout_omitted[\s\S]*blocked/:/checked[\s\S]*verified/);
-      const imgs=r.content.filter(c=>c.type==='image');assert.equal(imgs.length,mode?1:3);
-      assert.deepEqual(rgbFromRGBA(Buffer.from(imgs[0].data,'base64')),x.originals[3].rgb);
-    }
-  }finally{close();}
 });
 function disk(root,mode=null){
   const f=cameraFixture(mode),a=join(root,mode??'pass');

@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import test from 'node:test';
-import {api,install} from '../../mcp/lang/modules/cue_weave.mjs';
+import { install } from '../../mcp/lang/modules/cue_weave.mjs';
 const {cueWeave:w}=install({GtaError:Error}).globals;
 const approx=(a,b,tol=1e-8)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
 const basic=()=>({
@@ -165,26 +162,4 @@ test('analytical exact sweep agrees with an independent dense simultaneous geome
   const q=w.check(a,newer,{startsMs:{cross:0,pass:350}});
   assert.equal(q.state,'blocked');
   assert.ok(q.failure.spanMs[0]>1000);
-});
-
-test('real disconnected MCP schedules, replays and samples scenery with no addon calls',{timeout:45_000},async()=>{
-  const id='auteur-cue-weave-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const p=await call('run',{code:'const s='+JSON.stringify(basic())+',b='+JSON.stringify(score())+';const p=cueWeave.plan(s,b);'+
-      'const c=cueWeave.check(s,b,JSON.parse(JSON.stringify(p.draft)));const q=cueWeave.at(p,1700);'+
-      'const invalid=cueWeave.check(s,b,{startsMs:{cross:0,pass:0}});return {mode:p.state,check:c.state,start:p.startsMs.pass,'+
-      'phase:q.phases.pass,south:q.poses.south.pos,conflict:invalid.failure.reason,visual:p.visualConfirmed};'});
-    const msg=p.content.find(x=>x.type==='text')?.text??'';
-    assert.ok(!p.isError,msg);
-    assert.equal(p._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',check:'checked',start:850,phase:'moving',south:[0,-.3,0],conflict:'envelopeOverlap',visual:null});
-  }finally{close();}
 });

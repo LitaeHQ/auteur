@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/mirror_probe.mjs';
 
@@ -167,28 +164,4 @@ test('continuous source colors are not decoded as display values on the linear16
     assert.ok(Math.abs(r[i].radiance[k]-same[i].radiance[k])<.00007);
     assert.ok(Math.abs(r[i].code16[k]*2-same[i].code16[k])<=1);
   }
-});
-
-test('public disconnected workflow emits three real PNGs and recovers source luminance above reference with zero traffic',{timeout:30000},async()=>{
-  const token='offline-mirror-probe-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const help=await call('help',{goal:'mirrorProbe.solve'});
-    assert.match(help.content[0].text,/mirrorProbe\.solve/);
-    const r=await call('run',{code:'const m=mirrorProbe.solve('+JSON.stringify(fixture())+');'
-      +' const a=mirrorProbe.probe(m,[[16,7]]).points[0];'
-      +' return {ready:m.state,checked:m.counts.supported,probe:a,visual:m.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.ok(v.checked>400);assert.equal(v.probe.status,'supported');assert.ok(v.probe.radiance[0]>1.35);
-    near(v.probe);assert.equal(v.visual,null);
-    const pics=r.content.filter(q=>q.type==='image').map(q=>decode(q.data));
-    assert.equal(pics.length,3);assert.equal(pics[1].bits,16);
-    assert.deepEqual(pics[1].pixel(16,7),[...v.probe.code16,65535]);
-  } finally { close(); }
 });

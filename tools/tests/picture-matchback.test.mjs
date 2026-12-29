@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/picture_matchback.mjs';
 import {encodeSdrProofRgb,decodeSdrProofPicture} from '../../mcp/lang/modules/caption_desk.mjs';
 import {readCoveragePng} from '../../mcp/lang/modules/matte_ledger.mjs';
@@ -101,32 +99,4 @@ test('exact source identities and bound proof reject tampering; proof previews n
  x.sources[0].frames[0].image.sha256='f'.repeat(64);assert.throws(()=>T.plan(x),/digest differs/);
  const n=fixture();n.review.frames[2].image=n.review.frames[0].image;assert.throws(()=>T.plan(n),/same decoded review picture/);
  const m=fixture();m.offers[1].crop=[3,4,44,32];assert.throws(()=>T.plan(m),/uniform box factor/);
-});
-test('public disconnected workflow discovers exact native picture matchback and withholds unsafe handoff',{timeout:85000},async ()=>{
- const look='offline-picture-matchback-'+randomUUID();
- process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+look:join(tmpdir(),look);
- process.env.AUTEUR_DATA=join(tmpdir(),look+'-missing');
- process.env.AUTEUR_BENCH='1';
- const {call,close}=await import('../mcp-call.mjs');
- const X=fixture(),N=fixture('heldoutFault'),prefix='const X='+JSON.stringify(X)+';const p=pictureMatchback.plan(X);';
- async function send(code){
-  const r=await call('run',{code}),t=r.content.find(v=>v.type==='text').text;
-  assert.ok(!r.isError,t);assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-  return {value:JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),images:r.content.filter(v=>v.type==='image')};
- }
- try{
-  const lead=await call('help',{goal:'Find which supplied original source matches these actual proxy frames and return witnessed native frame addresses.'});
-  assert.match(lead.content.find(x=>x.type==='text').text,/pictureMatchback\.schema.*pictureMatchback\.plan/);
-  const a=await send(prefix+'return {state:p.state,asset:pictureMatchback.render(p,{frame:116,kind:"strip"})};');
-  assert.equal(a.value.state,'witnessed_native_matchback_ready');assert.equal(a.images.length,1);
-  assert.equal(sha(Buffer.from(a.images[0].data,'base64')),a.value.asset.sha256);
-  const f=await send('const n=pictureMatchback.plan('+JSON.stringify(N)+');const im=pictureMatchback.render(n,{frame:116,kind:"strip"});return {state:n.state,out:im.state,file:pictureMatchback.handoff(n).state};');
-  assert.deepEqual(f.value,{state:'withheld_matchback_refused',out:'diagnostic_only',file:'blocked'});
-  const parts=[];let o=0,r;
-  do{r=(await send(prefix+'return pictureMatchback.wirePage(p,{offset:'+o+',length:2300});')).value;parts.push(Buffer.from(r.base64,'base64'));o=r.next;}
-  while(o!==null);
-  const bytes=Buffer.concat(parts),doc=JSON.parse(bytes);assert.equal(sha(bytes),r.sha256);
-  assert.equal(doc.comparisonArtifacts.find(x=>x.frame===116&&x.kind==='strip').sha256,a.value.asset.sha256);
-  assert.equal((await send(prefix+'return pictureMatchback.check(X,'+bytes.toString()+');')).value.state,'checked');
- }finally{close();}
 });

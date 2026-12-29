@@ -4,7 +4,7 @@ import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs'
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {install} from '../../mcp/lang/modules/cadence_review.mjs';
 import {encodeStereoPCM16} from '../render-foley.mjs';
 import {readReviewBag} from '../read-review-bag.mjs';
@@ -97,16 +97,4 @@ test('replays a two-run supplied decode into exact edit/audio; refuses drift, st
   const forged=structuredClone(r);forged.nativeRows[0].consumed[0].sample++;
   writeFileSync(join(a.p,'cadence-review.json'),JSON.stringify(forged,null,2)+'\n');
   const mismatch=cli('export-cadence-review',d,q,'--verify','review');assert.equal(mismatch.r.status,1);assert.match(mismatch.r.stderr,/stored cadence receipts differ/);
-});
-test('plain supplied-language help distinguishes archival source ranges from native capture through public disconnected MCP',{timeout:30000},async t=>{
-  const n='offline-cadence-review-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const goal='Keep our original delivery sample addresses after 3:2 pulldown for a witnessed editable cut, not another capture.';
-  const h=await call('help',{goal});assert.equal(h._meta.requests,0);assert.match(h.content[0].text,/^Offline production leads/);assert.match(h.content[0].text,/cadenceReview\.plan/);
-  const d=await call('help',{scope:'supplied',goal,sources:['hard-cadence-movie','trusted-pulldown-recipe','native-stereo-wav']});
-  assert.equal(d._meta.requests,0);const r=JSON.parse(d.content[0].text);assert.equal(r.stages[0].route.method,'cadenceReview.plan');
-  assert.deepEqual(r.stages[0].route.missing,['fixed-reference-regions']);assert.equal(r.gameContacted,false);
-  const q=await call('run',{code:'return cadenceReview.plan('+JSON.stringify(spec())+');'});
-  assert.equal(q._meta.requests,0);assert.ok(!q.isError,q.content[0].text);assert.match(q.content[0].text,/"filesRead":\s*false/);
 });

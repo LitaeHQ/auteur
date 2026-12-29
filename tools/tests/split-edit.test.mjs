@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {crc32,inflateSync} from 'node:zlib';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -118,23 +118,6 @@ test('explicit supplied split-edit request finds the offline tool and keeps live
   const q='Use the supplied stereo PCM and native picture for a checked J-cut, preserving the protected cue.';
   assert.deepEqual(productionClauses(q).flatMap(x=>x.specs.map(r=>r.use)),['splitEdit.plan']);
   assert.equal(productionClauses(q.replace('cue.','cue and move the camera in story mode.')).length,0);
-});
-test('fresh disconnected public MCP shows exact original visible frame for both checked and refused J cuts, no game calls',async()=>{
-  process.env.AUTEUR_BENCH='1';const uid='auteur-witnessed-split-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+uid:join(tmpdir(),uid+'.sock');
-  process.env.AUTEUR_DATA=join(tmpdir(),uid+'-data');
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const mode of [null,'room']){
-      const x=cameraFixture(mode);
-      const code='const p=splitEdit.plan('+JSON.stringify(x.spec)+'); const f=splitEdit.inspect(p,{frame:906});const h=splitEdit.handoff(p);return [p.state,p.reason,h.state,f.seam.relativeSample];';
-      const r=await call('run',{code});
-      assert.equal(r._meta.requests,0);
-      assert.match(r.content.find(c=>c.type==='text').text,mode?/blocked[\s\S]*frozen_splice_failed_independent_witnesses[\s\S]*blocked[\s\S]*7809/:/checked[\s\S]*verified[\s\S]*7809/);
-      const images=r.content.filter(c=>c.type==='image');
-      assert.equal(images.length,1);assert.deepEqual(rgbPng(Buffer.from(images[0].data,'base64')),expectPicture(x)[6]);
-    }
-  }finally{close();}
 });
 function disk(root,mode=null){
   const x=cameraFixture(mode),a=join(root,mode??'pass');mkdirSync(a);

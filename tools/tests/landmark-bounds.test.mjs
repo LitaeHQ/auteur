@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {install} from '../../mcp/lang/modules/landmark_bounds.mjs';
 
 const make=opts=>{
@@ -119,28 +116,4 @@ test('plain-data bounds and private same-script receipts are enforced',()=>{
   const getter={...fixture()};
   Object.defineProperty(getter,'marks',{enumerable:true,get(){throw Error('must not run');}});
   assert.throws(()=>tool.solve(getter),/unexpected scope field/);
-});
-
-test('public disconnected MCP discovers three steps, works in metric stereo and reports zero game traffic',{timeout:30000},async()=>{
-  const token='offline-landmark-bounds-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'landmarkBounds.solve'});
-    assert.match(help.content[0].text,/landmarkBounds\.solve/);
-    const r=await call('run',{code:'const m=landmarkBounds.solve('+JSON.stringify(fixture())+');'
-      +' const v=landmarkBounds.view(m,'+JSON.stringify(cam([0,-2,0]))+');'
-      +' const q=landmarkBounds.vertices(m,"sign",{limit:2});'
-      +' return {state:m.state,mark:m.marks[0],newView:v.marks[0],total:q.total,visualConfirmed:v.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(t,/nested too deep|\(cut:/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.equal(v.state,'bounded');assert.equal(v.newView.status,'in_frame');assert.equal(v.visualConfirmed,null);
-    assertVector(v.mark.point,mark,.001);assert.ok(v.total>=8);
-    assertVector(v.newView.centerPx,project(cam([0,-2,0]),mark),.01);
-  } finally { close(); }
 });

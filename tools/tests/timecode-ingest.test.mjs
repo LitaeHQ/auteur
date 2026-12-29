@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { python } from '../python.mjs';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/timecode_ingest.mjs';
 import { ingestTimecode } from '../ingest-timecode.mjs';
 
@@ -123,18 +123,4 @@ test('real FFmpeg timecoded MOVs cross midnight into an actual editable OpenTime
   const x=spawnSync(python(),[py,out],{encoding:'utf8',timeout:12000});
   if(x.error?.code==='ENOENT'||x.status===42)return t.diagnostic('Official OpenTimelineIO not installed; real MOV metadata and structural OTIO checks passed');
   assert.equal(x.status,0,x.stderr+'\n'+x.stdout);assert.match(x.stdout,/verified both angle lanes/);
-});
-
-test('real disconnected MCP maps named angle ranges across an explicit day rollover without reading footage or the game',{timeout:30_000},async t=>{
-  const id='auteur-timecode-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'timecodeIngest.plan'})).content[0].text,/parallel angle tracks/);
-  const r=await client.call('run',{code:'const p=timecodeIngest.plan('+JSON.stringify(brackets())+');const a=timecodeIngest.framesAt(p,[3]);'+
-    'return [p.state,a.rows[0].code,a.rows[0].day,p.commonSpan.frames,a.externalSyncVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned","00:00:00;00",1,9,null\]/);
 });

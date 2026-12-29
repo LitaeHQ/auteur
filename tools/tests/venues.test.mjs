@@ -38,7 +38,6 @@ test('a crowd the venue does not have is refused with the ones it has, and peopl
   await assert.rejects(club.fill({ crowd: 'no such crowd' }), e => club.crowds.every(c => e.message.includes(c)));
   await assert.rejects(bar.fill({ crowd: 'no such crowd' }), /has no named crowds/);
   assert.ok(bar.people.length && bar.people.every(p => p.hours.every(h => /^[\d.]+-[\d.]+$/.test(h)) && !('from' in p)));
-  assert.match(api.find(a => a.name === 'world.venue').returns, /people: \[\{ id, who, does, hours: \["7-19"\]/);
 });
 // A diner that only remembers who stands where, for what start() does with the cast it is given.
 async function diner() {

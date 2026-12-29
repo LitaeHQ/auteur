@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/roll_prop.mjs';
 const a=install({GtaError:Error}).globals.rollProp;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -87,21 +86,4 @@ test('rejects forged receipts, nonplanar basis, bad clip samples and unexpected 
   assert.throws(()=>a.plan(s),/distinct/);
   assert.throws(()=>a.compare(p,{samples:[sample(p,.3),sample(p,.2)]}),/strictly increasing/);
   assert.throws(()=>a.plan(new Proxy(grid(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP help, orientation-route planning and scrub execute zero game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-roll-prop-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-roll-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?roll-prop');
-  try{
-    const help=await call('help',{goal:'rollProp.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/rollProp\.plan/);
-    const code='const p=rollProp.plan('+JSON.stringify(grid())+'); return {p,at:rollProp.at(p,p.durationS)};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"north"/);
-    assert.match(s,/"runtimeContact":\s*null/);
-  }finally{close();}
 });

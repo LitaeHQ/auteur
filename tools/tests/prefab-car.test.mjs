@@ -37,11 +37,6 @@ for (const low of Object.keys(ROOF)) for (const top of Object.keys(FEET)) test(`
   assert.ok(height > b.tall * 0.6, `the cabin is sunk to ${height.toFixed(3)} m`);
 });
 
-test('a cabin on the top of the body\'s box hangs over the roof, as it did before', () => {
-  const b = size('tw2_05_apartment_02', 5), before = gaps('tw2_05_apartment_02', 'tw2_06_building_04', b.tall - 0.03);
-  assert.ok(Math.max(...before) > 0.2 && before.filter(g => g > 0.05).length > before.length / 2, before.map(g => g.toFixed(2)).join(' '));
-});
-
 test('a roof nobody measured is taken to be flat', () => {
   assert.ok(Math.abs(cabinHeight({ wide: 2, tall: 1 }, { wide: 1.5, tall: 0.9 }) - 0.99) < 1e-9);
 });

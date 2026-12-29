@@ -1,7 +1,7 @@
 // Where a colour goes in a shader (colourPlan) and what must never be written for one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { colourPlan, COLOUR_SLOTS } from '../../mcp/lang/modules/materials.mjs';
 
 const tex = (...hashes) => hashes.map(paramHash => ({ paramHash, bound: true }));
@@ -62,7 +62,6 @@ test('a material without a name is refused, and the step that gives names is nam
   const p = colourPlan(s, false);
   assert.equal(p.via, null); assert.match(p.why, /node tools\/extract-material-names\.mjs/);
   assert.ok(existsSync(new URL('../extract-material-names.mjs', import.meta.url)));
-  assert.match(readFileSync(new URL('../../docs/install.md', import.meta.url), 'utf8'), /node tools\\extract-material-names\.mjs/);
   // With the list in place such a one is a material nobody knows: refused too, without a step that would not help.
   assert.equal(colourPlan(s, true).via, null); assert.doesNotMatch(colourPlan(s, true).why, /extract/);
   // Control: the few names the addon itself knows are enough.

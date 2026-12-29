@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import { createHash } from 'node:crypto';
 import {crc32,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/sign_art.mjs';
 import {decodeStill} from '../../mcp/lang/modules/capture.mjs';
@@ -117,31 +115,4 @@ test('render receipts cannot be changed through summaries, copied, or reused in 
   assert.equal(capped.reason,'attachment_budget');
   session={};
   assert.throws(()=>tool.render(p),/this script/);
-});
-
-test('public disconnected MCP plans the same design and emits the same RGB bytes',{timeout:30000},async()=>{
-  const token='offline-sign-art-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'signArt.plan'});
-    assert.match(help.content[0].text,/signArt\.plan/);
-    const r=await call('run',{code:`const p=signArt.plan(${JSON.stringify(spec)});return {p,texture:signArt.render(p)};`});
-    const text=r.content.find(x=>x.type==='text').text;
-    assert.ok(!r.isError,text);
-    assert.equal(r._meta.requests,0);
-    assert.match(text,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(text,/nested too deep|\(cut:/);
-    const v=JSON.parse(text.slice(text.indexOf('=> ')+3,text.lastIndexOf('\n(')));
-    assert.deepEqual(v.p.lines,['NORTH','HALL']);
-    assert.equal(v.p.legibilityConfirmed,null);
-    assert.equal(v.texture.legibilityConfirmed,null);
-    const pics=r.content.filter(x=>x.type==='image');
-    assert.equal(pics.length,1);
-    const im=unpack(pics[0].data);
-    assert.deepEqual([im.w,im.h],[144,80]);
-    assert.equal(v.texture.sha256,createHash('sha256').update(Buffer.from(pics[0].data,'base64')).digest('hex'));
-  } finally { close(); }
 });

@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID,createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdtempSync,writeFileSync,readFileSync,rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { api,install } from '../../mcp/lang/modules/set_proxy.mjs';
+import { install } from '../../mcp/lang/modules/set_proxy.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -172,25 +172,4 @@ test('CLI reuses the established GLB encoder; actual headless Blender imports su
     vec(value,role(exact,name,Number(f)/24),2e-5);
   vec(p.cameraForward,[0,5/Math.sqrt(26),-1/Math.sqrt(26)],2e-5);
   assert.equal(p.cameraType,'PERSP');
-});
-
-test('real disconnected MCP builds, samples and re-encodes the same editable set motion',{timeout:45_000},async()=>{
-  const id='auteur-set-proxy-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const q='+JSON.stringify(q)+',o='+JSON.stringify(opts)+';\n'+
-      'const p=setProxy.plan(q,o),mid=setProxy.at(p,.5),again=proxyGlb.plan(setProxy.spec(p));'+
-      'return {mode:p.state,steps:p.schedule.length,fixed:mid.roles.find(r=>r.id==="right").pos[0],tracked:p.encoding.motionTracks,bytesMatch:again.bytes===p.encoding.bytes,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'planned',steps:6,fixed:1,tracked:3,bytesMatch:true,visual:null});
-  }finally{close();}
 });

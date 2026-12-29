@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { install, checks } from '../../mcp/lang/modules/landmarks.mjs';
+import { install } from '../../mcp/lang/modules/landmarks.mjs';
 import { axesFromRotation, toLocal } from '../../mcp/lang/modules/spatial.mjs';
 
 const {landmarks}=install({GtaError:Error}).globals;
@@ -123,43 +120,6 @@ test('page detail without omitting an unresolved mark from the overall decision'
   for(const x of [{...base,views:{...viewPair,left:{...viewPair.left,target:[0,10,1]}}},
     {...base,marks:{pivot:{left:[-1,2],right:[500,500]}}},{...base,limit:10}])
     assert.throws(()=>landmarks.triangulate(x),/landmarks:/);
-});
-
-test('actual disconnected MCP reconstructs a stage anchor, applies it to a draft, and retains inconsistent marks',{timeout:45_000},async()=>{
-  const name='auteur-offline-landmarks-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA=join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH='1';
-  const{call,close}=await import('../mcp-call.mjs');
-  async function ask(tool,args) {
-    const r=await call(tool,args),t=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0,t);
-    assert.equal(r.content.length,1,t);
-    assert.doesNotMatch(t,/\(cut:|nested too deep/);
-    return t;
-  }
-  try{
-    assert.match(await ask('help',{goal:'landmarks.triangulate'}),/pixel reprojection/);
-    assert.match(await ask('run',{code:checks[0].code}),/=> true/);
-    const t=await ask('run',{code:'const inputs='+JSON.stringify(base)+';'+
-      'inputs.marks.disagree={left:[600,560],right:[400,460]};'+String.raw`
-      const r=landmarks.triangulate(inputs);
-      const spec={anchors:{floor:{pos:[0,0,0]}},
-        assets:{figure:{source:"model",model:"ceramic_figure",box:{min:[-.4,-.4,0],max:[.4,.4,1.2]}}},
-        props:{subject:{asset:"figure",anchor:"floor",offset:[1,0,0]}}};
-      const draft=setLayout.rebase(spec,{anchor:"floor",at:r.points.pivot.pos,yawDeg:90});
-      return {r,anchor:draft.plan.anchors.floor.pos,subject:draft.plan.marks.subject.pos,final:draft.plan.worldClearance};
-    `});
-    const result=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    claims(result.r);
-    assert.equal(result.r.state,'partial');
-    assert.equal(result.r.points.disagree.state,'inconsistent');
-    assert.equal(result.r.points.disagree.pos,null);
-    assert.deepEqual(result.anchor,point);
-    assert.deepEqual(result.subject,[0,11,1]);
-    assert.equal(result.final,null);
-  }finally{close();}
 });
 
 test('dense long-label slates keep all point verdicts and only paginate whole detail records',()=>{

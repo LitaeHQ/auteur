@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {api,install} from '../../mcp/lang/modules/lift_stage.mjs';
+import { install } from '../../mcp/lang/modules/lift_stage.mjs';
 import {install as makeLayout} from '../../mcp/lang/modules/set_layout.mjs';
 
 const engine=install({GtaError:Error}), G=engine.globals.liftStage,L=makeLayout({GtaError:Error}).globals.setLayout;
@@ -145,26 +145,6 @@ test('CLI round trips exact source, destination and native proxy file, and rejec
     await writeFile(join(out,'virtual-transfer.glb'),'not a GLB');
     await assert.rejects(exec(process.execPath,[cli,'check',input,out]),/does not match exact replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('real disconnected MCP discovers and runs novel virtual lift/reverse/handoff without addon requests',{timeout:45_000},async()=>{
-  const nonce='auteur-offline-lift-'+randomUUID(),{layout,brief}=fixture();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const a='+JSON.stringify(layout)+';const b='+JSON.stringify(brief)+';const p=liftStage.plan(a,b);const h=liftStage.handoff(p);const c=liftStage.check(a,b,h);return {steps:p.steps.map(x=>x.phase),roles:p.movedRoles,support:h.destination.props.tray.on,replay:c.state,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    const o=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(o.roles,['tray','glass']);assert.equal(o.steps[0],'lift');assert.equal(o.steps.at(-1),'settle');
-    assert.equal(o.support,'upper');assert.equal(o.replay,'checked');assert.equal(o.runtime,'blocked');
-    const d=await call('run',{code:api.find(x=>x.name==='liftStage.check').example});
-    assert.equal(d._meta.requests,0);assert.match(d.content[0].text,/"state": ?"checked"/);
-  }finally{close();}
 });
 
 test('headless Blender independently samples imported transit, destination hold and inverse while both supports stay fixed',{timeout:45000},async t=>{

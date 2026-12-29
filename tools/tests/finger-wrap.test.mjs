@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install} from '../../mcp/lang/modules/finger_wrap.mjs';
 const a=install({GtaError:Error}).globals.fingerWrap;
 const near=(x,y,n=1e-6)=>assert.ok(Math.abs(x-y)<n,x+' vs '+y);
@@ -72,21 +71,4 @@ test('rejects forged receipts, nonorthogonal handles and untrusted data',()=>{
   const p=a.plan(spec());assert.throws(()=>a.inspect({...p}),/original successful/);
   const s=spec();s.handle.right=[0,0,1];assert.throws(()=>a.plan(s),/axis/);
   assert.throws(()=>a.plan(new Proxy(spec(),{ownKeys:()=>{throw new Error('must not run');}})),/inert data/);
-});
-
-test('public MCP help and disconnected plan/inspect exercise finger opposition without game requests',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-finger-wrap-'+randomUUID();
-  process.env.AUTEUR_DATA='/tmp/auteur-offline-finger-wrap-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?finger-wrap');
-  try{
-    const help=await call('help',{goal:'fingerWrap.plan'});
-    assert.match(help.content.map(x=>x.text??'').join('\n'),/fingerWrap\.plan/);
-    const code='const p=fingerWrap.plan('+JSON.stringify(spec())+'); return {p,at:fingerWrap.inspect(p)};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;
-    assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"planned"/);assert.match(s,/"thumb"/);
-    assert.match(s,/"runtimeContact":\s*null/);
-  }finally{close();}
 });

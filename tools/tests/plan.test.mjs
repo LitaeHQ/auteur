@@ -115,19 +115,3 @@ test('bounds and invalid options fail closed; planning does not call context or 
   const ctx = new Proxy({ GtaError: Error }, { get(obj, key) { assert.equal(key, 'GtaError'); return obj[key]; } });
   assert.deepEqual(await install(ctx).into.game.plan(brief), plan(brief));
 });
-
-test('MCP stdio discovers the planner and returns a compound take with no game requests', { timeout: 30000 }, async () => {
-  const { call, close } = await import('../mcp-call.mjs');
-  try {
-    async function text(tool, args) {
-      const result = await call(tool, args);
-      const message = result.content.find(c => c.type === 'text').text;
-      assert.ok(!result.isError, message);
-      return message;
-    }
-    assert.match(await text('help', { goal: 'game.plan' }), /requireUndo/);
-    const msg = await text('run', { code: 'return await game.plan(' + JSON.stringify(brief) + ')' });
-    assert.match(msg, /0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ') + 3, msg.lastIndexOf('\n('))), plan(brief));
-  } finally { close(); }
-});

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {join} from 'node:path';
 import {inflateSync,crc32} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/cut_audition.mjs';
@@ -55,7 +54,6 @@ const make=()=>{
   return {tool:globals.cutAudition,camera:globals.cameraEditorial,s};
 };
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const closeNum=(a,b,t)=>assert.ok(Math.abs(a-b)<t,a+' != '+b);
 
 function png(data){
   const bytes=Buffer.from(data,'base64'),w=bytes.readUInt32BE(16),h=bytes.readUInt32BE(20);
@@ -213,47 +211,4 @@ test('diagnostic same-source cut pair has exact displayed frame indices and inde
   assert.ok(a.views.every(x=>Object.values(x.modelPixels)[0].visiblePx>300));
   a.proof.checks[0].issues.length=0;
   assert.equal(tool.cut(r,'phone_trap','reply','portrait',{attach:false}).proof.checks[0].issues[0].reason,'look-room');
-});
-
-test('fresh disconnected public MCP discovers the workflow and really renders qualified cuts plus rejected diagnostic evidence',{timeout:45000},async()=>{
-  const id='auteur-cut-audition-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const goal='Compare these supplied camera schedules for look room and match on action before we deliver portrait and wide.';
-    const help=await call('help',{goal});
-    assert.match(help.content[0].text,/cutAudition\.plan/);assert.match(help.content[0].text,/Offline production leads/);
-    const code='const a=cutAudition.plan('+JSON.stringify(fixture())+');'+
-      ' const h=cutAudition.handoff(a,"balanced");const e=cutAudition.handoff(a,"earlier_reply");'+
-      ' const x=cutAudition.cut(a,"punch","approach","wide");const y=cutAudition.cut(a,"phone_trap","reply","portrait");'+
-      ' const p=cutAudition.preview(a,"balanced",{format:"wide",previewFps:8,strip:false});'+
-      ' const q=cutAudition.preview(a,"earlier_reply",{format:"portrait",previewFps:8,strip:false});'+
-      ' const marks=v=>v.samples.filter(v=>v.marker==="cut"||v.marker==="cue").map(v=>[v.frame,v.marker]);'+
-      ' return {key:a.auditionKey,qualified:a.qualified,clock:a.clock,pictures:[x.picture,y.picture,p.artifacts[0],q.artifacts[0]],'+
-      ' issue:[x.proof.checks[0].issues[0].reason,y.proof.checks[0].issues[0].reason],markers:[marks(p),marks(q)],packs:[h.packageKey,e.packageKey],visual:a.visualConfirmed};';
-    const result=await call('run',{code}),message=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,message);assert.equal(result._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);const r=JSON.parse(m[1]);
-    assert.match(r.key,/^[a-f0-9]{64}$/);assert.equal(r.visual,null);
-    assert.deepEqual(r.qualified,['balanced','earlier_reply']);
-    assert.deepEqual(r.issue,['screen-size','look-room']);assert.notEqual(...r.packs);
-    assert.deepEqual(r.markers,[[[5,'cue'],[13,'cut'],[20,'cue'],[28,'cut'],[31,'cue']],
-      [[5,'cue'],[15,'cut'],[20,'cue'],[26,'cut'],[31,'cue']]]);
-    const art=result.content.filter(c=>c.type==='image').map(c=>png(c.data));
-    assert.equal(art.length,4);assert.equal(art[0].frames.length,0);assert.equal(art[1].frames.length,0);
-    for(const [i,p] of art.entries()){assert.equal(r.pictures[i].sha256,sha(p.bytes));assert.equal(r.pictures[i].proxyOnly,true);}
-    for(const p of art.slice(2))closeNum(p.frames.reduce((t,s)=>t+s,0),40/24,4e-5);
-    // Displaying deep objects inside a batch can abbreviate nested pin
-    // records. Publish a single compact exact handoff independently.
-    const pkg=await call('run',{code:'const a=cutAudition.plan('+JSON.stringify(fixture())+');'+
-      'return JSON.stringify(cutAudition.handoff(a,"balanced"));'}),text=pkg.content.find(c=>c.type==='text').text;
-    assert.ok(!pkg.isError,text);assert.equal(pkg._meta.requests,0);
-    const [json,tail]=text.split(String.fromCharCode(10));
-    assert.ok(json.startsWith('=> ')&&tail.includes('0 native call(s)'),text);
-    const h=JSON.parse(JSON.parse(json.slice(3)));
-    assert.equal(h.packageKey,r.packs[0]);
-    assert.deepEqual(exportEditorialOtio(h.turnover).report.manifest.map(x=>x.sourceRange),[[0,13],[13,28],[28,40]]);
-  }finally{close();}
 });

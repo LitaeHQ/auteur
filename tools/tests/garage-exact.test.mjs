@@ -25,11 +25,13 @@ function garage({ filled = true, matches = true, body = 3, left = 0, fit = null,
   };
   const ctx = {
     req: async (op, params) => ({ ok: true, state: 'verified', warnings: [], ...answers[op](params) }),
-    handleOf: async () => '0x1', GtaError: Error, sleep: ms => new Promise(r => setTimeout(r, Math.min(ms, 1))), files: {}, E: {},
+    handleOf: async () => '0x1', GtaError: Error, sleep: async ms => { ahead += ms; }, files: {}, E: {},
   };
   const made = install(ctx), paint = find(made, 'paint'), restore = find(made, 'restore');
   return { orders, own: () => own, under: () => under, paint: (...a) => paint.call({ handle: '0x1' }, ...a), restore: (...a) => restore.call({ handle: '0x1' }, ...a) };
 }
+// A sleep only moves the clock on: the paint waits three seconds for an answer that never comes.
+let ahead = 0; const now = Date.now; Date.now = () => now() + ahead; test.after(() => { Date.now = now; });
 function find(o, name, depth = 0) {
   if (!o || typeof o !== 'object' || depth > 4) return null;
   if (typeof o[name] === 'function') return o[name];

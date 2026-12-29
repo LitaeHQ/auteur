@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { api,install } from '../../mcp/lang/modules/set_merge.mjs';
+import { install } from '../../mcp/lang/modules/set_merge.mjs';
 import { install as layoutInstall } from '../../mcp/lang/modules/set_layout.mjs';
 
 const ctx={GtaError:Error};
@@ -148,26 +145,4 @@ test('canonical identities are stable across map insertion order and reject unne
   const o={expect,resolve:[{path:'props.left',take:'right'}]};
   assert.equal(setMerge.plan(base,q,q,o).reason,'unusedDecisions');
   assert.throws(()=>setMerge.plan(base,q,q,{expect,resolve:[{path:'../arbitrary',take:'base'}]}),/invalid/);
-});
-
-test('real disconnected MCP discovers edit impact, merges two drafts and exports the result',{timeout:45_000},async()=>{
-  const id='auteur-set-merge-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,500));
-    }
-    const r=await call('run',{code:'const b='+JSON.stringify(base)+';\n'+
-      'const a=JSON.parse(JSON.stringify(b)),c=JSON.parse(JSON.stringify(b)); a.props.left.offset[0]=-2;c.props.right.offset[0]=2;'+
-      'const p=setMerge.plan(b,a,c),d=setMerge.diff(b,p.spec),f=setLayout.export(p.spec,{anchor:"deck"});'+
-      'return {mode:p.state,edits:d.authoredCount,poses:d.resolvedCount,parts:f.spec.parts.length,visual:p.visualConfirmed};'});
-    const msg=r.content[0].text;
-    assert.ok(!r.isError,msg);
-    assert.equal(r._meta.requests,0);
-    const out=JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n(')));
-    assert.deepEqual(out,{mode:'merged',edits:2,poses:2,parts:2,visual:null});
-  }finally{close();}
 });

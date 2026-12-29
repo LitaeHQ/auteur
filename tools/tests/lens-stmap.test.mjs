@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/lens_warp.mjs';
 import { exportLensSTMap } from '../export-lens-stmap.mjs';
 
@@ -115,21 +115,4 @@ test('CLI makes real EXR maps; independent FFmpeg decodes both axes, RGB evidenc
   assert.ok(counts[0].maybe>0&&counts[1].none>0);
   assert.deepEqual(b(0,0),[-1,-1,0]);
   assert.ok(a(0,0)[1]>.8&&a(0,h-1)[1]<.2);
-});
-
-test('real disconnected MCP discovers STMaps and samples both ways without game or image I/O',{timeout:30000},async t=>{
-  const id='auteur-stmap-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'lensWarp.sampleST'})).content[0].text,/destination-to-source STMap/);
-  const s=setup(),result=await client.call('run',{code:
-    'const input='+JSON.stringify(s.calibration)+';const p=lensWarp.fit(input);'+
-    'const a=lensWarp.sampleST(p,input.views.shot,"undistort",[[79.5,62.5]]);'+
-    'const b=lensWarp.sampleST(p,input.views.shot,"redistort",[a.rows[0].sourcePixel]);'+
-    'return [p.state,a.rows[0].blue,b.rows[0].blue,+b.rows[0].sourcePixel[0].toFixed(3),b.visualConfirmed];'});
-  const txt=result.content.find(x=>x.type==='text').text;
-  assert.equal(!!result.isError,false,txt);assert.equal(result._meta.requests,0);
-  assert.match(txt,/=> \["fitted",1,1,79\.5,null\]/);
 });

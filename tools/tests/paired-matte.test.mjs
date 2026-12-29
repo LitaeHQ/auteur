@@ -117,30 +117,3 @@ test('invalid sampling inputs fail closed and the optional matte is bounded',()=
   assert.throws(()=>compare({...s,treatment:{...s.treatment,on:s.treatment.on.slice(0,-1)+'!'}}),/RGB8 base64/);
   assert.throws(()=>compare({...s,width:128,height:128,target:[0,0,128,64],controls:[[0,70,8,78]]}),/mask output limited/);
 });
-
-test('MCP: a modeled concealment and independent paired pixel result can disagree without a visibility verdict', {timeout:30000}, async()=>{
-  const { call,close }=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'capture.matte'});
-    assert.match(help.content[0].text,/directional highlight\/shadow headroom/);
-    const r=await call('run',{code:[
-      'const box={min:[-.5,-.5,-.5],max:[.5,.5,.5]}; const view={pos:[0,0,1],target:[0,8,1],fov:50}',
-      'const poses=(x,p)=>({clock:{pos:[x,8,1]},screen:{pos:[p,4,1]}})',
-      'const d=reveal.plan({subject:"clock",boxes:{clock:box,screen:{...box,opacity:"opaque"}},',
-      'keys:[{at:0,poses:poses(0,0)},{at:1,poses:poses(0,0)},{at:2,poses:poses(.5,3)}],',
-      'cameras:[{name:"wide",keys:[{at:0,...view},{at:2,...view}]}],',
-      'beats:[{from:0,to:.7,minCovered:.9},{from:1.75,to:2,maxCovered:.1}]})',
-      'const model=reveal.frame(d,d.picked,.4)',
-      'const pixels=capture.matte('+JSON.stringify(fixture())+')',
-      'return {modeledCover:model.covered, pixels:pixels.state, matches:pixels.summary.matchingPct,',
-      'suppressed:pixels.summary.suppressedPct,visibility:pixels.visibility,semantic:pixels.semanticVerdict,executed:pixels.executed}',
-    ].join('\n')});
-    const message=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,message);
-    assert.equal(r._meta?.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);
-    assert.deepEqual(JSON.parse(m[1]),{modeledCover:[1,1],pixels:'measured',matches:50,suppressed:50,
-      visibility:null,semantic:null,executed:false});
-  } finally { close(); }
-});

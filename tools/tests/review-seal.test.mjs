@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateKeyPairSync,sign,verify,createHash,randomUUID} from 'node:crypto';
+import { generateKeyPairSync, sign, verify, createHash } from 'node:crypto';
 import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
@@ -87,16 +87,4 @@ test('a real reopened cut and distinct Ed25519 role attestations replay independ
   fail(withPolicy(a,'weak-policy.json',p),'weak-refused',1,e=>assert.match(e,/small-order/));
   const changed=withPolicy(a,'lookalike.json',{...roster,id:'lookalike'});
   fail({...changed,policy:{...changed.policy,sha256:u.policy.sha256}},'replacement',1,e=>assert.match(e,/independently pinned digest/));
-});
-test('public disconnected help exposes the distinct attestation gate without loading media, signatures, or the game',{timeout:30000},async t=>{
-  const n='offline-review-seal-'+randomUUID();process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+n:join(tmpdir(),n);
-  process.env.AUTEUR_DATA=join(tmpdir(),n+'-missing');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');t.after(()=>close());
-  const goal='Verify the detached signatures on our review archive against the pinned recipient policy and technical role quorum.';
-  const h=await call('help',{goal});assert.equal(h._meta.requests,0);assert.match(h.content[0].text,/^Offline production leads/);assert.match(h.content[0].text,/reviewSeal\.plan/);
-  const a=await call('help',{scope:'supplied',goal,sources:['review-archive','trusted-review-policy']});
-  const q=JSON.parse(a.content[0].text);assert.equal(a._meta.requests,0);assert.equal(q.stages[0].route.method,'reviewSeal.plan');
-  assert.deepEqual(q.stages[0].route.missing,['detached-review-statements']);assert.equal(q.gameContacted,false);
-  const r=await call('run',{code:'return reviewSeal.plan('+JSON.stringify(spec())+');'});
-  assert.equal(r._meta.requests,0);assert.ok(!r.isError,r.content[0].text);assert.match(r.content[0].text,/"filesRead":\s*false/);
 });

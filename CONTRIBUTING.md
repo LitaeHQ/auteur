@@ -78,6 +78,11 @@ runs on the computer, from every checkout and every agent, share one number of p
 `node --test` runs start several times more processes than there are processors, and tests then fail on their own time
 limits.
 
+A test has to be able to fail for a mistake that no other test reports. A new module needs no test that starts a server to see
+that `help` names it, that its checks hold and that its examples run: `tools/tests/modules-offline.test.mjs` does that for every
+module in two servers, and has a table of what people ask. Test the module's numbers, refusals and output by calling it directly,
+and move a clock on instead of waiting.
+
 ## Conventions
 
 - **The language is the interface.** A new call is a reference entry (signature, summary, example), an

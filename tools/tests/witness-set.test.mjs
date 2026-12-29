@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {api,install,checks} from '../../mcp/lang/modules/witness_set.mjs';
+import { install, checks } from '../../mcp/lang/modules/witness_set.mjs';
 
 const ctx=new Proxy({GtaError:Error},{get(o,k){
   assert.equal(k,'GtaError');return o[k];
@@ -135,29 +132,4 @@ test('printed schedule windows and later caller changes cannot fabricate admissi
   const poison=scene();Object.defineProperty(poison.probes[0],'predicts',{get(){accessed=true;}});
   assert.throws(()=>plan(poison),/plain values/);
   assert.equal(accessed,false);
-});
-
-test('real disconnected MCP discovers evidence design and checks supplied readings with zero addon requests',async()=>{
-  const key='auteur-witness-set-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+key:join(tmpdir(),key);
-  process.env.AUTEUR_DATA=join(tmpdir(),key+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?witness-set');
-  async function run(code) {
-    const r=await call('run',{code});
-    const tx=r.content.find(c=>c.type==='text').text;
-    assert.ok(!r.isError,tx);
-    assert.equal(r._meta.requests,0);
-    assert.doesNotMatch(tx,/nested too deep|\(cut:/);
-    return JSON.parse(tx.slice(tx.indexOf('=> ')+3,tx.lastIndexOf('\n(')));
-  }
-  try {
-    const h=await call('help',{goal:'witnessSet.plan'});
-    assert.match(h.content[0].text,/missing family/);
-    assert.equal(await run(checks[0].code),true);
-    const out=await run(api[1].example);
-    assert.equal(out.state,'compatible');
-    assert.deepEqual(out.reads.map(r=>r.state),['consistent-with-wanted','missing']);
-    assert.equal(out.runtimeVerified,null);
-  } finally { close(); }
 });

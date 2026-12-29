@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { install } from '../../mcp/lang/modules/audio_evidence.mjs';
 
 const {audioEvidence:{audit}}=install(new Proxy({GtaError:Error},{get(obj,k) {
@@ -142,66 +139,4 @@ test('sixteen separate windows return a bounded report without PCM',()=>{
   assert.equal(r.windows.length,16);
   assert.ok(JSON.stringify(r,null,1).length<14000);
   assert.equal(r.samples,undefined);
-});
-
-test('real disconnected MCP: inspect an expected cue, late energy, and padded silence with no audio capture', {timeout:30000}, async()=>{
-  const name='auteur-audio-evidence-'+randomUUID();
-  process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'audioEvidence.audit'});
-    assert.match(help.content[0].text,/bounded supplied PCM16 WAV/);
-    const wave=pcm({rate:48000,channels:2,ms:600,regions:[[200,280,3000]]});
-    const response=await call('run',{code:[
-      'const wave='+JSON.stringify(wave)+';',
-      'const full={fromProcessMs:600,silenceFilledMs:0,lateTrimmedMs:0};',
-      'const cues='+JSON.stringify([event(160,320),quiet(340,540)])+';',
-      'const c=await game.contracts(["audioEvidence.audit"]);',
-      'const a=audioEvidence.audit(wave,{windows:cues,continuity:full});',
-      'const b=audioEvidence.audit(wave,{windows:'+JSON.stringify([event(40,160),quiet(180,300)])+',continuity:full});',
-      'const d=audioEvidence.audit(wave,{windows:cues,continuity:{...full,fromProcessMs:580,silenceFilledMs:20}});',
-      'return {names:c.available.map(x=>x.name),good:[a.state,a.source,a.semanticVerdict,a.executed],',
-      '  wrong:b.windows.map(x=>x.state),padded:d.windows.map(x=>x.state)};',
-    ].join('\n')});
-    const msg=response.content.find(c=>c.type==='text').text;
-    assert.ok(!response.isError,msg);
-    assert.equal(response._meta.requests,0);
-    assert.match(msg,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.doesNotMatch(msg,/\(cut:|nested too deep|UklGR/);
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),{
-      names:['audioEvidence.audit'],good:['sampled','supplied',null,false],
-      wrong:['not-observed','contradicted'],padded:['sampled','inconclusive'],
-    });
-  } finally { close(); }
-});
-
-test('real disconnected cross-tool check: sampled speaking flags cannot move a late encoded sound into the turn', {timeout:30000}, async()=>{
-  const name='auteur-audio-dialogue-'+randomUUID();
-  process.env.AUTEUR_PIPE = process.platform==='win32'?'\\\\.\\pipe\\'+name:join(tmpdir(),name);
-  process.env.AUTEUR_DATA = join(tmpdir(),name+'-absent');
-  process.env.AUTEUR_BENCH = '1';
-  const {call,close}=await import('../mcp-call.mjs?audio-dialogue');
-  try {
-    const wave=pcm({rate:16000,channels:2,ms:1100,regions:[[900,1000,3000]]});
-    const response=await call('run',{code:[
-      'const wave='+JSON.stringify(wave)+';',
-      'const p=dialogue.plan({durationMs:1100,quietMs:120,turns:[{id:"greet",role:"guide",cue:"0x080AD4ED",voice:"jason",atMs:300,startByMs:500,endByMs:750}]});',
-      'const t=p.turns[0], base=50000;',
-      'const a=dialogue.audit(p,{clock:{startMs:base,endMs:base+1100},receipts:[{id:t.id,role:t.role,cue:t.cue,voice:t.voice,variant:t.variant,',
-      '  startMs:base+330,endMs:base+420,accepted:true,before:false}],samples:Array.from({length:11},(_,i)=>({startMs:base+i*100,endMs:base+i*100+10,speaking:{guide:i===4||i===5}}))});',
-      'const heard=a.turns[0].witnesses, tail=a.quietWindows.at(-1);',
-      'const b=audioEvidence.audit(wave,{alignment:{earliestMs:base,latestMs:base},continuity:{fromProcessMs:1100,silenceFilledMs:0,lateTrimmedMs:0},',
-      '  windows:[{id:"activity",expect:"activity",fromMs:heard.first.startMs,toMs:heard.last.endMs},',
-      '           {id:"tail",expect:"quiet",fromMs:base+tail.fromMs,toMs:base+tail.toMs}]});',
-      'return [a.state,a.audioVerdict,b.windows.map(x=>x.state),b.semanticVerdict,b.runtimeTrusted];',
-    ].join('\n')});
-    const msg=response.content.find(c=>c.type==='text').text;
-    assert.ok(!response.isError,msg);
-    assert.equal(response._meta.requests,0);
-    assert.match(msg,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      ['sampled',null,['not-observed','contradicted'],null,false]);
-  } finally { close(); }
 });

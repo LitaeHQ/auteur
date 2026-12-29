@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
-import {tmpdir} from 'node:os';
+import { createHash } from 'node:crypto';
 import {join} from 'node:path';
 import {crc32,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/camera_editorial.mjs';
@@ -50,7 +49,6 @@ const make=()=>{
   return {tool:globals.cameraEditorial,s};
 };
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const closeNum=(a,b,t)=>assert.ok(Math.abs(a-b)<t,a+' != '+b);
 
 function png(data){
   const bytes=Buffer.from(data,'base64'),w=bytes.readUInt32BE(16),h=bytes.readUInt32BE(20);
@@ -200,38 +198,4 @@ test('same-frame original hypothesis versus corrected master has independently c
   assert.equal(swap.repairKey,p.repairKey);assert.equal(swap.before.shot,'reveal');assert.equal(swap.after.shot,'signoff');
   assert.equal(swap.before.roles.sign.meetsGate,null);assert.equal(swap.after.roles.sign.meetsGate,true);
   assert.equal(tool.compareRepair(r,{beforeCamera:'detail',format:'portrait',atFrame:4}).reason,'excluded-by-brief');
-});
-test('fresh disconnected public MCP discovers repair, works the platform brief, then emits real wide/portrait review and branch evidence',{timeout:45000},async()=>{
-  const id='auteur-camera-repair-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    const goal='Repair occluded coverage in this authored camera edit using permitted camera offsets and alternate cut frames.';
-    const help=await call('help',{goal});
-    assert.match(help.content[0].text,/cameraEditorial\.repair/);assert.match(help.content[0].text,/Offline production leads/);
-    const x=platform(),code='const r=cameraEditorial.repair('+JSON.stringify(x.brief)+','+JSON.stringify(x.options)+');'+
-      ' if(!r.plan)return r; const h=cameraEditorial.handoff(r.plan);const t=turnover.inspect(h.turnover);'+
-      ' const a=cameraEditorial.compareRepair(r,{beforeCamera:"front",format:"wide",atFrame:4});'+
-      ' const w=cameraEditorial.preview(r.plan,{format:"wide",previewFps:8,strip:false});'+
-      ' const p=cameraEditorial.preview(r.plan,{format:"portrait",previewFps:8,strip:false});'+
-      ' return {repairKey:r.repairKey,key:h.packageKey,visual:r.visualConfirmed,cost:r.changes.objective,clock:h.clock,'+
-      ' pair:[a.artifact,a.before.roles.parcel.visiblePx,a.after.roles.parcel.visiblePx],'+
-      ' windows:h.shots.map(x=>[x.atFrame,x.endFrame]),otio:[t.state,t.outputFrames],'+
-      ' images:[w.artifacts[0],p.artifacts[0]],markers:p.samples.filter(x=>x.marker==="cut"||x.marker==="cue").map(x=>[x.frame,x.marker])};';
-    const result=await call('run',{code}),message=result.content.find(c=>c.type==='text').text;
-    assert.ok(!result.isError,message);assert.equal(result._meta.requests,0);
-    const m=/^=> ([\s\S]*)\n\(\d+ ms; 0 request\(s\) to the game carrying 0 native call\(s\)\)$/.exec(message);
-    assert.ok(m,message);const r=JSON.parse(m[1]);
-    assert.match(r.key,/^[a-f0-9]{64}$/);assert.match(r.repairKey,/^[a-f0-9]{64}$/);
-    assert.equal(r.visual,null);assert.equal(r.cost,24);assert.deepEqual(r.windows,[[0,11],[11,40]]);
-    assert.deepEqual(r.clock,{fps:24,frames:40,sourceFrameZero:0});
-    assert.deepEqual(r.otio,['draft',40]);assert.deepEqual(r.markers,[[5,'cue'],[11,'cut'],[22,'cue']]);
-    assert.deepEqual(r.pair.slice(1),[0,120]);
-    const art=result.content.filter(c=>c.type==='image').map(c=>png(c.data));
-    assert.equal(art.length,3);assert.equal(art[0].frames.length,0);
-    const names=[r.pair[0],...r.images];
-    for(const [i,p] of art.entries()){assert.equal(names[i].sha256,sha(p.bytes));assert.equal(names[i].proxyOnly,true);}
-    for(const p of art.slice(1))closeNum(p.frames.reduce((t,s)=>t+s,0),40/24,3e-5);
-  }finally{close();}
 });

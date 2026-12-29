@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { crc32,deflateSync } from 'node:zlib';
-import { randomUUID,createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/take_align.mjs';
 
 const cfg={GtaError:Error};
@@ -150,22 +150,4 @@ test('real CLI reads both PNGs and emits real heatmap pixels; rejects drift or m
   const enc=go(missing);assert.equal(enc.status,2,enc.stderr);
   assert.match(JSON.parse(enc.stdout).reason,/metadata does not match/);
   assert.equal(existsSync(missing),false);
-});
-test('real disconnected MCP gates registered pixel comparisons with zero game requests',{timeout:30000},async t=>{
-  const id='auteur-registered-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'takeAlign.compare'});
-  assert.match(h.content[0].text,/pixel codes/);
-  const [one,two]=stills().map(b=>b.toString('base64'));
-  const r=await client.call('run',{code: `
-      const p=takeAlign.plan(${JSON.stringify(spec())});
-      const r=takeAlign.compare(p,${JSON.stringify(one)},${JSON.stringify(two)});
-      return [p.state,r.state,r.target.changedPixels,r.controls[0].changedPixels,r.semanticVerdict];`});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);
-  assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["aligned","compared",24,0,null\]/);
 });

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {api,install} from '../../mcp/lang/modules/scenic_volume.mjs';
+import { install } from '../../mcp/lang/modules/scenic_volume.mjs';
 
 const I=install({GtaError:Error}), U=I.globals.scenicVolume, exec=promisify(execFile);
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -182,23 +182,4 @@ test('native Blender import independently measures manifold material volume, tru
     assert.ok(native,r.stdout);assert.deepEqual(native.slice(1,3).map(Number),[938,936]);
     assert.ok(Math.abs(Number(native[3])-77.787)<.00005);assert.equal(Number(native[4]),6);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-
-test('fresh public MCP discovers, authors, pages and rejects forged evidence without addon requests',{timeout:45000},async()=>{
-  const nonce='scenic-volume-offline-'+randomUUID(),{spec,witnesses}=brief();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api)assert.ok((await call('help',{goal:name})).content[0].text.includes(sig));
-    const run='const s='+JSON.stringify(spec)+';const witnesses='+JSON.stringify(witnesses)+';const p=scenicVolume.plan(s,{witnesses});const manifest=p.manifest;const q=scenicVolume.page(p,{id:"high_roof",length:128});const ok=scenicVolume.check(s,manifest,{witnesses});const wrong=witnesses.map(w=>w.id==="false_opening"?{...w,expect:"clear"}:w);const no=scenicVolume.check(s,manifest,{witnesses:wrong}); return {state:p.state,mass:p.mass.volumeMm3,voids:p.voids.length,asset:q.format,page:q.next,check:ok.state,refusal:no.reason,live:p.visualConfirmed};';
-    const r=await call('run',{code:run});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.deepEqual(JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n('))),{state:'authored',mass:'77787000000',voids:1,asset:'svg',page:128,check:'reproduced',refusal:'witness_disagrees',live:null});
-    for(const a of api){
-      const e=await call('run',{code:a.example});
-      assert.equal(e._meta.requests,0);assert.equal(e.isError??false,false,JSON.stringify(e));
-    }
-  }finally{close();}
 });

@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {install} from '../../mcp/lang/modules/shadow_catcher.mjs';
 
@@ -170,28 +167,4 @@ test('controls reject drift or weak texture; invalid geometry and conditional PN
   assert.throws(()=>tool.solve(getter),/unexpected spec field/);
   s.images.push(...Array(11).fill({data:'small',mimeType:'image/jpeg'}));
   const b=tool.solve(fixture());assert.deepEqual(b.issues,['attachment_budget']);assert.equal(s.images.length,11);
-});
-
-test('public disconnected workflow discovers both tools and emits four CRC-valid PNGs with zero game traffic',{timeout:30000},async()=>{
-  const token='offline-shadow-catcher-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+token:join(tmpdir(),token);
-  process.env.AUTEUR_DATA=join(tmpdir(),token+'-missing');
-  process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try {
-    const help=await call('help',{goal:'shadowCatcher.solve shadowCatcher.apply'});
-    assert.match(help.content[0].text,/shadowCatcher\.solve/);
-    const input=fixture('srgb8'),dest=base64(raster(3,false,'srgb8'));
-    const r=await call('run',{code:'const m=shadowCatcher.solve('+JSON.stringify(input)+');'
-      +' const a=shadowCatcher.apply(m,'+JSON.stringify(dest)+');'
-      +' return {fit:m.state,result:a.state,changed:a.changed,visualConfirmed:a.visualConfirmed};'});
-    const t=r.content.find(v=>v.type==='text').text;
-    assert.ok(!r.isError,t);
-    assert.equal(r._meta.requests,0);assert.match(t,/0 request\(s\) to the game carrying 0 native call\(s\)/);
-    const v=JSON.parse(t.slice(t.indexOf('=> ')+3,t.lastIndexOf('\n(')));
-    assert.deepEqual(v,{fit:'fitted',result:'applied',changed:48,visualConfirmed:null});
-    const pics=r.content.filter(q=>q.type==='image').map(q=>decode(q.data));
-    assert.equal(pics.length,4);assert.deepEqual(pics[2].pixel(1,1),[180,186,176]);
-    assert.deepEqual(pics[2].pixel(4,3),tone[3].map((v,c)=>pixel(v,pics[0].pixel(4,3)[c],'srgb8')));
-  } finally { close(); }
 });

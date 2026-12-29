@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { encodeStereoPCM16 } from '../render-foley.mjs';
 import { sha } from '../read-review-bag.mjs';
 
@@ -140,19 +139,4 @@ test('wrong holdout, periodic ambiguity, stale hashes or clipping withhold the a
   const hot=bed(true);writeFileSync(join(dir,'bed.wav'),hot);
   const overload=structuredClone(spec);overload.bed.sha256=sha(hot);
   blocked(overload,/alternate-mix-would-clip/);
-});
-test('real disconnected MCP scopes replacement dialogue, beat witnesses and exact output clock only',{timeout:30000},async t=>{
-  const id='auteur-adr-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  const h=await client.call('help',{goal:'adrBridge.plan'});assert.match(h.content[0].text,/pitch-preserving dialogue replacement/);
-  const r=await client.call('run',{code:'const p=adrBridge.plan({format:"auteur.adr-bridge/1",title:"Night arrival dub",'+
-    'clock:{rate:"24/1",frames:72},bed:{file:"music-effects.wav",sha256:"a".repeat(64)},phrases:[{id:"greeting",'+
-    'voice:{file:"greeting.wav",sha256:"b".repeat(64)},anchors:[{source:4800,at:24000},{source:28800,at:52800}],'+
-    'witnesses:[{id:"hard-consonant",source:14400,at:35520,maxErrorMs:10}],gainDb:-4}]});'+
-    'return [p.state,p.clock.samples,p.phrases[0].heldOutWitnesses,p.filesRead,p.gameVerified];'});
-  assert.equal(!!r.isError,false,r.content[0].text);assert.equal(r._meta.requests,0);
-  assert.match(r.content[0].text,/=> \["planned",144000,1,false,null\]/);
 });

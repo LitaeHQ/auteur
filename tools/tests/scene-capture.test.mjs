@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import { Engine } from '../../mcp/lang/engine.mjs';
-import { byName } from '../../mcp/lang/api.mjs';
 import { MODULES } from '../../mcp/lang/modules.mjs';
 import { install } from '../../mcp/lang/modules/capture.mjs';
 
@@ -87,7 +86,6 @@ test('Engine.run: two observations are paired across script steps and mapped to 
     p[3 * 5 + 2] += 12;        // blue, exactly the threshold
     p[3 * 6 + 1] += 11;        // green, below threshold
   } }))]);
-  assert.match(byName.get('capture.observe').summary, /not aligned or interpreted/);
   const engine = new Engine();
   engine.hello = async () => f.s.h;
   engine.bridge.connect = async () => {};

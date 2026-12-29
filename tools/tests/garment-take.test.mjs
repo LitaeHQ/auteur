@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {install as stage} from '../../mcp/lang/modules/stage_match.mjs';
 import {install as pose} from '../../mcp/lang/modules/pose_pins.mjs';
 import {install as bridge,performanceDigest} from '../../mcp/lang/modules/performance_bridge.mjs';
@@ -106,16 +105,4 @@ test('handoff can be replayed as exact linear mesh pages and rejects forged rece
   const {sha256,...payload}=a;assert.equal(sha256,performanceDigest(payload));
   assert.throws(()=>P.handoff({...p}),/original GarmentTake/);
   assert.throws(()=>P.plan({...staged},outfit),/original ensemble/);
-});
-test('real disconnected public MCP exports an accepted garment and a refused interior-time body envelope',async()=>{
-  process.env.AUTEUR_PIPE='auteur-offline-garment-take-'+randomUUID();process.env.AUTEUR_DATA='/tmp/auteur-garment-take-data-'+randomUUID();process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs?garment-take');
-  try{
-    const h=await call('help',{goal:'garmentTake.plan'});assert.match(h.content.map(x=>x.text??'').join('\n'),/garmentTake\.plan/);
-    const a=wardrobe(),code='const g=storyCasting.audition('+JSON.stringify(a.guide)+'),h=storyCasting.audition('+JSON.stringify(a.guest)+'); const s=ensembleCue.plan({courier:g,conservator:h},'+JSON.stringify(a.scene)+'); const o='+JSON.stringify(a.outfit)+'; const p=garmentTake.plan(s,o); if(p.state!=="garment-checked")return p; const c=garmentTake.handoff(p,{limit:2});const im=garmentTake.review(p,{gridIndex:5});o.cloth.grid=[2,2];o.spheres={collision:{actor:"courier",joint:"root",offset:[-.055,-.21,.19],radiusM:.025}};const b=garmentTake.plan(s,o);return {state:c.state,mesh:c.meshEvidenceSha256,review:im.svg.startsWith("<svg"),refusal:b.reason,triangle:b.bodyScreen.triangle,executed:false};';
-    const out=await call('run',{code});
-    assert.equal(out._meta.requests,0);
-    const s=out.content.find(c=>c.type==='text').text;assert.doesNotMatch(s,/truncated/i);
-    assert.match(s,/"state":\s*"authored"/);assert.match(s,/"review":\s*true/);assert.match(s,/"refusal":\s*"body-envelope-contact"/);
-  }finally{close();}
 });

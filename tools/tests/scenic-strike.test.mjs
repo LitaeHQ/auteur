@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFile} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {api,install} from '../../mcp/lang/modules/scenic_strike.mjs';
+import { install } from '../../mcp/lang/modules/scenic_strike.mjs';
 import {install as makeLayout} from '../../mcp/lang/modules/set_layout.mjs';
 import {install as makeLift} from '../../mcp/lang/modules/lift_stage.mjs';
 
@@ -169,23 +169,4 @@ test('CLI round trips native whole scene proxy and chained receipt, refuses chan
     await writeFile(join(out,'destination.layout.json'),'{}');
     await assert.rejects(exec(process.execPath,[cli,'check',file,out]),/does not match replay/);
   }finally{await rm(dir,{recursive:true,force:true});}
-});
-test('fresh disconnected public MCP discovers staged choices, replays both directions and checks runnable example',{timeout:45000},async()=>{
-  const nonce='auteur-offline-strike-'+randomUUID(),{layout,brief}=fixture();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+nonce:join(tmpdir(),nonce);
-  process.env.AUTEUR_DATA=join(tmpdir(),nonce+'-absent');process.env.AUTEUR_BENCH='1';
-  const {call,close}=await import('../mcp-call.mjs');
-  try{
-    for(const {name,sig} of api){
-      const h=(await call('help',{goal:name})).content[0].text;
-      assert.ok(h.includes(sig),h.slice(0,600));
-    }
-    const r=await call('run',{code:'const a='+JSON.stringify(layout)+';const b='+JSON.stringify(brief)+';const p=scenicStrike.plan(a,b);const s=scenicStrike.step(p,0);const h=scenicStrike.handoff(p);const c=scenicStrike.check(a,b,h);return {first:s.role,slot:s.slot,rest:h.inverse.map(x=>x.role),check:c.state,reverse:c.reverse,runtime:c.runtime};'});
-    assert.equal(r._meta.requests,0,JSON.stringify(r));assert.equal(r.isError??false,false,JSON.stringify(r));
-    const msg=r.content.find(x=>x.type==='text').text;
-    assert.deepEqual(JSON.parse(msg.slice(msg.indexOf('=> ')+3,msg.lastIndexOf('\n('))),
-      {first:'label',slot:'narrow',rest:['tray','label'],check:'checked',reverse:'checked',runtime:'blocked'});
-    const d=await call('run',{code:api.find(x=>x.name==='scenicStrike.check').example});
-    assert.equal(d._meta.requests,0);assert.match(d.content[0].text,/"state": ?"checked"/);
-  }finally{close();}
 });

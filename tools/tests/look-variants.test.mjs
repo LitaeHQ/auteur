@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { install } from '../../mcp/lang/modules/look_variants.mjs';
 import { exportLookVariants } from '../export-look-variants.mjs';
 import { exportProxyGlb } from '../export-proxy-glb.mjs';
@@ -132,18 +132,4 @@ test('real GLB opens in Blender, switches pink then amber then baseline and neve
   near(proof.glass[0],.94,1e-5);near(proof.glass[1],1.48,1e-5);near(proof.glass[2],.18,1e-5);
   assert.equal(proof.glass[3],true);
   near(proof.emission[0],2.4,1e-5);near(proof.emission[1],.62,1e-5);
-});
-
-test('real disconnected MCP plans a named look and an untouched control with no game requests',{timeout:30_000},async t=>{
-  const id='auteur-look-variants-'+randomUUID();
-  process.env.AUTEUR_PIPE=process.platform==='win32'?'\\\\.\\pipe\\'+id:join(tmpdir(),id);
-  process.env.AUTEUR_DATA=join(tmpdir(),id+'-no-game');process.env.AUTEUR_BENCH='1';
-  const client=await import('../mcp-call.mjs');
-  t.after(()=>client.close());
-  assert.match((await client.call('help',{goal:'lookVariants.plan'})).content[0].text,/never their shared mesh siblings/);
-  const r=await client.call('run',{code:'const p=lookVariants.plan('+JSON.stringify(spec())+');const a=lookVariants.inspect(p,"pink");'+
-    'return [p.state,a.affected[0].prop,a.affected[0].material,a.untouched,a.visualVerified];'});
-  const txt=r.content.find(x=>x.type==='text').text;
-  assert.equal(!!r.isError,false,txt);assert.equal(r._meta.requests,0);
-  assert.match(txt,/=> \["planned","hero","rose",\["control","signal"\],null\]/);
 });
