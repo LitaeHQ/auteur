@@ -29,6 +29,7 @@ function Sha($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.T
 $asi = Join-Path $Root 'addon\build\Auteur.asi'
 $cap = Join-Path $Root 'capture\build\auteur-capture.exe'
 if (-not $NoBuild) {
+    $env:AUTEUR_FULL = '1'  # a release is compiled whole, from nothing that was kept
     foreach ($bat in 'addon\build.bat', 'capture\build.bat') {
         $out = & cmd.exe /d /c "`"$(Join-Path $Root $bat)`" < NUL" 2>&1
         if ($LASTEXITCODE -ne 0) { throw "$bat failed:`n$($out | Select-Object -Last 15 | Out-String)" }
