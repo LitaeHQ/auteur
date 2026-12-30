@@ -3,6 +3,33 @@
 Auteur is two halves that speak one protocol: a C++17 addon inside the game (`addon/`) and a Node MCP server
 (`mcp/`). [docs/](docs/) describes both. This file is about working on them.
 
+## Fix the cause, not the case
+
+This holds for everybody who works on Auteur, people and agents, and goes before every other rule here. A request that went wrong is
+evidence of a cause. It is not a list of things to build. Auteur has hundreds of modules already, and every call that serves one
+scene makes the right one harder to find for all others.
+
+Before you change anything, find out why it went wrong. Then take the first of these that fits:
+
+1. **It was possible, and the agent did not find it.** Repair how it is found: its name, its words, what `help` answers.
+2. **The agent did not know how the game behaves.** Say it once, where every agent that needs it will read it: in the reference entry of
+   the call it touches, or in what an agent is told on connecting when it holds for everything.
+3. **An answer was wrong, vague or silent.** Repair it for every call that can go wrong in the same way.
+4. **The game does it by itself.** Use its own call or data instead of building it again.
+5. **A call lacks something that other requests need too.** Extend that call.
+6. **None of these.** Only then add a call. It has to serve requests that have nothing in common with the one that brought it up: name
+   three of them in the pull request.
+
+Do not add a call or an option for one scene, a word or an exception that only helps the sentence that failed, a number tuned to one take,
+or a second way beside one that exists. When you cannot find the cause, write down what you saw and tried, and leave the symptom alone.
+
+An example: twenty people sent after the player stepped aside for each other and ran out of the picture. A call for chases in lanes would
+repair that film. The cause is that the agent did not know that people avoid each other on their way, and that belongs in what
+`Ped.goTo` says of itself. Then a parade, a queue and a panic go right as well.
+
+Prove it with a new request that has the same cause and other words, not only with the one that failed. A repair that takes code
+away is the best kind.
+
 ## Setup
 
 [docs/install.md](docs/install.md) has the requirements. To build without the game:
@@ -108,6 +135,8 @@ and move a clock on instead of waiting.
 
 ## Adding capability
 
+First see [Fix the cause, not the case](#fix-the-cause-not-the-case): most of what goes wrong needs no new call.
+
 New capability is added in new files. Three extension points keep it out of the shared ones:
 
 | What | Where | How |
@@ -137,7 +166,7 @@ Rules that go with them:
 ## Commits and pull requests
 
 One change per commit, with a message that says what changed and why. Open a pull request against `main`; describe
-what an agent or a player can do now that they could not before, the checks you ran, and anything you could not
+the cause you found, what an agent or a player can do now that they could not before, the checks you ran, and anything you could not
 check.
 
 ## License of contributions
