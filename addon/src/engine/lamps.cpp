@@ -27,7 +27,8 @@ namespace {
 
 constexpr char kProvider[] = "engine.lamps";
 constexpr uint64_t kNatDraw = 0xF206D80B2D261FB3ull;       // DRAW_LIGHT_WITH_RANGE(pos, r, g, b 0..255, range, intensity): for one frame
-constexpr uint64_t kNatVelocity = 0x27306B56B7FA2D4Eull;   // GET_ENTITY_VELOCITY(entity, 0) -> metres a second
+// The database names this one by what it guessed; the scripts of the game call it ENTITY.GET_ENTITY_VELOCITY, and a lamp led by it stays with the car.
+constexpr uint64_t kNatVelocity = 0x27306B56B7FA2D4Eull;   // VI_GET_ENTITY_BONE_POSITION_PACKED(entity, 0) -> metres a second, in world axes
 constexpr uint64_t kNatFrameTime = 0xEB31C3C7A18DFDD6ull;  // GET_FRAME_TIME() -> seconds of game time
 constexpr size_t kMostLamps = 8;
 constexpr int kLostFrames = 30;   // what it is on may be missing for a moment while the game loads
