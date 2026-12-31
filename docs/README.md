@@ -366,6 +366,7 @@ Choose, time and join shots.
 
 ## Sound
 
+- [The game's own sounds: find, play and film them](sounds.md)
 - [Rehearse where the sound goes in a shot](foley.md)
 - [Render an audible Foley draft without opening the game](render-foley.md)
 - [ADR Bridge: time a replacement dialogue take without varispeed](adr-bridge.md)
