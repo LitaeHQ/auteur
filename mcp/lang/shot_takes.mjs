@@ -181,7 +181,7 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
     };
     for (const w of c.hold) await w.freeze(false);
     // The car holds who sits in it. Frozen themselves, they would keep it from driving and could not walk once they are out.
-    for (const p of people) if (await call1('IS_PED_IN_ANY_VEHICLE', p, false).catch(() => false)) await p.freeze(false);
+    for (const p of people) if (await call1('IS_PED_IN_ANY_VEHICLE', p, false, false, false).catch(() => false)) await p.freeze(false);
     for (const a of marks) await put(a);
     if (c.hour != null) await calls([{ name: 'SET_CLOCK_TIME', args: [Math.floor(c.hour / 3600), Math.floor(c.hour / 60) % 60, c.hour % 60, false] }]);
     for (const w of c.shot.weather) if (w.at === 0) await calls([{ name: 'CLEAR_OVERRIDE_WEATHER', args: [] }, { name: 'CLEAR_WEATHER_TYPE_PERSIST', args: [] }, { name: 'SET_WEATHER_TYPE', args: [c.found.weather.get(w), true, true, false, 0, false, true] }]);

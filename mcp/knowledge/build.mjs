@@ -30,5 +30,8 @@ if(all||args.includes('--natives')||args.includes('--facts')||args.includes('--a
 if(all||args.includes('--facts')||args.includes('--assets')||args.includes('--refresh')){
   const {buildFacts}=await import('./facts.mjs')
   await buildFacts(problems)
+  // Which way things face, from the shapes and rooms in raw/game/.
+  const {buildFronts}=await import('./fronts.mjs')
+  console.log('fronts',JSON.stringify(buildFronts(problems)))
 }
 console.log({wiki:wikiInfo(),problems})

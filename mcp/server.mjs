@@ -9,9 +9,9 @@
 // This file is only the tools' faces. The language, the game connection and the knowledge base live in the
 // language's own thread (lang/worker.mjs), so nothing a script does can hang the server.
 import { tooOld } from './node_version.mjs';
-import fs from 'node:fs';
 import { cut } from './cut.mjs';
 import { LanguageHost } from './lang/host.mjs';
+import { gameIsUp } from './pipes.mjs';
 import { readScript } from './lang/data_files.mjs';
 import { suppliedReview, suppliedSourceKinds } from './lang/supplied-review.mjs';
 
@@ -272,11 +272,6 @@ const handlers = {
 // Where the answers go. The offline tests put a socket here (tools/lib/test-server.mjs).
 export const out = { write: line => process.stdout.write(line) };
 function send(msg) { out.write(JSON.stringify(msg) + '\n'); }
-// Whether an Auteur listens, read from the list of pipes: looking there opens none. A session without a game stays small.
-function gameIsUp() {
-  try { return fs.readdirSync('//./pipe/').includes((process.env.AUTEUR_PIPE || 'auteur').replace(/^.*[\\/]/, '')); } catch { return false; }
-}
-
 async function onMessage(msg) {
   const { id, method, params } = msg;
   const reply = result => { if (id !== undefined && id !== null) send({ jsonrpc: '2.0', id, result }); };

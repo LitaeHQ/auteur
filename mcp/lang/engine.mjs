@@ -867,8 +867,16 @@ export class Engine {
         const body = { entity: await handleOf(this), ...opts };
         if (typeof targetOrDeg === 'number') { if (!Number.isFinite(targetOrDeg)) throw new GtaError('entity.setHeading(degrees) or entity.face(degrees | entity | [x, y, z]): that is no number.'); body.heading = targetOrDeg; }
         else if (targetOrDeg instanceof Entity) body.target = await handleOf(targetOrDeg);
-        else body.target = await point(targetOrDeg);
-        return await req('entity.face', body);
+        else body.target = targetOrDeg === 'camera' ? await call1('GET_FINAL_RENDERED_CAM_COORD') : await point(targetOrDeg);
+        // A prop's front is mostly not its heading: turn the side that is its front (modules/fronts.mjs).
+        const front = body.target === undefined || this instanceof Ped || this instanceof Vehicle ? null : await this.front?.({ look: false });
+        if (front?.turnDeg) {
+          const [from, to] = await Promise.all([this.pos(), targetOrDeg instanceof Entity ? targetOrDeg.pos() : body.target]);
+          delete body.target; body.heading = ((-Math.atan2(to[0] - from[0], to[1] - from[1]) * RAD - front.turnDeg) % 360 + 360) % 360;
+        }
+        const turned = await req('entity.face', body);
+        if (front) turned.front = front.front === 'known' ? { turnDeg: front.turnDeg, sure: front.sure } : `${front.says} ${front.turnDeg ? `The side ${front.turnDeg}° from its heading` : 'Its heading'} was turned to the target.`;
+        return turned;
       }
       async setHealth(n) {
         const want = Math.trunc(Number(n));
@@ -1624,7 +1632,7 @@ export class Engine {
       },
       model: async (model, mopts) => {
         needModel('spawn.model', model);
-        const { kind = 'object', at, heading = 0 } = spawnOpts('spawn.model', mopts, ['kind', 'at', 'heading']);
+        const { kind = 'object', at, heading = 0, facing } = spawnOpts('spawn.model', mopts, ['kind', 'at', 'heading', 'facing']);
         if (!['object', 'vehicle', 'ped'].includes(kind)) throw new GtaError('spawn.model(name, { kind }): kind is "object", "vehicle" or "ped".');
         // "traffic cone": the prop that word means.
         const meant = kind === 'object' && typeof model === 'string' ? thingNamed(model) : null;
@@ -1635,6 +1643,7 @@ export class Engine {
         const handle = r.cells.join(':');
         const x = kind === 'vehicle' ? new Vehicle(handle) : kind === 'ped' ? new Ped(handle) : new Entity(handle);
         x.label = String(model);
+        if (facing !== undefined) { const turned = await x.face(facing); if (typeof turned?.front === 'string') s.note(`spawn.model(${JSON.stringify(String(model))}, { facing }): ${turned.front}`); }
         return x;
       },
       list: async (opts = {}) => (await req('spawn.list', worded(opts, 'kind'))).value?.entities || [],

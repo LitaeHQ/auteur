@@ -15,7 +15,8 @@ import { cannot } from '../knowledge/cannot.mjs';
 import { absent } from '../knowledge/absent.mjs';
 import { waysFor } from '../knowledge/ways.mjs';
 import { LOOK_UP, factLines, facts, factsOf } from '../knowledge/behavior.mjs';
-import { answerSetup, asksSetup, notedLine, preferencesLine } from '../setup.mjs';
+import { answerSetup, asksSetup, gameLine, notedLine, preferencesLine } from '../setup.mjs';
+import { OWN, USERS, isUp } from '../pipes.mjs';
 import { installLines } from '../install_check.mjs';
 
 // The game's decompiled scripts and its clip catalogue: read when asked, absent on a machine that has not exported them.
@@ -166,7 +167,7 @@ export async function orient(engine, goal) {
     return (await Promise.all(parts.map(async (p, i) => read[i] ?? (request && !i ? await orient(engine, p) : `"${p}":\n` + await Promise.all([find(engine, { query: p, limit: 4 }), clipLine(p)]).then(([t, clips]) => (clips && /^Nothing indexed/.test(t) ? clips.trim() : t + clips)))))).join('\n\n');
   }
   const v = down ? { down: down.message } : await look(engine);
-  const now = (v.down ? `Now: the game is not reachable (${String(v.down).split(/\.(?:\s|$)/)[0]}). What follows is from the knowledge base; help("start the game") says how this user starts it.` : nowLine(v, K)) + notedLine(goal);
+  const now = (v.down ? `Now: the game is not reachable (${String(v.down).split(/\.(?:\s|$)/)[0]}). What follows is from the knowledge base; help("start the game") says how to start one.` : nowLine(v, K)) + notedLine(goal);
   if (!K) {
     const leads = routeLines(sceneRoutes(goal, planFor(goal), API));
     return now + '\n\nThe knowledge base is not built (node mcp/knowledge/build.mjs --all).\n\n' +
@@ -281,7 +282,9 @@ export async function status(engine) {
   if (engine.updated?.next) lines.push([...engine.updated.words, engine.updated.next].join(' '));
   if (h.sound_older) lines.push(`Sound: ${h.sound_older}.`);
   if (preferencesLine()) lines.push(preferencesLine());
-  lines.push(...installLines({ hello: h, parts: MODULE_PROBLEMS }));
+  const pipe = engine.bridge.pipe, whose = gameLine(pipe, isUp(pipe === OWN ? USERS : OWN));
+  if (whose) lines.push(whose);
+  lines.push(...installLines({ hello: h, parts: MODULE_PROBLEMS, pipe, ours: pipe === OWN }));
   const K = await engine.know();
   const v = await look(engine);
   if (v.down) lines.push(`The player could not be read: ${v.down}`);
