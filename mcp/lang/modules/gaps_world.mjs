@@ -14,7 +14,7 @@ export const api = [
     tags: ['when is sunset', 'when is sunrise', 'what time does the sun set', 'how long until dark', 'golden hour', 'when does it get dark'],
     summary: 'When the sun rises and sets today in the game\'s own time, and whether it is up now. For a sunset scene: game.setClock to a little before sunset, then game.daySpeed({ stopped: true }).',
     example: 'return await game.sun()' },
-  { name: 'world.wind', sig: 'world.wind({ atLeastKmh, toward } | "normal")  |  world.wind()', returns: '{ kmh, atLeastKmh, toward?, state, reason? }', changes: 'wind',
+  { name: 'world.wind', sig: 'world.wind({ atLeastKmh, toward: degrees } | "normal")  |  world.wind()', returns: '{ kmh, atLeastKmh, toward?, state, reason? }', changes: 'wind',
     tags: ['wind', 'windy', 'make it windy', 'stronger wind', 'no wind', 'storm wind', 'blow', 'breeze', 'gust'],
     summary: 'How hard the wind blows at the least, and where to. atLeastKmh: 1 to 43; the game takes the stronger of this and what the weather brings, so it can be made windier, never calmer: for still air choose a calm weather (game.weather("CLEAR")). toward: the heading in degrees it blows to. "normal" gives both back to the weather. kmh is the wind that blows now. What is set is read back at once, but the wind follows slowly: it went from 3.8 to 4.7 km/h in 15 seconds when it was tried, so set it well before a scene. For a gale right away: game.weather("HURRICANE").',
     example: 'const r = await world.wind({ atLeastKmh: 40, toward: 90 }); await sleep(1500); await world.wind("normal"); return r' },

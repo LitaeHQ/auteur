@@ -15,12 +15,12 @@ const common = {
 };
 export const api = [{
   ...common, name:'recovery.assess',
-  sig:'recovery.assess(stages, {watch={}, journal?, budget=2}={})',
+  sig:'recovery.assess(stages, {watch={}, journal?: object, budget=2}={})',
   summary:'Offline after a take. Pass 1–8 named {use,report} stages: continuity.analyse, blocking.check, blocking.take (declare callback method), sightlines.compare, capture.observe or capture.colourChange. Optional watch maps names to {before,now,target?,tol?}; omit target to protect a control. Only a scoped journal:{token,changes} matching intent.journals can suggest revert. Advice only: check missing evidence, retry a missed test, retain, revert or stop. Budget 0–3 follow-ups. No actions, game requests or visual judgement. See docs/recovery.md.',
   example: example+' return p',
 },{
   ...common, name:'recovery.verify',
-  sig:'recovery.verify(original, {reports?, readings?, undo?})',
+  sig:'recovery.verify(original, {reports?: object, readings?: any, undo?: object})',
   summary:'Offline. Use a check/retry result once in this script. Recheck ALL stages by name in reports (raw results) and ALL watch values in readings. On revert instead pass the exact intent.undo result in undo and every reread in readings. Compare against the private original criteria or baselines; missing evidence never passes. No undo is run. Supplied evidence cannot prove freshness, identity or unmeasured effects.',
   example: example+' return recovery.verify(p,{reports:{move:take(3)}})',
 }];

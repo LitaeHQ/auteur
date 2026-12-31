@@ -2,6 +2,8 @@
 // (capture/cut.cpp), every length in whole frames of the film and whole samples of its sound. No file is opened here:
 // what the files hold comes in as `facts`, so the same description always gives the same plan.
 import path from 'node:path';
+import { KINDS } from './cut_check.mjs';
+import { readGrade } from './cut_grade.mjs';
 
 export class CutError extends Error {}
 const no = why => { throw new CutError(why); };
@@ -11,8 +13,8 @@ const r3 = v => Math.round(v * 1000) / 1000;
 const show = v => (JSON.stringify(v) ?? String(v)).slice(0, 90);
 
 // ---- What may be given ------------------------------------------------------------------------------------------
-export const OPTIONS = ['out', 'music', 'titles', 'subtitles', 'voice', 'sounds', 'join', 'size', 'fps', 'fit', 'bars', 'fadeIn', 'fadeOut', 'loudness', 'megabits', 'name', 'sheet', 'attach', 'dryRun'];
-const CLIP = ['clip', 'file', 'name', 'from', 'to', 'seconds', 'frames', 'speed', 'volume', 'sound', 'soundIn', 'soundOut', 'join', 'fit', 'bars', 'zoom', 'focus', 'title', 'subtitle', 'speech', 'color'];
+export const OPTIONS = ['out', 'music', 'titles', 'subtitles', 'voice', 'sounds', 'join', 'size', 'fps', 'fit', 'bars', 'fadeIn', 'fadeOut', 'loudness', 'megabits', 'name', 'grade', 'intended', 'timeline', 'sheet', 'attach', 'dryRun'];
+const CLIP = ['clip', 'file', 'name', 'from', 'to', 'seconds', 'frames', 'speed', 'volume', 'sound', 'soundIn', 'soundOut', 'join', 'fit', 'bars', 'zoom', 'focus', 'title', 'subtitle', 'speech', 'color', 'crop', 'grade', 'intended'];
 const TITLE = ['text', 'at', 'clip', 'seconds', 'to', 'place', 'size', 'font', 'color', 'weight', 'italic', 'align', 'spacing', 'fade', 'back', 'shadow', 'roll', 'width'];
 const SOUND = ['file', 'at', 'clip', 'from', 'seconds', 'to', 'volume', 'speed', 'fadeIn', 'fadeOut', 'name'];
 const MUSIC = [...SOUND, 'duck', 'loop'], VOICE = ['say', 'file', 'at', 'clip', 'voice', 'rate', 'volume', 'subtitle', 'name'];
@@ -79,7 +81,9 @@ export function clipFile(v, what) {
   no(`${what} is no clip: give the path of a file, or what capture.clip, film.take or film.shoot answered, not ${show(v)}`);
 }
 // When somebody speaks in a take: film.take says it.
-const spoken = v => (v?.events ?? []).filter(e => isNum(e.seconds) && e.seconds > 0).map(e => [r3(e.happenedAt ?? e.at), r3((e.happenedAt ?? e.at) + e.seconds)]);
+export const spoken = v => (v?.events ?? []).filter(e => isNum(e.seconds) && e.seconds > 0).map(e => [r3(e.happenedAt ?? e.at), r3((e.happenedAt ?? e.at) + e.seconds)]);
+// What the check of the film would call a mistake and is meant to be so.
+const meant = (v, what) => { if (v !== undefined && !(Array.isArray(v) && v.every(k => KINDS.includes(k)))) no(`${what} is a list of what is meant to be so: ${KINDS.map(k => `"${k}"`).join(', ')}, not ${show(v)}`); };
 function readClip(v, i) {
   const what = `clip ${i}`;
   // { clip, from, ... } is a description; anything else with a video or a path in it is an answer.
@@ -99,6 +103,9 @@ function readClip(v, i) {
   if (c.zoom === true) delete c.zoom;
   if (c.zoom !== undefined && c.zoom !== false && !(Array.isArray(c.zoom) && c.zoom.length === 2 && c.zoom.every(z => isNum(z) && z >= 0.1 && z <= 10))) no(`${what}: zoom is [at its beginning, at its end], 1 is all of the picture: [1, 1.1]`);
   if (c.focus !== undefined) { const f = Array.isArray(c.focus) ? c.focus.flat() : []; if (![2, 4].includes(f.length) || !f.every(x => isNum(x) && x >= 0 && x <= 1)) no(`${what}: focus is the point the zoom goes to, [x, y] from 0 to 1, or two of them for a move`); }
+  if (c.crop !== undefined && !(Array.isArray(c.crop) && c.crop.length === 4 && c.crop.every(x => isNum(x) && x >= 0 && x <= 1) && c.crop[2] >= 0.02 && c.crop[3] >= 0.02 && c.crop[0] + c.crop[2] < 1.001 && c.crop[1] + c.crop[3] < 1.001)) no(`${what}: crop is the part that is kept, [left, top, width, height] as parts of the picture from 0 to 1: [0.25, 0, 0.5, 1] is its middle half, not ${show(c.crop)}`);
+  if (c.grade !== undefined) { if (given === undefined) no(`${what}: a card has the colour it is given, and no grade`); c.grade = readGrade(c.grade, `${what}: grade`, no) ?? false; }
+  meant(c.intended, `${what}: intended`);
   if (c.speech !== undefined && typeof c.speech !== 'boolean' && !(Array.isArray(c.speech) && c.speech.every(s => Array.isArray(s) && s.length === 2 && s.every(isNum)))) no(`${what}: speech is true or [[from, to], ...] in seconds of the clip`);
   return c;
 }
@@ -147,9 +154,12 @@ export function readCut(clips, options = {}) {
   if (o.loudness !== undefined && o.loudness !== false && !isMaster(o.loudness)) number(o.loudness, 'loudness (LUFS; false leaves it as it is)', -40, -5);
   number(o.megabits, 'megabits', 0.1, 120);
   if (o.size !== undefined) sizeOf(o.size);
+  if (o.grade !== undefined) o.grade = readGrade(o.grade, 'grade', no) ?? undefined;
+  meant(o.intended, 'intended');
+  if (o.timeline !== undefined && typeof o.timeline !== 'boolean' && !(typeof o.timeline === 'string' && o.timeline.trim())) no(`timeline is true, or the folder for the timeline and its files, not ${show(o.timeline)}`);
   for (const [k, v] of Object.entries({ music, sounds, voice, titles })) if (v.length) plan[k] = v;
   if (subtitles.length) plan.subtitles = subtitles;
-  for (const k of ['join', 'size', 'fps', 'fit', 'bars', 'fadeIn', 'fadeOut', 'loudness', 'megabits', 'name']) if (o[k] !== undefined) plan[k] = o[k];
+  for (const k of ['join', 'size', 'fps', 'fit', 'bars', 'fadeIn', 'fadeOut', 'loudness', 'megabits', 'name', 'grade', 'intended', 'timeline']) if (o[k] !== undefined) plan[k] = o[k];
   return plan;
 }
 
@@ -232,7 +242,7 @@ export function layCut(plan, facts, files = {}) {
   const most = key => { const by = new Map(); for (const c of clips) if (!c.still) { const k = key(c); by.set(k, (by.get(k) ?? 0) + c.long); } return [...by].sort((a, b) => b[1] - a[1])[0]?.[0]; };
   const [num, den] = rateOf(plan.fps ?? Number(most(c => { const [n, d] = rateOf(c.fps); return n / d; }) ?? 30)), fps = num / den;
   const fit = (w, h) => { const k = Math.min(1, 4096 / Math.max(w, h)); return [Math.max(16, Math.round(w * k / 2) * 2), Math.max(16, Math.round(h * k / 2) * 2)]; };
-  const [W, H] = plan.size !== undefined ? sizeOf(plan.size) : fit(...(most(c => `${c.f.width}x${c.f.height}`) ?? '1920x1080').split('x').map(Number));
+  const [W, H] = plan.size !== undefined ? sizeOf(plan.size) : fit(...(most(c => `${Math.round(c.f.width * (c.crop?.[2] ?? 1))}x${Math.round(c.f.height * (c.crop?.[3] ?? 1))}`) ?? '1920x1080').split('x').map(Number));
   const inFrames = s => Math.round(s * fps), sampleOf = n => Math.floor(n * RATE * den / num);
   const all = joinOf(plan.join, 'join') ?? { how: 'cut', seconds: 0 };
 
@@ -279,7 +289,7 @@ export function layCut(plan, facts, files = {}) {
     else for (const [x, y] of c.speech || []) { const u = c.start / fps + (Math.max(x, c.from) - c.from) / c.speed, v = c.start / fps + (y - c.from) / c.speed; if (v > u) talk.push([u, Math.min(v, (c.start + c.n) / fps)]); }
   }
   let after = 0.5;
-  const lines = [];
+  const lines = [], cutLines = [];
   for (const [i, v] of (plan.voice ?? []).entries()) {
     const f = files.voice?.[i] ?? { file: v.file }, s = { ...v, file: f.file, at: undefined };
     // Without a time of its own a line comes after the one before it.
@@ -287,7 +297,7 @@ export function layCut(plan, facts, files = {}) {
     if (!x) continue;
     sounds.push({ ...x, kind: 'voice', over: 4 });
     const from = x.at / RATE, to = from + x.samples / RATE;
-    if (to >= seconds - 1e-6 && x.samples < Math.round(fact(f.file).seconds * RATE) - RATE / 10) notes.push(`voice ${i} is cut off by the end of the film: it lasts ${r3(fact(f.file).seconds)} s from ${r3(from)} s on`);
+    if (to >= seconds - 1e-6 && v.seconds === undefined && x.samples < Math.round(fact(f.file).seconds * RATE) - RATE / 10) cutLines.push(`voice ${i} is cut off by the end of the film: it lasts ${r3(fact(f.file).seconds)} s from ${r3(from)} s on`);
     talk.push([from, to]); after = to + 0.5;
     if (v.subtitle && v.say) lines.push({ at: from, to: Math.min(to + 0.3, seconds), text: v.say });
   }
@@ -346,24 +356,41 @@ export function layCut(plan, facts, files = {}) {
   for (const s of sounds) { const over = s.fadeIn + s.fadeOut - s.samples; if (over > 0) { const k = s.samples / (s.fadeIn + s.fadeOut); s.fadeIn = Math.floor(s.fadeIn * k), s.fadeOut = Math.floor(s.fadeOut * k); } }
   const mute = clips.filter(c => c.mute).map(c => c.i);
   if (mute.length && mute.length < clips.filter(c => !c.still).length) notes.push(`clip ${mute.join(', ')} ${mute.length > 1 ? 'have' : 'has'} no sound of ${mute.length > 1 ? 'their' : 'its'} own`);
-  const master = plan.loudness;
+  const master = plan.loudness, grades = [];
+  const gradeOf = c => { const g = c.grade ?? plan.grade; if (!g || c.clip === undefined) return undefined; const k = JSON.stringify(g), i = grades.findIndex(x => JSON.stringify(x) === k); return i < 0 ? grades.push(g) - 1 : i; };
+  // ---- words that the film cuts short: where it is known when somebody speaks
+  const faults = [], close = 0.05;
+  for (const c of clips) {
+    const s = sounds.find(x => x.name === `clip ${c.i}`);
+    if (!s) continue;
+    // Half way through a fade a word is gone.
+    const begin = c.from + s.fadeIn / 2 / RATE * c.speed, end = c.from + (s.samples - s.fadeOut / 2) / RATE * c.speed;
+    if (c.f.audioSeconds < c.from + s.samples / RATE * c.speed - 0.15) faults.push({ kind: 'sound', clip: c.i, text: `the sound of ${c.what} ends ${r3((c.from + s.samples / RATE * c.speed - c.f.audioSeconds) / c.speed)} s before its picture` });
+    for (const [x, y] of Array.isArray(c.speech) ? c.speech : []) {
+      if (y <= begin + close || x >= end - close) continue;
+      if (x < begin - close) faults.push({ kind: 'words', clip: c.i, text: `${c.what} begins in the middle of a line: it is spoken from ${r3(x)} s of the clip on` });
+      if (y > end + close) faults.push({ kind: 'words', clip: c.i, text: `${c.what} ends in the middle of a line: it is spoken until ${r3(y)} s of the clip, and is heard until ${r3(end)}` });
+    }
+  }
+  for (const l of cutLines) faults.push({ kind: 'words', text: l });
   const request = {
     cmd: 'cut', width: W, height: H, fpsNum: num, fpsDen: den, frames, ...(plan.megabits ? { megabits: plan.megabits } : {}),
     clips: clips.map(c => {
       const z = c.zoom === false ? null : c.zoom ?? (c.f.kind === 'still' ? [1, 1.08] : null), f = Array.isArray(c.focus) ? c.focus.flat() : null, seen = c.fit ?? plan.fit ?? 'bars';
       return { ...(c.clip === undefined ? { color: colour(c.color, c.what) } : { [c.still ? 'still' : 'file']: c.clip }), from: c.from, speed: c.speed, start: c.start, frames: c.n, over: c.over, fit: seen, ...(c.bars ?? plan.bars ? { bars: colour(c.bars ?? plan.bars, `${c.what}: bars`) } : {}),
-        ...(z ? { zoom: z } : {}), ...(f ? { focus: f.length === 2 ? [...f, ...f] : f } : {}), ...(c.dipIn ? { fadeIn: c.dipIn, fadeInTo: c.dipFrom } : {}), ...(c.dipOut ? { fadeOut: c.dipOut, fadeOutTo: c.dipTo } : {}) };
+        ...(c.crop ? { crop: c.crop } : {}), ...(gradeOf(c) !== undefined ? { grade: gradeOf(c) } : {}), ...(z ? { zoom: z } : {}), ...(f ? { focus: f.length === 2 ? [...f, ...f] : f } : {}), ...(c.dipIn ? { fadeIn: c.dipIn, fadeInTo: c.dipFrom } : {}), ...(c.dipOut ? { fadeOut: c.dipOut, fadeOutTo: c.dipTo } : {}) };
     }),
     sounds, ducks: under > 0 && joined.length ? joined.map(([from, to]) => ({ from: r3(from), to: r3(to), db: -under })) : [], titles,
     ...(fadeIn ? { fadeIn: inFrames(fadeIn.seconds), fadeInTo: fadeIn.to } : {}), ...(fadeOut ? { fadeOut: inFrames(fadeOut.seconds), fadeOutTo: fadeOut.to } : {}),
     ...(isMaster(master) ? { gainDb: master.gainDb, ceilingDb: master.ceilingDbtp ?? -1 } : master === false ? {} : { loudness: { target: master ?? -16, maxBoost: 12, maxCut: 40 } }),
   };
-  return { request, cuts, seconds: r3(seconds), frames, width: W, height: H, fps: r3(fps), notes, clips: clips.map(c => ({ ...(c.name !== undefined ? { name: c.name } : {}), at: r3(c.start / fps), seconds: r3(c.n / fps) })), speech: joined.map(x => x.map(r3)) };
+  if (grades.length) request.grades = grades;
+  return { request, faults, cuts, seconds: r3(seconds), frames, width: W, height: H, fps: r3(fps), notes, clips: clips.map(c => ({ ...(c.name !== undefined ? { name: c.name } : {}), at: r3(c.start / fps), seconds: r3(c.n / fps) })), speech: joined.map(x => x.map(r3)) };
 }
 // Every file a plan reads.
 export const filesOf = plan => [...new Set([...plan.clips.map(c => c.clip), ...['music', 'sounds', 'voice'].flatMap(k => (plan[k] ?? []).map(s => s.file))].filter(Boolean))];
 // A plan beside its film: film.mp4 has film.cut.json.
 export const planBeside = file => file.replace(/\.[^.\\/]*$/, '') + '.cut.json';
-export const absolute = (plan, find) => { const out = structuredClone(plan); for (const c of out.clips) if (c.clip) c.clip = find(c.clip, 'clip'); for (const k of ['music', 'sounds', 'voice']) for (const s of out[k] ?? []) if (s.file) s.file = find(s.file, k); return out; };
+export const absolute = (plan, find) => { const out = structuredClone(plan); for (const c of out.clips) if (c.clip) c.clip = find(c.clip, 'clip'); for (const k of ['music', 'sounds', 'voice']) for (const s of out[k] ?? []) if (s.file) s.file = find(s.file, k); for (const g of [out.grade, ...out.clips.map(c => c.grade)]) if (g?.lut) g.lut = find(g.lut, 'a table of colours'); return out; };
 export const isPicture = f => PICTURES.test(f);
 export const nextName = (file, there) => { const dir = path.dirname(file), base = path.basename(file, path.extname(file)).replace(/-\d+$/, ''); for (let i = 2; ; i++) { const f = path.join(dir, `${base}-${i}.mp4`); if (!there(f)) return f; } };
