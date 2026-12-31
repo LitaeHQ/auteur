@@ -152,7 +152,7 @@ anim.pair | A $ spacingM durationMs place hold tries withinM bone picture : a cl
 anim.perform | A $ attempts durationMs checkMs : plays what the words say
 anim.load | A $ seconds fps bones move path face base as clip instead : a clip of your own put in; that it is this version that plays is read from the holders of its memory
 anim.load | R save : also writes it as a file on this PC
-anim.compose | A $ who with steps over face at heading ground as : makes one clip of a whole performance and loads it; where hips and toes are is measured when it plays
+anim.compose | A $ who with steps hands say over face at heading ground as : makes one clip of a whole performance and loads it; where hips, toes and hands are is measured when it plays
 anim.compose | R save load : also writes it as a file on this PC, or only plans it
 anim.unload | A $ all : takes clips of your own out; the dictionary is read afterwards
 anim.sequence | A $ * : clips after each other
