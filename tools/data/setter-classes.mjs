@@ -274,6 +274,8 @@ prefab.wall | A $ of toward widthM heightM aheadM at heading : makes a thing of 
 prefab.ramp | A $ heightM widthM at heading aheadM of change : makes a thing of several
 prefab.car | A $ body cabin base at heading lengthM windows inside wheel name : makes a car of other things
 Entity.appearance | G scale alpha resetAlpha visible collision frozen tint lights color
+Entity.scale Entity.alpha Entity.resetAlpha Entity.visible Entity.collision Entity.tint Entity.lights | A $ : appearance() with this one setting; the value is that call's row
+Entity.material | O $ : appearance({ material }), which no native takes off again
 Entity.appearance | O material : no native takes a shader vector off again; it is read from the entity's list
 Entity.appearance | R $ : without a setting it changes nothing
 Vehicle.doors | G open close lock

@@ -74,7 +74,7 @@ const work = [
   ...(only ? [] : ASKED).map(([goal, call, sources]) => ({ what: `asked: ${goal}`, tool: 'help', args: sources ? { goal, scope: 'supplied', sources } : { goal },
     judge: (text, r) => !r.isError && (sources ? JSON.parse(text).stages[0].route.method === call : text.includes(call)) })),
   ...entries.map(e => ({ what: `help ${e.name}`, tool: 'help', args: { goal: called(e) }, judge: (text, r) => !r.isError && text.toLowerCase().includes(called(e).replace(/^[A-Z]\w*(?=\.)/, '').toLowerCase()) })),
-  ...modules.flatMap(m => m.checks.filter(c => !LIVE.test(String(c.in)) && !UNSAID.has(c.name)).map(c => ({ what: `check ${m.name}: ${c.name}`, kind: 'check', tool: 'run', args: { code: c.code },
+  ...modules.flatMap(m => m.checks.filter(c => !LIVE.test(String(c.in)) && !UNSAID.has(c.name)).map(c => ({ what: `check ${m.name}: ${c.name}`, kind: 'check', tool: 'run', args: { code: c.code, ...(c.timeoutS > 60 && { timeout_s: c.timeoutS }) },
     judge: (text, r) => (r.isError ? GAME.test(text) || DATA.test(text) : /(^|\n)=> true\b/.test(text) || GAME.test(text) || (!facts && DATA.test(text))) }))),
   ...entries.map(e => ({ what: `example ${e.name}`, kind: 'example', of: called(e).split('.')[0], tool: 'run', args: { code: e.example },
     judge: (text, r) => ELSE.has(e.name) || (r.isError ? GAME.test(text) || DATA.test(text) || missing.test(text)
