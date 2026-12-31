@@ -177,7 +177,11 @@ export function install(ctx) {
     for (const k of Object.keys(opts)) if (!FIT_FIELDS.includes(k)) throw new GtaError(`${where}: no field "${k}". Fields: ${FIT_FIELDS.join(', ')}.`);
     const o = { face: 'front', align: 'center', inset: 0, gap: 0, scale: 'fit', offset: [0, 0, 0], attach: true, bone: 0, tolM: 0.05, ...defaults, ...opts };
     if (typeof o.face !== 'string' || !Object.hasOwn(FACES, o.face)) throw new GtaError(`${where}: face is one of ${Object.keys(FACES).join(', ')}, got ${JSON.stringify(o.face)}.`);
-    const F = FACES[o.face];
+    // A face is named by where the parent's own front is, and the child's front looks out of it. People and vehicles look along +Y;
+    // so does what has no front. Which side a prop's front is, modules/fronts.mjs knows.
+    const frontOf = async e => (await e.front?.({ look: false }).catch(() => null))?.turnDeg ?? 0;
+    const [parentFront, childFront] = [await frontOf(parent), o.rot ? 0 : await frontOf(child)], ROUND = ['front', 'left', 'back', 'right'];
+    const F = FACES[ROUND.includes(o.face) ? ROUND[(ROUND.indexOf(o.face) + parentFront / 90) % 4] : o.face];
     if (!(typeof o.align === 'object' && o.align && Number.isFinite(o.align.u ?? 0) && Number.isFinite(o.align.v ?? 0)) && !ALIGNS.includes(o.align))
       throw new GtaError(`${where}: align is one of ${ALIGNS.join(', ')} or { u, v } each -1..1, got ${JSON.stringify(o.align)}.`);
     if (!(['fit', 'cover', 'none'].includes(o.scale) || (Number.isFinite(o.scale) && o.scale > 0)))
@@ -194,7 +198,7 @@ export function install(ctx) {
     if (parentScale != null && parentScale !== 1) throw new GtaError(`${where}: the parent has object scale ${round(parentScale, 4)} (set by place.*); the game multiplies the attach offset by it while its model box stays unscaled, so the fit would land wrong. Fit to an unscaled parent.`);
 
     const [pb, cb] = [await boxOf(parent, where), await boxOf(child, where)];
-    const rot = o.rot ? o.rot.map(Number) : [...F.rot];
+    const rot = o.rot ? o.rot.map(Number) : [0, 0, ((F.rot[2] + (F.axis === 2 ? parentFront : 0) - childFront + 540) % 360) - 180];
     const M = matrix(rot);
     const tb = turnedBox(M, cb);  // the child's box turned into the parent's frame, at scale 1, origin at 0
     const n = F.axis, plane = [0, 1, 2].filter(i => i !== n);

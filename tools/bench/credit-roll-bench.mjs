@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Render exact native-clock opaque end-credit words, then independently read them back.
+import * as OT from '../../mcp/lang/otio.mjs';
 import { readFileSync,writeFileSync,mkdirSync,mkdtempSync,statSync,rmSync,realpathSync,existsSync,openSync,readSync,closeSync } from 'node:fs';
 import { join,resolve,dirname,relative,isAbsolute,sep } from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
@@ -149,18 +150,12 @@ function evidence(cfg,layout,opened,approved){
   return evidence;
 }
 function timeline(cfg,textChecks){
-  const [n,d]=cfg.clock.rate.split('/').map(Number),fps=n/d,rt=x=>({OTIO_SCHEMA:'RationalTime.1',rate:fps,value:x});
-  const range=(from,length)=>({OTIO_SCHEMA:'TimeRange.1',start_time:rt(from),duration:rt(length)});
-  const base=(type,name,source_range=null,metadata={})=>({OTIO_SCHEMA:type,name,source_range,metadata,effects:[],markers:[],enabled:true});
-  const whole=range(0,cfg.clock.frames),ref={OTIO_SCHEMA:'ExternalReference.1',name:'Native opaque credit roll',available_range:whole,
-    available_image_bounds:null,metadata:{},target_url:'credit-roll.mov'};
-  const clip={...base('Clip.2','Credits',whole),media_references:{DEFAULT_MEDIA:ref},active_media_reference_key:'DEFAULT_MEDIA'};
-  clip.markers=textChecks.map(x=>({OTIO_SCHEMA:'Marker.2',name:x.id,comment:'Full measured credit visibility window',color:'GREEN',
-    marked_range:range(x.fullyVisible[0],x.fullyVisible[1]-x.fullyVisible[0]),metadata:{auteur:{readFrames:x.observations.map(o=>o.frame)}}}));
-  const track={...base('Track.1','Native call-out review'),kind:'Video',children:[clip]};
-  return {OTIO_SCHEMA:'Timeline.1',name:cfg.title,global_start_time:rt(0),
-    metadata:{auteur:{format:'auteur.credit-roll-review/1',rate:cfg.clock.rate,frames:cfg.clock.frames,measuredTextReadback:true}},
-    tracks:{...base('Stack.1','Credit roll review'),children:[track]}};
+  const [n,d]=cfg.clock.rate.split('/').map(Number),fps=n/d,range=(from,length)=>OT.range(from,length,fps),whole=range(0,cfg.clock.frames);
+  const clip=OT.clip('Credits',whole,OT.external('credit-roll.mov',whole,'Native opaque credit roll'));
+  clip.markers=textChecks.map(x=>OT.marker(x.id,range(x.fullyVisible[0],x.fullyVisible[1]-x.fullyVisible[0]),
+    {auteur:{readFrames:x.observations.map(o=>o.frame)}},{comment:'Full measured credit visibility window'}));
+  return OT.timeline(cfg.title,[OT.track('Native call-out review','Video',[clip])],{rate:fps,stack:'Credit roll review',
+    metadata:{auteur:{format:'auteur.credit-roll-review/1',rate:cfg.clock.rate,frames:cfg.clock.frames,measuredTextReadback:true}}});
 }
 export function creditRollBench(spec,load){
   const lib=makeRoll({GtaError:Error}),plan=lib.globals.creditRollBench.plan(spec),cfg=lib.local(plan);

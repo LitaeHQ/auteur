@@ -1,4 +1,5 @@
 // Sample-accurate picture/sound split edit from supplied sources. No capture, audio synthesis or game calls.
+import * as OT from '../otio.mjs';
 import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {decodeSuppliedRGB,opaqueRGBA} from '../supplied-raster.mjs';
@@ -242,8 +243,7 @@ function pictureAudit(q){
     return {id:g.id,state:reason?'refused':'passed',reason,outputFrame:g.outputFrame,originalSourceFrame:p.native.sourceFrame,side:p.side,pixelCount:count};
   });
 }
-const T=(value,rate)=>({OTIO_SCHEMA:'RationalTime.1',value,rate});
-const range=(start,duration)=>({OTIO_SCHEMA:'TimeRange.1',start_time:T(start,SAMPLE_RATE),duration:T(duration,SAMPLE_RATE)});
+const range=(start,duration)=>OT.range(start,duration,SAMPLE_RATE);
 function editorial(q,m,checkedCues){
   const fps=q.rate.num/q.rate.den,P=q.picture,
     tab=(id,source,start,n)=>({id,source,outputFrames:n,pins:[{at:0,frame:start},{at:n,frame:start+n}]});
@@ -256,21 +256,19 @@ function editorial(q,m,checkedCues){
   if(edit.report.state!=='exported')return null;
   const main=m.spans.map(x=>{
     const available=q.sides[x.side].sound,track=x.side==='out'?'outgoing':'incoming';
-    return {OTIO_SCHEMA:'Clip.2',name:track+' PCM',source_range:range(x.file[0],x.file[1]-x.file[0]),
-      metadata:{auteur:{sourceAbsoluteSamples:x.source,outputRelativeSamples:x.output,pcmSha256:x.pcmSha256}},
-      effects:[],markers:[],enabled:true,color:null,active_media_reference_key:'DEFAULT_MEDIA',
-      media_references:{DEFAULT_MEDIA:{OTIO_SCHEMA:'ExternalReference.1',name:track+' original stereo PCM',
-        available_range:range(0,available.bytes.length/4),available_image_bounds:null,metadata:{},target_url:track+'-sound.wav'}}};
+    return OT.clip(track+' PCM',range(x.file[0],x.file[1]-x.file[0]),
+      OT.external(track+'-sound.wav',range(0,available.bytes.length/4),track+' original stereo PCM'),
+      {auteur:{sourceAbsoluteSamples:x.source,outputRelativeSamples:x.output,pcmSha256:x.pcmSha256}});
   });
-  const marker=(name,color,marked_range,metadata)=>({OTIO_SCHEMA:'Marker.2',name,color,comment:'',marked_range,metadata:{auteur:metadata}});
+  const marker=(name,color,marked,metadata)=>OT.marker(name,marked,{auteur:metadata},{color});
   const at=q.clock.pictureCut-q.clock.startFrame;
-  edit.otio.tracks.children[0].markers.push(marker('picture-cut','BLUE',{OTIO_SCHEMA:'TimeRange.1',start_time:T(at,fps),duration:T(0,fps)},
+  edit.otio.tracks.children[0].markers.push(marker('picture-cut','BLUE',OT.range(at,0,fps),
     {nativePictureFrame:q.clock.pictureCut}));
   const markers=[marker('audio-cut','BLUE',range(m.seam,0),{relativeSample:m.seam}),
     ...checkedCues.map(c=>marker(c.id,'GREEN',range(c.projectedOutput[0],c.projectedOutput[1]-c.projectedOutput[0]),
       {side:c.side,sourceSamples:c.sourceSamples,pcmSha256:c.pcmSha256}))];
-  edit.otio.tracks.children.push({OTIO_SCHEMA:'Track.1',name:'Native signed stereo PCM split',kind:'Audio',children:main,
-    source_range:null,effects:[],markers,enabled:true,color:null,metadata:{auteur:{sampleRate:SAMPLE_RATE,seamRelativeSamples:m.seam}}});
+  edit.otio.tracks.children.push(OT.track('Native signed stereo PCM split','Audio',main,
+    {markers,metadata:{auteur:{sampleRate:SAMPLE_RATE,seamRelativeSamples:m.seam}}}));
   return edit;
 }
 function image(s,q,p){

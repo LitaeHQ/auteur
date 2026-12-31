@@ -1,0 +1,19 @@
+{
+  "about": "Launchers that Auteur itself can start a game of its own with: beside the user's, with settings, saves, mods and caches of its own. mcp/setup.mjs knows a launcher by the programs in its folder and hands these commands to the agent, which runs them in Auteur's folder. prefer: what a saved preference (setup.prefer) adds to the start.",
+  "launchers": [
+    {
+      "name": "Tequila",
+      "programs": ["tequila.exe", "tequila-launcher.exe"],
+      "start": "powershell -ExecutionPolicy Bypass -File tools\\game.ps1 start -Lane own -Wait",
+      "stop": "powershell -ExecutionPolicy Bypass -File tools\\game.ps1 stop -Lane own",
+      "beside": "-Force",
+      "watch": "-Front -Sound",
+      "set": "-Set \"frame_rate=30;draw_scale=80%\"",
+      "prefer": {
+        "sound": { "on": "-Sound" },
+        "window": { "windowed": "-Front -Window windowed", "borderless": "-Front -Window borderless", "fullscreen": "-Front -Window borderless" }
+      },
+      "facts": "It is ready in about a minute; the first start copies about 4 GB from the launcher first, with no game running. It starts behind the user's windows and silent; recordings have their sound."
+    }
+  ]
+}

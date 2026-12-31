@@ -70,7 +70,7 @@ cam.lookOut | A $ seconds sweepDeg heading pitchDeg pictures fov : the camera pa
 cam.behind | A $ show distanceM turn fov : the camera is made there and the person is projected into the picture
 film.passBy | A $ vehicle of seconds speedKmh otherSide reverse distanceM keep fps maxWidth : films one pass, the pass and the file read back
 film.walk | A $ of seconds pace from distanceM heading fps maxWidth : films one walk, the way gone and the file read back
-spawn.model | A $ kind at heading : makes a thing
+spawn.model | A $ kind at heading facing : makes a thing
 spawn.models | A $ count shape around radiusM spacing at heading freeze change : makes several
 metaped.strip | G $ categories stayUndressed
 metaped.restore | G $
@@ -213,6 +213,15 @@ hud.objective | A $ seconds : a text for some seconds; the game's own objective 
 hud.subtitle hud.hint hud.tip hud.toast | N $ title seconds : the game gives the text a number and no native says which text is up; the pictures of the check on texts show them
 hud.clear | A $ : takes a text off
 hud.ask | A $ seconds : a question; the answer is read
+phone.message | A $ from name answers seconds quiet : a message on the phone, taken off by phone.clear() or when its seconds are over; phone.messages() reads it back
+phone.message | R wait : how long an answer is waited for
+phone.messages | R $ inside : reads
+phone.contacts | R $ : reads
+phone.clear | A $ : takes the messages of one's own off again; the call compares the phone with what it was before the first
+phone.call | A $ from name lines voice subtitles answer hangUp : a call that rings and is over after its lines or phone.hangUp(); phone.call() reads how it stands
+phone.call | R ring : how long an answer is waited for
+phone.hangUp | A $ : ends the call; how it ended is read
+phone.screen | A $ title text picture color background accent stay : drawn over the phone's screen while it is out, null takes it off; the answer says whether the phone's screen was seen to be drawn
 hud.label | G $
 hud.visible | A $ stay : the game's own signs away and back; the interface says whether
 Ped.ammo Ped.items | R $ : reads
@@ -322,7 +331,7 @@ film.shoot | R dryRun rehearse out resume settle format quality maxWidth video a
 film.stop | A $ : ends the take that is being filmed; the scene is put back
 +film.status | R $ : reads
 +film.video | R $ fps out maxWidth megabits sound : reads, or makes a file of pictures that are there
-film.cut | R $ clip color seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut what out sheet dryRun : reads files and makes a new one; nothing of the game changes
+film.cut | R $ clip color crop grade speech intended timeline seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut what out sheet dryRun : reads files and makes a new one; nothing of the game changes
 cam.orbit cam.push cam.flyover cam.establish | A $ seconds radius height degrees direction startDeg bone lookHeight fov bob follow from to angleDeg ease lookAt arc elevationDeg sky drift distance : a moving shot; every frame is traced
 cam.inspect | A $ angles elevationDeg fov aspect margin planOnly pictures : a camera from several sides, given back
 Venue.start Venue.fill | A $ : sets people to work in a place

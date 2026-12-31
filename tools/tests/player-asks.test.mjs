@@ -23,8 +23,9 @@ test('three hundred requests, about half of them held back', () => {
   assert.equal(LOOKED.length + HELD.length, ASKED.length);
   assert.ok(HELD.length >= 140);
 });
+// Texting and calling on the phone in the game became possible on December 31: six requests that were to be refused now name the call.
 // The floors are a little under what was reached on December 28: without the knowledge base's data a few read otherwise.
-for (const [title, asks, least] of [['looked at', LOOKED, { first: 134, three: 142, five: 143, ordered: 11, saidNo: 7 }], ['held back', HELD, { first: 132, three: 145, five: 146, ordered: 9, saidNo: 10 }], ['written later', MORE, { first: 395, three: 478, five: 492, ordered: 14, saidNo: 31 }]])
+for (const [title, asks, least] of [['looked at', LOOKED, { first: 134, three: 142, five: 143, ordered: 11, saidNo: 7 }], ['held back', HELD, { first: 132, three: 145, five: 146, ordered: 9, saidNo: 8 }], ['written later', MORE, { first: 395, three: 478, five: 492, ordered: 14, saidNo: 28 }]])
   test(`the right call is among the first: ${title}`, async () => {
     const r = await measureAsks(asks);
     for (const k of Object.keys(least)) assert.ok(r[k] >= least[k], `${k} ${r[k]} of ${r.asks}, at least ${least[k]}`);
