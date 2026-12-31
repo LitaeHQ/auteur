@@ -676,7 +676,7 @@ float reachOf(uint64_t model) {
 }
 // The vehicles and people around the player and the room each takes: two things made one after the other with no spot
 // given must not end up in each other.
-struct Standing { Vec3 at; float reach; bool ped; };
+struct Standing { Vec3 at; float reach; bool ped; Ent who; };
 std::vector<Standing> standingAround(Vec3 from) {
     std::vector<Standing> out;
     std::vector<Ent> refs;
@@ -691,7 +691,7 @@ std::vector<Standing> standingAround(Vec3 from) {
         const uint64_t id[2] = {e.a, e.b};
         const bool ped = entityKind(e) == "ped";
         const float r = ped ? 0.4f : rawCall(b1794606036::nat::kGetEntityModel, id, 2, got) == 0 ? reachOf(got[0]) : 0.0f;
-        out.push_back({at, r > 0 ? r : 2.6f, ped});
+        out.push_back({at, r > 0 ? r : 2.6f, ped, e});
     }
     return out;
 }
@@ -780,6 +780,14 @@ Json opSpawnCreate(const Json& req, int connId, uint64_t connGen, std::string& e
             if (v.probed && v.water) placeWarnings.push_back("that spot is in water");
             else if (v.probed && v.interior && kind == "vehicle") placeWarnings.push_back("that spot is inside a building");
             else if (v.probed && !v.floor) placeWarnings.push_back("no floor was found at that spot (its collision may not be loaded, or it is in the air)");
+        }
+        // Two in one spot are pushed apart by the game, or stand in each other. Close beside one another is no reason to say so.
+        if (kind != "object") for (const Standing& o : standingAround(pos)) {
+            const float dx = pos.x - o.at.x, dy = pos.y - o.at.y, room = (kind == "vehicle" ? 1.0f : 0.3f) + (o.ped ? 0.3f : 1.0f);
+            if (std::fabs(pos.z - o.at.z) > 2.5f || dx * dx + dy * dy > room * room) continue;
+            const std::string id = ledgerIdOf(o.who);
+            placeNote = std::string(o.ped ? "a person" : "a vehicle") + (id.empty() ? "" : " (" + id + ")") + " stood on that spot already: the two are in each other's way";
+            break;
         }
     } else if (kind != "object" && req.boolean("clearSpot", true)) {
         // With no spot given: somewhere near the player that has room. A vehicle wants to be outdoors.

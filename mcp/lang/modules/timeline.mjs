@@ -32,7 +32,7 @@ const PRESET_COMMON =
 export const api = [
   {
     name: 'timeline',
-    sig: 'await timeline.start({ duration, tracks, inputs?, params?, cues?, loop?, hold?, sheet?, restoreScene? })',
+    sig: 'await timeline.start({ duration, tracks, inputs?, params?, cues?, loop?, hold?, sheet?: true | object, restoreScene?: true })',
     returns: 'handle { id, initial (the first status, read back), pathCheck?, sheet?, final?, status(), pause(), resume(), seek(seconds), loop(bool), setParams(obj), stop(), timeAt(clockMs) }',
     tags: ['camera', 'sequence', 'motion', 'cue', 'timeline', 'animation', 'flyby', 'orbit', 'pan', 'dolly', 'camera move', 'camera path', 'cinematic', 'cutscene', 'keyframe', 'scripted', 'choreography', 'seconds', 'timed', 'follow', 'spin', 'animate'],
     summary:
@@ -79,7 +79,7 @@ export const api = [
   },
   {
     name: 'cam.trace',
-    sig: 'await cam.trace({ seconds = 10, watch?: ped, read?: [[native, ...args]], slowMs = 0 } = {}) -> { trace, rows(), stop() }  |  await cam.traced(id, { stop = false } = {})  |  await cam.clearance(points, { radius = 1, ignore? } = {})',
+    sig: 'await cam.trace({ seconds = 10, watch?: ped, read?: [[native, ...args]], slowMs = 0 } = {}) -> { trace, rows(), stop() }  |  await cam.traced(id, { stop = false } = {})  |  await cam.clearance(points, { radius = 1, ignore?: entity } = {})',
     returns: 'rows() and stop() (and cam.traced(id)): { trace, running, slowMs (0 once its script is over), missed (frames of the game that have no row), rows: [{ frame, clockMs, gameMs, pos, rot, fov, script, ownOnScreen, own, timeline, s, sentFrame, sent, head?, foot?, size?, read? }] }; clearance: { clear, crossed: [{ from, to, by, pos }], leastM, leastAt, leastBy, room: [metres | null], unanswered }',
     tags: ['camera', 'trace', 'frame by frame', 'every frame', 'cut', 'jump', 'glide', 'camera back', 'released', 'clearance', 'room', 'size in frame', 'dolly zoom', 'measure'],
     summary:

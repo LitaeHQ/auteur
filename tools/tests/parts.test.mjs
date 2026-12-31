@@ -182,7 +182,7 @@ test('malformed constraints fail before any query, including NaN and sparse arra
     'within:50', 'orient:"almost"', 'tolerance:Infinity', 'limit:0', 'exclude:[,]', 'maxx:[2,3,4]', 'query:"  "']) {
     const r = await engine.run('return await prefab.parts({size:[1,2,3],' + extra + '})');
     assert.equal(r.ok, false, extra);
-    assert.match(r.error, /prefab.parts:/);
+    assert.match(r.error, /prefab\.parts(?::| has no option)/);
     assert.equal(r.calls, 0);
   }
 });

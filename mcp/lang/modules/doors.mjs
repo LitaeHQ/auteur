@@ -63,6 +63,7 @@ export function install(ctx) {
         else if (Date.now() - since > 900) break;
       }
       const there = want === undefined || Math.abs(Math.abs(row.ratio) - target) <= 0.04, lockOk = fields.lock === undefined || row.locked === fields.lock;
+      if (v.wasLocked && !row.locked) ctx.also?.('door.open', 'the door was locked, and is unlocked now');
       return { open: r2(Math.abs(row.ratio)), locked: row.locked, ...(v.wasLocked && !row.locked ? { wasLocked: true } : {}), state: there && lockOk ? 'verified' : lockOk && want !== undefined ? 'partial' : 'failed',
         ...(there && lockOk ? {} : { reason: !lockOk ? `the game keeps it ${row.locked ? 'locked' : 'unlocked'}` : row.stuck ? 'the door is held as it stands (stuck)' : row.broken ? 'the door is broken' : 'something is in its way' }) };
     }

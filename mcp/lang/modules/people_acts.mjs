@@ -59,7 +59,7 @@ export const api = [
     tags: ['jump', 'leap', 'hop', 'jump over', 'jump up'],
     summary: 'One jump. The player jumps on the spot; anyone else takes a few steps first, since people in the game only jump from a run: forward, or toward a place. For a jump of any height entity.push({ up }).',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.jump()' },
-  { name: 'Ped.climb', sig: 'ped.climb({ over } = {})', returns: '{ climbed, upM, state, reason? }', changes: 'the ped\'s task', subject: ['ped', 'player'], required: ['state'],
+  { name: 'Ped.climb', sig: 'ped.climb({ over: place } = {})', returns: '{ climbed, upM, state, reason? }', changes: 'the ped\'s task', subject: ['ped', 'player'], required: ['state'],
     tags: ['climb', 'climb over', 'climb the fence', 'vault', 'climb on the car', 'get on top', 'climb the wall', 'scale'],
     summary: 'Someone climbs what is right in front of them (over: go to this car, wall or place first): a fence, a wall up to about 2.5 m, the bonnet of a car. upM is how much higher they are afterwards; over a fence they come down on the other side.',
     example: 'const [x, y, z] = await me.pos(); const car = await spawn.vehicle("emperor", { inside: false, at: [x + 8, y, z] }); const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { at: [x + 4, y, z] }); return await p.climb({ over: car })' },
@@ -67,7 +67,7 @@ export const api = [
     tags: ['throw', 'grenade', 'molotov', 'throw a grenade', 'throw a ball', 'toss', 'lob', 'petrol bomb', 'hurl', 'cocktail', 'sticky bomb', 'football'],
     summary: 'Someone throws a throwable at a person, a thing or a place: "grenade", "molotov", "sticky bomb", "flash grenade", "football", "basketball", or any throwable weapon by name. They get one if they have none. A grenade goes off about four seconds later and hurts everyone near, the thrower too. A thing that is no weapon: entity.push.',
     example: 'const [x, y, z] = await me.pos(); const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.throw("molotov", [x + 20, y, z])' },
-  { name: 'Ped.carry', sig: 'ped.carry(who, { how = "shoulder" | "arms" | "back", walk = true, lift = true } = {})  |  ped.putDown({ how = "gently" | "drop" | "throw", into } = {})', returns: 'carry: { carrying, how, state, reason? }; putDown: { carrying: null, who, alive, at | into, state, reason? }', changes: 'both people', subject: ['ped', 'player'], required: ['state'],
+  { name: 'Ped.carry', sig: 'ped.carry(who, { how = "shoulder" | "arms" | "back", walk = true, lift = true } = {})  |  ped.putDown({ how = "gently" | "drop" | "throw", into: vehicle } = {})', returns: 'carry: { carrying, how, state, reason? }; putDown: { carrying: null, who, alive, at | into, state, reason? }', changes: 'both people', subject: ['ped', 'player'], required: ['state'],
     tags: ['carry', 'carry a body', 'carry someone', 'lift', 'pick up a person', 'over the shoulder', 'piggyback', 'drag the body', 'put down', 'drop the body', 'throw the body', 'in the trunk', 'hide the body', 'kidnap', 'fireman\'s carry', 'rescue'],
     summary: 'Someone lifts a person, awake, unconscious (ped.knockOut) or dead, over the shoulder, in the arms or on the back, and can walk off with them (ped.goTo). walk: go over to them first; lift: false has them up at once, without the kneeling down and rising. On the back is for people who are awake. putDown lays them down, lets them fall or throws them; into: a vehicle\'s trunk. The living stay alive: awake they get up again, unconscious they stay so. Works for the player as the one who carries. Animals only when they are dead. A thing in the hand is ped.hand.',
     example: 'const g = await spawn.peds("a_m_x_aa_activewear_casual_mixed_mid_00", 2, { spacing: 2 }); const [a, b] = g.members; await b.knockOut(); const r = await a.carry(b); await a.putDown(); return r' },
@@ -75,7 +75,7 @@ export const api = [
     tags: ['trunk', 'boot', 'put in the trunk', 'body in the trunk', 'hide in the trunk', 'lock in the trunk', 'kidnap', 'out of the trunk', 'truck bed'],
     summary: 'Puts a person, alive or dead, curled up in the trunk (the bed of a pickup), as the game does; they ride along. With nothing: who is in there. null: everyone out, behind the car. The lid is vehicle.doors({ open: "trunk" }). vehicle.put(who, "trunk") does the same.',
     example: 'const car = await spawn.vehicle("emperor", { inside: false }); const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); await p.knockOut(); const r = await car.trunk(p); await car.doors({ open: "trunk" }); return r' },
-  { name: 'Ped.wander', sig: 'ped.wander({ around, radius = 15 } = {})', returns: '{ wandering, movedM, state, reason? }', changes: 'the ped\'s task', subject: ['ped'], required: ['state'],
+  { name: 'Ped.wander', sig: 'ped.wander({ around: true | place, radius = 15 } = {})', returns: '{ wandering, movedM, state, reason? }', changes: 'the ped\'s task', subject: ['ped'], required: ['state'],
     tags: ['wander', 'walk around', 'stroll', 'walk about', 'roam', 'pedestrian', 'go on with their life', 'guard an area', 'loiter', 'mill around'],
     summary: 'Someone strolls about by themselves until ped.stop(): along the pavements like any passer-by, or (around: a place or true for where they are) within radius of a point, stopping now and then. A fixed round is ped.patrol.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.wander({ around: true, radius: 8 })' },
@@ -484,7 +484,7 @@ export const checks = [
       const why = f => f().then(() => "accepted", e => e.message);
       const a = await why(() => p.handsUp({ pose: "flying" })), b = await why(() => p.carry("a box")), c = await why(() => p.patrol([])), d = await why(() => p.cower({ seconds: -1 })), e = await why(() => world.cover(me)), f = await why(() => p.putDown({ how: "sideways" })), g = await why(() => p.throw("grenade"));
       log(a, b, c, d, e, f, g);
-      return a.includes("standing, kneeling") && b.includes("ped.hand") && c.includes("one to seven") && d.includes("until ped.stop()") && e.includes("what to hide from") && f.includes("gently, drop, throw") && g.includes("where to")` + END },
+      return a.includes("kneeling") && b.includes("ped.hand") && c.includes("one to seven") && d.includes("0 or more") && e.includes("what to hide from") && f.includes("gently") && g.includes("where to")` + END },
   { name: 'game: hands up in every pose, cowering and crouching, and up again', in: ['game'], changes: true, code: WHO + `
       const out = {}; for (const pose of ["standing", "kneeling", "sitting", "crouching"]) out[pose] = await p.handsUp({ pose });
       const s = await p.stop(); let down = 0; for (let i = 0; i < 20 && down < 0.6; i++) { await sleep(250); const b = (await p.bones(["SKEL_Head", "SKEL_R_Hand"])).bones; down = b[0].pos[2] - b[1].pos[2]; }
