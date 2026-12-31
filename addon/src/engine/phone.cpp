@@ -32,7 +32,7 @@ constexpr uint64_t kNatAnswer = 0xB33E8AB4585E4033ull;        // _GET_MESSAGE_FO
 constexpr uint64_t kNatPeople = 0xE6730FDAA0BDEE03ull;        // _GET_TEXT_MESSAGE_THREAD_PARTICIPANTS(thread) -> {pointer, count}
 constexpr uint64_t kNatContactName = 0x45651669594B90BAull;   // _GET_PERSCHAR_NAME(contact) -> text label (_GET_PERSCHAR_DISPLAY_NAME gives the picture)
 constexpr uint64_t kNatSaveStatus = 0x086AC7EAE4F9A5D4ull;    // _GET_STATUS_OF_SAVEGAME_OPERATION(0 | 1) -> 1 while it runs
-constexpr uint64_t kNatSaveQueued = 0x0F62045B14D3B3B1ull;    // 0x0F62045B14D3B3B1() -> bool, the last thing the game's own scripts wait for
+constexpr uint64_t kNatSaveQueued = 0x0F62045B14D3B3B1ull;    // IPL_GROUP_SWAP_IS_ACTIVE() -> bool: so in the table, but its code looks through the queue of saves
 constexpr uint64_t kNatSaving = 0xF5B05E48C919637Eull;        // 0xF5B05E48C919637E() -> bool, any save in the game's queue
 constexpr uint64_t kNatPlayer = 0x26A8372BB81C7A4Full;        // GET_PLAYER_INDEX() -> int
 constexpr uint64_t kNatTalking = 0xD099E30AE1338986ull;       // IS_SCRIPTED_CONVERSATION_PLAYING(conversation) -> bool
@@ -41,7 +41,6 @@ constexpr uint64_t kNatCharacter = 0x6BB683FC651CCE47ull;     // VI_GET_PLAYER_C
 
 // The service that keeps the messages (in the shared program) and the manager of calls (in gamemodes), by the identity of
 // their classes; their functions by their places in the program's code, which are the decompiler's func_ names.
-constexpr uint64_t kPeopleId = 0xD511B9B13F81E9FEull;  // what the save has of the phone besides: +8 the SIMs, +16 the contacts
 constexpr uint64_t kServiceId = 0x8AA3A8529A0B53B0ull, kCallsId = 0x60ECDD69FF648E68ull;
 constexpr uint32_t kAdd = 0x6E57ED, kRemove = 0x32271C;
 constexpr uint32_t kQueueCall = 0x1EF2FE, kCallDo = 0x09BA4E;
@@ -509,32 +508,6 @@ Json ownJson(const Own& o, const Saved& s) {
         .set("leftS", std::max(0.0, std::floor((o.until - nowMs()) / 1000)));
 }
 
-// What else of the phone is in the save, the SIMs and the contacts: their numbers and a sum over them, to compare. Nothing here
-// changes them.
-Json peopleJson(const Here& h) {
-    const uint64_t is = classIn(h.lib, kPeopleId);
-    const Heap heap = storyRunner();
-    Json out = Json::array();
-    if (!is || !heap.runner) return out;
-    std::vector<uint64_t> at;
-    scanBoth(heap.runner, [&](uint64_t a, uint64_t v) { if ((v & kHeaderMask) == is && at.size() < 8) at.push_back(a); });
-    for (const uint64_t a : at) {
-        Json one = Json::object();
-        int good = 0;
-        for (const auto& [field, name] : {std::pair<int, const char*>{8, "sims"}, {16, "contacts"}}) {
-            const uint64_t list = q64(a + field), items = q64(list + 8);
-            const uint32_t n = q32(list + 0x10), size = q32(items + kArrItem);
-            std::vector<uint8_t> b(size_t(std::min<uint32_t>(n, 4096)) * std::min<uint32_t>(size, 4096));
-            if (!isObject(list) || !isObject(items) || n > q32(items + kArrLength) || b.empty() || !readMem(items + kArrData, b.data(), b.size())) continue;
-            uint64_t s = 14695981039346656037ull;
-            for (const uint8_t x : b) s = (s ^ x) * 1099511628211ull;
-            one.set(name, std::to_string(n) + " of " + std::to_string(size) + " bytes, " + hex(s)), ++good;
-        }
-        if (good) out.push(std::move(one));
-    }
-    return out;
-}
-
 // phone.own: the messages of one's own and what the player did with them. With "inside" also what the calls stand on.
 Json opOwn(const Json& req, int conn, uint64_t gen, std::string&) {
     Json no;
@@ -561,7 +534,7 @@ Json opOwn(const Json& req, int conn, uint64_t gen, std::string&) {
             int missing = 0;  // messages of the phone that the walk through the table did not come by
             for (size_t i = 0; i < s.cells.w.size(); i += 2) missing += s.cells.w[i] && std::none_of(table(0).begin(), table(0).end(), [&](const Record& r) { return r.key() == s.cells.w[i]; });
             v.set("inside", Json::object().set("service", hex(p.service)).set("calls", hex(p.calls)).set("scanMs", p.ms).set("slots", double(s.cells.w.size() / 2)).set("used", used)
-                                .set("phones", double(s.phones.size())).set("sum", hex(s.sum())).set("table", double(all)).set("missing", missing).set("tableMs", realMs() - t).set("code", std::move(code)).set("player", hex32(playerCharacter())).set("people", peopleJson(h)));
+                                .set("phones", double(s.phones.size())).set("sum", hex(s.sum())).set("table", double(all)).set("missing", missing).set("tableMs", realMs() - t).set("code", std::move(code)).set("player", hex32(playerCharacter())));
         }
         return envelope("verified", kProvider, "phone", std::move(v), Json::object().set("method", "the game's own tables of messages"));
     });

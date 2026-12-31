@@ -18,7 +18,9 @@ const until = async (what, f, ms = 9000) => { for (const end = Date.now() + ms; 
 const number = f => Number(/^save (\d+)/.exec(read(f))?.[1] ?? 0);
 const both = [saves, saves + '.pause', saves + '.auto'];  // free roam's, the pause menu's, the story manager's (which ViceHook does not hold)
 // Every kind of save is made again, and what they hold is the phone from before.
-const saving = async () => { const was = both.map(number); await until('the game does not save again', () => both.every((f, i) => number(f) > was[i])); for (const f of both) assert.equal(phoneIn(read(f)), clean); };
+// The simulator empties a file before it writes it: that moment is no save.
+const phoneOf = async f => { for (;;) { const p = phoneIn(read(f)); if (p) return p; await sleep(5); } };
+const saving = async () => { const was = both.map(number); await until('the game does not save again', () => both.every((f, i) => number(f) > was[i])); for (const f of both) assert.equal(await phoneOf(f), clean); };
 const notSaving = async ms => { await sleep(150); const was = both.map(number); await sleep(ms); assert.deepEqual(both.map(number), was, 'a save was made'); };
 const message = (more = {}) => once('phone.message', { text: 'The boat is early.', name: 'Harbour Master', ...more });
 const own = async () => await once('phone.own', {});
@@ -33,7 +35,7 @@ before(async () => {
 beforeEach(async () => {
   hand(1); for (const f of both) fs.rmSync(f, { force: true });
   await start();
-  await until('no save at all', () => both.every(number)); clean = phoneIn(read(saves));
+  await until('no save at all', () => both.every(number)); clean = await phoneOf(saves);
   bad = [], seen = 0;
   watch = setInterval(() => { for (const f of both) { const p = phoneIn(read(f)); if (!p) continue; ++seen; if (p !== clean) bad.push(p); } }, 15);
 });
