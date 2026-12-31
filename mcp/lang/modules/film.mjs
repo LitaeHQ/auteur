@@ -8,6 +8,7 @@ import { buildCalls } from '../../natives.mjs';
 import { alsoCalled, bareObject, boneTag, bonesAbove, doneFrames, joints, marksOf, planFilm, stretches } from '../film_plan.mjs';
 import { joiner } from '../film_join.mjs';
 import { aimHeld, weighTints } from '../film_reuse.mjs';
+import { readyToRecord } from '../ready_to_record.mjs';
 import { bodiesIn } from '../shot_plan.mjs';
 import { api as takesApi, checks as takesChecks, shotTakes } from '../shot_takes.mjs';
 
@@ -27,14 +28,14 @@ export const api = [
     summary: 'Film a shot given as data, exactly: for every frame time stands still, camera, positions, rotations, bones and values are set and read back from the game, and only then the picture is taken. Gives numbered pictures (00000.jpg...) and film.mp4. at is seconds (or frame: n); between keys everything is interpolated (ease linear | smooth | in | out, cut jumps; spline: true rounds the paths). '
       + 'bones are those of ped.pose: { rightUpperArm: [0, -80, 0] } degrees on top of the pose they have. face: { clip, phase } | { lips: file } | { jaw, eyelid, smile, eyes: [to their left, up], look: "camera" } holds the face of each frame, as ped.holdFace and ped.lips. Instead of keys, each: ({ frame, t, u }) => ({ camera, actors: [{ who, pos, heading, bones }], time }) or a list with one such state a frame. dryRun: true checks the shot and touches nothing. rehearse: true plays it in the game and reads it back without pictures. '
       + 'world: "runs" lets time go on by exactly 1/fps between the pictures, for clips that play, cloth and water; moving a person ends its clip, so then move what they are attached to. The game\'s own signs (stars, texts, the small map) are not in the pictures; hud: true keeps them. values: [{ name, call: ["NATIVE", "$value"], read: ["NATIVE"], restore, keys: [{ at, value }] }]; cues: [{ at, call: ["NATIVE", ...] }]. '
-      + 'A take that was cut off goes on with the same shot, out and resume: true. problems names every frame that was not confirmed, and why. Camera, actors, bones, time and speed are put back. shows: a sentence the film should show: verdict in the answer says what is right, what is wrong, where and what repairs it. Over about 500 frames: run with background: true and look with film.status().',
+      + 'A take that was cut off goes on with the same shot, out and resume: true. problems names every frame that was not confirmed, and why. Camera, actors, bones, time and speed are put back. shows: a sentence the film should show: verdict in the answer says what is right, what is wrong, where and what repairs it. Frame generation may stay on. Over about 500 frames: run with background: true and look with film.status().',
     example: 'const p = await spawn.ped("s_m_x_aa_officeworkermid_00", { hold: true }); const at = await p.pos(); return await film.shoot({ seconds: 2, camera: [{ at: 0, pos: [at[0] + 2.5, at[1], at[2] + 0.6], target: at, fov: 40 }, { at: 1.9, pos: [at[0], at[1] + 2.5, at[2] + 0.6], target: at, ease: "smooth" }], actors: [{ who: p, keys: [{ at: 0, bones: { rightUpperArm: [0, 0, 0] } }, { at: 1.5, bones: { rightUpperArm: [0, -80, 0] }, ease: "smooth" }] }] })' },
   { name: 'film.status', sig: 'film.status()  |  film.stop()', returns: '{ film, state, total, done, confirmed, again, msPerFrame, secondsLeft, frames: [the last 5], measured? }', tags: ['progress', 'filming', 'how far', 'stop filming', 'take'],
     summary: 'How far the take is that is being filmed, also from another script than the one that films. film.stop() ends it: the scene is put back, and the pictures there are stay (film.shoot with resume: true goes on).', example: 'const s = await film.status(); return s.done + " of " + s.total' },
   { name: 'film.video', sig: 'film.video(folder, { fps, out, maxWidth, megabits, sound: file } = {})', returns: '{ path, width, height, fps, pictures, file, ms }', tags: ['pictures to video', 'image sequence to mp4', 'encode', 'assemble video', 'mp4'],
     summary: 'Make the .mp4 of a folder of numbered pictures again (film.shoot makes it by itself): every picture is one frame of it. sound: a recording or sound file whose sound goes under it, both from second 0.', example: 'const list = (await film.takes()).takes; return list.length ? await film.video(list[0].dir, { fps: 24 }) : "nothing filmed yet"' },
-  { name: 'film.compare', sig: 'film.compare(folderA, folderB)  |  film.takes()', returns: 'compare: { frames, mean, worstFrame, psnr: { least, middle }, perFrame: [{ frame, mean, worst, psnr }] }; takes: { takes: [{ dir, frames, done, confirmed, fps }] }', tags: ['compare takes', 'same frames', 'repeat pass', 'difference', 'psnr'],
-    summary: 'compare: how far two takes of one shot are apart, picture by picture: mean difference of the colours (0 to 255), of the worst hundredth, and psnr in dB (over 40 nobody sees it). takes: the folders filmed so far, newest first.', example: 'const [a, b] = (await film.takes()).takes; return a && b ? await film.compare(a.dir, b.dir) : "two takes are needed"' },
+  { name: 'film.compare', sig: 'film.compare(folderA, folderB)  |  film.takes()', returns: 'compare: { frames, mean, worstFrame, psnr: { least, middle }, perFrame: [{ frame, mean, worst, psnr }] }; takes: { takes: [{ dir, way, frames, done, confirmed, fps, described }] }', tags: ['compare takes', 'same frames', 'repeat pass', 'difference', 'psnr'],
+    summary: 'compare: how far two takes of one shot are apart, picture by picture: mean difference of the colours (0 to 255), of the worst hundredth, and psnr in dB (over 40 nobody sees it). takes: the folders filmed so far, newest first (described: film.shotOf gives its description back).', example: 'const [a, b] = (await film.takes()).takes; return a && b ? await film.compare(a.dir, b.dir) : "two takes are needed"' },
 ];
 
 export function install(ctx, cap = captureHelper) {
@@ -47,6 +48,7 @@ export function install(ctx, cap = captureHelper) {
     if (r.ok === false || ['failed', 'refused', 'unsupported', 'unavailable'].includes(r.state)) fail(op, r.reason || r.state);
     return r.value;
   };
+  const ready = (call, job) => readyToRecord(ctx, cap, job, why => fail(call, why));
   const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
   const json = f => { try { return JSON.parse(read(f)); } catch { return null; } };
   const pictures = dir => { try { return fs.readdirSync(dir).filter(f => /^\d{5,}\.(jpg|png)$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)); } catch { return []; } };
@@ -244,12 +246,14 @@ export function install(ctx, cap = captureHelper) {
 
     let status = { frames: [], confirmed: 0 }, helper = null, rows = new Map(), notReadBack = [], eyes = null;
     if (play.length) {
+      const can = await ready('film.shoot', { kind: drawn ? 'exact' : 'play', count: wanted.size, fps: plan.fps, maxWidth, format, dir });
+      for (const w of can.warnings) if (!plan.warnings.includes(w)) plan.warnings.push(w);
       const { body, notReadBack: not, params } = await setup(plan, x);
       notReadBack = not;
       if (drawn) await ask('frame.tap', { ms: 10000 }, { timeout: 20000 });  // a street that is still loading can stop the game for longer than 5 s
       const { film } = await ask('film.start', { ...params, total: play.length, world: plan.world, pictures: drawn, hud, settle: settle === 'auto' ? -1 : settle });
       plan.begun = true;
-      const stop = async why => { await E.bridge.request('film.stop', { film, why }, { timeout: 4000 }).catch(() => {}); if (helper) await cap.call('filmStop', { film: helper.film, waitMs: 5000 }, { timeoutMs: 8000 }).catch(() => {}); };
+      const stop = async why => { await ended(film, why); if (helper) await cap.call('filmStop', { film: helper.film, waitMs: 5000 }, { timeoutMs: 8000 }).catch(() => {}); };
       let open = true;
       const watch = drawn && shows ? ctx.carry?.filming(shows, plan.fps, plan.frames) : null;  // vision_verdict.mjs
       (s.onFail ??= []).push(async () => { if (open) await stop('the script ended'); });
@@ -334,6 +338,14 @@ export function install(ctx, cap = captureHelper) {
     return { path: r.path, width: r.width, height: r.height, fps: r.fps, pictures: r.pictures, encoder: r.encoder, file: r.file, ms: r.ms };
   }
 
+  // Stops a take after something went wrong, and waits until the scene is back: what comes next may be another take.
+  async function ended(film, why) {
+    try {
+      let v = await E.bridge.request('film.stop', { film, why }, { timeout: 4000 });
+      for (const till = Date.now() + 10000; v && ['starting', 'measuring', 'ready', 'playing', 'filming', 'restoring'].includes(v.value?.state) && Date.now() < till;) { await sleep(100); v = await E.bridge.request('film.status', { film, since: 0 }, { timeout: 4000 }); }
+    } catch { /* the game went away: nothing is left to stop */ }
+  }
+
   // The same plan at its own speed: everything stands first, then a recording is asked to begin a moment from now and the shot with it.
   // record: { out, maxWidth, sheetFrames, sheetWidth, attach } or null.
   async function live(plan, x = {}) {
@@ -341,7 +353,7 @@ export function install(ctx, cap = captureHelper) {
     const { film } = await ask('film.start', { ...params, total: plan.count, world: 'runs', live: true, pictures: false, hud: !!x.hud, ...(x.eyesMs !== undefined ? { eyesMs: x.eyesMs } : {}) });
     plan.begun = true;
     let open = true, clip = null, status = null;
-    const stop = async why => { open = false; await E.bridge.request('film.stop', { film, why }, { timeout: 4000 }).catch(() => {}); if (clip) await globals.capture.stop(clip.clip, { sheetFrames: 0 }).catch(() => {}); clip = null; };
+    const stop = async why => { open = false; await ended(film, why); if (clip) await globals.capture.stop(clip.clip, { sheetFrames: 0 }).catch(() => {}); clip = null; };
     (s.onFail ??= []).push(async () => { if (open) await stop('the script ended'); });
     const rows = new Map(), over = v => ['finished', 'stopped', 'failed'].includes(v.state);
     try {
@@ -372,7 +384,7 @@ export function install(ctx, cap = captureHelper) {
     } catch (e) { await stop('the script failed'); throw e; }
   }
 
-  const takes = shotTakes(ctx, { cap, shoot, live, json, fail });
+  const takes = shotTakes(ctx, { cap, shoot, live, json, fail, ready });
   return { globals: { film: {
     shoot: spec => shoot(spec), video, ...takes,
     async status() {
@@ -388,7 +400,7 @@ export function install(ctx, cap = captureHelper) {
       const takes = names.map(n => path.join(root, n)).map(dir => ({ dir, about: json(path.join(dir, 'shot.json')) })).filter(t => t.about)
         .map(({ dir, about }) => { const d = [...doneFrames(read(path.join(dir, 'frames.jsonl'))).values()]; if (about.way && about.way !== 'exact') return { dir, way: about.way, frames: about.frames, done: about.frames, confirmed: about.confirmed ?? 0, fps: about.fps, at: fs.statSync(dir).mtimeMs }; return { dir, way: 'exact', frames: about.frames, done: d.filter(r => r.saved).length, confirmed: d.filter(r => r.saved && r.confirmed).length, fps: about.fps, at: fs.statSync(dir).mtimeMs }; })
         .sort((a, b) => b.at - a.at);
-      return { takes: takes.slice(0, 50).map(({ at, ...t }) => t) };
+      return { takes: takes.slice(0, 50).map(({ at, ...t }) => ({ ...t, described: !!json(path.join(t.dir, 'report.json'))?.desc })) };
     },
     async compare(a, b) {
       const [x, y] = [a, b].map(f => path.resolve(String(f?.dir ?? f))), [p, q] = [x, y].map(pictures), both = p.filter(f => q.includes(f));

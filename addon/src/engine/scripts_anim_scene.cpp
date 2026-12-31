@@ -13,6 +13,8 @@
 #pragma warning(disable : 4458)
 #include "runtime/runtime.h"
 #pragma warning(pop)
+#include "runtime/borrowed.h"
+#include "engine/perception.h"
 #include "engine/pools.h"
 #include "engine/hooks_mem.h"
 #include "engine/builds/b1794606036.h"
@@ -78,6 +80,9 @@ struct ManagedRef {
     int ownerThread = 0;
     uint32_t ownerScript = 0;
     std::string source;
+    std::vector<Ent> cast;  // who was bound to a scene Auteur made
+    Vec3 plays{};           // where it was last seen to play
+    bool playsKnown = false;
 };
 std::map<std::string, ManagedRef> g_objects;
 int g_objectSeq = 0;
@@ -911,9 +916,21 @@ Json opObjectDescribe(const Json& req, std::string& err) {
             warnings.push_back("the pinned object's current address could not be resolved on this frame");
         }
     }
+    if (!m.cast.empty()) {
+        Json cast = Json::array();
+        for (const Ent& e : m.cast) {
+            Vec3 at{};
+            const uint64_t a3[3] = {e.a, e.b, 0};
+            const bool there = entityExists(e) && callVec3(nat::kGetEntityCoords, a3, 3, &at);
+            cast.push(Json::object().set("entity", entStr(e)).set("pos", there ? vec3Json(at) : Json()));
+        }
+        value.set("cast", std::move(cast)).set("plays", m.playsKnown ? vec3Json(m.plays) : Json());
+    }
     return envelope("verified", "engine.scriptobjects", id, std::move(value), Json::object().set("method", "gc-strong-handle"), std::move(warnings));
 }
 
+constexpr const char* kBorrowedScene = "scene";
+static bool sceneGiveBack(const std::string& id, bool force, Json& value, std::string& why);
 Json opObjectRelease(const Json& req, std::string& err) {
     const std::string id = objectIdOf(req);
     if (id.empty()) { err = "object.release: \"objectId\" required"; return {}; }
@@ -923,17 +940,14 @@ Json opObjectRelease(const Json& req, std::string& err) {
     }
     const bool wasPinned = it->second.pinned;
     std::string why;
-    if (!releasePin(it->second, req.boolean("force", false), why)) {
-        if (it->second.pinned) {  // refused before anything was done: the object stays tracked and held
-            return envelope("refused", "engine.scriptobjects", id, Json::object().set("released", false).set("pinned", true), {}, {}, why);
-        }
-        g_objects.erase(it);
-        return envelope("partial", "engine.scriptobjects", id, Json::object().set("released", true).set("unpinned", false),
-                        Json::object().set("method", "gc_unpin"), {}, why);
-    }
-    g_objects.erase(it);
-    return envelope("verified", "engine.scriptobjects", id, Json::object().set("released", true).set("unpinned", wasPinned),
-                    Json::object().set("method", wasPinned ? "gc_unpin" : "untracked"));
+    Json value = Json::object();
+    const bool let = sceneGiveBack(id, req.boolean("force", false), value, why);
+    if (!let && g_objects.count(id))
+        return envelope("refused", "engine.scriptobjects", id, value.set("released", false).set("pinned", true), {}, {}, why);
+    borrowReturned(kBorrowedScene, id);
+    value.set("released", true).set("unpinned", let && wasPinned);
+    return envelope(let && why.empty() ? "verified" : "partial", "engine.scriptobjects", id, std::move(value),
+                    Json::object().set("method", wasPinned ? "gc_unpin" : "untracked"), {}, why);
 }
 
 // ---- Engine type methods ----------------------------------------------------------------------
@@ -1318,6 +1332,90 @@ static bool sceneCall(const Json& req, const char* name, std::initializer_list<u
     return engineMethodCall(obj, Json(std::string(name)), a.data(), a.size(), out16, info, why);
 }
 
+// ---- How a scene goes back to the game ------------------------------------------------------
+constexpr double kLookMs = 250, kStillMs = 8000;
+
+static bool sceneRuns(const std::string& id) {
+    uint64_t r[16] = {};
+    std::string label, why;
+    return sceneCall(Json::object().set("objectId", id), "IsRunning", {0}, r, label, why) && uint32_t(r[0]) != 0;
+}
+
+// The way the game's own scripts end a scene: Abort if it runs, and in the same frame the reference is dropped. While a
+// scene runs the world loads where it plays and nowhere else, so letting go of the pin alone would not do. False when the
+// pin could not be let go; value and why tell what was done.
+static bool sceneGiveBack(const std::string& id, bool force, Json& value, std::string& why) {
+    auto it = g_objects.find(id);
+    if (it == g_objects.end()) return true;
+    if (it->second.source == "CREATE_ANIM_SCENE") {
+        uint64_t r[16] = {};
+        std::string label, not_;
+        if (sceneRuns(id)) {
+            const bool aborted = sceneCall(Json::object().set("objectId", id), "Abort", {0, 0, 0}, r, label, not_);
+            value.set("aborted", aborted);
+            if (!aborted) why = "Abort: " + not_;
+        }
+    }
+    std::string pin;
+    const bool let = releasePin(it->second, force, pin);
+    if (!pin.empty()) why = pin;
+    if (!let && it->second.pinned) return false;  // refused before anything was done to the pin: it stays held
+    g_objects.erase(it);
+    return let;
+}
+
+// Where the scene plays: where its cast is. Kept, for the game takes a cast away that the player has left far behind. The
+// player counts only when the scene starts: later they may have been put somewhere else.
+static void scenePlaysAt(ManagedRef& m, bool withPlayer) {
+    Ent me{};
+    callEnt(nat::kPlayerPedId, nullptr, 0, &me);
+    for (const Ent& e : m.cast) {
+        const uint64_t a3[3] = {e.a, e.b, 0};
+        if ((e == me && !withPlayer) || !entityExists(e) || !callVec3(nat::kGetEntityCoords, a3, 3, &m.plays)) continue;
+        m.playsKnown = true;
+        return;
+    }
+}
+static bool sceneInSight(ManagedRef& m) {
+    constexpr float kSightM = 200.0f;
+    Vec3 cam{};
+    scenePlaysAt(m, false);
+    if (!m.playsKnown || !callVec3(nat::kGetFinalRenderedCamCoord, nullptr, 0, &cam)) return true;
+    return std::hypot(m.plays.x - cam.x, m.plays.y - cam.y, m.plays.z - cam.z) < kSightM;
+}
+
+// A scene that still runs when its script is over plays to its end, as asked. It goes back when it has ended, when it
+// begins again, when the camera has left it, or when it stands still: some scenes repeat or wait until their script says
+// what comes next, and nobody is left to say it.
+static void sceneBorrowed(const std::string& id) {
+    borrow(kBorrowedScene, id, [id, lookedAt = 0.0, movedAt = 0.0, phase = -1.0f, length = -1.0f](bool now) mutable {
+        auto it = g_objects.find(id);
+        if (it == g_objects.end()) return true;
+        if (!now) {
+            const double t = nowMs();
+            if (t - lookedAt < kLookMs) return false;
+            lookedAt = t;
+            if (sceneRuns(id)) {
+                auto number = [&](const char* name) {
+                    uint64_t r[16] = {};
+                    std::string label, why;
+                    return sceneCall(Json::object().set("objectId", id), name, {}, r, label, why) ? cellF(r[0]) : -1.0f;
+                };
+                const float at = number("GetPhase"), whole = number("GetDuration");
+                const bool again = at >= 0.0f && at < phase - 0.02f && whole == length;  // another length: its next part
+                if (at != phase || movedAt == 0.0) movedAt = t;
+                phase = at;
+                length = whole;
+                if (!again && t - movedAt < kStillMs && sceneInSight(it->second)) return false;
+            }
+        }
+        Json value = Json::object();
+        std::string why;
+        sceneGiveBack(id, false, value, why);
+        return true;
+    });
+}
+
 // ---- Animation Dictionaries, Clip Playback & AnimScenes -------------------------------------
 Json opAnimDictionary(const Json& req, std::string& err) {
     const Json* dv = req.get("dict");
@@ -1662,6 +1760,7 @@ Json opAnimSceneCreate(const Json& req, std::string& err) {
     m.source = "CREATE_ANIM_SCENE";
     m.ownerThread = currentThreadId();
     if (m.ownerThread > 0) threadScriptHash(m.ownerThread, m.ownerScript);
+    sceneBorrowed(id);
     value.set("objectId", id).set("pinned", true).set("pinHandle", hex32(pinHandleOf(m)));
     std::vector<std::string> warnings;
     if (m.ownerThread > 0) {
@@ -1670,7 +1769,7 @@ Json opAnimSceneCreate(const Json& req, std::string& err) {
     } else {
         warnings.push_back("the scene is bound to the game script thread this frame runs on and dies with it");
     }
-    warnings.push_back("animscene.bind / start / stop drive it; object.release { objectId: \"" + id + "\" } gives the scene back to the game");
+    warnings.push_back("animscene.bind / start / stop drive it; object.release { objectId: \"" + id + "\" } gives the scene back to the game; without it that happens once your script is over and the scene has ended");
     return envelope("verified", "engine.animation", target, std::move(value),
                     Json::object().set("method", "CREATE_ANIM_SCENE + gc_pin").set("gate", "_CAN_CREATE_ANIM_SCENE"), std::move(warnings));
 }
@@ -1699,6 +1798,7 @@ Json opAnimSceneBind(const Json& req, std::string& err) {
     if (!sceneCall(req, "SetEntity", {role, e.a, e.b, flags}, r, label, why)) return envelope("failed", "engine.animation", label, value, {}, {}, why);
     const bool accepted = (r[0] & 0xFFFFFFFFull) != 0;
     value.set("accepted", accepted);
+    if (auto it = g_objects.find(label); it != g_objects.end()) it->second.cast.push_back(e);  // accepted is false for roles that read back too
     // Read the role back: GetPed answers a ped bound under that role.
     uint64_t g[16] = {};
     std::string why2, label2;
@@ -1776,6 +1876,7 @@ Json opAnimSceneStart(const Json& req, std::string& err) {
         if (running < 0) return fail(why);
         if (!running && nowMs() - startAt < 1500) return false;
         const int finished = running ? 0 : flag("IsFinished");
+        if (auto it = g_objects.find(label); running && it != g_objects.end()) scenePlaysAt(it->second, true);
         Json value = Json::object().set("running", running == 1).set("finished", finished == 1)
                          .set("loadMs", std::floor(startAt - loadAt)).set("waitedMs", std::floor(nowMs() - began));
         return finishOperation(self, envelope(running ? "verified" : finished == 1 ? "partial" : "failed", self.provider, self.target, value,
@@ -1854,6 +1955,7 @@ Json opAnimSceneFind(const Json& req, std::string& err) {
             warnings.push_back("not pinned: " + why);
         } else {
             g_objects[id].source = "_FIND_SCENE_FOR_ENTITY";
+            sceneBorrowed(id);
             value.set("objectId", id).set("pinned", true).set("pinHandle", hex32(pinHandleOf(g_objects[id])));
         }
     } else {

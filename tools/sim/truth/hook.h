@@ -64,13 +64,22 @@ VH_API BOOL timecycleVarGet(uint32_t var, float* value) { if (!value) return FAL
 VH_API BOOL timecycleVarSet(uint32_t var, float value) { g_lookVars[var] = value; return TRUE; }
 VH_API void timecycleVarClear(uint32_t var) { if (var) g_lookVars.erase(var); else g_lookVars.clear(); }
 
-// ---- the engine's own numbers by name: the simulator keeps one of them, whether the weather is held ----
+// ---- the engine's own numbers by name: the simulator keeps those that say whether the weather is held ----
+static bool weatherField(const char* name, double& v) {
+    if (!name) return false;
+    if (!strcmp(name, "weather.frozen")) v = truth::g_weatherHeld;
+    else if (!strcmp(name, "weather.forced_type")) v = truth::g_weatherForced ? 1 : -1;
+    else if (!strcmp(name, "weather.change_type") || !strcmp(name, "weather.scripted_type")) v = -1;
+    else return false;
+    return true;
+}
 VH_API int gameFieldInfo(const char* name, char* out, int cap) {
-    if (name && !strcmp(name, "weather.frozen")) { copyText("whether the weather is held", out, cap); return 1; }
+    double v = 0;
+    if (weatherField(name, v)) { copyText("how the weather is held", out, cap); return 1; }
     copyText("the simulator does not act out this number of the engine: only the game can show it", out, cap);
     return 0;
 }
-VH_API BOOL gameFieldGet(Entity, const char* name, double* value) { if (!name || strcmp(name, "weather.frozen") || !value) return FALSE; *value = truth::g_weatherHeld; return TRUE; }
+VH_API BOOL gameFieldGet(Entity, const char* name, double* value) { return value && weatherField(name, *value); }
 VH_API BOOL gameFieldSet(Entity, const char* name, double value) { if (!name || strcmp(name, "weather.frozen") || !std::isfinite(value)) return FALSE; truth::g_weatherHeld = value != 0; return TRUE; }
 
 // ---- vehicles ----
@@ -185,18 +194,59 @@ VH_API int64_t moneyGet(int which) { return which >= 0 && which < 4 ? g_money[wh
 VH_API BOOL moneyAdd(int which, int64_t amount) { if (which < 0 || which > 2 || (which && amount <= 0) || g_money[which] + amount < 0) return FALSE; g_money[which] += amount; return TRUE; }
 // The game's own autosave, asked for by its scripts all the time and written when nothing holds it. AUTEUR_SIM_SAVES names the
 // file; without it nothing is written. What a hold does to it is as in ViceHook's trace.cpp: a save asked for meanwhile waits.
-double g_saveHoldTo = 0;
+// What is on the phone goes into the save, and a second file stands for the Save of the pause menu, tried as often.
+// AUTEUR_SIM_PHONE gives the simulator a phone (engine/phone.h); without it there is none.
+#include "engine/phone.h"
+double g_saveHoldTo = 0, g_pauseHoldTo = 0;
 bool g_saveWaits = false;
+ks::SimPhone g_phone;
+// The save ViceHook does not hold, a third file, and the lock that stays when the addon goes (engine/save_routes.h).
+struct SimSaveCall { uint64_t* args; uint64_t* ret; int32_t argc; int32_t retc; };
+using SimSaveFn = void (*)(SimSaveCall*);
+bool g_autoAsked = false;
+int g_savesShut = 0;
+static void simAutoSave(SimSaveCall* c) { g_autoAsked = !(g_savesShut & 1); c->ret[0] = g_autoAsked; }
+SimSaveFn g_autoSave = simAutoSave;
+extern "C" __declspec(dllexport) int simAutoSaveHook(SimSaveFn to, SimSaveFn* was) { *was = simAutoSave, g_autoSave = to; return 1; }
+extern "C" __declspec(dllexport) void simSavesShut(int kinds) { g_savesShut = kinds; }
 VH_API uint32_t holdGameSaves(DWORD ms) { g_saveHoldTo = ms ? simNowMs() + ms : 0; return g_saveWaits ? 4 : 0; }
+VH_API BOOL holdPauseSave(DWORD ms, const char*) { g_pauseHoldTo = ms ? simNowMs() + ms : 0; return TRUE; }
+VH_API int autosaveRunning() { return g_phone.autosaving; }
+extern "C" __declspec(dllexport) ks::SimPhone* simPhone() {
+    static const bool on = [] {
+        if (!getenv("AUTEUR_SIM_PHONE")) return false;
+        for (int i = 0; i < 6; ++i) g_phone.cells[i * 2] = 0x100 + uint32_t(i), g_phone.cells[i * 2 + 1] = i % 2 ? 4096 : 8192;
+        for (int i = 0; i < 6; ++i) g_phone.order[i] = 0x200 + uint32_t(i);
+        return true;
+    }();
+    return on ? &g_phone : nullptr;
+}
 static void simSaves() {
     static const std::string file = [] { char s[1024]; const DWORD n = GetEnvironmentVariableA("AUTEUR_SIM_SAVES", s, sizeof s); return std::string(s, n < sizeof s ? n : 0); }();
     static double next = simNowMs() + 500;
     static int version = 0;
     if (file.empty()) return;
-    if (simNowMs() >= next) { next = simNowMs() + 200; g_saveWaits = true; }
+    std::string phone;
+    if (simPhone()) {
+        for (const uint32_t c : g_phone.cells) phone += " " + std::to_string(c);
+        for (const uint32_t c : g_phone.order) phone += " " + std::to_string(c);
+        phone += g_phone.call ? " CALL" : "";
+        // The test's own hand on the phone: what stands in this file is set.
+        if (FILE* f = std::fopen((file + ".set").c_str(), "r")) { int script = 1, saving = 0; if (std::fscanf(f, "%d %d", &script, &saving) == 2) g_phone.script = script, g_phone.autosaving = saving; std::fclose(f); }
+    }
+    const auto write = [&](const std::string& to) { if (FILE* f = std::fopen(to.c_str(), "wb")) { std::fprintf(f, "save %d%s", ++version, phone.c_str()); std::fclose(f); } };
+    if (simNowMs() >= next) {
+        next = simNowMs() + 200;
+        g_saveWaits = true;
+        if (simPhone() && simNowMs() >= g_pauseHoldTo && !(g_savesShut & 2)) write(file + ".pause");
+        uint64_t args[1] = {}, ret[4] = {};
+        SimSaveCall c{args, ret, 0, 1};
+        g_autoSave(&c);
+    }
+    if (g_autoAsked) { g_autoAsked = false; if (simPhone()) write(file + ".auto"); }
     if (!g_saveWaits || simNowMs() < g_saveHoldTo) return;
     g_saveWaits = false;
-    if (FILE* f = std::fopen(file.c_str(), "wb")) { std::fprintf(f, "save %d", ++version); std::fclose(f); }
+    write(file);
 }
 static SimFrameReg g_simSaves([](double) { simSaves(); });
 

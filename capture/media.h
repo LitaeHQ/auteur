@@ -57,6 +57,7 @@ public:
     bool finish(std::string& why);
     ~Mp4Writer();
     std::string encoder;  // "hardware" or "software" H.264
+    const std::wstring& file() const { return at_; }  // where it is written until finish gives it its name
     int bitrate = 0;
     int askBitrate = 0;   // set before open: bits a second; 0: by the size and rate, for a recording
 
@@ -66,8 +67,13 @@ private:
     int W = 0, H = 0;
     bool audio_ = false;
     std::mutex m_;
-    bool tryOpen(const std::wstring& path, int fps, bool hw, std::string& why);
+    std::wstring path_, at_;
+    struct Start;
+    static void start(Start& s);
+    bool take(Start& s, std::string& why);
 };
+// Whether an encoder of the graphics card never came back from its start: this process then ends without waiting for it.
+bool encoderStands();
 
 // What a media file holds: duration, video frames, sound, whether frames decode.
 struct Probe {

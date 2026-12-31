@@ -1,6 +1,7 @@
 // Auteur - Protocol 4 runtime core: instance identity, envelopes, capabilities, leases,
 // evidence, async operation scheduler, and operation dispatch.
 #include "runtime/runtime.h"
+#include "runtime/borrowed.h"
 #include "engine/builds/b1794606036.h"
 #include "engine/hooks_mem.h"
 #include "engine/pause.h"
@@ -197,6 +198,7 @@ void runtimeTick(double deadlineMs) {
             {
                 // What it makes in a later frame is the work of the client that asked, like what it made at once.
                 RequestClientScope client(it->connId, it->connGen);
+                BorrowScope who({it->connId, it->connGen, it->script});
                 done = it->step(*it, deadlineMs);
             }
             clearMarkerContext();
@@ -226,7 +228,7 @@ void runtimeTick(double deadlineMs) {
     ledgerTick();
     ownMaterialsTick();  // whatever the time: a frame without it could end the game
     for (auto& m : registeredModules())
-        if (m.hooks.tick && nowMs() < deadlineMs) m.hooks.tick(deadlineMs);
+        if (m.hooks.tick && (m.hooks.always || nowMs() < deadlineMs)) m.hooks.tick(deadlineMs);
     hooksMemTick();
 }
 
@@ -309,6 +311,7 @@ std::string operationStart(AsyncOp op) {
     op.startedMs = nowMs();
     op.updatedMs = op.startedMs;
     op.state = "running";
+    op.script = borrower().script;
     while (g_ops.size() >= kMaxStoredOps) {
         auto old = std::find_if(g_ops.begin(), g_ops.end(), [](const AsyncOp& a) { return a.state != "running"; });
         if (old == g_ops.end()) break;

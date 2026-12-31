@@ -7,6 +7,13 @@ the location. The preset names don't predict the sun's position or how an interi
 return game.lightPlan(["dawn", { preset: "golden-hour", time: "17:45" }, "neon-rain"]);
 ```
 
+To choose the sun, give the hours and hold the camera. The last picture is all of them side by
+side, three in a row, in the order that `sheet.order` gives:
+
+```js
+return await game.lightStudy(["07:00", "10:00", "12:00", "15:00", "18:00", "19:30"]);
+```
+
 **Clock only is the least disruptive option.** Omit weather on all looks. Otherwise, each
 look sets a base weather through `game.weather`, which clears weather overrides. The study can
 restore the original weather hash but not mission holds, persistence, or cycle progress.
@@ -16,7 +23,7 @@ concurrently. The study doesn't move the camera, player or actors.
 ## Smallest live check (Windows, not yet run)
 
 Hold a fixed view of a stationary subject outdoors. With the capture helper built and the
-window visible, run this script in Auteur. It changes only the clock and attaches three pictures.
+window visible, run this script in Auteur. It changes only the clock and attaches three pictures and a sheet of the two hours.
 
 ```js
 return await game.lightStudy([{ time: "06:15" }, { time: "12:00" }], {
@@ -31,7 +38,8 @@ Keep the report and images together with the game build. Check these independent
    not rule out moving objects, changes in focus or activity between samples.
 2. Compare `before` with each take's `start` and `end`. The time should be within one game
    minute of the request, including across midnight, and the weather hash should not change.
-   Try a longer `settleMs` (150–3000, default 600) if the first picture is still adapting.
+   The game's exposure adapts to a new hour in about 6 seconds, so that is the default wait
+   (`settleMs`, 150–15000). A shorter one gives stills that are too bright or too dark.
 3. Check `frame.tones` for the selected rectangle, given as normalized left, top, right, bottom.
    The 5th, 50th (lower median) and 95th percentiles use nearest ranks on 8-bit picture luma
    (rounded 0.2126 R + 0.7152 G + 0.0722 B after any tone mapping). `nearBlack` and

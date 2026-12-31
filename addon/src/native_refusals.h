@@ -2,6 +2,7 @@
 constexpr uint64_t kNatClosestPed = 0x58807E9B3CC54789ull;      // GET_CLOSEST_PED
 constexpr uint64_t kNatClosestVehicle = 0xC9BAE7E4AD0BA2FCull;  // GET_CLOSEST_VEHICLE
 constexpr unsigned kRefused = 0xE000A017;
+constexpr unsigned kSavesWait = 0xE000A018;  // a save asked for while something of a script is on the phone (engine/save_routes.h)
 // Flat sorted vector: fits in a single cache line for normal refusal counts (no RB-tree pointer chasing per call).
 std::vector<uint64_t> g_refused{kNatClosestPed, kNatClosestVehicle};
 std::wstring g_refusalFile;

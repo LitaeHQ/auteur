@@ -152,9 +152,13 @@ function Add-Seen([string]$n, $processes) {
 }
 # With -Closing also those that have ended and still give their memory back: Windows lists them for up to a minute, and some no longer tell when they began.
 function Get-Seen([string]$n, [switch]$Closing) {
-    foreach ($line in @(Get-Content -LiteralPath (Get-SeenFile $n) -ErrorAction SilentlyContinue)) {
+    $lines = @(Get-Content -LiteralPath (Get-SeenFile $n) -ErrorAction SilentlyContinue)
+    if (-not $lines) { return }
+    # Out of the whole list: PowerShell 7 does not find one that is closing by its number.
+    $listed = @{}; foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) { $listed["$($p.Id)"] = $p }
+    foreach ($line in $lines) {
         $id, $ticks = $line -split ' '
-        $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+        $p = $listed[$id]
         if (-not $p) { continue }
         # PowerShell gives nothing, and no error, for a start time it may not read.
         $began = try { "$($p.StartTime.Ticks)" } catch { '' }
@@ -382,6 +386,8 @@ switch ($Action) {
         if (-not $Sound) { $envs.AUTEUR_SILENT = 'on' }
         if (-not $Front) { $envs.LARP_MNK = '0'; $envs.LARP_DISPLAY_MODE = 'windowed'; [void][AuteurBg]::Back(0) }
         elseif ($Window) { $envs.LARP_DISPLAY_MODE = $Window }
+        # LARP_... in -Set is a switch of the launcher's own, not a picture setting.
+        foreach ($m in [regex]::Matches($Set, '(LARP_\w+)\s*=\s*([^;]+)')) { $envs[$m.Groups[1].Value] = $m.Groups[2].Value.Trim() }
         foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
         $began = Get-Date
         $gameArgs = "run `"$(Join-Path $Paths.gameDir 'game_scarlett_master.exe')`" --execute"

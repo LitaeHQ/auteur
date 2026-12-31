@@ -16,6 +16,7 @@ import { optionKeys, optionsLike } from '../options.mjs';
 import { preferences, questionOnce } from '../../setup.mjs';
 import { follow } from '../../preferences.mjs';
 import { measureHdr, readHdrPng } from '../hdr_png.mjs';
+import { readyToRecord } from '../ready_to_record.mjs';
 import { band, findIn, level, readWav, tones as strongestTones } from '../sound_measure.mjs';
 
 const MAX_PICTURES = 12;          // pictures one script attaches (a contact sheet is one picture)
@@ -44,20 +45,20 @@ export const api = [
     tags: ['show me', 'show the result', 'see', 'picture', 'video', 'result', 'let me see', 'pictures or video', 'preferences'],
     summary: 'Show the user the result the way they like it, as they saved it with setup.prefer({ show }): pictures (one picture, or with seconds a contact sheet of that time), video (a clip of seconds, 6 if not given), both, or nothing. Give the user the files in shown. as: "pictures" | "video" | "both" says it for this one time. Without the capture helper a video becomes a picture, and instead says why. Other options go to shot (focus, distance, ...) and capture.clip (fps, audio, ...). askUser, when it is there, is a question for the user that is handed out only once.',
     example: 'const r = await capture.show(); return [r.as, r.shown]' },
-  { name: 'capture.sheet', sig: 'capture.sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = "jpeg", save } = {})',
-    returns: '{ path, width, height, columns, rows, frames: [{ i, clockMs, offsetMs, repeated }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attached }',
+  { name: 'capture.sheet', sig: 'capture.sheet({ frames = 12, everyMs = 250, width = 1600, columns, overlay = true, format = "jpeg", quality = 82, attach = true, save } = {})',
+    returns: '{ path, width, height, columns, rows, frames: [{ i, clockMs, offsetMs, repeated }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attached, warnings? }',
     tags: ['see', 'picture', 'motion', 'contact sheet', 'storyboard', 'capture', 'animation', 'timing'],
     summary: 'Several frames of the game window, everyMs apart, tiled into ONE picture (attached) with each tile\'s number and time since the first: the way to look at motion (a camera move, an animation, a car chase) without a dozen pictures. frames up to 64; everyMs 0 takes every new frame the game shows. A tile marked "(same frame)" is one the game had not replaced yet (repeated counts them). The file stays at path. Needs the capture helper (no PowerShell fallback).',
     example: 'await cam.lookAt(me, { distance: 6 }); const sheet = await capture.sheet({ frames: 9, everyMs: 333 }); await cam.release(); return sheet.stats' },
-  { name: 'capture.burst', sig: 'capture.burst(count = 6, { everyMs = 250, maxWidth = 960, overlay = true, attach = true, format = "jpeg" } = {})',
-    returns: '{ dir, frames: [{ i, path, clockMs, offsetMs, lateMs, repeated, attached }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attachedCount }',
+  { name: 'capture.burst', sig: 'capture.burst(count = 6, { everyMs = 250, maxWidth = 960, overlay = true, attach = true, format = "jpeg", quality = 85, dir } = {})',
+    returns: '{ dir, frames: [{ i, path, clockMs, offsetMs, lateMs, repeated, attached }], stats: { frames, intervalMs, spanMs, repeated, maxLateMs, meanFrameGapMs }, window, overlay, attachedCount, warnings? }',
     tags: ['see', 'picture', 'burst', 'sequence', 'capture', 'timing'],
     summary: 'count separate pictures of the game window, everyMs apart (0: every new frame), each saved as a file; as many as the script\'s picture budget allows are attached (attach: false attaches none). Each frame has the monotonic clockMs of the game frame, so it can be matched with events a script timed with game calls. For looking at motion, capture.sheet is one picture instead of many. Needs the capture helper.',
     example: 'const b = await capture.burst(4, { everyMs: 500 }); return b.frames.map(f => f.offsetMs)' },
   { name: 'capture.clip', sig: 'capture.clip({ seconds = 5, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, sheetFrames = 9, soundFrom = "auto", shows: text } = {})  |  capture.start({ maxSeconds = 60, fps, maxWidth, audio, overlay, maxMB, out, soundFrom, frames = "auto", leadMs, count })  |  capture.stop(clip?, { sheetFrames })',
-    returns: '{ path, bytes, durationMs, width, height, fps, frames: { written, dropped, repeated, minimized, withOverlay }, silent, soundFrom, sound: { present, peakDb, rmsDb, fromProcessMs, silenceFilledMs, why?, lost? } | "none: why", file: { ok, durationMs, videoFrames, hasAudio, audioMs }, sheet: { path, decodedFrames }, startClockMs, endClockMs, stopped }',
+    returns: '{ path, bytes, durationMs, width, height, fps, frames: { written, dropped, repeated, minimized, withOverlay }, silent, soundFrom, sound: { present, peakDb, rmsDb, fromProcessMs, silenceFilledMs, why?, lost? } | "none: why", file: { ok, durationMs, videoFrames, hasAudio, audioMs }, sheet: { path, decodedFrames }, startClockMs, endClockMs, stopped, warnings? }',
     tags: ['video', 'record', 'clip', 'film', 'movie', 'sound', 'audio', 'capture', 'take', 'mp4'],
-    summary: 'Record the game window as an MP4 (H.264) with the game\'s own sound (AAC; only the game\'s process, not the rest of the machine), with ViceHook\'s overlay in the picture. frames: "game" takes the game\'s own frames instead of what Windows shows of its window: a window behind others gets only a few new pictures a second from Windows. leadMs begins the recording that long from now (startClockMs says when), count ends it after so many frames. capture.clip records for seconds and returns when done (keep it under the script\'s timeout_s); capture.start begins a recording that keeps going while the script directs the scene (and after the script ends, until capture.stop or maxSeconds, default 60), capture.stop(clip) ends it (without a clip the newest one this client began; another client\'s is refused with whose it is). The answer never holds the video: it gives the file path, a contact sheet decoded FROM the file (attached: proof the clip plays, and a look at it), what the file holds read back from it (file.videoFrames, file.hasAudio), dropped frames (the helper fell behind), repeated ones (the game showed no new frame), whether there was sound (silent: true when nothing was louder than -50 dBFS, and sound.why). soundFrom is as in capture.sound. The size is fixed at the start (the window fitted in maxWidth); a window resized later is fitted into it. maxMB caps the file size. startClockMs and endClockMs are on the monotonic clock. Needs the capture helper.',
+    summary: 'Record the game window as an MP4 (H.264) with the game\'s own sound (AAC; only the game\'s process, not the rest of the machine), with ViceHook\'s overlay in the picture. frames: "game" takes the game\'s own frames instead of what Windows shows of its window: a window behind others gets only a few new pictures a second from Windows, so "auto" does the same for one that is covered or minimised. Whatever can be read beforehand and would spoil the recording (memory, disk, folder, a game that shows nothing new) is told before it begins; warnings says what the game\'s settings do to it (frame generation, a frame limit below fps, a picture that is not 16:9). leadMs begins the recording that long from now (startClockMs says when), count ends it after so many frames. capture.clip records for seconds and returns when done (keep it under the script\'s timeout_s); capture.start begins a recording that keeps going while the script directs the scene (and after the script ends, until capture.stop or maxSeconds, default 60), capture.stop(clip) ends it (without a clip the newest one this client began; another client\'s is refused with whose it is). The answer never holds the video: it gives the file path, a contact sheet decoded FROM the file (attached: proof the clip plays, and a look at it), what the file holds read back from it (file.videoFrames, file.hasAudio), dropped frames (the helper fell behind), repeated ones (the game showed no new frame), whether there was sound (silent: true when nothing was louder than -50 dBFS, and sound.why). soundFrom is as in capture.sound. The size is fixed at the start (the window fitted in maxWidth); a window resized later is fitted into it. maxMB caps the file size. startClockMs and endClockMs are on the monotonic clock. Needs the capture helper.',
     example: 'const c = await capture.start({ maxSeconds: 30 }); await cam.lookAt(me, { distance: 5 }); await sleep(4000); await cam.release(); const take = await capture.stop(c.clip); return [take.path, take.file.videoFrames, take.silent]' },
   { name: 'capture.sound', sig: 'capture.sound({ seconds = 5, out, soundFrom = "auto" } = {})',
     returns: '{ path, seconds, silent, soundFrom, sound: { present, peakDb, rmsDb, fromProcessMs, silenceFilledMs, why?, lost? }, startClockMs }',
@@ -73,7 +74,7 @@ export const api = [
     tags: ['capture', 'hdr', 'brightness', 'nits', 'light', 'highlights', 'measure', 'picture'],
     summary: 'How bright an HDR picture is, in nits, read from the file that shot({ hdr: true }) keeps (give hdr.kept.path, or the result of the shot). region is [left, top, right, bottom] from 0 to 1. A pixel counts by its brightest colour. aboveWhite is the share of the pixels above white nits and pixelsAbove their number: 0 for everything an SDR picture could hold. brightestAt is from 0 to 1 too. These are the nits the game asks the screen for, not what a screen shows. Any other picture is refused.',
     example: 'const { outDir } = await capture.status(); const s = await shot({ hdr: true, attach: false, save: outDir + "/light.png" }); return s.hdr.kept.saved ? await capture.light(s, { region: [0.25, 0.25, 0.75, 0.75] }) : s.hdr.kept.why' },
-  { name: 'capture.hear', sig: 'capture.hear(recording, { from = 0, to, everyMs = 250, band: [lowHz, highHz], like: file, whole = false } = {})',
+  { name: 'capture.hear', sig: 'capture.hear(recording, { from = 0, to: number, everyMs = 250, band: [lowHz, highHz], like: file, whole = false } = {})',
     returns: '{ seconds, silent, rmsDb, peakDb, over: [{ at, rmsDb, bandDb? }], tones: [{ hz, db }], bandDb?, like?: { match, at, gainDb, heard, why? } }',
     tags: ['sound', 'audio', 'measure', 'loudness', 'level', 'frequency', 'quiet', 'compare', 'verify', 'clip'],
     summary: 'Measure what is in a recording: a clip (its answer or the .mp4; the sound track is decoded from the file) or a WAV. Levels in dBFS for the stretch from..to (seconds from its start) and every everyMs in it, the strongest tones, and with band the level between two frequencies. like: a 16-bit WAV that may be in it: match is 0 to 1 whatever the loudness (above about 0.3 it is there, a different sound stays near 0.1), at says when, gainDb how much quieter than the file. heard is how much of the length of like was compared: below 1 the recording begins or ends in the middle of it (match is then about that part, a different sound can reach 0.25, and why says so), 0 when the recording is too short to tell. whole: true compares only where all of it fits. To find when something happened in a clip, take capture.clock() then and subtract the clip\'s startClockMs.',
@@ -491,6 +492,11 @@ export function install(ctx, cap = captureHelper) {
     if (!cap.built()) throw new GtaError(`${what} needs the capture helper, which is not built: run capture\\build.bat (MSVC). shot() still works through PowerShell without it.`);
     return game();
   };
+  // The one check before every recording. Its warnings go with the answer.
+  const ready = (call, job) => readyToRecord(ctx, cap, job, why => { throw new GtaError(`${call}: ${why}.`); });
+  // For a call that puts people and cars in their places before it records: asked first, so nobody is moved for nothing.
+  ctx.readyToFilm = (call, { seconds, fps = 30, maxWidth = 1280 }) => { needHelper(call); return ready(call, { kind: 'clip', seconds, fps, maxWidth, file: cap.outPath('clip.mp4') }); };
+  const told = (r, { warnings }) => (warnings.length ? Object.assign(r, { warnings: [...new Set([...(r.warnings ?? []), ...warnings])] }) : r);
   const fromFile = async p => (await import('node:fs')).readFileSync(p).toString('base64');
 
   // Where the sound comes from. "game": what it hands to Windows, copied by the addon, whatever its volume in Windows'
@@ -948,37 +954,41 @@ export function install(ctx, cap = captureHelper) {
       if (attach) ensureRoom('the contact sheet');
       const out = save ? path.resolve(String(save)) : cap.outPath(`sheet-${cap.stamp()}.${format === 'png' ? 'png' : 'jpg'}`);
       const n = Math.max(1, Math.min(64, frames | 0));
+      const can = await ready('capture.sheet', { kind: 'pictures', count: 1, maxWidth: width, format, file: out });
       const r = await grab('sheet', { pid, count: n, intervalMs: everyMs, width, ...(columns ? { columns } : {}), overlay, format, quality, out },
-        { timeoutMs: 15000 + n * (everyMs + 200) });
+        { timeoutMs: 15000 + n * (everyMs + 200) }, can.frames);
       const res = { path: r.path, width: r.width, height: r.height, columns: r.columns, rows: r.rows, frames: r.frames, stats: r.stats,
         source: r.source || 'window', window: r.window, overlay: r.overlay, hdr: r.hdr, ms: r.ms };
       res.attached = attach ? (await attachFiles([{ path: r.path, mimeType: r.mimeType }], () => `Contact sheet: ${n} frames ${everyMs} ms apart, read left to right, top to bottom (${r.path}).`)) > 0 : false;
-      return res;
+      return told(res, can);
     },
 
     async burst(count = 6, { everyMs = 250, maxWidth = 960, overlay = true, attach = true, format = 'jpeg', quality = 85, dir } = {}) {
       const pid = needHelper('capture.burst');
       const n = Math.max(1, Math.min(240, count | 0));
       const outDir = dir ? path.resolve(String(dir)) : cap.outPath(`burst-${cap.stamp()}`);
+      const can = await ready('capture.burst', { kind: 'pictures', count: n, maxWidth, format, dir: outDir });
       (await import('node:fs')).mkdirSync(outDir, { recursive: true });
       const r = await grab('burst', { pid, count: n, intervalMs: everyMs, maxWidth, overlay, format, quality, outDir, prefix: 'frame' },
-        { timeoutMs: 15000 + n * (everyMs + 300) });
+        { timeoutMs: 15000 + n * (everyMs + 300) }, can.frames);
       const framesOut = r.frames.map(f => ({ i: f.i, path: f.path, clockMs: f.clockMs, offsetMs: f.offsetMs, lateMs: f.lateMs, repeated: f.repeated, mimeType: f.mimeType }));
       const attachedCount = attach ? await attachFiles(framesOut, f => `Burst frame ${f.i + 1} of ${n}, +${f.offsetMs} ms${f.repeated ? ' (same game frame as the one before)' : ''}.`) : 0;
       for (const f of framesOut) delete f.mimeType;
       const res = { dir: outDir, frames: framesOut, stats: r.stats, source: r.source || 'window', window: r.window, overlay: r.overlay, hdr: r.hdr, attachedCount, ms: r.ms };
       if (attach && attachedCount < n) res.note = `${n} frames saved in ${outDir}; ${attachedCount} attached (a script attaches at most ${MAX_PICTURES} pictures). capture.sheet shows them in one picture.`;
-      return res;
+      return told(res, can);
     },
 
     async start({ maxSeconds = 60, fps = 30, maxWidth = 1280, audio = true, overlay = true, maxMB, out, soundFrom, frames, leadMs, count } = {}) {
       const pid = needHelper('capture.start');
       const file = out ? path.resolve(String(out)) : cap.outPath(`clip-${unique()}.mp4`);
+      const can = await ready('capture.start', { kind: 'clip', seconds: maxSeconds, fps, maxWidth, frames, file });
+      (await import('node:fs')).mkdirSync(path.dirname(file), { recursive: true });
       const { own, ...tap } = audio ? await soundSource(soundFrom) : {};
-      const r = await grab('clipStart', { pid, out: file, maxSeconds, fps, maxWidth, audio, overlay, ...(maxMB ? { maxMB } : {}), ...(leadMs ? { leadMs } : {}), ...(count ? { frames: count } : {}), ...tap }, { timeoutMs: 15000 }, frames);
+      const r = await grab('clipStart', { pid, out: file, maxSeconds, fps, maxWidth, audio, overlay, ...(maxMB ? { maxMB } : {}), ...(leadMs ? { leadMs } : {}), ...(count ? { frames: count } : {}), ...tap }, { timeoutMs: 15000 }, can.frames ?? frames);
       if (own) ownOutput.add(r.path);
-      return { clip: r.clip, path: r.path, owner: CLIENT, width: r.width, height: r.height, fps: r.fps, maxMs: r.maxMs, sound: r.sound, ...(r.soundTapWhy ? { soundNote: r.soundTapWhy } : {}), encoder: r.encoder,
-        startClockMs: r.startClockMs, source: r.source || 'window', window: r.window, ...(r.border ? { border: r.border } : {}) };
+      return told({ clip: r.clip, path: r.path, owner: CLIENT, width: r.width, height: r.height, fps: r.fps, maxMs: r.maxMs, sound: r.sound, ...(r.soundTapWhy ? { soundNote: r.soundTapWhy } : {}), encoder: r.encoder,
+        startClockMs: r.startClockMs, source: r.source || 'window', window: r.window, ...(r.border ? { border: r.border } : {}) }, can);
     },
 
     async stop(...args) {
@@ -1018,12 +1028,14 @@ export function install(ctx, cap = captureHelper) {
         try { result = await capture.stop(c.clip, { sheetFrames }); } finally { awaited.delete(c.path); }
       }
       verdict = await verdict;  // the clip is as long as it was asked for, whatever the judge still thinks about
-      return { ...result, source: c.source, ...(verdict ? { verdict } : {}) };
+      return { ...result, source: c.source, ...(c.warnings ? { warnings: c.warnings } : {}), ...(verdict ? { verdict } : {}) };
     },
 
     async sound({ seconds = 5, out, soundFrom } = {}) {
       const pid = needHelper('capture.sound');
       const file = out ? path.resolve(String(out)) : cap.outPath(`sound-${unique()}.wav`);
+      await ready('capture.sound', { kind: 'sound', seconds, file });
+      (await import('node:fs')).mkdirSync(path.dirname(file), { recursive: true });
       const { own, ...tap } = await soundSource(soundFrom);
       const r = await cap.call('sound', { pid, seconds, out: file, ...tap }, { timeoutMs: 15000 + seconds * 1000 });
       const heard = withLosses(withSilence(r.sound, r.outputs, own && r.from === 'game'), r.soundLost);
@@ -1110,6 +1122,19 @@ export function install(ctx, cap = captureHelper) {
 }
 
 export const checks = [
+  { name: 'a recording says beforehand what would spoil it, and leaves nothing behind then', in: ['game'], changes: true,
+    code: `const at = await me.pos(), dir = (await capture.status()).outDir, shot1 = { seconds: 1, camera: [{ at: 0, pos: [at[0], at[1] - 5, at[2] + 2], target: at }] }, out = dir + "/check-ready-" + Date.now();
+const why = async f => { try { await f(); return "nothing was refused"; } catch (e) { return e.message; } };
+try {
+  await cam.set({ pos: [at[0] + 4, at[1], at[2] + 2], target: at, fov: 40 });
+  for (const way of ["exact", "live"]) { const said = await why(() => film.take(shot1, { way, out })); await expect(way + ", the camera is held: " + said, /cam\\.release\\(\\)/.test(said) && /nothing in the game was changed/.test(said)); }
+  await expect("the camera that was held is still there", (await cam.status()).value.rendering === true);
+} finally { await cam.release().catch(() => {}); }
+const b = await capture.burst(4, { everyMs: 0, attach: false, dir: out + "/made/for/it" });
+log(b.source, b.window, b.warnings, b.stats);
+await expect("a covered or minimised window is taken from the game itself", b.source === "game" || !(b.window.occluded || b.window.minimized));
+await expect("four pictures, each a new one", b.frames.length === 4 && b.stats.repeated === 0);
+return true;` },
   { name: 'fixed-view target and control can be compared without claiming a colour verdict', in: ['game'], changes: true, image: true,
     code: `// A view that holds still: the game's own camera glides after a teleport, a turn or a released camera, so the
 // comparison is made through a scripted camera that stays where it is put.
@@ -1241,5 +1266,5 @@ return out.cam.ok === true && out.warning === null && !!out.d && Math.abs(out.d[
   { name: 'clip with the game sound', in: ['game'], image: true,
     code: 'const r = await capture.clip({ seconds: 3, sheetFrames: 4 }); log(r.frames, r.sound, r.file); const h = await capture.hear(r); log("decoded", h.rmsDb, h.peakDb, r.silent ? r.sound.why : ""); await expect("the clip is not silent", !r.silent && !h.silent); await expect("the decoded track is as loud as what was recorded", Math.abs(h.peakDb - r.sound.peakDb) < 6); return r.file.ok && r.file.videoFrames >= 45 && r.file.hasAudio && r.sheet.decodedFrames === 4' },
   { name: 'sound of the game alone', in: ['game'],
-    code: 'const r = await capture.sound({ seconds: 2 }); log(r.sound); const h = await capture.hear(r); log(h.rmsDb, h.peakDb, h.tones); await expect("something is heard", !r.silent && !h.silent && h.peakDb > -50); return r.ms >= 1990 && Math.abs(h.peakDb - r.sound.peakDb) < 6' },
+    code: 'const r = await capture.sound({ seconds: 2 }); log(r.sound); const h = await capture.hear(r), part = await capture.hear(r, { from: 0.5, to: 1.5 }); log(h.rmsDb, h.peakDb, h.tones, part.seconds, part.over.length); await expect("a stretch of it is one second: " + part.over.length + " of " + h.over.length + " levels", part.over.length >= 3 && part.over.length < h.over.length); await expect("something is heard", !r.silent && !h.silent && h.peakDb > -50); return r.ms >= 1990 && Math.abs(h.peakDb - r.sound.peakDb) < 6' },
 ];
