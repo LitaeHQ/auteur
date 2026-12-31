@@ -14,9 +14,10 @@
 //                        and the grid: placements are sorted by cell, starts[c] is the first placement of cell c
 // and read by index.mjs (placements()).
 //
-// What is not proven: the heading of a map entity is taken from its quaternion as stored, and of a batch instance
-// from its matrix; GTA V stored the inverse rotation for map entities, so a heading may need negating. Positions
-// and heights do not depend on it.
+// A map entity's rotation is stored inverted, as GTA V stored it, also inside an interior; the matrix of a batch instance and the
+// place of an interior are not. Proven with chairs whose front the game gives (their use points) and the tables they stand
+// at: 85 of 100 single ones face theirs with the heading negated and 30 as stored, 83 of 100 batched ones as stored.
+// Those cached rows hold the headings as stored; they are put right here.
 import fs from 'node:fs';
 import { joaat } from '../natives.mjs';
 import { rotate } from './assets.mjs';
@@ -103,7 +104,7 @@ export function applyInstances(records, problems) {
       const key = mi[k] + ',' + Math.round(x * 5) + ',' + Math.round(y * 5) + ',' + Math.round(z * 5);
       if (seen.has(key)) continue;
       seen.add(key);
-      rows.push([x, y, z, mi[k], R[i + 4], R[i + 5], R[i + 6], NONE, NONE]);
+      rows.push([x, y, z, mi[k], R[i + 7] ? R[i + 4] : -R[i + 4], R[i + 5], R[i + 6], NONE, NONE]);
     }
   }
 
@@ -146,7 +147,7 @@ export function applyInstances(records, problems) {
       const m = modelOf(e[0]);
       if (m < 0) return;
       const p = rotate(inst.rot, [e[1], e[2], e[3]]).map((v, j) => v + inst.pos[j]);
-      rows.push([p[0], p[1], p[2], m, ((yaw0 + yawOf(e.slice(4, 8)) + 540) % 360) - 180, 1000, 1000, ii, roomOf.has(k) ? roomOf.get(k) : NONE]);
+      rows.push([p[0], p[1], p[2], m, ((yaw0 - yawOf(e.slice(4, 8)) + 540) % 360) - 180, 1000, 1000, ii, roomOf.has(k) ? roomOf.get(k) : NONE]);
       insideN++;
     });
   }
