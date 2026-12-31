@@ -197,7 +197,7 @@ Json opFeatures(const Json& req, int, uint64_t, std::string&) {
         "hudObjective", "hudHint", "hudSubtitle", "hudNotice", "hudPrompt", "textLabelSet", "timecycleSet", "timecycleVarGet",
         "moneyGet", "moneyAdd", "getFlowState", "setFlowRunning", "getFlowActiveNodes", "flowRun", "holdGameSaves",
         "autosaveRunning", "eventSubscribe", "phoneThreads", "phoneContacts", "phoneSims", "phoneFocusedApp",
-        "audioPlay", "audioPlayAt", "radioStationTune", "radioStationNow", "outfitSave", "outfitApply", "pedWorn",
+        "audioPlay", "radioStationTune", "radioStationNow", "outfitSave", "outfitApply", "pedWorn",
         "pedWornRemove", "pedWornEquip", "wardrobeItems", "itemCount", "giveItem", "itemAwardGrant", "catalogGet",
         "poolCapacity", "scriptSpawnCounts", "scriptList", "scriptNativeAs", "scriptFunctionCall", "mapMarkerInfo", "gameFn",
         "captureScreen", "textureSwapAdd"};
@@ -1235,8 +1235,10 @@ Json opPhone(const Json& req, int, uint64_t, std::string& err) {
 }
 
 // ---- Sound files and the radio --------------------------------------------------------------
-struct Following { int id; Ent who; Vec3 offset; };
-std::vector<Following> g_following;
+// A sound at a place or on a thing. How loud it is at the camera is worked out here, every frame, from the camera that is on
+// the screen: ViceHook's own audioPlayAt does not follow a camera of a script, so in a film it hears from somewhere else.
+struct Placed { int id; Ent who; Vec3 offset, pos; float range, volume; };
+std::vector<Placed> g_placed;
 std::map<int, std::pair<int, uint64_t>> g_sounds;  // sound -> the connection that asked for it, unless it was asked to stay
 std::wstring wide(const std::string& s) {
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
@@ -1248,11 +1250,28 @@ bool entityPos(Ent e, Vec3& p) {
     uint64_t a[3] = {e.a, e.b, 0};
     return callVec3(b1794606036::nat::kGetEntityCoords, a, 3, &p);
 }
+// Full at the sound, in a straight line to nothing at its range. False when the camera cannot be read: it stays as it was.
+bool loudnessHere(const Placed& s, float& out) {
+    Vec3 eye{};
+    if (!callVec3(b1794606036::nat::kGetFinalRenderedCamCoord, nullptr, 0, &eye)) return false;
+    const float x = s.pos.x - eye.x, y = s.pos.y - eye.y, z = s.pos.z - eye.z;
+    out = s.volume * std::max(0.0f, 1.0f - std::sqrt(x * x + y * y + z * z) / s.range);
+    return std::isfinite(out);
+}
+void placedFrame(const Placed& s) {
+    std::string ignore;
+    float now = 0;
+    if (loudnessHere(s, now)) guard([&] { VH(audioVolume)(s.id, now); }, ignore);
+}
+Placed* placedSound(int id) {
+    for (Placed& s : g_placed) if (s.id == id) return &s;
+    return nullptr;
+}
 void soundStop(int id) {
     std::string ignore;
     guard([&] { VH(audioStop)(id); }, ignore);
     g_sounds.erase(id);
-    g_following.erase(std::remove_if(g_following.begin(), g_following.end(), [&](const Following& f) { return f.id == id; }), g_following.end());
+    g_placed.erase(std::remove_if(g_placed.begin(), g_placed.end(), [&](const Placed& s) { return s.id == id; }), g_placed.end());
 }
 Json opSoundPlay(const Json& req, int connId, uint64_t connGen, std::string& err) {
     // ViceHook opens the sound output once, at the first question about it: without one in Windows it needs the game's own by
@@ -1273,14 +1292,17 @@ Json opSoundPlay(const Json& req, int connId, uint64_t connGen, std::string& err
     if (req.has("offset") && !parseReqVec3(req, "offset", off, err)) return {};
     if (!follow && placed && !parseReqVec3(req, "at", at, err)) return {};
     at.x += off.x; at.y += off.y; at.z += off.z;
+    Placed spot{0, who, off, at, range, volume};
+    float first = volume;
+    if (placed && !loudnessHere(spot, first)) { err = "sound.play: the place of the camera could not be read, so how loud it is there is not known"; return {}; }
     int id = 0;
     char why[256] = "";
     if (!guard([&] {
-            id = placed ? VH(audioPlayAt)(path.c_str(), vhVec(at), range, volume, loop) : VH(audioPlay)(path.c_str(), volume, loop);
+            id = VH(audioPlay)(path.c_str(), first, loop);
             if (!id) VH(audioError)(why, sizeof why);
         }, err)) return {};
     if (!id) return envelope("failed", "engine.sound", "", {}, {}, {}, why[0] ? why : "the sound did not start");
-    if (follow) g_following.push_back({id, who, off});
+    if (placed) { spot.id = id; g_placed.push_back(spot); }
     if (!req.boolean("stay", false)) g_sounds[id] = {connId, connGen};
     const double began = nowMs();
     AsyncOp a;
@@ -1312,12 +1334,19 @@ Json opSoundSet(const Json& req, int, uint64_t, std::string& err) {
     if (!guard([&] { playing = VH(audioPlaying)(id); }, err)) return {};
     if (playing < 0) return envelope("failed", "engine.sound", "", {}, {}, {}, "no such sound (stopped, or never started)");
     if (req.boolean("stop", false)) { soundStop(id); return envelope("verified", "engine.sound", "sound:" + std::to_string(id), Json::object().set("sound", id).set("playing", false)); }
+    Placed* spot = placedSound(id);
     Vec3 at{};
     if (req.has("at")) {
         if (!parseReqVec3(req, "at", at, err)) return {};
-        if (!guard([&] { VH(audioMove)(id, vhVec(at)); }, err)) return {};
+        if (!spot) { err = "sound.set: at moves a sound that was started at a place or on a thing; this one plays everywhere"; return {}; }
+        spot->pos = at;
     }
-    if (finiteNum(req.get("volume")) && !guard([&] { VH(audioVolume)(id, float(std::clamp(req.num("volume", 1), 0.0, 1.0))); }, err)) return {};
+    if (finiteNum(req.get("volume"))) {
+        const float volume = float(std::clamp(req.num("volume", 1), 0.0, 1.0));
+        if (spot) spot->volume = volume;
+        else if (!guard([&] { VH(audioVolume)(id, volume); }, err)) return {};
+    }
+    if (spot) placedFrame(*spot);
     uint64_t samples = 0;
     float vol = 0;
     if (!guard([&] { VH(audioState)(id, &samples, &vol); }, err)) return {};
@@ -1618,14 +1647,17 @@ void tick(double) {
         g_storyTellAt = nowMs() + 600000;
         guard([&] { VH(showNotification)("Auteur changed the story. The game does not autosave until you start it again. To keep the change, save in the pause menu."); }, ignore);
     }
-    for (size_t i = g_following.size(); i-- > 0;) {
-        Following& f = g_following[i];
+    for (size_t i = g_placed.size(); i-- > 0;) {
+        Placed& s = g_placed[i];
         Vec3 p{};
         int playing = 0;
-        guard([&] { playing = VH(audioPlaying)(f.id); }, ignore);
-        if (playing != 1 || !entityPos(f.who, p)) { g_following.erase(g_following.begin() + ptrdiff_t(i)); continue; }
-        p.x += f.offset.x; p.y += f.offset.y; p.z += f.offset.z;
-        guard([&] { VH(audioMove)(f.id, vhVec(p)); }, ignore);
+        guard([&] { playing = VH(audioPlaying)(s.id); }, ignore);
+        if (playing != 1) { g_placed.erase(g_placed.begin() + ptrdiff_t(i)); continue; }
+        if (s.who.valid()) {
+            if (entityPos(s.who, p)) s.pos = {p.x + s.offset.x, p.y + s.offset.y, p.z + s.offset.z};
+            else s.who = {};  // the thing is gone: the rest of the sound stays where it was
+        }
+        placedFrame(s);
     }
 }
 void left(int connId, uint64_t connGen) {

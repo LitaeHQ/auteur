@@ -49,7 +49,7 @@ export const calling = (src, key) => { const what = key.split('.').at(-1); retur
 // Calls under the name another game, another language or common sense gives them. A path with a dot is another namespace.
 const OTHER = {
   Entity: { teleport: 'setPos', moveTo: 'setPos', setPosition: 'setPos', setCoords: 'setPos', setLocation: 'setPos', position: 'pos', getPosition: 'pos', coords: 'pos', getCoords: 'pos', location: 'pos', getLocation: 'pos',
-    distanceTo: 'distance', distanceFrom: 'distance', remove: 'delete', destroy: 'delete', despawn: 'delete', rotate: 'setHeading', setRotation: 'setHeading', rotation: 'heading', lookAt: 'face', turnTo: 'face', attach: 'attachTo' },
+    distanceTo: 'distance', distanceFrom: 'distance', remove: 'delete', destroy: 'delete', despawn: 'delete', rotate: 'setHeading', setRotation: 'turn', tilt: 'turn', flip: 'turn', rotation: 'rot', getRotation: 'rot', lookAt: 'face', turnTo: 'face', attach: 'attachTo' },
   Ped: { moveTo: 'goTo', walkTo: 'goTo', runTo: 'goTo', goto: 'goTo', enter: 'getIn', enterVehicle: 'getIn', exitVehicle: 'getOut', leaveVehicle: 'getOut', attack: 'fight', giveWeapon: 'give', talk: 'say', stopTasks: 'stop', clearTasks: 'stop' },
   Vehicle: { fix: 'repair', setColor: 'paint', color: 'paint', colour: 'paint', setPaint: 'paint', wash: 'dirt', maxSpeed: 'topSpeed', passengers: 'occupants', setPed: 'put', seat: 'put' },
   Player: { moveTo: 'teleport', setPos: 'teleport', setPosition: 'teleport', setCoords: 'teleport', enterVehicle: 'enter', getIn: 'enter', exitVehicle: 'leave', getOut: 'leave', giveWeapon: 'give', location: 'where', wanted: 'law.setWanted', setWanted: 'law.setWanted', setWantedLevel: 'law.setWanted' },
@@ -105,7 +105,10 @@ export function optionMeant(word, value, takes) {
   }
   // Nobody films for 200 seconds in one call, or for less than 200 ms.
   if (word === 'duration' && value > 0) { const name = takes.includes('seconds') ? 'seconds' : null, ms = value >= 200; if (name) return { name, value: ms ? value / 1000 : value, how: `${ms ? value / 1000 : value} s` }; }
-  const group = WORDS.find(g => g.includes(word)), fits = group ? takes.filter(k => group.includes(k)) : [];
+  // Three angles are a rot, one is a heading, whatever the word for it.
+  const group = WORDS.find(g => g.includes(word)), three = Array.isArray(value) && value.length === 3 && group?.includes('rot') && takes.includes('rot');
+  if (three) return { name: 'rot', value };
+  const fits = group ? takes.filter(k => group.includes(k) && !(k === 'rot' && takes.includes('heading'))) : [];
   if (fits.length !== 1) return null;
   if (fits[0] === 'heading' && !numeric(value)) return null;  // a rotation about three axes is no heading
   return { name: fits[0], value };

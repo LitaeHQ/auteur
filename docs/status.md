@@ -36,9 +36,10 @@ street, which is repaired. So there was still no single run in which all checks 
 On the final code only a small part was played again: 17 checks around the last changes, among them the clothes, gun shops, carrying
 people and five calls that had no check before. All passed. What is known to be wrong:
 
-- `game.weather(name, { freeze: true })` does not hold for certain. Sometimes the game ends the hold 30 seconds after it was set, and the
-  weather changes. In one test game that was so nearly every time, in the next about one time in five. The cause is not known; it is not that the weather was held
-  already. The answer says so, and `game.weather().frozen` tells whether it still holds. An exact film longer than that can change its sky.
+- The game often ends a frozen weather by itself, 30.0 to 30.2 seconds after it was frozen: 11 of 18 bare freezes on December 31. No script did it;
+  what starts those 30 seconds is not known. `game.weather(name, { freeze: true })` now puts back what was taken off, in the next frame. In the
+  game that was seen on a weather the engine had just let go and on one a script's native let go. In 8 held rounds of 33 to 37 seconds the weather stayed, but
+  the engine did not try in them, so a hold that meets it half way is shown in the simulator only. An exact film freezes the sky without this, so one longer than 30 seconds can still change its sky.
 - `metaped.restore` sometimes leaves one piece off after `Group.strip`.
 - The player was dead once at the end of the check of a helicopter that follows somebody.
 - Somebody who is carried can lose health; seen once in three rounds.
@@ -225,7 +226,7 @@ older code, passed 440 and 438 of 447 on December 24 and 293 of 298 on December 
 | A changed story stays out of the save | Game, Dec 24 | After a mission was passed the saves were held, also when the agent had gone, until they were let go on purpose (`story.holdSaves(0, { keepStory: true })`). After a skip they are held too. **Saves made in the pause menu are not held.** That the hold outlasts a reload of the addon, and ends when a save is loaded, is not shown in the game. |
 | `story.jump` | Game, Dec 29 | From a fresh game to chapter three, past 938 nodes at once in about 40 s, and chapters two to four from the one before (407 to 501 nodes each): nothing ended the game, no save was made, and the saves were held. **About one jump in seven does not arrive** (7 of 49): the game waits for something and stays there. The player is now taken away from what the story has loaded first; that did not measurably help (5 of 34 before, 2 of 15 since). The answer says "not arrived"; start the game again. Why is not known. |
 | Missions of your own (`mission.play`) | Game, Dec 29, once | Five stages played to the end by a script that acts as the player: talk, defeat, a run against the clock that failed once and was tried again from its checkpoint, a car, a drive. The reward was paid. A question was answered, and a stopped mission left nobody behind. Somebody who faced the player 8 m away ended the mission (`seenBy`); with their back turned it went on for five seconds. |
-| Holding the saves | Game, Dec 31 | A hold lasts for the time asked, also when the agent's connection ends. Over a job of 40 separate connections, with a save the game had asked for waiting all the time, all 31 save files had the same hashes before and after. The hold ended by itself with nobody connected, said so, and only then the game wrote its autosave. It lasts through a pause (Dec 24). That it outlasts a reload of the plugins is not shown. Since Dec 31 it also covers the save of the story's own save manager, which no hold stopped before; one waited and was made after it. |
+| Holding the saves | Game, Dec 31 | A hold lasts for the time asked, also when the agent's connection ends. Over a job of 40 separate connections, with a save the game had asked for waiting all the time, all 31 save files had the same hashes before and after. The hold ended by itself with nobody connected, said so, and only then the game wrote its autosave. It lasts through a pause (Dec 24). It outlasts a reload of the plugins (one try, two holds). It also covers the save of the story's own save manager, which no hold stopped before; one waited and was made after it. |
 | Money | Game, Dec 24 | 25 dollars came in and went out again. |
 | Work under way across the pause menu | Game, Dec 24 | 5 s and 40 s: a job, a timeline, a driving car and two waits each end once. |
 | Work under way across a dialog | Game, Dec 24 | The same work, behind a page of the game's dialog style that Auteur put up. Three of four runs; the fourth failed on a count of frames the check no longer uses. |
@@ -256,7 +257,7 @@ older code, passed 440 and 438 of 447 on December 24 and 293 of 298 on December 
 | Pictures from an HDR screen | Offline | The conversion is tested on made-up frames. No picture was ever taken from an HDR screen. |
 | Game sound in a clip | Game, Dec 24 | A horn at known times stands about 35 dB above the pauses. |
 | Two people speaking in turn in one clip | Game, Dec 24 | Each line found, in order. |
-| Sound files (`sound.play`) | Game, Dec 24 | Recorded only through `ped.say`, which uses it. |
+| Sound files and the game's own sounds (`sound.find`, `sound.play`) | Game, Dec 31 | [Found by words](sounds.md): "the beep of a truck in reverse" on a truck that drove 11 m backwards is in the film's sound (match 0.92 and 0.98 in two takes; a rooster that was not played 0.02). At a place it is as loud as the camera on the screen is near, also with a camera of a script: 0.9, 0.5 and 0 at 3, 15 and 40 m with a range of 30. Names come from the sound files; most of the 68,787 sounds have only the name of their file, and nobody listened to them all. |
 
 The horn, the sentences and the two speakers passed three times on December 24 with a sound output on the computer. After the last
 repairs of the recorder they passed three times more, on a computer without one: the addon then gives the game an output of its own,
@@ -389,7 +390,8 @@ run offline. A good plan is not a good take, so look at the result in the game. 
 |---|---|---|
 | [Scene routes](scene-routes.md), [part selection](parts.md), `anim.rehearse`, [cast plans](scene-cast.md) | Search results, order of cues and roles, offline | That a named cast performs together |
 | [Material palettes](material-palette.md) | One pane beside an untouched copy, in the game | How every color looks in every light |
-| [Lighting studies](scene-looks.md) | The plan and the restored settings, in the simulator | How the light looks in the game |
+| [Light for film](lamp.md) (`lamp.on`) | Game, Dec 31: a driver's face through three moving exact takes at noon varied by at most 1.1 %; live takes, night, on foot, above a car, at a point and in colors seen in pictures once | Other vehicles than one car; the evenness of live takes in numbers |
+| [Lighting studies](scene-looks.md) | Game, Dec 31, once: six hours from 07:00 to 19:30 under one sky, side by side, clock and weather put back | Studies with several weathers in the game |
 | [A night-time lamp](practical.md) | The steps, on made-up pictures | That the lamp lit a real scene |
 
 A [focused receipt](testing.md#one-check-at-an-exact-revision) names the exact revision, one check and what answered. Even a passing

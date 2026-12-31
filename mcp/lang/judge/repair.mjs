@@ -194,7 +194,7 @@ export function repairOf(r, c, { take, m, claims }) {
     if (c.rel === 'near' || c.rel === 'at') return fix(3, `move ${k} next to ${o}`, put(k, beside(k, o, 0.35), onGround(k)));
     if (c.rel === 'on') { const top = q[2] + cast[o].max[2]; return fix(3, `set ${k} on ${o}`, put(k, q, top - cast[k].min[2])); }
     if (c.rel === 'left' || c.rel === 'right') { const s = c.rel === 'left' ? -1 : 1, d = flat(cam.right).map(v => v * s); return fix(3, `move ${k} to the ${c.rel} of ${o}`, put(k, beside(k, o, 0.6, d), onGround(k))); }
-    if (c.rel === 'front' || c.rel === 'behind') { const s = c.rel === 'front' ? 1 : -1, own = cast[o].kind === 'vehicle' ? flat(axesFromRotation(at(o).r).forward) : flat([row.cam.pos[0] - q[0], row.cam.pos[1] - q[1]]); return fix(3, `move ${k} ${c.rel === 'front' ? 'in front of' : 'behind'} ${o}`, put(k, beside(k, o, 0.6, own.map(v => v * s)), onGround(k))); }
+    if (c.rel === 'front' || c.rel === 'behind') { const s = c.rel === 'front' ? 1 : -1, own = cast[o].kind === 'vehicle' || Number.isFinite(cast[o].faces) ? (f => { const t = (cast[o].faces || 0) * Math.PI / 180; return [f[0] * Math.cos(t) - f[1] * Math.sin(t), f[0] * Math.sin(t) + f[1] * Math.cos(t)]; })(flat(axesFromRotation(at(o).r).forward)) : flat([row.cam.pos[0] - q[0], row.cam.pos[1] - q[1]]); return fix(3, `move ${k} ${c.rel === 'front' ? 'in front of' : 'behind'} ${o}`, put(k, beside(k, o, 0.6, own.map(v => v * s)), onGround(k))); }
     if (c.rel === 'in' && cast[o].kind === 'vehicle' && ped) return fix(3, `put ${k} in ${o}`, `await ${me}.$.SET_PED_INTO_VEHICLE(${e(o)}, -1)`); void p; return null;
   }
   if (c.kind === 'among' && at(k)) {

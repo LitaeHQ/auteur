@@ -571,6 +571,44 @@ Json opEntityDeleteSettled(const Json& req, int connId, uint64_t connGen, std::s
     });
 }
 
+// The heading of a tilted thing is the third number of its rotation: GET_ENTITY_HEADING says 53 for 60 there, and 315 for 45
+// upside down (live, 2026-12-31). The game answers in radians, the simulator in degrees.
+constexpr uint64_t kNatGetRotation = 0x3CD34B701F635079ull;  // GET_ENTITY_ROTATION
+constexpr uint64_t kNatSetRotation = 0x0121BBE16337CEB2ull;  // SET_ENTITY_ROTATION
+static bool readRotationRad(Ent e, Vec3& rot) {
+    const uint64_t a[3] = {e.a, e.b, 2};
+    if (!callVec3(kNatGetRotation, a, 3, &rot)) return false;
+    if (simAdapter()) rot = Vec3{rot.x * kDegToRad, rot.y * kDegToRad, rot.z * kDegToRad};
+    return true;
+}
+static bool readHeadingDeg(Ent e, float& deg) {
+    Vec3 rot{};
+    if (!readRotationRad(e, rot)) return false;
+    deg = std::fmod(rot.z * kRadToDeg, 360.0f);
+    if (deg < 0) deg += 360.0f;
+    return true;
+}
+// SET_ENTITY_HEADING stands a thing upright. What is held in a tilt was put so, and only its heading was asked for: it keeps
+// the tilt. What is loose stands up, as it always did here.
+static void writeHeadingDeg(Ent e, float deg, bool held) {
+    constexpr float kTiltRad = 1.0f * kDegToRad;
+    Vec3 rot{};
+    if (held && readRotationRad(e, rot) && (std::fabs(rot.x) > kTiltRad || std::fabs(rot.y) > kTiltRad)) {
+        rot.z = deg * kDegToRad;
+        uint64_t a[6] = {e.a, e.b, 0, 0, 2, 1};
+        packVec3(rot, a[2], a[3]);
+        callVoid(kNatSetRotation, a, 6);
+        return;
+    }
+    const uint64_t h[3] = {e.a, e.b, fCell(deg * kDegToRad)};
+    callVoid(b1794606036::nat::kSetEntityHeading, h, 3);
+}
+static bool isFrozen(Ent e) {
+    const uint64_t a[2] = {e.a, e.b};
+    bool frozen = false;
+    return callBool(0xA848BFF0F7C2B682ull /* _IS_ENTITY_FROZEN */, a, 2, &frozen) && frozen;
+}
+
 // entity.move { entity, pos, heading? }: puts an entity at a point and reads back where the game left it. verified
 // means it is there: within 0.35 m on the ground plane, 0.15 m in height and, when a heading was asked for, 3 degrees.
 // Anything else is partial, with the errors, so a caller can tell "placed" from "dropped a floor lower".
@@ -612,8 +650,7 @@ static bool moveApply(const Json& req, MoveAsked& m, Json& early, std::string& e
     if (m.wantHeading) {
         m.wantDeg = std::fmod(float(req.num("heading", 0)), 360.0f);
         if (m.wantDeg < 0) m.wantDeg += 360.0f;
-        uint64_t hArgs[3] = {m.e.a, m.e.b, fCell(m.wantDeg * kDegToRad)};
-        callVoid(b1794606036::nat::kSetEntityHeading, hArgs, 3);
+        writeHeadingDeg(m.e, m.wantDeg, isFrozen(m.e));
     }
     return true;
 }
@@ -649,7 +686,7 @@ Json opEntityMoveSettled(const Json& req, int connId, uint64_t connGen, std::str
                 packVec3(Vec3{}, z0, z1);
                 uint64_t to[8] = {m.e.a, m.e.b, c0, c1, 0, 0, 0, fCell(-1.0f)}, v[4] = {m.e.a, m.e.b, z0, z1};
                 callVoid(b1794606036::nat::kSetEntityCoordsNoOffset, to, 8);
-                if (m.wantHeading) { uint64_t h[3] = {m.e.a, m.e.b, fCell(m.wantDeg * kDegToRad)}; callVoid(b1794606036::nat::kSetEntityHeading, h, 3); }
+                if (m.wantHeading) writeHeadingDeg(m.e, m.wantDeg, isFrozen(m.e));
                 callVoid(b1794606036::nat::kSetEntityVelocity, v, 4);
                 ++stopped;
                 frames = 1;
@@ -683,11 +720,7 @@ static Json moveVerify(const MoveAsked& m, const char* method) {
     float gotDeg = 0;
     bool readHeading = true;
     if (wantHeading) {
-        float gotRad = 0;
-        uint64_t a2[2] = {e.a, e.b};
-        readHeading = callFloat(b1794606036::nat::kGetEntityHeading, a2, 2, &gotRad);
-        gotDeg = std::fmod(gotRad * kRadToDeg, 360.0f);
-        if (gotDeg < 0) gotDeg += 360.0f;
+        readHeading = readHeadingDeg(e, gotDeg);
         headingDiffDeg = std::fabs(gotDeg - wantDeg);
         if (headingDiffDeg > 180.0f) headingDiffDeg = 360.0f - headingDiffDeg;
     }
@@ -706,7 +739,7 @@ static Json moveVerify(const MoveAsked& m, const char* method) {
     if (headingDiffDeg > kMaxHeadingDeg) warnings.push_back("heading off by " + std::to_string(headingDiffDeg) + " deg (an active task or scenario may be overriding orientation)");
     return envelope(placed ? "verified" : "partial", "engine.ledger", ledgerIdOf(e), std::move(value),
                     Json::object()
-                        .set("method", wantHeading ? "GET_ENTITY_COORDS+GET_ENTITY_HEADING" : "GET_ENTITY_COORDS")
+                        .set("method", wantHeading ? "GET_ENTITY_COORDS+GET_ENTITY_ROTATION" : "GET_ENTITY_COORDS")
                         .set("when", method)
                         .set("maxHorizontalErrorM", kMaxHorizontalM)
                         .set("maxVerticalErrorM", kMaxVerticalM)
@@ -768,9 +801,7 @@ static bool faceApply(const Json& req, FaceAsked& f, Json& early, std::string& e
     const bool clearTasks = req.boolean("clearTasks", false);
     // Unfreeze before turning so frozen entities actually accept SET_ENTITY_HEADING. What was frozen is frozen again
     // afterwards unless the caller says otherwise: it used to stay loose, and the answer did not say so.
-    uint64_t frozenArgs[2] = {e.a, e.b};
-    bool wasFrozen = false;
-    if (!callBool(0xA848BFF0F7C2B682ull /* _IS_ENTITY_FROZEN */, frozenArgs, 2, &wasFrozen)) wasFrozen = false;
+    const bool wasFrozen = isFrozen(e);
     const bool keepFrozen = req.has("freeze") ? req.boolean("freeze", false) : wasFrozen;
     uint64_t unfreeze[3] = {e.a, e.b, 0};
     callVoid(b1794606036::nat::kFreezeEntityPosition, unfreeze, 3);
@@ -778,8 +809,7 @@ static bool faceApply(const Json& req, FaceAsked& f, Json& early, std::string& e
         uint64_t clr[4] = {e.a, e.b, 1, 1};
         callVoid(b1794606036::nat::kClearPedTasksImmediately, clr, 4);
     }
-    uint64_t hArgs[3] = {e.a, e.b, fCell(targetDeg * kDegToRad)};
-    callVoid(b1794606036::nat::kSetEntityHeading, hArgs, 3);
+    writeHeadingDeg(e, targetDeg, wasFrozen);
     if (keepFrozen) {
         uint64_t freeze[3] = {e.a, e.b, 1};
         callVoid(b1794606036::nat::kFreezeEntityPosition, freeze, 3);
@@ -794,11 +824,8 @@ static Json faceVerify(const FaceAsked& f, const char* when) {
     const Ent e = f.e;
     const float targetDeg = f.targetDeg, toleranceDeg = f.toleranceDeg;
     if (!entityExists(e)) return envelope("failed", "engine.ledger", ledgerIdOf(e), {}, {}, {}, "the entity was gone before its heading could be read back");
-    float gotRad = 0;
-    uint64_t a2[2] = {e.a, e.b};
-    const bool read = callFloat(b1794606036::nat::kGetEntityHeading, a2, 2, &gotRad);
-    float gotDeg = std::fmod(gotRad * kRadToDeg, 360.0f);
-    if (gotDeg < 0) gotDeg += 360.0f;
+    float gotDeg = 0;
+    const bool read = readHeadingDeg(e, gotDeg);
     float diff = std::fabs(gotDeg - targetDeg);
     if (diff > 180.0f) diff = 360.0f - diff;
     const bool matched = read && diff <= toleranceDeg;
@@ -808,7 +835,7 @@ static Json faceVerify(const FaceAsked& f, const char* when) {
                                           " allowed (an active task or scenario may be overriding orientation)");
     return envelope(matched ? "verified" : "partial", "engine.ledger", ledgerIdOf(e),
                     Json::object().set("requestedDeg", targetDeg).set("headingDeg", gotDeg).set("diffDeg", diff).set("toleranceDeg", toleranceDeg),
-                    Json::object().set("method", "GET_ENTITY_HEADING").set("when", when), std::move(warnings));
+                    Json::object().set("method", "GET_ENTITY_ROTATION").set("when", when), std::move(warnings));
 }
 
 Json opEntityFreeze(const Json& req, std::string& err) {

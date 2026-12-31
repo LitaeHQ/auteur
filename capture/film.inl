@@ -205,7 +205,7 @@ static void filmLoop(std::shared_ptr<Film> f) {
         f->lag = *most;
         f->cutsApart = int(*most - *least);
         // One present sooner than seen is allowed for in any case: a picture of the next frame would look right.
-        f->lagLeast = std::min(*least, *most - 1);
+        f->lagLeast = std::min(*least, *most - std::max<int64_t>(1, d.per));
         d.slack = int(*most - f->lagLeast);
         f->floor = floors.empty() ? 1.f : *std::max_element(floors.begin(), floors.end());
         f->settleAfterCut = settles.empty() ? 0 : *std::max_element(settles.begin(), settles.end());
@@ -218,6 +218,7 @@ static void filmLoop(std::shared_ptr<Film> f) {
     int64_t done = 0;
     // The first game frame that may be kept of each film frame, and whether it is one.
     const auto take = [&](FilmSlot& slot) {
+        const int per = std::max(1, int(d.per)), least = std::min(kFilmLeast, f->maxSettle) * per, longest = f->maxSettle * per;
         const int64_t seq = slot.seq;
         MemoryBarrier();
         const int frame = slot.frame, settle = slot.settle;
@@ -228,10 +229,10 @@ static void filmLoop(std::shared_ptr<Film> f) {
         if (number > until()) { ++f->missed; return say(2); }
         const int waited = int(number - since - f->lag);
         if (waited < std::max(0, settle)) return;
-        const bool quiet = change <= std::max(f->floor * 1.5f, f->floor + 1.f), steady = waited >= (settle < 0 ? std::min(kFilmLeast, f->maxSettle) : 1) && quiet;
-        if (settle < 0 && !steady && waited < f->maxSettle) return;
+        const bool quiet = change <= std::max(f->floor * 1.5f, f->floor + 1.f), steady = waited >= (settle < 0 ? least : 1) && quiet;
+        if (settle < 0 && !steady && waited < longest) return;
         // What was enough so far was not for this one: it is shown again until it is.
-        if (settle >= 0 && f->settle < 0 && !steady) { if (d.settle < std::min(f->maxSettle, f->learned + 2)) d.settle = std::max(int(d.settle), settle + 1); ++f->tooSoon; return say(3); }
+        if (settle >= 0 && f->settle < 0 && !steady) { if (d.settle < std::min(longest, f->learned + 2)) d.settle = std::max(int(d.settle), settle + 1); ++f->tooSoon; return say(3); }
         FilmJob j;
         if (!f->cap->read(j.raw, why, 0)) return;
         MemoryBarrier();
@@ -257,7 +258,7 @@ static void filmLoop(std::shared_ptr<Film> f) {
         if (f->settle < 0 && settle < 0 && d.settle < 0) {
             if (!steady) f->floor = std::max(f->floor, change);  // it does not get quieter than this here
             if (++done > 1) waits.push_back(waited);
-            if (waits.size() >= 6) f->learned = std::min(f->maxSettle, *std::max_element(waits.begin(), waits.end()));
+            if (waits.size() >= 6) f->learned = std::min(longest, *std::max_element(waits.begin(), waits.end()));
             if (f->learned >= 0) d.settle = f->learned;
         }
         l.unlock();

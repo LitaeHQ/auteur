@@ -53,6 +53,7 @@ Work from a request to a scene, look at it, correct it.
 - [Another color, the same material](color.md)
 - [A reversible material palette](material-palette.md)
 - [Audit one Windows palette evidence packet offline](palette-evidence-audit.md)
+- [Light for film: a lamp that stays with a face, a car or a place](lamp.md)
 - [A temporary practical lamp](practical.md)
 - [Did the trip actually happen?](journey.md)
 - [What has been checked for the proposed take?](readiness.md)
@@ -182,6 +183,7 @@ Plan a set or a moving prop before building it.
 - [Compare set variants on one camera rig](set-screen.md)
 - [Reset a modeled set between takes](set-swap.md)
 - [See how much placement error a virtual set can tolerate](set-tolerance.md)
+- [Tilt and roll anything: what holds and what falls back](turning.md)
 - [Make a curved virtual canopy with a real opening](scenic-canopy.md)
 - [Cross a moving set without writing a physical controller](scenic-cross.md)
 - [Scenic Loft: sectional design for virtual sets](scenic-loft.md)
@@ -365,6 +367,7 @@ Choose, time and join shots.
 
 ## Sound
 
+- [The game's own sounds: find, play and film them](sounds.md)
 - [Rehearse where the sound goes in a shot](foley.md)
 - [Render an audible Foley draft without opening the game](render-foley.md)
 - [ADR Bridge: time a replacement dialogue take without varispeed](adr-bridge.md)
