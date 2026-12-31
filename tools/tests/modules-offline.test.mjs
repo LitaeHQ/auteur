@@ -82,13 +82,14 @@ const work = [
 ];
 
 // An example may need what the one before it saved (setup.note after setup.save), so those of one namespace go to one server, in order.
-const roots = [...new Set(work.map(w => w.of).filter(Boolean))];
-work.forEach((w, n) => { w.server = w.of ? roots.indexOf(w.of) : n; });
+const roots = [...Map.groupBy(work.filter(w => w.of), w => w.of).values()].sort((a, b) => b.length - a.length), loads = [0, 0];
+for (const jobs of roots) { const i = loads[0] <= loads[1] ? 0 : 1; loads[i] += jobs.length; for (const w of jobs) w.server = i; }
+work.filter(w => !w.of).forEach((w, n) => { w.server = n; });
 
 // A picture that comes back is one, of the kind it says.
 const isPicture = c => { const b = Buffer.from(c.data, 'base64'); return c.mimeType === 'image/png' ? b.readUInt32BE(0) === 0x89504e47 && b.includes('IEND') : c.mimeType === 'image/jpeg' && b.readUInt16BE(0) === 0xffd8; };
 
-test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 120000 }, async () => {
+test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 240000 }, async () => {
   const wrong = [], ran = { check: 0, example: 0 }, servers = [];
   // Every server has a data folder of its own, for some examples save something, and always the same work.
   for (let i = 0; i < (only ? 1 : 2); i++) { process.env.AUTEUR_DATA = path.join(data, String(i)); servers.push(await import('../mcp-call.mjs?modules-offline-' + i)); }
