@@ -171,7 +171,8 @@ including a temporary Git checkout with a fake host. It cannot certify the game.
 `pwsh tools\game.ps1 start -Wait` starts the game under Tequila's native engine and waits until the player is in the world.
 It starts in the background and stays behind your other windows; `-Front` starts it the ordinary way. Each test game runs in a
 **lane**: its own settings, saves, mods folder, caches, log and pipe in `.local\lanes\<n>`. Tequila's launcher settings and your
-saves are read, never written, and `stop` closes only what this script started.
+saves are read, never written, and `stop` closes only what this script started. Lane `own`, with the profile `film`, is
+[Auteur's own game](setup.md#a-game-of-auteurs-own), the one agents film in; the numbered lanes are for tests.
 
 | `-Profile` | For | Picture | Rest |
 |---|---|---|---|

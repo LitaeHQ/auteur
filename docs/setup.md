@@ -1,14 +1,17 @@
 # How your agent starts the game
 
-Auteur needs a running game. When there is none, it tells your agent how you start yours, or what to ask you. You are asked once: the
-answer is kept on your computer, and the next session has it.
+Auteur needs a running game. When there is none, your agent starts [one of Auteur's own](#a-game-of-auteurs-own): with its own settings,
+saves, mods and caches, so that yours stays as it is. It uses your game when you say so, when you want to play, or when it already runs.
+How you start yours is asked once and kept on your computer.
 
 ## What happens
 
 | When an agent needs the game | It is told |
 |---|---|
-| The game runs | Nothing extra. |
-| It is closed, and your setup is saved | How you start it, what you want each time, and the notes: short ones in full, long ones by title. |
+| A game runs | Whose it is, and in yours: to ask you before it closes it or starts another. |
+| It is closed, and your launcher can start a second set of settings | The command that starts Auteur's own game. After it, how you start yours, for when you mean that one. |
+| It is closed, and your launcher cannot | That it cannot, and to ask you before it starts your game. |
+| Your setup is saved | How you start your game, what you want each time, and the notes: short ones in full, long ones by title. |
 | Only the folder is known (`sync.ps1` saved it) | The folder, and to ask you only how you start the game. |
 | Nothing is saved | To look for likely installs, ask you what you use, and save the answer, with the call that saves it. |
 
@@ -16,7 +19,31 @@ This comes with `status` and with the error of any call that needs the game: in 
 it at any time. When a program from the saved folder already runs but no Auteur answers, the agent is told to look before it starts
 anything, because a game that is still loading does not answer yet.
 
-Auteur keeps and tells. It never starts a launcher, never changes its settings, and knows none by name: the agent does that with its own tools.
+The server only keeps and tells. It starts nothing and changes no launcher: the agent runs the command with its own tools.
+
+## A game of Auteur's own
+
+| | |
+|---|---|
+| Start, in Auteur's folder | `powershell -ExecutionPolicy Bypass -File tools\game.ps1 start -Lane own -Wait` |
+| End | `powershell -ExecutionPolicy Bypass -File tools\game.ps1 stop -Lane own` |
+| Where it is | `.local\lanes\own` in Auteur's folder: about 4 GB, copied from the launcher at the first start, with no game running |
+| Picture | Your graphics settings, without generated frames, HDR, motion blur, vignette, ray reconstruction or overlay; 2560x1440, at most 60 pictures a second |
+| Saves | A copy of yours from the first start. `reset -Lane own` takes a new copy |
+| Mods | ViceHook and Auteur, none of your others |
+
+It starts behind your windows and silent; recordings have their sound. `-Front -Sound` starts it like any game, and a saved wish for a
+window or for sound does the same. `-Set "draw_scale=80%;frame_rate=30"` changes graphics settings for one start, by the names in the
+launcher's `settings.ini`.
+
+This works with Tequila. For another launcher the agent looks whether it can start a second game with folders of its own, and saves the
+command with `setup.save({ own: "..." })`; what it starts needs `AUTEUR_PIPE=\\.\pipe\auteur-own` in its environment, which is how a session
+tells the two games apart. `setup.save({ own: false })` says that the launcher cannot. [`tools/launchers.json`](../tools/launchers.json) lists the
+launchers that need no looking.
+
+When your game runs and a film needs a setting it does not have, the agent asks you: close yours and film in Auteur's own, start that one
+beside yours (two games need about twice the memory), or film in yours as it is. With both running, a session speaks to yours unless it
+began in Auteur's own; `setup.use("own")` and `setup.use("user")` change that. Work that began in Auteur's own game never goes on in yours by itself.
 
 ## The calls
 
@@ -31,7 +58,8 @@ return await setup.notes("graphics")
 | Call | What it does |
 |---|---|
 | `setup.get(name?)` | The setup with its notes, and `next`: what to do when something is missing. |
-| `setup.save({ ... })` | Saves only the fields you give; `null` clears one. `start` is a command, or the steps in words. Another `name` makes another setup, and `default: true` makes it the usual one. |
+| `setup.use("own")`, `setup.use("user")` | With two games running: which one this session speaks to. |
+| `setup.save({ ... })` | Saves only the fields you give; `null` clears one. `start` is a command, or the steps in words. `own` is the command for a game of Auteur's own, or `false`. Another `name` makes another setup, and `default: true` makes it the usual one. |
 | `setup.prefer({ ... })` | Saves what you always want ([below](#what-you-always-want)). Without anything it lists every preference. |
 | `setup.check()` | What is wrong with the install, each with the next step ([install.md](install.md#when-something-does-not-work)). |
 | `setup.note({ title, text })` | Writes a note, or replaces the one with that title. The title alone confirms that the note still holds. |
