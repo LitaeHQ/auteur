@@ -254,7 +254,7 @@ older code, passed 440 and 438 of 447 on December 24 and 293 of 298 on December 
 | Pictures from an HDR screen | Offline | The conversion is tested on made-up frames. No picture was ever taken from an HDR screen. |
 | Game sound in a clip | Game, Dec 24 | A horn at known times stands about 35 dB above the pauses. |
 | Two people speaking in turn in one clip | Game, Dec 24 | Each line found, in order. |
-| Sound files (`sound.play`) | Game, Dec 24 | Recorded only through `ped.say`, which uses it. |
+| Sound files and the game's own sounds (`sound.find`, `sound.play`) | Game, Dec 31 | [Found by words](sounds.md): "the beep of a truck in reverse" on a truck that drove 11 m backwards is in the film's sound (match 0.92 and 0.98 in two takes; a rooster that was not played 0.02). At a place it is as loud as the camera on the screen is near, also with a camera of a script: 0.9, 0.5 and 0 at 3, 15 and 40 m with a range of 30. Names come from the sound files; most of the 68,787 sounds have only the name of their file, and nobody listened to them all. |
 
 The horn, the sentences and the two speakers passed three times on December 24 with a sound output on the computer. After the last
 repairs of the recorder they passed three times more, on a computer without one: the addon then gives the game an output of its own,

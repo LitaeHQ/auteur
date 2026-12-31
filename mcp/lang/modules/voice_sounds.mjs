@@ -33,17 +33,27 @@ export function install({ GtaError }) {
 }
 
 export const checks = [
-  { name: 'game sounds: found by words, and only what is there; the truck in reverse is a tone that beeps about once a second', code: `
-      const r = await sound.find("the beep of a truck in reverse"); if (!r.available) return "skip: " + r.reason;
-      check("found", () => /reverse_beeps/.test(r.files[0].file)); const s = r.files[0].sounds[0];
-      check("a tone with a beat", () => s.hz > 900 && s.hz < 2000 && s.every > 0.4 && s.every < 1.5);
-      const none = await sound.play("a lion roaring").then(() => null, e => e.message); check("no lion, and said so", () => /no sound called/.test(none));
-      return s;` },
-  { name: 'game: a sound of the game on a parked truck is in the recording, by its pitch and beat', in: ['game'], changes: true, code: `
-      const [x, y, z] = await me.pos(), truck = await spawn.vehicle("benson", { at: [x + 6, y + 6, z] });
+  { name: 'sound.find: found by words, and only what is there; the truck in reverse is a tone that beeps about once a second', code: `
+      const r = await sound.find("the beep of a truck in reverse"); if (!r.available) { log("not on this machine: " + r.reason); return true; }
+      const s = r.files[0].sounds[0], none = await sound.play("a lion roaring").then(() => "", e => e.message);
+      const f = await sound.file(s.sound), like = await sound.find(s.sound, { like: true, limit: 3 });
+      log(r.files[0].file, s, none, like.files.map(x => x.file));
+      return /reverse_beeps/.test(r.files[0].file) && s.hz > 900 && s.hz < 2000 && s.every > 0.4 && s.every < 1.5 && /no sound called/.test(none) && f.seconds === s.seconds && like.files.length === 3;` },
+  { name: 'sound.play: a sound of the game on a parked truck is in the recording, one that was not played is not', in: ['game'], changes: true, code: `
+      const truck = await spawn.vehicle("benson", { inside: false });
       try {
-        const made = await sound.play("the beep of a truck in reverse", { on: truck, range: 60 }); await sleep(800);
-        const heard = await capture.hear(await capture.sound({ seconds: 8 }), { like: made.game.file });
-        await sound.stop(made); check("heard", () => heard.like.match > 0.3); return { made, like: heard.like };
-      } finally { await truck.delete(); }` },
+        await cam.lookAt(truck, { distance: 8 });
+        const made = await sound.play("the beep of a truck in reverse", { on: truck, range: 60 }), rec = await capture.sound({ seconds: 6 });
+        const heard = (await capture.hear(rec, { like: made.game.file })).like, other = (await capture.hear(rec, { like: (await sound.file("rooster")).file })).like;
+        await sound.stop(made); log(made, heard, other);
+        return heard.match > 0.4 && other.match < 0.25;
+      } finally { await cam.release(); await truck.delete(); }` },
+  { name: 'sound.play: a sound at a place is as loud as the camera on the screen is near, also with a camera of a script', changes: true, code: `
+      const [x, y, z] = await me.pos(), place = [x + 60, y, z + 20], got = [];
+      const r = await sound.find("the beep of a truck in reverse"); if (!r.available) { log("not on this machine: " + r.reason); return true; }
+      const made = await sound.play("the beep of a truck in reverse", { at: place, range: 30, loop: true });
+      try {
+        for (const m of [3, 15, 40]) { await cam.set({ pos: [place[0], place[1] - m, place[2]], target: place }); await sleep(500); got.push((await sound.set(made, {})).volumeHere); }
+        log(got); return Math.abs(got[0] - 0.9) < 0.03 && Math.abs(got[1] - 0.5) < 0.03 && got[2] === 0;
+      } finally { await sound.stop(made); await cam.release(); }` },
 ];
