@@ -226,7 +226,7 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
     const left = [...cues];
     const happened = events.map(e => {
       const i = left.findIndex(q => q.cue === e.name && Math.abs(q.frame - Math.ceil(e.at * c.plan.fps - 1e-6)) <= 1), q = i < 0 ? null : left.splice(i, 1)[0];
-      return { at: e.at, name: e.name, happenedAt: q ? r2(q.at) : null, ...(q?.state === 'left out' && sounded ? { from: 'the sound under it' } : q && !['verified', 'dispatched', 'partial'].includes(q.state) ? { state: q.state, why: q.reason } : {}) };
+      return { at: e.at, name: e.name, happenedAt: q ? r2(q.at) : null, ...(e.seconds ? { seconds: e.seconds } : {}), ...(q?.state === 'left out' && sounded ? { from: 'the sound under it' } : q && !['verified', 'dispatched', 'partial'].includes(q.state) ? { state: q.state, why: q.reason } : {}) };
     });
     return { problems: v.problems, events: happened, inPicture: v.visible, ...(v.arrivals.length ? { arrivals: v.arrivals } : {}) };
   }

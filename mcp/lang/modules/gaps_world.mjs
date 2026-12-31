@@ -32,7 +32,7 @@ export const api = [
     example: 'return await game.forecast({ hours: 12 })' },
   { name: 'game.save', sig: 'game.save()', returns: '{ asked, saving, state, reason? }', changes: 'the save file',
     tags: ['save the game', 'save my game', 'save my progress', 'autosave', 'autosave now', 'save now', 'quick save'],
-    summary: 'Asks the game for its own autosave, as it makes them after a mission, and says whether it was taken up. It goes to the autosave slot and replaces what is there: use it only when the user asks to save. No call picks one of the other slots: that is the pause menu. Where story.holdSaves holds, no save is made. For trying something out and going back: game.snapshot().',
+    summary: 'Asks the game for its own autosave, as it makes them after a mission, and says whether it was taken up. It goes to the autosave slot and replaces what is there: use it only when the user asks to save. No call picks one of the other slots: that is the pause menu. While story.holdSaves holds the saves it asks for nothing and says so. For trying something out and going back: game.snapshot().',
     example: 'const r = await game.save(); return r' },
 ];
 
@@ -67,10 +67,13 @@ export function install(ctx) {
       return { now: time(await minutes()), rainNow: round(now, 2), next: wet ? { inHours: wet.inHours, at: time(await minutes() + wet.inHours * 60) } : null, hours: list };
     },
     async save() {
+      // The hold stops what the game's own scripts ask for. This is asked for from here, and would go past it.
+      const held = await op('saves.hold', {}).catch(() => null);
+      if (held?.savesHeld) return { asked: false, saving: false, state: 'failed', reason: held.storyChanged ? 'the saves are held for a changed story: story.holdSaves(0, { keepStory: true }) lets it into the save, when the user wants that' : `the saves are held for another ${held.savesHeldForS} s: story.holdSaves(0, { everyone: true }) ends that` };
       const asked = !!await call1('_REQUEST_AUTO_SAVE');
       let saving = false;
       for (let i = 0; i < 15 && !saving; i++) { saving = !!await call1('_IS_AUTO_SAVE_PENDING'); if (!saving) await sleep(100); }
-      return { asked, saving, state: asked && saving ? 'verified' : asked ? 'dispatched' : 'failed', ...(asked ? {} : { reason: 'the game takes no save now (a mission, a cutscene, or saves are held: story.holdSaves)' }) };
+      return { asked, saving, state: asked && saving ? 'verified' : asked ? 'dispatched' : 'failed', ...(asked ? {} : { reason: 'the game takes no save now (a mission or a cutscene)' }) };
     },
   };
   const world = {
