@@ -14,15 +14,16 @@ function scene(frozen) {
     return 0;
   });
   const call1 = async (name, on) => { assert.equal(name, '_SET_WEATHER_TYPE_FROZEN'); game.writes++; game.frozen = on; };
+  const op = async (name, p) => { assert.equal(name, 'weather.hold'); game.hold = p.on ? p.weather : null; };
   const globals = { world: { field: async () => ({ value: game.frozen ? 1 : 0 }) }, facts: { query: async () => [] } };
-  const made = install({ call1, calls, me: {}, sleep: async () => {}, globals, GtaError: Error });
+  const made = install({ call1, calls, op, me: {}, sleep: async () => {}, globals, GtaError: Error });
   const { weather, restore } = made.into?.game ?? made.globals?.game ?? made.game; return { game, weather, restore };
 }
 
 test('a held weather stays held, a free one stays free, and true and false are both set', async () => {
   for (const [stood, freeze, after] of [[true, undefined, true], [false, undefined, false], [true, false, false], [false, true, true]]) {
     const { game, weather } = scene(stood), r = await weather('OVERCAST', { freeze });
-    assert.deepEqual([game.now, game.frozen, r.frozen, r.state], [joaat('OVERCAST'), after, after, 'verified']);
+    assert.deepEqual([game.now, game.frozen, r.frozen, r.state, game.hold], [joaat('OVERCAST'), after, after, 'verified', after ? joaat('OVERCAST') : null]);
   }
 });
 
@@ -37,6 +38,6 @@ test('a restore holds a weather that was held, and leaves a free one free', asyn
     const { game, restore } = scene(stood), snap = { clock: {}, player: {}, weather: { name: 'SUNNY', hash: joaat('SUNNY'), held: stood } };
     game.now = joaat('RAIN'); game.frozen = false;
     const r = await restore(snap, { only: ['weather'] });
-    assert.deepEqual([game.now, game.frozen, r.state], [joaat('SUNNY'), stood, 'verified']);
+    assert.deepEqual([game.now, game.frozen, r.state, game.hold], [joaat('SUNNY'), stood, 'verified', stood ? joaat('SUNNY') : null]);
   }
 });
