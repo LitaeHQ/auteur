@@ -38,6 +38,7 @@ Most pages below **Direct in the game** describe planning tools: they work on da
 Work from a request to a scene, look at it, correct it.
 
 - [Missions: the game's own, and your own](missions.md)
+- [The phone: a message, a call and a screen of your own](phone.md)
 - [What stays in the game without an agent](resident.md)
 - [Arriving anywhere](arriving.md)
 - [Does it look right?](looks-right.md)

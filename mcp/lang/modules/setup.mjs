@@ -2,15 +2,19 @@
 // every call works with the game closed.
 import { findNotes, forget, getSetup, saveNote, savePreferences, saveSetup } from '../../setup.mjs';
 import { checkInstall } from '../../install_check.mjs';
+import { OWN, given } from '../../pipes.mjs';
 
 const KEEPS = 'Kept on this computer only.';
 export const api = [
-  { name: 'setup.get', sig: 'setup.get(name?)', returns: '{ game: "running"|"closed", saved, name, location, locationFound, start, preferences, prefers, version, versionOutdated, files, crashLog, notes: [{ title, text, date, version, outdated }], otherSetups, next }', tags: ['start', 'launch', 'boot', 'launcher', 'install', 'location', 'closed', 'preferences', 'graphics', 'preset', 'settings'],
-    summary: 'How this user starts the game, and everything noted about their launcher. next says what to do when something is missing. outdated marks a note written before the launcher\'s files changed. Works with the game closed. Auteur never starts the game or changes a launcher: do that with your own tools.',
+  { name: 'setup.get', sig: 'setup.get(name?)', returns: '{ game: "running"|"closed", whose: "own"|"user", own: { state: "ready"|"none"|"unknown", start, stop, in, beside, set, facts }, saved, name, location, locationFound, start, preferences, prefers, version, versionOutdated, files, crashLog, notes: [{ title, text, date, version, outdated }], otherSetups, next }', tags: ['start', 'launch', 'boot', 'launcher', 'install', 'location', 'closed', 'preferences', 'graphics', 'preset', 'settings', 'whose game', 'own game', 'separate settings'],
+    summary: 'How a game is started: Auteur\'s own (own: with its own settings, saves, mods and caches, for films and all other work) and the user\'s (start: only when they mean theirs or want to play), and everything noted about their launcher. whose says which of the two answers now. next says what to do when something is missing. outdated marks a note written before the launcher\'s files changed. Works with the game closed. Auteur never starts a game itself: run the command with your own tools.',
     example: 'return await setup.get()' },
-  { name: 'setup.save', sig: 'setup.save({ name: name | null, location: name | null, start: text | null, preferences: any, version: name | null, files: name | list | null, crashLog: name | null, default: true })', returns: '{ saved, new, default, stillMissing, warnings }', tags: ['remember', 'start', 'launch', 'launcher', 'install', 'location', 'version', 'preferences'],
-    summary: `Remember how the user starts the game, after asking them. Only what you give changes; null clears a field. location is a folder or program; start is a command or the steps in words; preferences is text, for wishes setup.prefer has no value for; files names up to 12 files that change with an update (a version file is best; without it the programs in location count); crashLog is the launcher's crash log or its folder. Another name makes another setup, default: true makes it the usual one. No passwords. ${KEEPS}`,
+  { name: 'setup.save', sig: 'setup.save({ name: name | null, location: name | null, start: text | null, own: text | false | null, preferences: any, version: name | null, files: name | list | null, crashLog: name | null, default: true })', returns: '{ saved, new, default, stillMissing, warnings }', tags: ['remember', 'start', 'launch', 'launcher', 'install', 'location', 'version', 'preferences'],
+    summary: `Remember how the user starts the game, after asking them. Only what you give changes; null clears a field. location is a folder or program; start is a command or the steps in words; own is the command that starts a game of Auteur\'s own beside the user\'s, or false when their launcher cannot start a second set of settings (needed only when setup.get() says that own is unknown); preferences is text, for wishes setup.prefer has no value for; files names up to 12 files that change with an update (a version file is best; without it the programs in location count); crashLog is the launcher's crash log or its folder. Another name makes another setup, default: true makes it the usual one. No passwords. ${KEEPS}`,
     example: 'return await setup.save({ name: "My launcher", location: "D:/Games/Launcher", start: "Open launcher.exe, choose the game, press Play", version: "1.4" })' },
+  { name: 'setup.use', sig: 'setup.use("own" | "user")', returns: '{ whose, note }', tags: ['which game', 'switch game', 'two games', 'my game', 'own game', 'second game'],
+    summary: 'With two games running: speak to Auteur\'s own or to the user\'s from the next script on. Not needed otherwise: a session finds the game that runs, the user\'s first, and one that began in Auteur\'s own never goes on in the user\'s by itself. Everything else running in this session has to be stopped first. status says which game answers.',
+    example: 'return await setup.use("own")' },
   { name: 'setup.prefer', sig: 'setup.prefer({ window: "windowed" | "borderless" | "fullscreen" | null, sound: "on" | "silent" | null, show: "pictures" | "video" | "both" | "nothing" | null, ask: "never" | "when unclear" | "before big changes" | null, overlay: true | null, videoWidth: number | null, videoFps: number | null, stays: "every game" | "this game" | null, folder: name | null })  |  setup.prefer()', returns: '{ saved, preferences, note }  |  { preferences: { name: { value, from: "user" | "default", takes, usedBy } }, asked }', tags: ['preferences', 'remember what i like', 'always', 'never ask again', 'stop asking', 'windowed', 'full screen', 'silent', 'pictures or video', 'default options'],
     summary: `Remember what the user always wants; every later session follows it. window: "windowed" | "borderless" | "fullscreen" and sound: "on" | "silent" are for whoever starts the game. show: "pictures" | "video" | "both" | "nothing" is what capture.show gives. ask: "never" | "when unclear" | "before big changes" is how much you ask them ("never ask again" is ask: "never"). stays: "every game" makes what stays in the game (routines.start) begin again after a restart, and only when the user says yes to that; "this game" turns it off. overlay, videoWidth, videoFps and folder are what shot and capture.* take when the script does not say; their answer then has fromPreferences. Only what you give changes, null clears one. Without anything: every preference with its value and what follows it. Save what the user said, also when they say it in passing; Auteur itself has them asked once at most. ${KEEPS}`,
     example: 'await setup.prefer({ window: "windowed", sound: "silent", show: "video", ask: "never" }); return await setup.prefer()' },
@@ -28,12 +32,19 @@ export const api = [
     example: 'return await setup.forget({ note: "Graphics presets" })' },
 ];
 
-export function install({ s, GtaError }) {
+export function install({ E, s, GtaError }) {
   const said = f => async (...args) => { try { return await f(...args); } catch (e) { throw new GtaError(e.message); } };
   return { globals: { setup: {
-    get: said(name => getSetup(name, !s.offline)),
+    get: said(name => getSetup(name, !s.offline, E.bridge.pipe)),
+    use: said(which => {
+      if (which !== 'own' && which !== 'user') throw Error(`setup.use takes "own" (Auteur's own game) or "user" (the user's), and it got ${JSON.stringify(which)}.`);
+      if (given()) return { whose: null, note: 'Nothing changed: this session was started for one game (AUTEUR_PIPE), and stays with it.' };
+      if (E.sessions.size > 1) throw Error('setup.use: other scripts of this session still run in the game it speaks to now. Stop them first: routines shows them.');
+      E.bridge.use(which);
+      return { whose: which, note: 'From the next script on. Handles and names of the other game mean nothing in this one.' };
+    }),
     prefer: said(given => savePreferences(given)),
-    check: said(async () => { const { MODULE_PROBLEMS } = await import('../modules.mjs'); return await checkInstall({ hello: s.offline ? null : s.h, reached: s.offline || null, parts: MODULE_PROBLEMS }); }),
+    check: said(async () => { const { MODULE_PROBLEMS } = await import('../modules.mjs'); return await checkInstall({ hello: s.offline ? null : s.h, reached: s.offline || null, parts: MODULE_PROBLEMS, pipe: E.bridge.pipe, ours: E.bridge.pipe === OWN }); }),
     save: said(given => saveSetup(given)),
     note: said(given => saveNote(given)),
     async notes(words = '', { setup } = {}) { return await said(() => findNotes(words, { setup }))(); },

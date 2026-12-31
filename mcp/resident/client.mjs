@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PIPE } from '../bridge.mjs';
 import { preferences } from '../setup.mjs';
 import { alive, gameKey, lastGame, load, pipeOf, whyNotStarted } from './store.mjs';
 
@@ -43,7 +42,7 @@ export class Stays {
   #start(h) {
     const { AUTEUR_CLIENT, AUTEUR_AGENT, NODE_TEST_CONTEXT, ...env } = process.env;
     for (const k of ['AUTEUR_DATA', 'AUTEUR_SETUP']) if (env[k]) env[k] = path.resolve(env[k]);
-    spawn(process.execPath, [PROGRAM, '--launch'], { cwd: os.tmpdir(), detached: true, windowsHide: true, stdio: 'ignore', env: { ...env, AUTEUR_PIPE: PIPE, AUTEUR_STAYS_GAME: gameKey(h) } }).unref();
+    spawn(process.execPath, [PROGRAM, '--launch'], { cwd: os.tmpdir(), detached: true, windowsHide: true, stdio: 'ignore', env: { ...env, AUTEUR_PIPE: this.bridge.pipe, AUTEUR_STAYS_GAME: gameKey(h) } }).unref();
   }
   async game() { await this.bridge.connect(); return this.bridge.hello; }
 

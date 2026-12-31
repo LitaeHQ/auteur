@@ -1,18 +1,19 @@
 // Auteur MCP - how this user starts the game, and what agents wrote down about their launcher. Auteur keeps it and says it;
 // asking the user, starting the game and changing settings is the agent's work, with its own tools. So nothing in here
-// knows a launcher. It lives in auteur.setup.json beside auteur.local.json (both git-ignored). It is a file of its own
+// knows a launcher: which of them Auteur can start a game of its own with stands in tools/launchers.json. It lives in auteur.setup.json beside auteur.local.json (both git-ignored). It is a file of its own
 // because tools/sync.ps1 writes the other one whole, without a lock.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { whose } from './pipes.mjs';
 import { QUESTION, brief, checked, lines as wishes, saved as savedPreferences, table } from './preferences.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 // AUTEUR_SETUP names another folder for both files. Read at each call: a test changes it.
 const file = name => path.join(process.env.AUTEUR_SETUP || ROOT, name);
 export const setupFile = () => file('auteur.setup.json');
-const LIMITS = { name: 60, location: 1000, start: 4000, preferences: 4000, version: 100, crashLog: 1000, title: 100, text: 8000, files: 12, notes: 200 };
+const LIMITS = { name: 60, location: 1000, start: 4000, own: 4000, preferences: 4000, version: 100, crashLog: 1000, title: 100, text: 8000, files: 12, notes: 200 };
 const MAX_BYTES = 8 << 20;
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
@@ -44,6 +45,7 @@ function parse(raw) {
   for (const s of v.setups) {
     if (typeof s?.name !== 'string' || !Array.isArray(s.notes) || s.notes.some(n => typeof n?.title !== 'string' || typeof n.text !== 'string')) throw Error('a setup in it has no name, or notes without a title and text');
     for (const k of ['location', 'start', 'preferences', 'version', 'crashLog']) if (s[k] != null && typeof s[k] !== 'string') throw Error(`"${k}" of the setup "${s.name}" is not text`);
+    if (s.own != null && s.own !== false && typeof s.own !== 'string') throw Error(`"own" of the setup "${s.name}" is not text or false`);
     if (s.files != null && (!Array.isArray(s.files) || s.files.some(f => typeof f !== 'string'))) throw Error(`"files" of the setup "${s.name}" is not a list of paths`);
   }
   return v;
@@ -172,6 +174,43 @@ function outdated(note, s) {
 }
 const noteOut = (n, s) => { const o = outdated(n, s); return { title: n.title, text: n.text, date: day(n.at), ...(n.version ? { version: n.version } : {}), ...(o ? { outdated: o } : {}) }; };
 
+// ---- a game of Auteur's own ---------------------------------------------------------------------------------
+// One with settings, saves, mods and caches of its own, so that a film changes nothing of the user's. { state, start, stop, ... }:
+// "ready" when a command is known, from tools/launchers.json or saved by an agent (setup.save({ own })); "none" when an agent
+// found that this launcher cannot do it (own: false); "unknown" when nobody looked yet.
+const LAUNCHERS = path.join(ROOT, 'tools', 'launchers.json');
+function ownGame(setup, location, prefers) {
+  if (setup?.own === false) return { state: 'none' };
+  if (setup?.own) return { state: 'ready', start: setup.own };
+  let list = []; try { list = JSON.parse(fs.readFileSync(LAUNCHERS, 'utf8')).launchers; } catch { /* a folder without it: an agent finds out */ }
+  const at = location && baseDir(location), l = at && list.find(x => x.programs.every(p => stat(path.join(at, p))?.isFile()));
+  if (!l) return { state: 'unknown' };
+  const added = Object.entries(l.prefer).map(([k, by]) => by[prefers[k]]).filter(Boolean);
+  return { state: 'ready', start: [l.start, ...added].join(' '), stop: l.stop, in: ROOT, beside: l.beside, watch: added.length ? null : l.watch, set: l.set, facts: l.facts };
+}
+const OWN_PIPE = 'AUTEUR_PIPE=\\\\.\\pipe\\auteur-own';
+const FIND_OWN = `Look whether the launcher can start a second game with folders of its own for settings, saves, mods and caches (its --help, its readme), and change nothing while you look. If it can: setup.save({ own: "<the command>" }), with ${OWN_PIPE} in the environment of what it starts. If not: setup.save({ own: false }).`;
+const noAsk = k => k.prefers?.ask === 'never';
+
+// What an agent does when the work needs something the running game does not have and only a restart can change. why is one
+// sentence: "Generated frames are on, and they spoil a recording." h: whose the running game is (pipes.mjs).
+export function otherGame(why, pipe) {
+  const k = known(), o = k.own ?? { state: 'unknown' }, set = o.set ? ` (${o.set} at its end sets it for that start)` : '';
+  if (whose(pipe) === 'own') return `${why} This is Auteur's own game, so you may start it again without asking: ${o.stop ? `${o.stop}, then ` : ''}${o.start ?? 'as you started it'}${set}.`;
+  if (whose(pipe) === 'other') return `${why} This game was started for tests: start it again with the setting it needs.`;
+  const keep = 'Change nothing in their launcher.';
+  if (noAsk(k)) return `${why} This is the user's own game, and they want no questions: go on in it as it is, do not close it or start another, and say in your answer what this did to the result. ${keep}`;
+  if (o.state === 'ready') return `${why} This is the user's own game: ask them before you close it or start another. Ask: "Your game is not set for clean recordings. May I close it and film in a game of Auteur's own, start that one beside yours, or film in yours as it is?" Then: ${o.start}${o.beside ? ` (${o.beside} at its end starts it beside theirs; two games need about twice the memory)` : ''}. ${keep}`;
+  return `${why} This is the user's own game${o.state === 'none' ? ', and their launcher cannot start a second set of settings' : ''}: ask them whether to change the setting themselves, or to go on as it is.${o.state === 'none' ? '' : ' ' + FIND_OWN} ${keep}`;
+}
+// For status, with a game that answers. up: the other one runs too.
+export function gameLine(pipe, both = false) {
+  const k = known(), o = k.own ?? { state: 'unknown' };
+  if (whose(pipe) === 'own') return `This is Auteur's own game: nothing done in it touches the user's settings or saves.${o.stop ? ` To end it: ${o.stop}.` : ''}${both ? ' The user\'s own game runs too; setup.use("user") goes to it, when they mean theirs.' : ''}`;
+  if (whose(pipe) === 'user') return `This is the user's own game, with their settings and saves. If the work needs a setting it does not have, ask them before you close it or start another (setup.get() has the way).${both ? ' Auteur\'s own runs too: setup.use("own") goes to it.' : ''}`;
+  return null;
+}
+
 // ---- reading -------------------------------------------------------------------------------------------------
 const pick = (store, name) => name === undefined ? store.setups.find(s => same(s.name, store.default ?? '')) || store.setups[0] : store.setups.find(s => same(s.name, name));
 const NONE = 'No setup is saved yet: setup.save({ name, location, start }) first.';
@@ -187,19 +226,20 @@ export function known(name) {
   const store = readStore();
   if (store.problem) return { state: 'unreadable', problem: store.problem, missing: [], others: [] };
   const setup = name === undefined ? pick(store) : mustPick(store, name);
-  const location = setup?.location || localSettings().gameDir || null;
+  const location = setup?.location || localSettings().gameDir || null, values = savedPreferences(store).values;
   const missing = [...(location ? [] : ['location']), ...(setup?.start ? [] : ['start'])];
-  return { state: setup?.start ? 'saved' : location || setup ? 'partly' : 'nothing', setup, location, missing, others: store.setups.filter(s => s !== setup).map(s => s.name), prefers: savedPreferences(store).values };
+  return { state: setup?.start ? 'saved' : location || setup ? 'partly' : 'nothing', setup, location, missing, others: store.setups.filter(s => s !== setup).map(s => s.name), prefers: values, own: ownGame(setup, setup?.own === undefined && name === undefined && localSettings().gameDir || location, values) };
 }
 
-export function getSetup(name, running = false) {
+export function getSetup(name, running = false, pipe = null) {
   const k = known(name), s = k.setup;
   if (k.problem) return { game: running ? 'running' : 'closed', saved: false, problem: k.problem };
   const changed = changedFiles(s?.seen);
   const notes = (s?.notes || []).map(n => noteOut(n, s));
   let room = 6000;
   return {
-    game: running ? 'running' : 'closed', saved: k.state === 'saved',
+    game: running ? 'running' : 'closed', ...(running && whose(pipe) !== 'other' ? { whose: whose(pipe) } : {}), saved: k.state === 'saved',
+    own: { state: k.own.state, ...Object.fromEntries(['start', 'stop', 'in', 'beside', 'set', 'facts'].filter(f => k.own[f]).map(f => [f, k.own[f]])) },
     ...(s ? { name: s.name } : {}), ...(k.location ? { location: k.location, locationFound: !!stat(fullPath(k.location)) } : {}),
     ...Object.fromEntries(['start', 'preferences', 'version', 'files', 'crashLog'].filter(f => s?.[f]).map(f => [f, s[f]])),
     ...(Object.keys(k.prefers).length ? { prefers: k.prefers } : {}),
@@ -207,7 +247,7 @@ export function getSetup(name, running = false) {
     // Long ones by title only when all of them together would not fit into one answer.
     ...(s ? { notes: notes.map(n => { room -= n.text.length; return room >= 0 ? n : { ...n, text: `(${n.text.length} characters: setup.notes(${JSON.stringify(n.title)}) reads it)` }; }) } : {}),
     ...(k.others.length ? { otherSetups: k.others } : {}),
-    ...(running && k.state === 'saved' ? {} : { next: guide(k, running) }),
+    ...(running && k.state === 'saved' && k.own.state !== 'unknown' ? {} : { next: guide(k, running) }),
   };
 }
 
@@ -242,16 +282,17 @@ function only(call, given, keys) {
 
 export async function saveSetup(given = {}) {
   const TEXTS = ['location', 'start', 'preferences', 'version', 'crashLog'];
-  only('setup.save', given, ['name', ...TEXTS, 'files', 'default']);
+  only('setup.save', given, ['name', ...TEXTS, 'own', 'files', 'default']);
   const patch = {};
   for (const k of TEXTS) if (given[k] !== undefined) patch[k] = given[k] === null ? null : text('setup.save', k, given[k]);
+  if (given.own !== undefined) patch.own = given.own === null || given.own === false ? given.own : text('setup.save', 'own', given.own);
   if (given.files !== undefined) {
     if (given.files !== null && (!Array.isArray(given.files) || given.files.length > LIMITS.files || given.files.some(f => typeof f !== 'string' || !f.trim()))) throw Error(`setup.save: files is a list of up to ${LIMITS.files} paths that change when the launcher or game is updated (a version file is best).`);
     patch.files = given.files;
   }
   const name = given.name === undefined ? undefined : text('setup.save', 'name', given.name);
   if (given.default !== undefined && given.default !== true) throw Error('setup.save: default is true, on the setup that should be the usual one.');
-  if (!Object.keys(patch).length && !given.default) throw Error('setup.save: nothing to save. Give what is new: location, start, preferences, version, files, crashLog (null clears one).');
+  if (!Object.keys(patch).length && !given.default) throw Error('setup.save: nothing to save. Give what is new: location, start, own, preferences, version, files, crashLog (null clears one).');
   return await update(store => {
     let s = pick(store, name), created = false;
     if (!s) {
@@ -336,24 +377,39 @@ function savedLines(k) {
   return out;
 }
 
+// Which game to start, before how the user starts theirs: an agent takes the first way it reads.
+function ownLines(k) {
+  const o = k.own;
+  if (o.state === 'ready') return `Start Auteur's own game for a film, a picture or anything else the user asks for. It has its own settings, saves, mods and caches, and changes nothing of the user's:
+  ${o.start}${o.in ? `\n  Run it in ${o.in}.` : ''}${o.facts ? ' ' + o.facts : ''}${o.watch ? ` ${o.watch} at its end when the user wants to watch or play in it.` : ''}${o.set ? ` ${o.set} changes graphics settings for one start.` : ''}${o.stop ? `\n  Leave it on for the next request. To end it: ${o.stop}` : ''}
+Wait until status says connected, and go on with the request. If it does not start, tell the user why, and ask before you start theirs instead.
+Start the user's own game only when they mean theirs or want to play themselves, and change none of its settings unless they ask for that.`;
+  const ask = noAsk(k) ? 'The user wants no questions: start theirs, change none of its settings, and say so in your answer.' : 'Ask the user before you start theirs for something else than playing, and change none of its settings without their yes.';
+  if (o.state === 'none') return `This launcher cannot start a second set of settings, so there is no game of Auteur's own: only the user's, with their settings and saves. ${ask}`;
+  return `Not known yet: whether this launcher can start a game of Auteur's own, beside the user's. ${FIND_OWN} Without one, there is only the user's game. ${ask}`;
+}
+
 export function guide(k = known(), running = false) {
   if (k.problem) return `The saved setup is damaged. ${k.problem}`;
-  const lines = savedLines(k), none = 'No game is running';
+  const ready = k.own.state === 'ready', lines = savedLines(k), none = 'No game is running', own = running ? '' : ownLines(k);
   // Somebody who wants no questions is asked only what cannot be found out.
-  const find = k.prefers?.ask === 'never' ? 'find out yourself what is used and how it starts (the user wants no questions: ask only when you cannot find it)' : 'ask the user what they use and how they start it';
-  if (k.state === 'saved') return `${running ? '' : none + '. '}Saved setup "${k.setup.name}":\n${lines.map(l => '  ' + l).join('\n')}` + (running ? '' : `\n${START_IT}${k.setup.notes.length ? '' : ' ' + LEARN}`);
+  const find = noAsk(k) ? 'find out yourself what is used and how it starts (the user wants no questions: ask only when you cannot find it)' : 'ask the user what they use and how they start it';
+  if (k.state === 'saved') return `${running ? '' : `${none}. ${own}\n`}${running ? 'Saved setup' : 'The user\'s own game, saved setup'} "${k.setup.name}":\n${lines.map(l => '  ' + l).join('\n')}` + (running ? '' : `\n${ready ? '' : START_IT}${k.setup.notes.length ? '' : ' ' + LEARN}`);
+  // With a game of Auteur's own there is nothing to ask before the work begins.
+  if (ready && !running) return `${none}. ${own}\nHow the user starts theirs is not saved. Ask only when you need it, then: await setup.save({ start: "<a command, or the steps in words>" })${lines.length ? '\n' + lines.map(l => '  ' + l).join('\n') : ''}\n${LEARN} ${SECRETS}`;
   if (k.state === 'partly') {
     const call = `await setup.save({ ${k.missing.map(f => f === 'start' ? 'start: "<a command, or the steps in words>"' : 'location: "<folder>"').join(', ')} })`;
-    return `${running ? 'The' : none + ', and the'} saved setup is not complete:\n${lines.map(l => '  ' + l).join('\n')}\nNot known yet: ${k.missing.map(f => f === 'start' ? 'how the user starts the game' : 'where it is').join(', and ')}. Look there with your own tools, ${k.prefers?.ask === 'never' ? 'find it out yourself (the user wants no questions: ask only when you cannot)' : 'ask the user only about that'}, then save it with the run tool (works with the game closed):\n  ${call}\nAlso worth saving in it: version. ${running ? '' : START_IT + ' '}${LEARN} ${SECRETS}`;
+    return `${running ? 'The' : none + ', and the'} saved setup is not complete:\n${lines.map(l => '  ' + l).join('\n')}\nNot known yet: ${k.missing.map(f => f === 'start' ? 'how the user starts the game' : 'where it is').join(', and ')}. Look there with your own tools, ${noAsk(k) ? 'find it out yourself (the user wants no questions: ask only when you cannot)' : 'ask the user only about that'}, then save it with the run tool (works with the game closed):\n  ${call}\nAlso worth saving in it: version. ${running ? '' : `${own}\n${START_IT} `}${LEARN} ${SECRETS}`;
   }
   return `${running ? 'No' : none + ' and no'} setup is saved. Look for likely installs with your own tools, ${find}, then save the answer with the run tool (works with the game closed):
   await setup.save({ name: "<what the user calls it>", location: "<folder>", start: "<a command, or the steps in words>", version: "<if you can see it>" })${lines.length ? '\n' + lines.map(l => '  ' + l).join('\n') : ''}
-${running ? '' : START_IT + ' '}${LEARN} The next session gets all of it by itself. ${SECRETS}`;
+${running ? '' : `${own}\n${START_IT} `}${LEARN} The next session gets all of it by itself. ${SECRETS}`;
 }
 
 function oneLine(k) {
   if (k.problem) return `The saved setup is damaged and was kept: ${setupFile()} (setup.get() says more).`;
-  if (k.state === 'saved') { const s = k.setup.start.replace(/\s+/g, ' '); return `No game is running. Start it as saved: ${s.length > 160 ? s.slice(0, 157) + '...' : s} (setup.get() has the rest).`; }
+  if (k.own.state === 'ready') return `No game is running. Start Auteur's own: ${k.own.start}${k.own.in ? ` (in ${k.own.in})` : ''}. setup.get() has the rest, and how the user starts theirs.`;
+  if (k.state === 'saved') { const s = k.setup.start.replace(/\s+/g, ' '); return `No game is running. The user starts theirs like this${noAsk(k) ? '' : ' (ask before you do)'}: ${s.length > 160 ? s.slice(0, 157) + '...' : s} (setup.get() has the rest).`; }
   return `No game is running. ${k.state === 'partly' ? 'How the user starts it' : 'What the user starts it with'} is not saved: ask them, then setup.save({ ... }) (setup.get() has the call and what to look for).`;
 }
 
@@ -393,7 +449,7 @@ export function answerSetup(goal, running) {
     : topic && k.setup ? 'Nothing is noted about that yet. Look at the launcher with your own tools, then keep it: setup.note({ title, text }).' : '';
   // The notes stand there already: of the rest only how to start it.
   const rest = near.length && k.state === 'saved' ? (running ? '' : oneLine(k)) : guide(k, running);
-  return head + [found, rest].filter(Boolean).join('\n\n') + '\n\nAuteur keeps these notes and never changes the launcher: do that with your own tools. help("setup") lists the calls.';
+  return head + [found, rest].filter(Boolean).join('\n\n') + '\n\nAuteur keeps these notes and never changes the launcher. Change its settings only when the user asks for that, with your own tools. help("setup") lists the calls.';
 }
 
 // A note whose title a question names, whatever it is about ("handling mod"): a line for help's ordinary answer.
