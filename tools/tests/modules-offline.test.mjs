@@ -76,10 +76,14 @@ const work = [
   ...entries.map(e => ({ what: `help ${e.name}`, tool: 'help', args: { goal: called(e) }, judge: (text, r) => !r.isError && text.toLowerCase().includes(called(e).replace(/^[A-Z]\w*(?=\.)/, '').toLowerCase()) })),
   ...modules.flatMap(m => m.checks.filter(c => !LIVE.test(String(c.in)) && !UNSAID.has(c.name)).map(c => ({ what: `check ${m.name}: ${c.name}`, kind: 'check', tool: 'run', args: { code: c.code },
     judge: (text, r) => (r.isError ? GAME.test(text) || DATA.test(text) : /(^|\n)=> true\b/.test(text) || GAME.test(text) || (!facts && DATA.test(text))) }))),
-  ...entries.map(e => ({ what: `example ${e.name}`, kind: 'example', tool: 'run', args: { code: e.example },
+  ...entries.map(e => ({ what: `example ${e.name}`, kind: 'example', of: called(e).split('.')[0], tool: 'run', args: { code: e.example },
     judge: (text, r) => ELSE.has(e.name) || (r.isError ? GAME.test(text) || DATA.test(text) || missing.test(text)
       : REFUSES.has(e.name) || (!facts && DATA.test(text)) || !/^=> \{\s*(?:"[^"]+": ?[^{["]*,\s*)*"state": ?"(blocked|failed|violated|refused[\w-]*|contradicted|invalid)"/m.test(text)) })),
 ];
+
+// An example may need what the one before it saved (setup.note after setup.save), so those of one namespace go to one server, in order.
+const roots = [...new Set(work.map(w => w.of).filter(Boolean))];
+work.forEach((w, n) => { w.server = w.of ? roots.indexOf(w.of) : n; });
 
 // A picture that comes back is one, of the kind it says.
 const isPicture = c => { const b = Buffer.from(c.data, 'base64'); return c.mimeType === 'image/png' ? b.readUInt32BE(0) === 0x89504e47 && b.includes('IEND') : c.mimeType === 'image/jpeg' && b.readUInt16BE(0) === 0xffd8; };
@@ -90,7 +94,7 @@ test('every module: help names its calls and answers what people ask, its checks
   for (let i = 0; i < (only ? 1 : 2); i++) { process.env.AUTEUR_DATA = path.join(data, String(i)); servers.push(await import('../mcp-call.mjs?modules-offline-' + i)); }
   await Promise.all(servers.map(async ({ call, close }, i) => {
     try {
-      for (const job of work.filter((_, n) => n % servers.length === i)) {
+      for (const job of work.filter(w => w.server % servers.length === i)) {
         const r = await call(job.tool, job.args), text = (r.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('\n');
         const pictures = (r.content ?? []).filter(c => c.type === 'image');
         if (!job.judge(text, r) || !pictures.every(isPicture) || r._meta?.requests > 0) wrong.push(`${job.what} (${r._meta?.requests ?? 0} requests): ${text.slice(0, 300)}`);
