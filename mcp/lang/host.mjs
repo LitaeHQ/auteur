@@ -68,8 +68,9 @@ export class LanguageHost {
   // Starts the language and lets it load what the first request would otherwise wait for. Nothing is sent to the game.
   warm() { this.#ensure().postMessage({ cmd: 'warm' }); }
   cancel(requestId) { this.worker?.postMessage({ cmd: "cancel", requestId }); }
-  run(code, { timeoutMs = 120000, requestId, whole } = {}) { return this.#send({ cmd: 'run', code, opts: { timeoutMs, requestId, whole } }, timeoutMs + 20000); }
-  start(name, code, { timeoutMs, stay } = {}) { return this.#send({ cmd: 'start', name, code, opts: { timeoutMs, stay } }, stay ? 60000 : 15000); }
+  // file: where the code came from, when it was a file (data_files.mjs): its errors name it, and file.read counts from its folder.
+  run(code, { timeoutMs = 120000, requestId, whole, file, folder } = {}) { return this.#send({ cmd: 'run', code, opts: { timeoutMs, requestId, whole, file, folder } }, timeoutMs + 20000); }
+  start(name, code, { timeoutMs, stay, file, folder } = {}) { return this.#send({ cmd: 'start', name, code, opts: { timeoutMs, stay, file, folder } }, stay ? 60000 : 15000); }
   stop(name) { return this.#send({ cmd: 'stop', name }, 15000); }
   routines() { return this.#send({ cmd: 'routines' }, 15000); }
   close() { const w = this.worker; this.worker = null; w?.terminate(); }
