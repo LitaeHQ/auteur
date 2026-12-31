@@ -114,6 +114,8 @@ and a second run only reads what is missing (about 1 minute when nothing is):
 | `materials` | the model entries of 359 archives: the texture slots of each shader, part and bone names | `materials.json` | 3 min |
 | `instances` | every map archive (74 that place named models, a whole archive converted at a time): 4.6 million placements | `cache/instances/` | 15 min |
 | `bones` | the glTF of every vehicle and every fragment prop at least 2 m across: its skeleton | `bones.json` | 40 min |
+| `uses` | the scenario points of the models people sit on or use | `uses.json` | 3 min |
+| `shapes` | the drawable of every prop, seen from its four sides, as a few numbers each ([fronts](fronts.md)) | `shapes.json` | 30 min |
 
 Ped names are read from their parts (`mcp/knowledge/ped_names.mjs`): sex, group, clothes and trade stand in the name of the
 model, so "nurse" or "lifeguard" finds the models. 2,562 of the 2,715 peds have a name; 153 are known by their key only.
