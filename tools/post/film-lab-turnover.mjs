@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Native filled RGB10 DPX frames + shot-owned handles + an editable OTIO image-sequence cut.
+import * as OT from '../../mcp/lang/otio.mjs';
 import { readFileSync,writeFileSync,mkdirSync,mkdtempSync,statSync,lstatSync,rmSync,realpathSync,existsSync,readdirSync,renameSync } from 'node:fs';
 import { join,resolve,dirname,relative,isAbsolute,sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -120,23 +121,14 @@ function independentDPX(p,data,cfg,s,f,j,src){
     'independent-dpx-reader-timecode-or-native-shape-disagrees',{path:f.relativeDPX,expected:f.timecode,observed:v.frames?.[0]?.tags?.timecode,pixels:k?.pix_fmt});
 }
 function otio(cfg){
-  const fps=cfg.clock.rateNumber,rt=value=>({OTIO_SCHEMA:'RationalTime.1',rate:fps,value});
-  const range=(from,length)=>({OTIO_SCHEMA:'TimeRange.1',start_time:rt(from),duration:rt(length)});
-  const simple=(type,name,source_range=null,metadata={})=>({OTIO_SCHEMA:type,name,source_range,metadata,effects:[],markers:[],enabled:true});
-  const clips=cfg.shots.map(s=>{
-    const ref={OTIO_SCHEMA:'ImageSequenceReference.1',name:s.id,metadata:{auteur:{pictureCodes:'native-rgb10-no-transfer-claim'}},
-      available_range:range(0,s.length),available_image_bounds:null,target_url_base:'seq/'+s.id+'/',
-      name_prefix:s.id+'.',name_suffix:'.dpx',start_frame:s.startNumber,frame_step:1,
-      rate:fps,frame_zero_padding:6,missing_frame_policy:'error'};
-    return {...simple('Clip.2',s.id,range(s.trim.start,s.trim.end-s.trim.start),
-      {auteur:{programmeStartFrame:s.atFrame,programmeEndFrame:s.endFrame,head:s.head,tail:s.tail}}),
-      media_references:{DEFAULT_MEDIA:ref},active_media_reference_key:'DEFAULT_MEDIA'};
-  });
-  const a={...simple('Track.1','Native DPX picture'),kind:'Video',children:clips};
-  return {OTIO_SCHEMA:'Timeline.1',name:cfg.title,global_start_time:rt(cfg.programme.absoluteOrigin),
+  const fps=cfg.clock.rateNumber,range=(from,length)=>OT.range(from,length,fps);
+  const clips=cfg.shots.map(s=>OT.clip(s.id,range(s.trim.start,s.trim.end-s.trim.start),
+    OT.pictures('seq/'+s.id+'/',range(0,s.length),{name:s.id,prefix:s.id+'.',suffix:'.dpx',first:s.startNumber,digits:6,rate:fps,
+      metadata:{auteur:{pictureCodes:'native-rgb10-no-transfer-claim'}}}),
+    {auteur:{programmeStartFrame:s.atFrame,programmeEndFrame:s.endFrame,head:s.head,tail:s.tail}}));
+  return OT.timeline(cfg.title,[OT.track('Native DPX picture','Video',clips)],{start:cfg.programme.absoluteOrigin,rate:fps,stack:'DPX lab sequences',
     metadata:{auteur:{format:'auteur.film-lab-edit/1',clock:cfg.clock,origin:cfg.programme.origin,
-      programmeFrames:cfg.programme.visibleFrames,gameVerified:null}},
-    tracks:{...simple('Stack.1','DPX lab sequences'),children:[a]}};
+      programmeFrames:cfg.programme.visibleFrames,gameVerified:null}}});
 }
 function listActual(root,pre=''){
   const paths=[];

@@ -16,7 +16,8 @@ import * as T from '../lib/test-clips.mjs';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-films-')), at = n => path.join(dir, n);
 class GtaError extends Error {}
 const film = install({ s: { deadline: 1e9, images: [] }, E: { bridge: { clock: () => 0 } }, GtaError, log: () => {} }, {}).into.film;
-const cut = (clips, options) => film.cut(clips, { sheet: false, ...options });
+// The numbers in the pictures go on and off with every frame: to the check that is a flicker.
+const cut = (clips, options) => film.cut(clips, { sheet: false, intended: ['flicker'], ...options });
 const CLIPS = { 1: { fps: 30, frames: 150, w: 320, h: 180, hz: 1000, tint: [40, 90, 160] }, 2: { fps: 25, frames: 75, w: 320, h: 180, hz: 1500, tint: [160, 60, 40] }, 3: { fps: 60, frames: 120, w: 240, h: 180, hz: 2000, tint: [40, 150, 60] } };
 const clip = n => at(`c${n}.mp4`);
 async function make(id, { fps, frames, w, h, hz, tint }) {
@@ -131,6 +132,54 @@ describe('films from made clips', { concurrency: 3, skip: process.platform !== '
     assert.equal(f.state, 'verified', f.reason);
     const g = await grid(f.path, 8, 8), foot = k => Math.max(...g[k].slice(48)), head = k => Math.max(...g[k].slice(0, 24));
     assert.ok(foot(45) > foot(10) + 30 && Math.abs(foot(29) - foot(10)) < 4 && Math.abs(foot(61) - foot(10)) < 4 && Math.abs(head(45) - head(10)) < 4);
+  });
+
+  test('a part of the picture, other colours, and no colour at all', async () => {
+    const half = Buffer.alloc(320 * 180 * 3); for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) half.set(x < 160 ? [200, 40, 40] : [60, 60, 60], (y * 320 + x) * 3);
+    fs.writeFileSync(at('halves.png'), T.png(320, 180, half));
+    const files = Array.from({ length: 30 }, () => at('halves.png')); await cap.call('filmVideo', { files, out: at('halves.mp4'), fps: 30 }, { timeoutMs: 60000 });
+    const f = await cut([{ clip: at('halves.mp4'), crop: [0.5, 0, 0.5, 1], fit: 'fill' }, { clip: at('halves.mp4'), grade: { saturation: 0 } }, { clip: at('halves.mp4'), grade: { exposure: 1 } }], { out: at('grade.mp4'), size: [320, 180], intended: ['frozen'] });
+    assert.equal(f.state, 'verified', f.reason);
+    const g = await grid(f.path, 2, 1), y = (r, gr, b) => 16 + 0.18259 * r + 0.61423 * gr + 0.06201 * b, near = (a, b) => assert.ok(Math.abs(a - b) < 3, `${a} and not ${b}`), grey = 0.2126 * 200 + 0.7874 * 40, up = 2 ** (1 / 2.4);
+    near(g[10][0], y(60, 60, 60)); near(g[10][1], y(60, 60, 60));
+    near(g[40][0], y(grey, grey, grey)); near(g[40][1], y(60, 60, 60));
+    near(g[70][1], y(60 * up, 60 * up, 60 * up));
+    assert.equal((await cut([{ clip: at('halves.mp4'), crop: [0.5, 0, 0.5, 1] }], { dryRun: true })).width, 160, 'a film of one part has its shape');
+  });
+
+  test('a clip that stands still, jerks or goes black is named, and slow motion is not', async () => {
+    const own = i => at(`c3/${String(i).padStart(5, '0')}.png`), dark = at('dark.png'); fs.writeFileSync(dark, T.png(240, 180, Buffer.alloc(240 * 180 * 3)));
+    const made = async (name, files) => { await cap.call('filmVideo', { files, out: at(name), fps: 30 }, { timeoutMs: 60000 }); return at(name); };
+    const bad = await made('bad.mp4', Array.from({ length: 90 }, (_, i) => (i < 30 ? own(i) : i < 55 ? own(30) : i < 75 ? own(i) : dark))), jerks = await made('jerks.mp4', Array.from({ length: 60 }, (_, i) => own(i - i % 2)));
+    const f = await cut([bad, jerks, { clip: jerks, seconds: 1, speed: 0.5, intended: ['repeated'] }], { out: at('faults.mp4') }), said = f.problems.join('\n');
+    assert.equal(f.state, 'partial');
+    assert.match(said, /clip 0 stands still from 1 s/); assert.match(said, /clip 0 is black from 2\.5 s to 3 s/); assert.match(said, /clip 1 jerks/); assert.doesNotMatch(said, /clip 2/);
+  });
+
+  test('the same film as files and a timeline: shots, sounds that add up, and a shot filmed again', async () => {
+    const f = await cut([{ clip: clip(1), from: 1, to: 2, name: 'one' }, { clip: clip(2), from: 1, seconds: 1, join: { crossfade: 0.4 }, name: 'two' }], { out: at('open.mp4'), titles: 'Hello', music: at('low.wav'), timeline: true });
+    assert.equal(f.state, 'verified', f.reason); assert.equal(f.timeline.state, 'verified');
+    // Each shot has its pictures and up to a second on both sides of them, at the rate of the film.
+    const seen = await T.readFrames(path.join(f.timeline.folder, 'shots/two.mp4')); assert.deepEqual(seen.map(x => x.frame), Array.from({ length: 90 }, (_, k) => source(2, 0, k, 30) + 0)); assert.ok(seen.every(x => x.clip === 2));
+    const pcm = n => { const b = fs.readFileSync(path.join(f.timeline.folder, 'sound', n)); return Float64Array.from({ length: (b.length - 44) / 6 }, (_, i) => b.readIntLE(44 + i * 6, 3) / 8388608); }, whole = fs.readFileSync(await track(f.path));
+    const tracks = JSON.parse(fs.readFileSync(f.timeline.file, 'utf8')).tracks.children.filter(t => t.kind === 'Audio'), sum = new Float64Array(whole.length / 4);
+    for (const t of tracks) { let at = 0; for (const c of t.children) {
+      const r = c.source_range, media = c.media_references?.DEFAULT_MEDIA, samples = x => Math.round(x.value * T.RATE / x.rate), n = samples(r.duration);
+      if (media) { const from = samples(r.start_time) - samples(media.available_range.start_time); pcm(path.basename(media.target_url)).subarray(from, from + n).forEach((v, i) => { sum[at + i] += v; }); }
+      at += n;
+    } }
+    // The AAC encoder of Windows loses the first 10 ms of a film; the files of the timeline have them.
+    let rest = 0, all = 0; for (let i = 0.05 * T.RATE; i < f.seconds * T.RATE - 2000; i++) { const v = whole.readInt16LE(44 + i * 4) / 32768; rest += (v - sum[i]) ** 2; all += v * v; }
+    assert.ok(10 * Math.log10(rest / all) < -25, `what is left is ${(10 * Math.log10(rest / all)).toFixed(1)} dB of the film`);
+    const g = await cut(f, { clips: { two: { clip: clip(1), from: 3 } } }); assert.equal(g.state, 'verified', g.reason);
+    assert.equal(g.timeline.file, f.timeline.file); assert.ok(g.timeline.made.includes('shots/two.mp4') && g.timeline.kept.includes('shots/one.mp4'));
+    assert.equal((await T.readFrames(path.join(f.timeline.folder, 'shots/two.mp4')))[30].clip, 1);
+    assert.equal((await film.cut(g, { timeline: true })).path, g.path, 'a film that is there is not made again for its timeline');
+  });
+
+  test('a decoder that stands still is noticed and asked again, and work that goes on is left alone', async () => {
+    await assert.rejects(ask({ cmd: 'stuck', stuckS: 1 }), /stood still and did not go on, 3 times/);
+    assert.equal((await ask({ cmd: 'read', path: clip(1), columns: 2, rows: 2, stuckS: 5 })).frames.length, 150);
   });
 
   test('a file that is no clip is named, and nothing is left behind', async () => {

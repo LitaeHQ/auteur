@@ -26,7 +26,7 @@ export function essentials() {
 [making] spawn.model, prefab.build, place; [anything] entity(name), Entity.setPos, state; [world] world.scan, world.find, law (police), fx, Door
 [screen] shot, cam, timeline, capture.clip, hud, sound.play; [game] game.weather, game.clock, game.when, story, events, weapons, scripts, hooks
 [known] facts.query, wiki; [flow] until, check`,
-    `With no game running, status says how this user starts it, or what to ask. ${when('setup.save', 'Save the answer with setup.save and what you learn about their launcher with setup.note. ')}You start the game, with your own tools.`,
+    `With no game running, status says how to start one: Auteur's own, or the user's if they mean theirs. ${when('setup.save', 'Save the answer with setup.save, what you learn of the launcher with setup.note. ')}You start it yourself.`,
     `Rules: await every game call. Metres, degrees, positions [x, y, z]. "verified" means the effect was read back; report partial, dispatched, unsupported and failed as what they are. Wait with until.*, repeat with game.every, never loop with sleep. Name what you want again: await car.name("getaway"), later await entity("getaway"). Look with shot() when it is visual.`,
   ].join('\n\n');
 }

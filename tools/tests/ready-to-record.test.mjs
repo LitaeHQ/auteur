@@ -87,6 +87,8 @@ test('the game is only read, and watched long enough to say how it runs', async 
   const cap = { call: async () => ({ window, memory: { free: 9 * GB, commit: 9 * GB } }) }, fail = why => { throw Error(why); };
   assert.equal((await readyToRecord(ctx, cap, job('clip'), fail)).gameFps, 30);
   assert.ok(waits[0] >= 490 && asked === 2);
+  const own = await readyToRecord({ ...ctx, E: { bridge: { pipe: '\\\\.\\pipe\\auteur-own' } } }, cap, job('clip', { fps: 60 }), fail);
+  assert.match(own.warnings.at(-1), /own settings change that.*Auteur's own game, so you may start it again/, 'whose game it is decides the next step');
   await assert.rejects(readyToRecord(ctx, cap, job('exact'), fail), /cam\.release.*Nothing was recorded, and nothing in the game was changed$/);
   assert.deepEqual([...new Set(sent)].sort(), ['IS_SCREEN_FADED_OUT', 'camera.status', 'film.status', 'frame.tap']);
 });

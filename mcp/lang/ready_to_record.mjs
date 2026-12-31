@@ -4,11 +4,12 @@
 //
 //   gather   what is so now. A fact that cannot be read is left out, and then decides nothing.
 //   judge    what follows from it for this recording: another way (frames), a sentence that goes with the answer (warnings), or
-//            the one sentence that says what to change (stop). Knows no game: tested as it is.
+//            the one sentence that says what to change (stop). setting: only another start of the game changes it. Knows no game: tested as it is.
 //   readyToRecord   both, and throws what judge stops for, before anything in the game was touched.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { otherGame } from '../setup.mjs';
 
 const GB = 2 ** 30, MB = 2 ** 20;
 const LEAST_MEMORY = 1 * GB;    // free below this, Windows takes memory from the game while it is recorded
@@ -62,9 +63,9 @@ export function judge(facts, job) {
     const each = pace.presents / pace.frames;
     if (each >= MADE) {
       out.madeUp = r1(each);
-      if (films) out.warnings.push(`frame generation is on: of ${Math.round(each)} pictures the game works out one, and the others are made up in between and can smear. For the game's own pictures alone film.take(shot, { final: true }), or turn it off in the game's settings`);
+      if (films) out.warnings.push(`frame generation is on: of ${Math.round(each)} pictures the game works out one, and the others are made up in between and can smear. For the game's own pictures alone film.take(shot, { final: true })`), out.setting = true;
     }
-    if (films && job.fps > out.gameFps * 1.05) out.warnings.push(`the game works out ${Math.round(out.gameFps)} frames a second and the recording has ${job.fps}: some pictures come twice. ${job.kind === 'live' ? 'film.take(shot, { final: true }) gives each its own' : `fps: ${Math.max(1, Math.floor(out.gameFps))}, a higher frame limit in the game's settings, or film.take(shot, { final: true }) gives each its own`}`);
+    if (films && job.fps > out.gameFps * 1.05) out.setting = true, out.warnings.push(`the game works out ${Math.round(out.gameFps)} frames a second and the recording has ${job.fps}: some pictures come twice. ${job.kind === 'live' ? 'film.take(shot, { final: true }) gives each its own' : `fps: ${Math.max(1, Math.floor(out.gameFps))}, or film.take(shot, { final: true }) gives each its own`}`);
   }
   return out;
 }
@@ -108,7 +109,9 @@ async function gather({ req, calls, sleep }, cap, job, pid) {
 
 // What a recorder does first. fail(why) throws in its own name. Gives { frames?, gameFps?, madeUp?, warnings }.
 export async function readyToRecord(ctx, cap, job, fail) {
-  const { stop, ...ready } = judge(await gather(ctx, cap, job, ctx.s.h?.pid), job);
+  const { stop, setting, ...ready } = judge(await gather(ctx, cap, job, ctx.s.h?.pid), job);
   if (stop) fail(`${stop}. Nothing was recorded, and nothing in the game was changed`);
+  // Whose game this is decides what the agent may do about a setting.
+  if (setting) ready.warnings.push(otherGame('Only the game\'s own settings change that.', ctx.E?.bridge?.pipe));
   return ready;
 }
