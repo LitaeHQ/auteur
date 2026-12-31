@@ -118,7 +118,7 @@ export const WRONG = [
   { name: 'film.record', code: 'return await film.record({ seconds: 5 })' },
   { name: 'film.status before anything was filmed', code: 'return await film.status()' },
   // ---- sound ----
-  { name: 'sound.play with a word for a sound', code: 'return await sound.play("explosion")' },
+  { name: 'sound.play with a sound the game does not have', code: 'return await sound.play("a lion roaring")' },
   { name: 'sound.play with a web address', code: 'return await sound.play("https://example.com/song.mp3")' },
   { name: 'playSound', code: 'await playSound("C:/Windows/Media/tada.wav");\nreturn 1' },
   { name: 'sound.stop of a sound that never played', code: 'return await sound.stop("music")' },

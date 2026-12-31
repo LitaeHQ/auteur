@@ -33,6 +33,7 @@ world.spot | R $ heading toward ahead right up : which place is worked out
 Entity.name | G $
 +Entity.tag +Entity.untag | G $
 Entity.setPos | G $ heading
+Entity.setPos | A pitch roll rot hold : tilts it as entity.turn does, which reads its rotation back
 Entity.setPos | A exact : whether the height is taken as given or the floor is looked for
 Entity.move Entity.setHeading Entity.face Ped.face Entity.setHealth Entity.freeze Entity.invincible Entity.detach | G $
 Entity.attachTo | G $ offset rot rotDeg bone rotRad
@@ -60,9 +61,9 @@ Vehicle.seats Vehicle.occupants Vehicle.driver Vehicle.type Vehicle.topSpeed Veh
 Vehicle.put Vehicle.engine | G $
 Vehicle.repair | O $ : the damage is gone; the engine's and the body's health are read before and after
 entity | R $ : finds something again
-spawn.vehicle | A $ inside keepPrevious at heading : makes one; place, heading and seat are read
-spawn.ped | A $ at heading facing hold tags : makes someone
-spawn.peds | A $ formation spacing cols at heading facing hold name tags count : makes several
+spawn.vehicle | A $ inside keepPrevious at heading pitch roll rot hold : makes one; place, how it is turned and seat are read
+spawn.ped | A $ at heading pitch roll rot facing hold tags : makes someone
+spawn.peds | A $ formation spacing cols at heading pitch roll rot facing hold name tags count : makes several
 spawn.bodyguard | A $ type weapons toughness model at count : makes someone who guards the player
 me.toEdge | A $ toward backM : moves the player to the edge of what they stand on, read back
 Group.act | A $ facing seconds : the clip is read back on everybody, and for sitting and lying the height of the head
@@ -70,8 +71,8 @@ cam.lookOut | A $ seconds sweepDeg heading pitchDeg pictures fov : the camera pa
 cam.behind | A $ show distanceM turn fov : the camera is made there and the person is projected into the picture
 film.passBy | A $ vehicle of seconds speedKmh otherSide reverse distanceM keep fps maxWidth : films one pass, the pass and the file read back
 film.walk | A $ of seconds pace from distanceM heading fps maxWidth : films one walk, the way gone and the file read back
-spawn.model | A $ kind at heading facing : makes a thing
-spawn.models | A $ count shape around radiusM spacing at heading freeze change : makes several
+spawn.model | A $ kind at heading facing pitch roll rot hold : makes a thing
+spawn.models | A $ count shape around radiusM spacing at heading pitch roll freeze change : makes several
 metaped.strip | G $ categories stayUndressed
 metaped.restore | G $
 looks.list looks.query looks.find looks.save looks.worn | R $ : reads
@@ -250,7 +251,7 @@ Entity.color | A keep from part shader : whether its texture stays, which of its
 Entity.restoreMaterials | G $
 Entity.restoreMaterials | R param : which change is taken back
 materials.restoreAll materials.undoPalette | A $ : takes back what the materials' calls did
-mesh.spawn | A $ at heading picture heightM up gloss collision name : makes a thing with a shape of its own
+mesh.spawn | A $ at heading pitch roll rot picture heightM up gloss collision name : makes a thing with a shape of its own
 mesh.load | R $ picture heightM up gloss : reads a file
 Ped.goTo Ped.goAway Ped.follow Ped.wander Ped.patrol | A $ pace withinM distanceM around radius pauseS loop from keepUp : a walk; the way they went is measured
 Ped.goTo Ped.goAway Ped.follow | R wait seconds : how long it is waited for
@@ -266,24 +267,25 @@ Ped.carry Ped.putDown | A $ how walk lift into : lifts someone and puts them dow
 Vehicle.trunk | A $ : someone into the trunk and out again; the seat and the place are read
 Entity.setPicture | G $
 Entity.setPicture | A shader slot size fit : where and how the picture lies
-picture.hang | A $ at heading widthM shape fit : makes a canvas
-place.fit place.align place.snap place.around place.on | A $ face align inset gap scale offset rot attach tolM parent spot heading settle radius : works out a place and sets it by entity.setPos, attachTo and appearance, which have rows; the gap is measured
+picture.hang | A $ at heading pitch roll rot widthM shape fit : makes a canvas
+place.fit place.align place.snap place.around place.on | A $ face align inset gap scale offset rot attach tolM parent spot heading pitch roll settle radius : works out a place and sets it by entity.setPos, attachTo and appearance, which have rows; the gap is measured
 place.settle | A $ freeze : lets it fall and says what it rests on
 place.settle | R timeoutMs : how long it is waited for
 place.undo | A $ : puts things where they were
 practical.plan | R $ at camera colour target control settleMs storyMode : works a lamp out and makes nothing
 practical.take | A $ at camera colour target control storyMode settleMs : a lamp for a picture, taken away again
-prefab.build | A $ root parts at heading name shows : makes a thing of several
+prefab.build | A $ root parts at heading pitch roll rot hold name shows : makes a thing of several
 Vehicle.popTyres | A $ : each wheel is read back
 spawn.onStreet | A $ count way aheadM of gapM : makes vehicles, and where each stands and how it is turned is read back
-Vehicle.flip | A $ : how it lies is read from its own axes after it came to rest
+Entity.rot | R $ : reads how it is turned
+Entity.turn | A $ pitch roll heading rot hold : how it is turned is read back from its rotation, and once a loose thing lies still
 Ped.sitOn | A $ : where the hips are is read back from the bones
 me.putAway Ped.putAway | A $ hide : the hand and what shows on the body are read back
 me.dropWeapon Ped.dropWeapon | A $ leave : what they carry is read back
 me.invincible | A $ : whether the player can be damaged is read back
 prefab.wall | A $ of toward widthM heightM aheadM at heading : makes a thing of several
 prefab.ramp | A $ heightM widthM at heading aheadM of change : makes a thing of several
-prefab.car | A $ body cabin base at heading lengthM windows inside wheel name : makes a car of other things
+prefab.car | A $ body cabin base at heading pitch roll rot hold lengthM windows inside wheel name : makes a car of other things
 Entity.appearance | G scale alpha resetAlpha visible collision frozen tint lights color
 Entity.appearance | O material : no native takes a shader vector off again; it is read from the entity's list
 Entity.appearance | R $ : without a setting it changes nothing
@@ -381,6 +383,7 @@ Group.hold | G +freeze +resistKnockdown
 Group.strip | G +categories +stayUndressed
 +Group.scenario +Group.delete | A $ * : the same as for one person, for each of them
 +Assembly.show +Assembly.hide +Assembly.move | G $
++Assembly.move | A heading pitch roll rot hold : turns the root as entity.setPos does, which reads it back
 +Assembly.set | G +scale +alpha +resetAlpha +hidden +visible +frozen +collision +tint +lights +offset +rot +rotDeg +bone +against +gap
 +Assembly.set | O +material : as in entity.appearance
 +Assembly.set | R $ : without a change it changes nothing

@@ -147,7 +147,7 @@ public static class AuteurBg {
 function Get-SeenFile([string]$n) { Join-Path (Get-LaneDir $n) 'processes.txt' }
 function Add-Seen([string]$n, $processes) {
     $file = Get-SeenFile $n; $have = @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)
-    $new = @($processes | Where-Object { $_ } | ForEach-Object { try { "$($_.Id) $($_.StartTime.Ticks)" } catch { } } | Where-Object { $have -notcontains $_ })
+    $new = @($processes | Where-Object { $_ } | ForEach-Object { try { $began = "$($_.StartTime.Ticks)"; if ($began) { "$($_.Id) $began" } } catch { } } | Where-Object { $have -notcontains $_ })
     if ($new) { Set-Content -LiteralPath $file -Encoding ascii -Value @(@($have) + $new | Select-Object -Last 40) }
 }
 # With -Closing also those that have ended and still give their memory back: Windows lists them for up to a minute, and some no longer tell when they began.
@@ -156,7 +156,9 @@ function Get-Seen([string]$n, [switch]$Closing) {
         $id, $ticks = $line -split ' '
         $p = Get-Process -Id $id -ErrorAction SilentlyContinue
         if (-not $p) { continue }
-        try { if ("$($p.StartTime.Ticks)" -eq $ticks -and ($Closing -or -not $p.HasExited)) { $p } } catch { if ($Closing) { $p } }
+        # PowerShell gives nothing, and no error, for a start time it may not read.
+        $began = try { "$($p.StartTime.Ticks)" } catch { '' }
+        if (-not $began) { if ($Closing) { $p } } elseif ($began -eq $ticks -and ($Closing -or -not $p.HasExited)) { $p }
     }
 }
 
