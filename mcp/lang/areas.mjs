@@ -8,7 +8,7 @@ export const AREAS = [
   ['vehicles', 'Vehicles', /^(Vehicle|garage|journey|radio)(\.|$)/],
   ['making', 'Making and placing things', /^(spawn|prefab|Assembly|Group|scene|place|kit|mesh)(\.|$)/],
   ['world', 'The world around', /^(world|Door|Rope|law|spatial|materials|practical|observations|cue|picture|fx)(\.|$)/],
-  ['screen', 'Screen, camera, pictures, video, sound', /^(shot|cam|film|capture|vision|focus|timeline|controller|hud|sound)(\.|$)/],
+  ['screen', 'Screen, camera, pictures, video, sound', /^(shot|cam|film|lamp|capture|vision|focus|timeline|controller|hud|sound)(\.|$)/],
   ['game', 'The game itself', /^(game|routines|setup|story|mission|events|weapons|native|scripts|hooks|mem|trace)(\.|$)/],
   ['known', 'What is known', /^(help|find|facts|wiki)(\.|$)/],
   ['flow', 'A script\'s own flow', /^(sleep|until|cond|log|check|file|intent|recovery|ext)(\.|$)/],

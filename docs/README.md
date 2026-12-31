@@ -53,6 +53,7 @@ Work from a request to a scene, look at it, correct it.
 - [Another color, the same material](color.md)
 - [A reversible material palette](material-palette.md)
 - [Audit one Windows palette evidence packet offline](palette-evidence-audit.md)
+- [Light for film: a lamp that stays with a face, a car or a place](lamp.md)
 - [A temporary practical lamp](practical.md)
 - [Did the trip actually happen?](journey.md)
 - [What has been checked for the proposed take?](readiness.md)

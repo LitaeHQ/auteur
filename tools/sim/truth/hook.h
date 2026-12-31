@@ -64,13 +64,22 @@ VH_API BOOL timecycleVarGet(uint32_t var, float* value) { if (!value) return FAL
 VH_API BOOL timecycleVarSet(uint32_t var, float value) { g_lookVars[var] = value; return TRUE; }
 VH_API void timecycleVarClear(uint32_t var) { if (var) g_lookVars.erase(var); else g_lookVars.clear(); }
 
-// ---- the engine's own numbers by name: the simulator keeps one of them, whether the weather is held ----
+// ---- the engine's own numbers by name: the simulator keeps those that say whether the weather is held ----
+static bool weatherField(const char* name, double& v) {
+    if (!name) return false;
+    if (!strcmp(name, "weather.frozen")) v = truth::g_weatherHeld;
+    else if (!strcmp(name, "weather.forced_type")) v = truth::g_weatherForced ? 1 : -1;
+    else if (!strcmp(name, "weather.change_type") || !strcmp(name, "weather.scripted_type")) v = -1;
+    else return false;
+    return true;
+}
 VH_API int gameFieldInfo(const char* name, char* out, int cap) {
-    if (name && !strcmp(name, "weather.frozen")) { copyText("whether the weather is held", out, cap); return 1; }
+    double v = 0;
+    if (weatherField(name, v)) { copyText("how the weather is held", out, cap); return 1; }
     copyText("the simulator does not act out this number of the engine: only the game can show it", out, cap);
     return 0;
 }
-VH_API BOOL gameFieldGet(Entity, const char* name, double* value) { if (!name || strcmp(name, "weather.frozen") || !value) return FALSE; *value = truth::g_weatherHeld; return TRUE; }
+VH_API BOOL gameFieldGet(Entity, const char* name, double* value) { return value && weatherField(name, *value); }
 VH_API BOOL gameFieldSet(Entity, const char* name, double value) { if (!name || strcmp(name, "weather.frozen") || !std::isfinite(value)) return FALSE; truth::g_weatherHeld = value != 0; return TRUE; }
 
 // ---- vehicles ----

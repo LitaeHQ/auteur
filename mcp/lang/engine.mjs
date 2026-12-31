@@ -1639,26 +1639,14 @@ export class Engine {
           if (!guardModel) guardModel = 'cs_valentinabodyguard';
           const guard = await spawn.ped(guardModel, { at, heading, keepPrevious: true, tags: ['bodyguard'] });
           const wantInv = !!(toughness && /invincible|god/i.test(String(toughness)));
-          // Add to player's group (and set invincible if asked) in one batch request.
-          try {
-            const setup = [];
-            if (wantInv) setup.push({ name: 'SET_ENTITY_INVINCIBLE', args: [guard, true] });
-            const pidIdx = setup.length + 1;
-            const grpIdx = setup.length + 2;
-            setup.push({ name: 'GET_PLAYER_INDEX', args: [] }, { name: 'GET_PLAYER_GROUP', args: ['$' + pidIdx] });
-            if (s.h.multi) {
-              setup.push({ name: 'SET_PED_AS_GROUP_MEMBER', args: [guard, '$' + grpIdx] });
-              await calls(setup, { stopIfNull: grpIdx - 1 });
-            } else {
-              const res = await calls(setup);
-              const grp = res[res.length - 1];
-              if (grp) await call1('SET_PED_AS_GROUP_MEMBER', guard, grp);
-            }
-          } catch {
-            if (wantInv) await call1('SET_ENTITY_INVINCIBLE', guard, true).catch(() => {});
-          }
-          // Read back: a guard who is not in the player's group stands where they are.
-          guard.inGroup = !!await (async () => { const [pl] = await calls([{ name: 'GET_PLAYER_INDEX', args: [] }]), [grp] = await calls([{ name: 'GET_PLAYER_GROUP', args: [pl] }]); return await call1('IS_PED_GROUP_MEMBER', guard, grp, false); })().catch(() => false);
+          if (wantInv) await call1('SET_ENTITY_INVINCIBLE', guard, true).catch(() => {});
+          // The group the player's body is in. GET_PLAYER_GROUP answers 0 on this build, which is no group: nobody ever joined it.
+          const group = await call1('GET_PED_GROUP_INDEX', me).catch(() => null);
+          if (group) await call1('SET_PED_AS_GROUP_MEMBER', guard, group).catch(() => {});
+          // Read back: a guard who is not in the player's group stands where they are. The game takes a moment to count them in.
+          guard.inGroup = false;
+          for (let i = 0; group && i < 10 && !guard.inGroup; i++) { if (i) await sleep(100); guard.inGroup = !!await call1('IS_PED_GROUP_MEMBER', guard, group, false).catch(() => false); }
+          if (!guard.inGroup) log('The bodyguard was spawned and is not in the player\'s group: they do not come along by themselves. ped.follow(me) makes them walk behind, ped.getIn(car) sends them into a car.');
           if (weapons && !/^none$/i.test(String(weapons))) {
             const wRec = await E.resolve('weapon', weapons).catch(() => null);
             const wId = wRec ? String(wRec.hash || wRec.id || weapons) : String(weapons);
