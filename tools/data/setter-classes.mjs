@@ -213,6 +213,15 @@ hud.objective | A $ seconds : a text for some seconds; the game's own objective 
 hud.subtitle hud.hint hud.tip hud.toast | N $ title seconds : the game gives the text a number and no native says which text is up; the pictures of the check on texts show them
 hud.clear | A $ : takes a text off
 hud.ask | A $ seconds : a question; the answer is read
+phone.message | A $ from name answers seconds quiet : a message on the phone, taken off by phone.clear() or when its seconds are over; phone.messages() reads it back
+phone.message | R wait : how long an answer is waited for
+phone.messages | R $ inside : reads
+phone.contacts | R $ : reads
+phone.clear | A $ : takes the messages of one's own off again; the call compares the phone with what it was before the first
+phone.call | A $ from name lines voice subtitles answer hangUp : a call that rings and is over after its lines or phone.hangUp(); phone.call() reads how it stands
+phone.call | R ring : how long an answer is waited for
+phone.hangUp | A $ : ends the call; how it ended is read
+phone.screen | A $ title text picture color background accent stay : drawn over the phone's screen while it is out, null takes it off; the answer says whether the phone's screen was seen to be drawn
 hud.label | G $
 hud.visible | A $ stay : the game's own signs away and back; the interface says whether
 Ped.ammo Ped.items | R $ : reads

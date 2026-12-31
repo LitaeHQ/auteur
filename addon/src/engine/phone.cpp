@@ -29,7 +29,7 @@ constexpr uint64_t kNatContactName = 0x45651669594B90BAull;   // _GET_PERSCHAR_N
 constexpr uint64_t kNatPlayer = 0x26A8372BB81C7A4Full;        // GET_PLAYER_INDEX() -> int
 constexpr uint64_t kNatTalking = 0xD099E30AE1338986ull;       // IS_SCRIPTED_CONVERSATION_PLAYING(conversation) -> bool
 constexpr uint64_t kNatStopTalk = 0xACBAA14528621104ull;      // STOP_SCRIPTED_CONVERSATION(conversation, false, false)
-constexpr uint64_t kNatCharacter = 0x6BB683FC651CCE47ull;     // _GET_PLAYER_CHARACTER_HASH(player) -> int
+constexpr uint64_t kNatCharacter = 0x6BB683FC651CCE47ull;     // VI_GET_PLAYER_CHARACTER_HASH(player) -> int
 
 // The service that keeps the messages (in the shared program) and the manager of calls (in gamemodes), by the identity of
 // their classes; their functions by their places in the program's code, which are the decompiler's func_ names.
