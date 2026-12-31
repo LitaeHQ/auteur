@@ -17,7 +17,7 @@ import { judged, verdictOf, eyePicture } from '../judge/verdict.mjs';
 
 const VERDICT = '{ verdict: "right" | "wrong" | "look", right: [text], wrong: [{ what, why, where?: [left, top, right, bottom], atS?, repair?, by? }], ask?: { question, items: [{ n, text }] }, id, cast, ms, notes? }';
 export const api = [{
-  name: 'vision.check', sig: 'await vision.check(sentence?, { cast, seconds = 0, act, perSecond = 6, attach = true, dir } = {})',
+  name: 'vision.check', sig: 'await vision.check(sentence?, { cast: object, seconds = 0, act, perSecond = 6, attach = true, dir } = {})',
   returns: VERDICT, changes: 'hides each of the cast for a moment, and shows them again',
   tags: ['vision', 'check', 'verdict', 'does it look right', 'is the picture right', 'what is wrong with the picture', 'check the shot', 'check the clip', 'check the scene', 'looks broken', 'floating', 'frozen', 'sliding feet', 't-pose', 'mood', 'expression', 'gesture', 'clothes', 'light', 'framing', 'headroom', 'horizon', 'verify the scene', 'how do I fix the picture'],
   summary: 'Does the game show what the sentence says, and does nothing look broken? One call on the view as it is now: no take to build, no cast to name. It finds the people, vehicles and things the sentence names (what Auteur made first), looks for about a second and answers short: right lists what holds; wrong what does not, why, where in the picture (0 to 1), and repair, code that puts it right as it stands. verdict "right": everything said and expected holds. "wrong": see wrong. "look": the rest only an eye can tell: ask.question is about the attached picture (cut to what matters); look at it and call vision.answer(id, { 1: "yes", 2: "no" }). ' +

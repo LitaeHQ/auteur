@@ -55,8 +55,8 @@ export function judge(facts, job) {
   }
   if (drawn && size) {
     const shape = size.width / size.height;
-    if (job.kind !== 'pictures' && (shape < 1.6 || shape > 1.9)) out.warnings.push(`the game's picture is ${size.width} x ${size.height}, not 16:9, and the film gets that shape: crop it afterwards, or change the game's resolution`);
-    if (['live', 'exact'].includes(job.kind) && size.width < 1280) out.warnings.push(`the game's picture is only ${size.width} x ${size.height}, and the film gets no sharper: a higher resolution in the game's settings changes that`);
+    if (job.kind !== 'pictures' && (shape < 1.6 || shape > 1.9)) out.warnings.push(`the game's picture is ${size.width} x ${size.height}, not 16:9, and the film gets that shape: crop it afterwards`), out.setting = true;
+    if (['live', 'exact'].includes(job.kind) && size.width < 1280) out.warnings.push(`the game's picture is only ${size.width} x ${size.height}, and the film gets no sharper`), out.setting = true;
   }
   if (pace?.frames > 1 && pace.seconds >= LOOKED) {
     out.gameFps = r1(1000 / pace.frameMs);

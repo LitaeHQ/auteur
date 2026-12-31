@@ -9,11 +9,11 @@ import { GESTURES, WAYS, apart, chooseWay, compileShot, judge, pickGesture, read
 import { optionsLike } from './options.mjs';
 import { MOUTH, sentence } from './modules/voice.mjs';
 
-const SHAPE = '{ seconds, fps = 30, camera: [{ at, pos, from, target | rot, fov, roll, ease, cut }], actors: [{ who, name, start: { pos, heading }, do: [{ at, walk | turn | gesture | say | drive | lights | getIn | getOut | stop }] }], time, weather, sound, cues }';
+const SHAPE = '{ seconds, fps = 30, camera: [{ at, pos, from, target: any, rot, fov, roll, ease: name, cut }], actors: [{ who, name, start: { pos, heading }, do: [{ at, walk: point, turn: number | point, gesture: text | { dict, clip }, say: text, drive: point, lights: "on" | "off" | "auto", getIn: vehicle, getOut: true, stop: true, ... }] }], time: hour | [{ at, value: hour }], weather: name, sound: any, cues }';
 const EXAMPLE = 'const [x, y, z] = await me.pos(); const p = await spawn.ped("s_m_x_aa_officeworkermid_00", { at: [x + 4, y, z], hold: true }); const a = await p.pos(); const shot = { seconds: 5, camera: [{ at: 0, pos: [a[0] - 3, a[1] - 3, a[2] + 0.6], target: { entity: p, bone: "head" }, fov: 45 }, { at: 4.5, pos: [a[0] - 2, a[1] - 4, a[2] + 0.4], target: { entity: p, bone: "head" }, fov: 35, ease: "smooth" }], actors: [{ who: p, name: "clerk", start: { pos: a, heading: 90 }, do: [{ at: 0.5, walk: [a[0] - 2, a[1], a[2]] }, { at: 2.5, gesture: "wave hello" }, { at: 3, say: "Over here!" }] }], time: [{ at: 0, value: 17 }, { at: 4.5, value: 18.5 }] }; return await film.rehearse(shot)';
 
 export const api = [
-  { name: 'film.take', sig: `film.take(${SHAPE}, { from, way = "auto" | "live" | "exact" | "rehearse", final = false, sound, out, maxWidth, format = "jpeg" | "png", quality = 92, sheet = true, attach = true, settle = "auto", maxSettle, shows })`,
+  { name: 'film.take', sig: `film.take(${SHAPE}, { from, way = "auto" | "live" | "exact" | "rehearse", final = false, sound: any, out, maxWidth, format = "jpeg" | "png", quality = 92, sheet = true, attach = true, settle = "auto", maxSettle: number, shows: text })`,
     returns: '{ state, way, why, video, sheet, problems: [text], events: [{ at, name, happenedAt }], inPicture: [{ name, inPictureS, out, hidden }], arrivals, sound, frames, confirmed, gameFps, soundFrom?, apart?, again?: { filmed, of, stretches, changed, joins, tookS, wholeTakeS, why?, twice?, note? }, verdict?, dir, report, next }',
     changes: 'camera, actors, time, weather', required: ['state', 'way'],
     tags: ['film a scene', 'film a scene where', 'make a scene', 'make a movie scene', 'shoot a scene', 'record a scene', 'cutscene', 'short film', 'one description', 'direct a scene', 'scene with dialogue', 'walks and talks', 'car drives in', 'camera move', 'live or exact', 'take', 'cinematic', 'film only the changed frames', 'film part of it again', 'retake', 'reshoot', 'fix one moment of a film', 'change a shot without filming it all again'],
@@ -426,9 +426,9 @@ export const checks = [
           actors: [{ who: p, name: "clerk", start: { pos: a, heading: 90 }, do: [{ at: 0.5, turn: 180 }, { at: 1.5, stop: true }] }, { who: q, name: "other", do: [{ at: 1, stop: true }] }], time: [{ at: 0, value: 9 }, { at: 2.9, value: 10 }] });
         log(r.state, r.events, r.problems, r.inPicture, r.confirmed, r.gameFps);
         const other = r.problems.join(" ");
-        // How many frames have a moment of their own is the computer's: those that have none are said, and every event has its second.
+        // How many frames have a moment of their own is the computer's: those that have none are said when they are more than 3 in 100, and every event has its second.
         const without = Number(/(\\d+) of 90 frames have no moment/.exec(other)?.[1] ?? 0);
-        return r.way === "rehearse" && r.confirmed + without === 90 && r.confirmed >= 45 && r.events.length === 3 && r.events.every(e => Math.abs(e.happenedAt - e.at) < 0.1) && /other is never in the picture/.test(other) && !/clerk is/.test(other);
+        return r.way === "rehearse" && (without ? r.confirmed + without === 90 : r.confirmed >= 87) && r.confirmed >= 45 && r.events.length === 3 && r.events.every(e => Math.abs(e.happenedAt - e.at) < 0.1) && /other is never in the picture/.test(other) && !/clerk is/.test(other);
       } finally { await p.delete(); await q.delete(); }` },
   // The same object, filmed twice: what happens when, and where everybody and the camera are, is read back in both and compared.
   { name: 'game: one description is filmed live and exact, with every event at its time and everybody at the same place in both', in: ['game'], changes: true, timeoutS: 200, code: `

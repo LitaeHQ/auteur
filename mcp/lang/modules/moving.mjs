@@ -41,7 +41,7 @@ export function install(ctx) {
   const ready = async ped => {
     if (await ped.isPlayer?.()) throw new GtaError('That is the player: me.goto / me.teleport move the player.');
     if (!await ped.exists()) throw new GtaError('this person does not exist (any more). world.find() lists what is there.');  // else the whole wait passes
-    await ped.freeze(false);
+    const wasHeld = await call1('_IS_ENTITY_FROZEN', ped).catch(() => false); await ped.freeze(false); if (wasHeld) ctx.also?.('ped.goTo', 'they were held in place, and were let go');
     // Who had their hands up and is sent somewhere takes them down: the raised arms are a layer that a new order leaves up.
     if (await call1('_IS_PED_INTIMIDATED', ped).catch(() => false)) { await call1('CLEAR_PED_TASKS', ped, true, true); await globals.anim.stop(ped, 'gameplay@locomotion@male_type@arrest@handsup@unarmed@normal', 'loop').catch(() => {}); }
     await call1('SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', ped, true);

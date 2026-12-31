@@ -9,12 +9,12 @@ const BLACK = [0,0,0];
 const fields = ['at','camera','colour','target','control','settleMs','storyMode'];
 const example = 'const spec={at:[5,9,3],camera:12,colour:[255,0,128],target:[.2,.3,.4,.7],control:[.6,.3,.8,.7]}; ';
 export const api = [{
-  name: 'practical.plan', sig: 'practical.plan({at,camera,colour,target,control,settleMs=600,storyMode?})',
+  name: 'practical.plan', sig: 'practical.plan({at,camera: number,colour,target: list,control: list,settleMs=600,storyMode?})',
   returns: '{state:"planned",fixture,at,camera,emitterRgb,sequence,limitations}', tags: ['practical','prop lamp','lighting','lamp','off-on-off'],
   summary: 'Offline plan for one temporary practical lamp with a built-in emitter. at is world XYZ; camera is the ID of an explicitly held static camera. colour is non-grey [r,g,b] integers 0–255 (the smallest channel becomes 0, the largest 255). target and control are disjoint normalized [left,top,right,bottom] rectangles on stationary matte surfaces, excluding the fixture. A plan does not check the site, render, or alter anything.',
   example: example + 'return practical.plan(spec)',
 }, {
-  name: 'practical.take', sig: 'await practical.take({at,camera,colour,target,control,storyMode:true,settleMs=600})',
+  name: 'practical.take', sig: 'await practical.take({at,camera: number,colour,target: list,control: list,storyMode:true,settleMs=600})',
   returns: '{ok,state,source,fixture,stage?,frames,measurement?,cleanup,reason?,visualConfirmed:null}',
   required: ['state','cleanup','visualConfirmed'], changes: 'temporarily places and recolours one new prop lamp, attaches at most three pictures, then removes that lamp',
   tags: ['practical','prop lamp','set dressing','local lighting','before and after','cleanup','lamp'],
