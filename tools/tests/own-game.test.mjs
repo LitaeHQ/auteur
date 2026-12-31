@@ -127,6 +127,7 @@ for (const shell of ['powershell', 'pwsh']) test(`a game of its own is made read
   const auteur = path.join(dir, 'Auteur é'), launcher = path.join(dir, 'launcher'), app = path.join(dir, 'app'), home = path.join(app, 'app.tequila.launcher');
   install();
   put(launcher, 'mods/ViceHook.dll', 'hook'); put(launcher, 'mods/Auteur.asi', 'older'); put(launcher, 'mods/Another.asi', 'the user\'s');
+  put(launcher, 'native/bindings.ini', 'Headlights = H');
   put(home, 'launcher-config.json', JSON.stringify({ paths: { gameDir: path.join(dir, 'gamé'), dataDir: path.join(home, 'data'), cacheDir: path.join(home, 'cache') }, launch: { console: 'series-x', rt: 'hardware' } }));
   put(home, 'data/7952987A/settings.ini', '[picture]\nframe_generation = 2x\nupscaler = fsr\nmotion_blur = on\nhdr = on\n\n[untested]\nhair_quality = high\n');
   put(home, 'data/7952987A/saves/1/save.dat', 'progress'); put(home, 'cache/pipelines/pc/pipelines.bin', 'compiled');
@@ -143,5 +144,6 @@ for (const shell of ['powershell', 'pwsh']) test(`a game of its own is made read
   assert.equal(fs.readFileSync(path.join(own, 'data/7952987A/saves/1/save.dat'), 'utf8'), 'progress');
   assert.equal(fs.readFileSync(path.join(own, 'mods/Auteur.asi'), 'utf8'), 'this release');
   assert.equal(fs.existsSync(path.join(own, 'mods/Another.asi')), false);
+  assert.equal(fs.readFileSync(path.join(own, 'bindings.ini'), 'utf8'), 'Headlights = H');
   assert.deepEqual([hashes(launcher), hashes(home)], before);
 });

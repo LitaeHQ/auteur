@@ -305,6 +305,9 @@ function Initialize-Lane([string]$n) {
     if (-not (Test-Path -LiteralPath (Join-Path (Get-LaneDir $n) "data\$TitleId\saves"))) { Copy-Saves $n }
     Write-Settings $n $p
     $p.mods = Copy-Mods $n
+    # The user's keys, for who plays in this game. The launcher writes to this file, so it is a copy.
+    $keys = @($Paths.bindings, (Join-Path $Tequila 'native\bindings.ini')) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+    if ($keys) { Copy-Item -LiteralPath $keys (Join-Path (Get-LaneDir $n) 'bindings.ini') -Force }
     $p
 }
 

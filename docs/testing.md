@@ -282,6 +282,7 @@ Some things cannot be shown by one script, because they are about losing a clien
 |---|---|
 | `node tools\check\check-pause.mjs 5 menu` | Work of one client goes on after a pause of 5 seconds that another one made. `0` is the control, `dialog` puts a page up. |
 | `node tools\check\check-pause-shared.mjs` | One client cannot end another's hold on the saves or change its choice about dialogs. |
+| `node tools\check\check-save-hold.mjs <saves>` | The save files are the same before and after a job of many separate connections, the hold ends by itself, and then the game saves. `tools/tests/save-hold.test.mjs` runs it in the simulator. |
 | `node tools\check\check-camera-held.mjs` | A camera call names the client that has the camera, and works again once it is free. Also with `--sim`. |
 | `node tools\check\check-sim-truth.mjs` | How far [the simulator](simulator.md) answers like the game, against the game's recorded answers. Needs no game. |
 | `node tools\check\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |
