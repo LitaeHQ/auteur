@@ -97,7 +97,7 @@ export const PROJECTS = {
     return {
       dir, out, folders: [dir], also: ['build.bat'], flags,
       programs: [
-        { file: 'auteur-capture.exe', flags: ['/std:c++20', '/permissive-'], sources: ['capture', 'grab', 'tap', 'hudtext', 'soundtap', 'media', 'common'].map(n => n + '.cpp'),
+        { file: 'auteur-capture.exe', flags: ['/std:c++20', '/permissive-'], sources: ['capture', 'grab', 'tap', 'hudtext', 'soundtap', 'media', 'cut', 'common'].map(n => n + '.cpp'),
           link: ['/SUBSYSTEM:CONSOLE', ...'d3d11 dxgi d2d1 dwrite dwmapi user32 gdi32 ole32 oleaut32 windowscodecs runtimeobject mfplat mfreadwrite mfuuid mf mmdevapi propsys winmm'.split(' ').map(l => l + '.lib')] },
         { file: 'auteur-testwin.exe', flags: ['/std:c++17'], sources: ['testwin.cpp'], link: ['/SUBSYSTEM:CONSOLE', 'user32.lib', 'gdi32.lib', 'winmm.lib'] },
       ],
