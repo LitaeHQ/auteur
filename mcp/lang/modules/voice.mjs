@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { placed } from '../mouth.mjs';
+import { gameSound, isFile } from '../game-sound.mjs';
 
 const DIR = path.join(os.tmpdir(), 'auteur-voice');
 export const MOUTH = 'face@face_human@gen_male@moods@layering';
@@ -72,9 +73,9 @@ export const api = [
   { name: 'Ped.say', sig: 'ped.say(text, { voice, rate = 0, volume = 1, range = 30, wait = true, face = true, subtitle = false } = {})', returns: '{ sound, seconds, voice, file, volumeHere, silent?, mouth?, mouthSeconds?, state }', changes: 'sound', tags: ['speak', 'talk', 'voice', 'dialogue', 'say anything', 'text to speech', 'tts', 'own words', 'line', 'narrate'],
     summary: 'Speak any sentence out loud from where the ped is: a Windows voice, placed at the ped\'s head, following them and fading with distance. face moves their lips with the words, in step with the sound; where a face cannot be held, with the game\'s own talking animation (mouthSeconds: for how long their lips really moved, measured while it waits; much less than the sentence is state "partial", as the game leaves a face still now and then. With wait: false it is only started: mouth "started". mouthWhy: why not at all), subtitle shows the text too. voice is "male", "female" or part of a name (sound.voices() lists them); rate -10 to 10. file is the generated WAV: capture.hear(recording, { like: file }) proves it was heard. For the characters\' own recorded lines use ped.speak(cue).',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); return await p.say("Nice car. Is it yours?", { voice: "female", subtitle: true })' },
-  { name: 'sound.play', sig: 'sound.play(file, { at, on, volume = 1, range = 25, loop = false, stay = false } = {})', returns: '{ sound, volumeHere, silent?, state }', changes: 'sound', tags: ['music', 'play a file', 'mp3', 'wav', 'sound effect', 'song', 'audio', 'speaker', 'ambience'],
-    summary: 'Play a sound file of the user\'s (WAV, MP3, FLAC, M4A, WMA) in the game: everywhere, at a place, or on an entity it follows. It is heard from the game\'s camera and fades to nothing range metres away. "verified" means samples were played and the camera is in range; out of range the answer is partial with silent: true. It stops when the script\'s agent disconnects unless stay: true.',
-    example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan"); return await sound.play("C:/Windows/Media/tada.wav", { on: car, range: 40 })' },
+  { name: 'sound.play', sig: 'sound.play(fileOrWords, { at, on, volume = 1, range = 25, loop = false, stay = false } = {})', returns: '{ sound, volumeHere, silent?, state, game?: { sound, seconds, file, without?, others? } }', changes: 'sound', tags: ['music', 'play a file', 'mp3', 'wav', 'sound effect', 'song', 'audio', 'speaker', 'ambience', 'game sound', 'beep', 'bark', 'alarm', 'siren', 'noise of'],
+    summary: 'Play a sound in the game: everywhere, at a place, or on an entity it follows. In plain words ("a dog barking") or by a name from sound.find it is one of the game\'s own 68,000 sound effects: game says which it took, without what was asked and is not in its name, others the next best. With a whole path it is a sound file of the user\'s (WAV, MP3, FLAC, M4A, WMA). It is heard from the game\'s camera and fades to nothing range metres away. "verified" means samples were played and the camera is in range; out of range the answer is partial with silent: true. It stops when the script\'s agent disconnects unless stay: true.',
+    example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan"); return await sound.play("the beep of a truck in reverse", { on: car, range: 40 })' },
   { name: 'sound.stop', sig: 'sound.stop(sound)  |  sound.set(sound, { volume, at })  |  sound.voices()', returns: '{ sound, playing, state }  |  [{ name, gender, language }]', changes: 'sound', tags: ['stop music', 'volume', 'mute', 'quiet', 'voices'], summary: 'Stop a sound, change its volume or place, or list the voices ped.say can use.', example: 'return await sound.voices()' },
   { name: 'sound.output', sig: 'sound.output({ own } = {})', returns: '{ from: "windows" | "auteur" | "none" | "unknown", why?, own, playing, silent?, older? }', changes: 'sound', tags: ['no sound', 'headset', 'speakers', 'silent', 'sound device', 'audio device', 'mute', 'output'],
     summary: 'Where the game\'s sound goes (silent true: a game started with AUTEUR_SILENT=on, which nobody hears and recordings do): "windows" is an output of this PC; "auteur" an output of the game\'s own that nobody hears, which it gets when the PC has none and something is recorded or played, so that recordings have sound; "none" is silence, "unknown" that it could not be found out (why says so). A real output is used as soon as Windows has one (sound files need a restart of the game for that). own: false takes the game\'s own away and gives no other, own: true gives it. That holds for everybody connected, so it lasts until the client that asked leaves, and another client\'s own is refused meanwhile. older: the sound part in this game is from before the addon was replaced; restart the game. Nothing in Windows changes.',
@@ -119,9 +120,11 @@ export function install({ op, E, handleOf, point, sleep, Entity, calls, call1, G
   };
   const sound = {
     async play(file, { at, on, volume = 1, range = 25, loop = false, stay = false, offset } = {}) {
-      const full = path.resolve(String(file));
+      if (typeof file !== 'string' || !file.trim()) throw new GtaError('sound.play(what, { on | at }): what is words ("a dog barking"), a name from sound.find, or the whole path of a sound file');
+      const own = isFile(file) ? null : await gameSound(file, why => { throw new GtaError(`sound.play: ${why}`); }), full = path.resolve(own?.file ?? file);
       if (!fs.existsSync(full)) throw new GtaError(`sound.play: there is no file ${JSON.stringify(String(file))}. It needs the whole path of a sound file on this computer.`);
-      return await audible(await op('sound.play', { path: full, volume, range, loop, stay, ...(on ? { entity: await handleOf(on), ...(offset ? { offset } : {}) } : at ? { at: await point(at) } : {}) }, { timeout: 10000 }));
+      const r = await audible(await op('sound.play', { path: full, volume, range, loop, stay, ...(on ? { entity: await handleOf(on), ...(offset ? { offset } : {}) } : at ? { at: await point(at) } : {}) }, { timeout: 10000 }));
+      return own ? { ...r, game: own } : r;
     },
     async stop(s) { return await op('sound.set', { sound: typeof s === 'object' ? s.sound : s, stop: true }); },
     async set(s, { volume, at } = {}) { onlyNumbers({ volume }, ['volume'], 'sound.set', GtaError); return await op('sound.set', { sound: typeof s === 'object' ? s.sound : s, ...(volume !== undefined ? { volume } : {}), ...(at ? { at: await point(at) } : {}) }); },
