@@ -44,6 +44,18 @@ includes, the options and the compiler, not by dates, so a build with nothing ne
 objects are kept in `auteur-objects` in the temp folder for all checkouts on the computer (two weeks, at most 2 GB): a new
 worktree copies them. `AUTEUR_FULL=1` compiles everything, as `tools\pack-release.ps1` does; `AUTEUR_OBJECTS` names another folder, or `0` for none.
 
+## A film in another editor
+
+`tools/check/open-film.py` plays the timeline that `film.cut` writes with `timeline: true` and compares it with the film, picture by
+picture and with its sound. It shares no code with Auteur: the official OpenTimelineIO library reads the file and ffmpeg decodes the media.
+uv fetches the library for the one run and installs nothing.
+
+```powershell
+uv run --no-project --no-config --python 3.12 --with opentimelineio --with numpy python -I -X utf8 tools/check/open-film.py film-edit/film.otio film.mp4
+```
+
+`apart` is the mean difference of a picture in levels of 255, `sound.restDb` what is left when the sound of the timeline is taken from that of the film.
+
 ## Without the game
 
 The simulator (`tools/sim/`) is a stand-in `ViceHook.dll` that loads the real `Auteur.asi`. The knowledge checks
@@ -172,7 +184,8 @@ including a temporary Git checkout with a fake host. It cannot certify the game.
 `pwsh tools\game.ps1 start -Wait` starts the game under Tequila's native engine and waits until the player is in the world.
 It starts in the background and stays behind your other windows; `-Front` starts it the ordinary way. Each test game runs in a
 **lane**: its own settings, saves, mods folder, caches, log and pipe in `.local\lanes\<n>`. Tequila's launcher settings and your
-saves are read, never written, and `stop` closes only what this script started.
+saves are read, never written, and `stop` closes only what this script started. Lane `own`, with the profile `film`, is
+[Auteur's own game](setup.md#a-game-of-auteurs-own), the one agents film in; the numbered lanes are for tests.
 
 | `-Profile` | For | Picture | Rest |
 |---|---|---|---|
