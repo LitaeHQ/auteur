@@ -34,6 +34,13 @@ test('what no call says of itself is seen all the same: a call that hurts the pl
   } finally { Besides.prototype.after = was; }
 });
 
+test('harm that comes a while after the call is told at the end', { skip }, async () => {
+  await engine.run('await me.heal();'); const other = new (await import('../../mcp/lang/engine.mjs')).Engine();
+  const late = new Promise(r => setTimeout(r, 1200)).then(() => other.run('await me.setHealth(Math.round(await me.health() / 2));'));
+  assert.match(await also('const p = await me.pos(); await world.explode([p[0] + 60, p[1], p[2]]); await sleep(3000);'), /the player is hurt: health/);
+  assert.ok((await late).ok);
+});
+
 test('a script that only asks, moves the player as asked or removes what it made has nothing to add', { skip }, async () => {
   assert.equal(await also('return [await me.pos(), (await world.peds(30)).length]'), '');
   assert.equal(await also('const p = await me.pos(); await me.teleport([p[0] + 50, p[1]])'), '');

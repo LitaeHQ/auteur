@@ -53,6 +53,7 @@ export class Besides {
     if (!id(r[0]) || !Array.isArray(pos)) return null;
     return { at, who: id(r[0]), car: id(r[9]), model: r[10], pos, speed: Number(r[2]) || 0, health: Number(r[3]) || 0, seen: !!r[4], frozen: !!r[5], hand: Number(r[6]) || 0, hour: Number(r[7]), minute: Number(r[8]) };
   }
+  #hurt(by, was, now) { if (now.health < was.health - 1 && now.health > 0) this.say(by, `the player is hurt: health ${was.health} -> ${now.health}`); }
   async #made() {
     const r = await this.engine.bridge.request('entity.find', { owner: 'auteur', sort: 'newest', limit: 200 }, { timeout: 4000 });
     return new Map(((r && r.value && r.value.entities) || []).map(e => [e.id, e.name ? `"${e.name}"` : `${this.names.model(e.model) ?? e.kind} (${e.id})`]));
@@ -83,7 +84,7 @@ export class Besides {
     if (now.car !== was.car && !asked('seat')) say(now.car ? `the player sits in ${car(now)} now${was.car ? `, before it was ${car(was)}` : ', and was on foot'}` : `the player is out of ${car(was)}`);
     const far = apart(now.pos, was.pos), could = (Math.max(was.speed, now.speed) + 4) * ((now.at - was.at) / 1000 + 0.3) * 1.3 + 2;
     if (far > could && now.car === was.car && !asked('place')) say(`the player is ${Math.round(far)} m from where they were, at [${now.pos.map(v => Math.round(v * 10) / 10).join(', ')}]`);
-    if (now.health < was.health - 1 && now.health > 0 && !asked('health')) say(`the player is hurt: health ${was.health} -> ${now.health}`);
+    if (!asked('health')) this.#hurt(by, was, now);
     if (now.seen !== was.seen && !asked('seen')) say(now.seen ? 'the player can be seen again' : 'the player is out of sight');
     if (now.frozen !== was.frozen && !asked('frozen')) say(now.frozen ? 'the player is held in place' : 'the player is no longer held in place');
     if (now.hand !== was.hand && now.car === was.car && !asked('hand')) say(`in the player's hand is ${this.names.weapon(now.hand) ?? 'another weapon'} now, before it was ${this.names.weapon(was.hand) ?? 'another'}`);
@@ -96,6 +97,12 @@ export class Besides {
     if (!this.first) return this.said;
     try {
       await Promise.race([(async () => { await this.first; while (this.flying) await this.flying; })(), new Promise(r => setTimeout(r, 4000).unref?.())]);
+      // Harm often comes a moment after the call: a fire, a fall, somebody who shoots back. One more look, unless it was just done.
+      const was = this.before, any = re => [...this.all].some(c => re.test(c));
+      if (this.on && was && this.all.size && Date.now() - was.at > 250 && !any(WHOLE) && !any(ASKED.health)) {
+        const now = await this.#look();
+        if (now && now.who === was.who) this.#hurt('', was, now);
+      }
       if (this.on && this.made?.size && ![...this.all].some(c => ASKED.gone.test(c) || WHOLE.test(c))) {
         const now = await this.#made();
         // The list holds 200: with more, one that is missing may only be further down.
