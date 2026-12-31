@@ -754,7 +754,7 @@ export function install({ Entity, Group, GtaError, handleOf, req, point, op, E, 
 
   const cam = {
     trace, traced, clearance,
-    lookAt: async (x, opts = {}) => (onlyNumbers(opts, ['distance', 'height', 'angleDeg', 'fov', 'roll', 'lookZOffset'], 'cam.lookAt', GtaError), await req('camera.lookAt', { ...opts, target: await target(x) })),
+    lookAt: async (x, opts = {}) => (onlyNumbers(opts, ['distance', 'height', 'angleDeg', 'fov', 'roll', 'lookZOffset'], 'cam.lookAt', GtaError), await req('camera.lookAt', { ...opts, ...(opts.angleDeg !== undefined && x instanceof Entity ? { angleDeg: opts.angleDeg + ((await x.front?.({ look: false }))?.turnDeg ?? 0) } : {}), target: await target(x) })),
     set: async opts => (onlyNumbers(opts, ['fov', 'roll'], 'cam.set', GtaError), await req('camera.set', opts.target == null ? opts : { ...opts, target: await target(opts.target) })),
     frame: async x => req('camera.frame', { target: await target(x) }),
     orbit, push, flyover, establish, inspect,

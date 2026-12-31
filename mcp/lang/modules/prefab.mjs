@@ -8,6 +8,7 @@
 
 import { onOff } from '../onoff.mjs';
 import { TURNS, attitude } from '../attitude.mjs';
+import { turnOf } from '../../knowledge/fronts.mjs';
 const UNITS = 'offset: metres; rot: DEGREES [pitch about X, roll about Y, yaw about Z], applied in the game\'s rotation order 2; both in the parent\'s own frame (the bone\'s when a bone is given): +X right, +Y forward, +Z up';
 
 export const api = [
@@ -284,7 +285,7 @@ export function install(ctx) {
       const kids = async suffix => (await expand(p.children, `${where}.children`, seen, count)).map(k => rename(k, suffix));
       if (p.walls) {
         // A wall round the parent: a copy against each side face, turned so its broad face is parallel to that side and
-        // its front (+Y) faces out. A model is taken to be flat across its Y axis (a wall panel: wide along X, thin along
+        // its front (its +Y side where none is known) faces out. A model is taken to be flat across its Y axis (a wall panel: wide along X, thin along
         // Y, as td_resi_wall_windows_* are); one that is thinner along X (facts: widthM < lengthM) is turned 90 more.
         const w = p.walls === true ? {} : p.walls;
         const faces = w.faces || ['front', 'back', 'left', 'right'];
@@ -292,7 +293,9 @@ export function install(ctx) {
         if (bad.length) throw new GtaError(`${where}: walls.faces are "front", "back", "left", "right"; not ${bad.join(', ')}.`);
         const K = await E.know();
         const rec = K && (K.get('object', base.model.toLowerCase()) || K.get('building', base.model.toLowerCase()));
-        const extra = rec && rec.widthM && rec.lengthM && rec.widthM < rec.lengthM ? 90 : 0;
+        const thin = rec && rec.widthM && rec.lengthM && rec.widthM < rec.lengthM ? 90 : 0, front = base.rotDeg ? 0 : turnOf(base.model);
+        // The side that is its front looks out, where that is known and is one of its two broad sides.
+        const extra = front && (front % 180 !== 0) === (thin === 90) ? -front : thin;
         const turn = { front: 0, back: 180, left: 90, right: -90 };
         const r = base.rotDeg || [0, 0, 0];
         for (const f of faces)
@@ -307,7 +310,7 @@ export function install(ctx) {
           const o = base.offset || [0, 0, 0];
           const r = base.rotDeg || [0, 0, 0];
           out.push({ ...base, name: `${name || 'ring'}_${k + 1}`, offset: [round(o[0] - Math.sin(a) * radius, 4), round(o[1] + Math.cos(a) * radius, 4), o[2]],
-            rotDeg: [r[0], r[1], round(r[2] + (faceOut ? startDeg + 360 * k / n : 0), 3)], children: await kids(`_${k + 1}`) });
+            rotDeg: [r[0], r[1], round(r[2] + (faceOut ? startDeg + 360 * k / n - (base.rotDeg ? 0 : turnOf(base.model)) : 0), 3)], children: await kids(`_${k + 1}`) });
         }
       } else if (p.stack) {
         const { count: n, gap = 0 } = p.stack;

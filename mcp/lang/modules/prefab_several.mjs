@@ -1,5 +1,6 @@
 // Several of the same thing laid out round, along or in rows, and a ramp a car can jump: what people ask for in one
 // sentence and what otherwise takes sines, ground heights and a tilt worked out by hand.
+import { turnOf } from '../../knowledge/fronts.mjs';
 import { thingNamed } from '../../knowledge/thing_names.mjs';
 const RAD = 180 / Math.PI, SHEET = { model: 'prop_am_steel_sheet_01a', wide: 2.74, long: 6.7 };
 // A big solid one, so a wall takes few.
@@ -9,7 +10,7 @@ const SHAPES = ['circle', 'line', 'grid'];
 export const api = [
   { name: 'spawn.models', sig: 'spawn.models(thing, { count, shape = "circle" | "line" | "grid", around, radiusM, spacing, at, heading, pitch, roll, freeze = false, change } = {})', returns: '{ things: Entity[], count, model, shape, radiusM?, spacing?, missing, replaced?, state }', required: ['things', 'state'], changes: 'objects',
     tags: ['circle of', 'ring of', 'row of', 'line of', 'around my car', 'around me', 'surround', 'cones', 'traffic cones', 'barriers', 'fence off', 'cordon', 'several props', 'many objects', 'copies', 'grid of'],
-    summary: 'Several of one thing, each on the ground: a circle round someone or something, a line or a grid. thing: a plain word ("traffic cone", "hay bale"), a model name, or a list to take turns with. circle: around (default the car the player sits in, else the player) and radiusM (default: just clear of it), facing outward. line and grid: at is the middle (default 8 m ahead), heading the way they face, spacing in metres. pitch and roll tilt each of them, in degrees; freeze: true holds them so, else they fall as they would. count: up to 100, by default as many as fit well. To change it later, from any script: change: true takes the last ones of that thing away and makes them anew where they stood, and what is not given stays as it was; change: 2 does so twice as wide. "verified": as many exist as were asked, at their places.',
+    summary: 'Several of one thing, each on the ground: a circle round someone or something, a line or a grid. thing: a plain word ("traffic cone", "hay bale"), a model name, or a list to take turns with. circle: around (default the car the player sits in, else the player) and radiusM (default: just clear of it), their fronts outward. line and grid: at is the middle (default 8 m ahead), heading the way they face, spacing in metres. pitch and roll tilt each of them, in degrees; freeze: true holds them so, else they fall as they would. count: up to 100, by default as many as fit well. To change it later, from any script: change: true takes the last ones of that thing away and makes them anew where they stood, and what is not given stays as it was; change: 2 does so twice as wide. "verified": as many exist as were asked, at their places.',
     example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan", { inside: false }); return await spawn.models("traffic cone", { around: car, count: 12 })' },
   { name: 'prefab.ramp', sig: 'prefab.ramp({ heightM = 1.5, widthM = 2.7, at, heading, aheadM = 18, of, change } = {})', returns: '{ ramp: Entity[], runUpM, landingM, heightM, lengthM, widthM, angleDeg, at, heading, state }', changes: 'objects',
     tags: ['ramp', 'jump', 'stunt', 'stunt ramp', 'jump ramp', 'ski jump', 'drive off', 'launch ramp', 'schans'],
@@ -90,7 +91,7 @@ export function install(ctx) {
         }
         const things = [], problems = [], replaced = await clear(last);
         for (let i = 0; i < spots.length; i += 8) {
-          const some = await Promise.allSettled(spots.slice(i, i + 8).map((s, k) => make(models[(i + k) % models.length], s.p, s.h, o.freeze === true, tilted())));
+          const some = await Promise.allSettled(spots.slice(i, i + 8).map((s, k) => make(models[(i + k) % models.length], s.p, (s.h - turnOf(models[(i + k) % models.length]) + 360) % 360, o.freeze === true, tilted())));
           for (const x of some) x.status === 'fulfilled' ? things.push(x.value) : problems.push(x.reason?.message ?? String(x.reason));
         }
         if (!things.length) throw new GtaError(`spawn.models: nothing was made: ${problems[0]}`);

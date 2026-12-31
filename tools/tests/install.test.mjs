@@ -101,7 +101,7 @@ const STAND_IN = `
 each('-RemoveAddon in a running game says that the addon left and the game runs on, and does not say so when it still answers', async (t, shell) => {
   for (const stays of ['', '1']) {
     const s = site(t), pipe = 'auteur-test-' + randomUUID();
-    for (const f of ['tools/reload.mjs', 'mcp/bridge.mjs', 'mcp/gamefiles.mjs', 'mcp/setup.mjs', 'mcp/preferences.mjs', 'mcp/natives.mjs', 'mcp/word_search.mjs', 'mcp/native_words.mjs', 'mcp/knowledge/kept.mjs']) put(path.join(s.rel, f), fs.readFileSync(path.join(ROOT, f), 'utf8'));
+    for (const f of ['tools/reload.mjs', 'mcp/bridge.mjs', 'mcp/gamefiles.mjs', 'mcp/setup.mjs', 'mcp/pipes.mjs', 'mcp/preferences.mjs', 'mcp/natives.mjs', 'mcp/word_search.mjs', 'mcp/native_words.mjs', 'mcp/knowledge/kept.mjs']) put(path.join(s.rel, f), fs.readFileSync(path.join(ROOT, f), 'utf8'));
     put(s.addon, 'addon');
     const game = spawn(process.execPath, ['-e', STAND_IN], { env: { ...process.env, MODS: s.mods, PIPE: '\\\\.\\pipe\\' + pipe, STAYS: stays }, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
     t.after(() => end(game));

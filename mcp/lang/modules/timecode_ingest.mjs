@@ -1,4 +1,5 @@
 // Homogeneous picture timecode and editable angle alignment; no camera or game I/O.
+import * as OT from '../otio.mjs';
 import { isProxy } from 'node:util/types';
 
 const tags=['timecode','SMPTE','drop frame','tmcd','multi-camera sync','edit ingest','media metadata','OpenTimelineIO','midnight rollover'];
@@ -135,26 +136,19 @@ export function install({GtaError}) {
   }
   function otio(p) {
     const v=localPlan(p),fps=v.clock.num/v.clock.den;
-    const rt=value=>({OTIO_SCHEMA:'RationalTime.1',rate:fps,value});
-    const range=(start,frames)=>({OTIO_SCHEMA:'TimeRange.1',start_time:rt(start),duration:rt(frames)});
-    const item=(type,name,source_range=null,metadata={})=>({OTIO_SCHEMA:type,name,source_range,metadata,effects:[],markers:[],enabled:true});
+    const range=(start,frames)=>OT.range(start,frames,fps);
     const tracks=v.angles.map(a=>{
       const children=[];
-      if(a.gapBefore)children.push(item('Gap.1','Missing head',range(0,a.gapBefore)));
-      if(a.frames){
-        const reference={OTIO_SCHEMA:'ExternalReference.1',name:a.id,metadata:{},available_range:range(a.mediaStart,a.mediaFrames),
-          available_image_bounds:null,target_url:a.file};
-        children.push({...item('Clip.2',a.id,range(a.mediaStart+a.firstSourceFrame,a.frames),
-          {auteur:{sourceStartCode:a.start.code,sourceStartDay:a.start.day,firstSourceFrame:a.firstSourceFrame}}),
-          media_references:{DEFAULT_MEDIA:reference},active_media_reference_key:'DEFAULT_MEDIA'});
-      }
-      if(a.gapAfter)children.push(item('Gap.1','Missing tail',range(0,a.gapAfter)));
-      return {...item('Track.1',a.id),kind:'Video',children};
+      if(a.gapBefore)children.push({...OT.gap(a.gapBefore,fps),name:'Missing head'});
+      if(a.frames)children.push(OT.clip(a.id,range(a.mediaStart+a.firstSourceFrame,a.frames),
+        OT.external(a.file,range(a.mediaStart,a.mediaFrames),a.id),
+        {auteur:{sourceStartCode:a.start.code,sourceStartDay:a.start.day,firstSourceFrame:a.firstSourceFrame}}));
+      if(a.gapAfter)children.push({...OT.gap(a.gapAfter,fps),name:'Missing tail'});
+      return OT.track(a.id,'Video',children);
     });
-    return {OTIO_SCHEMA:'Timeline.1',name:v.title,global_start_time:rt(v.origin.absoluteFrame),
+    return OT.timeline(v.title,tracks,{start:v.origin.absoluteFrame,rate:fps,stack:'Candidate angles',
       metadata:{auteur:{format:'auteur.timecode-angle-stack/1',rate:v.clock.rate,dropFrame:v.clock.dropFrame,
-        origin:v.origin,externalSyncVerified:null,gameVerified:null}},
-      tracks:{...item('Stack.1','Candidate angles'),children:tracks}};
+        origin:v.origin,externalSyncVerified:null,gameVerified:null}}});
   }
   return {globals:{timecodeIngest:{frame,label,plan,framesAt}},otio};
 }
