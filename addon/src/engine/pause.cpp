@@ -829,7 +829,11 @@ Json pauseJson() {
     return v;
 }
 
+static int g_clients = 0;
+int clientsNow() { return g_clients; }
+
 bool pauseFrame(int clients) {
+    g_clients = clients;
     if (!init()) return false;
     const Now n = readNow();
     const bool was = g_paused;

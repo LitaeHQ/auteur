@@ -253,6 +253,13 @@ export const WRITERS = {
   'cam.behind': s => `await cam.behind(${whom(s)})`,
   'capture.clip': s => ({ films: seconds(s, null), expr: null }),
   'hud.title': s => { const t = s.quote() ?? spokenIn(s.step), c = colourIn(s.step); return t && { expr: `await hud.title(${q(t)}, ${opts({ seconds: Math.min(600, seconds(s, 5)), at: has(s, /\bbottom/) ? '"bottom"' : has(s, /\btop\b/) ? '"top"' : null, size: has(s, /\b(?:big|huge|giant|large)/) ? 0.12 : null, color: c && HEX[c] ? q(HEX[c]) : null })})` }; },
+  // The clips and the song are files only the user has: their names in quotes, else two that stand for them.
+  'film.cut': s => {
+    const said = [...s.goal.matchAll(/["“']([^"“”']+\.(\w{3,4}))["”']/g)], of = kinds => said.filter(m => kinds.test(m[2])).map(m => m[1]), clips = of(/^(?:mp4|mov|mkv|avi|wmv|png|jpe?g)$/i), song = of(/^(?:mp3|wav|m4a|flac|wma|aac|ogg)$/i)[0];
+    const music = song ?? (has(s, /\b(?:music|song|soundtrack)\b/) ? 'song.mp3' : null), text = [s.quote(), spokenIn(s.step)].find(t => t && !/\.\w{3,4}$/.test(t)), title = text ?? (has(s, /\btitle/) ? 'Title' : null);
+    const join = has(s, /\b(?:cross ?fade|dissolve)/) ? 'crossfade' : has(s, /\b(?:to|through) black\b/) ? 'black' : null, own = [clips.length ? null : 'the paths of the clips, or what capture.clip and film.take answered', music && !song ? 'the path of the song' : null, title && !text ? 'the text of the title' : null].filter(Boolean);
+    return { expr: `await film.cut([${(clips.length ? clips : ['clip-1.mp4', 'clip-2.mp4']).map(q).join(', ')}], ${opts({ join: join && q(join), music: music && q(music), titles: title && q(title) })})`, ...(own.length ? { choice: `put there ${own.join(', ')}` } : {}) };
+  },
   'hud.objective': s => { const t = s.quote() ?? spokenIn(s.step); return t && `await hud.objective(${q(t)})`; },
   'game.notify': s => { const t = s.quote() ?? spokenIn(s.step) ?? /\b(?:remind|tell|notify) (?:me )?(?:to |that |about )?(.+)$/.exec(s.step)?.[1]; return t && `await game.notify(${q(t[0].toUpperCase() + t.slice(1))})`; },
   'game.hud': s => {

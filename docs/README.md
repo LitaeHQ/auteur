@@ -69,6 +69,7 @@ Work from a request to a scene, look at it, correct it.
 - [Did the moving shot frame the cast, or just move the camera?](tracking-audit.md)
 - [Try it again from the same scene](scene-state.md)
 - [Film a scene: one description, tried, live or frame by frame](film.md)
+- [Cut a film: several clips, music and titles become one video](cutting.md)
 - [Recover after a take](recovery.md)
 - [Brief the next agent on a take](handoff.md)
 - [Give a take one clock, not one verdict](composition.md)
