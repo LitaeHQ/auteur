@@ -745,7 +745,8 @@ void play(Take& t) {
     const int last = int(t.frames.size()) - 1, at = std::min(n, last);
     for (int k = t.cur + 1; k <= at; ++k) {
         for (int c : t.frames[k].cues) fireCue(t, c, k, s);
-        if (k < at) { t.frames[k].why = "the game was slower than the film here"; ++t.missed; finishFrame(t, k); }
+        // Also the last one, when the film was over before the game came to it.
+        if (k < at || n > last) { t.frames[k].why = "the game was slower than the film here"; ++t.missed; finishFrame(t, k); }
     }
     if (n > last) return finish(t, "finished");
     const bool fresh = at != t.cur;
