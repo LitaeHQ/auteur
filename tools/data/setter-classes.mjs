@@ -25,7 +25,7 @@ me.switchTo | A $ keepPosition : the player becomes somebody else, and back by t
 me.press | A $ seconds amount control : a button held for a moment
 Entity Ped Vehicle looks hooks mem native | R $ : the name of a group of calls; each has a line of its own
 +Entity.materials | R $ params textures onlyNamed : reads; at most it asks the game to load the model it reads from
-Entity.exists Entity.pos Entity.heading Entity.speed Entity.model Entity.health Entity.info Entity.inspect Entity.distance | R $ : reads
+Entity.exists Entity.pos Entity.heading Entity.speed Entity.model Entity.health Entity.info Entity.inspect Entity.resolve Entity.attachments Ped.probe Entity.distance | R $ : reads
 Entity.spot | R $ : reads
 me.lookingAt | R $ kind maxM wideDeg : reads
 Entity.spot | R ahead right up heading : which place is worked out
@@ -96,13 +96,15 @@ anim.stop anim.stopLayer | A $ : ends one clip
 anim.scene.play | A $ roles vars origin at flags release beats reset : a scene with its cast; its phase is read
 anim.scene.play | R wait read checkCast timeoutMs : what is waited for and read
 anim.scene.create | A $ flags : makes a scene that does not run yet
+anim.scene.describe anim.composed Assembly.inspect | R $ : reads
 scripts.threads scripts.describe scripts.status scripts.callers | R $ limit : reads
 scripts.stop | A force : also one that Auteur did not start
 scripts.start scripts.stop | A $ : a script of the game begins or ends; its thread is read
 hooks.watch | A $ for name inspectObjects all : listens for a while; the game itself stays as it is
-hooks.read hooks.top hooks.list hooks.methods | R $ since limit ms script method source : reads
+hooks.read hooks.events hooks.top hooks.list hooks.methods hooks.status | R $ name native scriptHash since limit max ms script method source : reads
+hooks.override | A $ mode value valueType : answers for a native while it is on; the engine says whether it can
 hooks.stop hooks.clear | A $ force : ends listening
-mem.module mem.read mem.scan | R $ count limit from size : reads
+mem.module mem.base mem.read mem.deref mem.scan | R $ count limit from size finalType : reads
 mem.write | G $
 mem.write | R type confirm allowCode : how the value is written, and that it is meant
 world.scan world.vehicles world.peds world.pools world.footing world.ropes world.activity world.survey world.select world.changes world.surfaces world.raycast world.interior world.listBlips world.ground world.path world.lookValue | R $ * : reads
@@ -152,7 +154,7 @@ anim.pair | A $ spacingM durationMs place hold tries withinM bone picture : a cl
 anim.perform | A $ attempts durationMs checkMs : plays what the words say
 anim.load | A $ seconds fps bones move path face base as clip instead : a clip of your own put in; that it is this version that plays is read from the holders of its memory
 anim.load | R save : also writes it as a file on this PC
-anim.compose | A $ who with steps over face at heading ground as : makes one clip of a whole performance and loads it; where hips and toes are is measured when it plays
+anim.compose | A $ who with steps hands say over face at heading ground as : makes one clip of a whole performance and loads it; where hips, toes and hands are is measured when it plays
 anim.compose | R save load : also writes it as a file on this PC, or only plans it
 anim.unload | A $ all : takes clips of your own out; the dictionary is read afterwards
 anim.sequence | A $ * : clips after each other
@@ -197,7 +199,7 @@ fx.play | A $ at on bone offset scale seconds every colour alpha rot : an effect
 fx.stop | A $ now : ends an effect
 Ped.mood | A seconds body force : how long, with the body or without, and over which other mood
 Ped.expression | A $ seconds over : a face pulled for a moment; the clip on the face is read
-Ped.holdFace | A $ clip phase speed loop jaw eyelid brows smile eyes look rest fade : a face held until it is let go; the values the game makes the face of are read a frame later
+Ped.holdFace | A $ clip phase speed loop jaw eyelid brows smile eyes look rest fade time step : a face held until it is let go; the values the game makes the face of are read a frame later
 Ped.faceBones | R $ : it reads
 Ped.lips | A $ seconds jaw at speed loop sound strength : a mouth that follows a sound or values over time; the values the face is made of are read a frame later
 Vehicle.paint | G $ layer exact
@@ -213,6 +215,15 @@ hud.objective | A $ seconds : a text for some seconds; the game's own objective 
 hud.subtitle hud.hint hud.tip hud.toast | N $ title seconds : the game gives the text a number and no native says which text is up; the pictures of the check on texts show them
 hud.clear | A $ : takes a text off
 hud.ask | A $ seconds : a question; the answer is read
+phone.message | A $ from name answers seconds quiet : a message on the phone, taken off by phone.clear() or when its seconds are over; phone.messages() reads it back
+phone.message | R wait : how long an answer is waited for
+phone.messages | R $ inside : reads
+phone.contacts | R $ : reads
+phone.clear | A $ : takes the messages of one's own off again; the call compares the phone with what it was before the first
+phone.call | A $ from name lines voice subtitles answer hangUp : a call that rings and is over after its lines or phone.hangUp(); phone.call() reads how it stands
+phone.call | R ring : how long an answer is waited for
+phone.hangUp | A $ : ends the call; how it ended is read
+phone.screen | A $ title text picture color background accent stay : drawn over the phone's screen while it is out, null takes it off; the answer says whether the phone's screen was seen to be drawn
 hud.label | G $
 hud.visible | A $ stay : the game's own signs away and back; the interface says whether
 Ped.ammo Ped.items | R $ : reads
@@ -322,7 +333,7 @@ film.shoot | R dryRun rehearse out resume settle format quality maxWidth video a
 film.stop | A $ : ends the take that is being filmed; the scene is put back
 +film.status | R $ : reads
 +film.video | R $ fps out maxWidth megabits sound : reads, or makes a file of pictures that are there
-film.cut | R $ clip color seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut what out sheet dryRun : reads files and makes a new one; nothing of the game changes
+film.cut | R $ clip color crop grade speech intended timeline seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut clips bars megabits attach out sheet dryRun : reads files and makes a new one; nothing of the game changes
 cam.orbit cam.push cam.flyover cam.establish | A $ seconds radius height degrees direction startDeg bone lookHeight fov bob follow from to angleDeg ease lookAt arc elevationDeg sky drift distance : a moving shot; every frame is traced
 cam.inspect | A $ angles elevationDeg fov aspect margin planOnly pictures : a camera from several sides, given back
 Venue.start Venue.fill | A $ : sets people to work in a place
