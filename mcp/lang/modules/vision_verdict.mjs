@@ -142,10 +142,11 @@ export function install(ctx) {
     if (s.offline || s.h?.simulator) fail('vision.check needs the game: the simulator has no picture.');
     if (!sentence) return await health();
     if (act && !seconds) seconds = 5; const who = cast || await find(sentence), found = Math.round(performance.now() - t0);
-    if (!Object.keys(who).length) return { verdict: 'wrong', right: [], wrong: [{ what: sentence, why: 'nothing Auteur made, nobody and no vehicle the sentence names is in view' }], id: null, cast: [], ms: Math.round(performance.now() - t0) };
+    // Nobody and nothing of it in view: a place, the weather or something of the map can still be right, and what is missing can be brought.
+    const nobody = !Object.keys(who).length;
     // Fourteen pictures tell what happens in a clip, and are judged within a second; the state is read all the time anyway.
     const often = perSecond ?? Math.min(6, 14 / Math.max(1, seconds)), clips = await playing(sentence, who);
-    const t = await J().take(who, { seconds, act, perSecond: often, quick: true, hide, ...(dir ? { dir } : {}) }, until ? { ...clips, until } : clips);
+    const t = await J().take(who, { seconds, act, perSecond: often, quick: true, hide, ...(dir ? { dir } : {}) }, until || nobody ? { ...clips, ...(until ? { until } : {}), nobody } : clips);
     return await tell(t.dir, { sentence, seconds, perSecond: often, ...(film ? { film } : {}), found, taken: Math.round(performance.now() - t0) }, attach, t0);
   }
   // "Dances", "stretches": the game cannot say which clip somebody plays, but it says of a clip whether it plays. So the
@@ -163,19 +164,22 @@ export function install(ctx) {
     const C = JSON.parse(fs.readFileSync(idFile(dir), 'utf8')); for (const k of Object.keys(answers)) if (k !== 'broken' && !C.items?.some(q => String(q.n) === k)) fail(`vision.answer: there is no item ${k} in that question${C.items ? `; it has ${C.items.map(q => q.n).join(', ')}` : ''}.`);
     C.answers = { ...C.answers, ...answers }; return await tell(dir, C, false, t0);
   }
+  const PUTS = /intent\.place\(\(await entity\("([^"]+)"\)\)|\(await entity\("([^"]+)"\)\)\.(?:sitOn|setPos|turn|\$\.SET_PED_INTO_VEHICLE)\(|const who = \(await entity\("([^"]+)"\)\)/g;
   const Run = Object.getPrototypeOf(async () => {}).constructor;
   const run = async code => { const names = Object.keys(g).filter(k => /^[a-z]\w*$/i.test(k)); return await new Run(...names, code)(...names.map(k => g[k])); };
   async function repair(v, { rounds = 3, attach = true, ...rest } = {}) {
     known(rest, ['rounds', 'attach'], 'vision.repair'); let dir = await folder(v); const did = [], failed = []; let now = null;
     for (let i = 0; i < rounds; i++) {
-      const C = JSON.parse(fs.readFileSync(idFile(dir), 'utf8')), T = JSON.parse(fs.readFileSync(path.join(dir, 'take.json'), 'utf8')), seen = new Set(), list = (C.repairs || []).filter(r => !seen.has(r.code + r.act) && seen.add(r.code + r.act)).sort((a, b) => a.rank - b.rank);
+      const C = JSON.parse(fs.readFileSync(idFile(dir), 'utf8')), T = JSON.parse(fs.readFileSync(path.join(dir, 'take.json'), 'utf8')), seen = new Set(), list = (C.repairs || []).filter(r => !seen.has(r.code + r.act) && seen.add(r.code + r.act)).sort((a, b) => a.rank - b.rank || !!a.assumed - !!b.assumed), placed = new Set();
       if (!list.length) break; const acts = [];
       // What happens in a clip is set out for the place where they were: after a move it is done in the next round.
       const moves = list.some(r => /vision\.bring/.test(r.code || '')), across = list.some(r => r.across);
       // Who takes the place of another has a handle of their own: what is still to be done goes to them.
       const now_ = new Map(), to = code => [...now_].reduce((c, [old, h]) => c.replaceAll(old, h), code), made = async () => await g.world.find({ limit: 64, owner: 'auteur' }).catch(() => []);
       // What passes through the picture is seen by the camera as it stands: one that went to it would lose it again.
-      for (const r of list) { if ((r.act && (acts.length || moves)) || (across && r.rank === 9)) continue; try {
+      for (const r of list) { if ((r.act && (acts.length || moves)) || (across && r.rank === 9)) continue;
+        // Somebody is put in one place a round, first where the sentence has them: a second repair knows only where they stood.
+        const puts = [...(r.code || '').matchAll(PUTS)].map(x => x[1] || x[2] || x[3]); if (r.rank === 3 && i < rounds - 1 && puts.length && puts.some(h => placed.has(h))) continue; puts.forEach(h => placed.add(h)); try {
         const had = r.replaces ? new Set((await made()).map(e => String(e.handle))) : null; if (r.code) await run(to(r.code));
         if (had) { const e = (await made()).find(e => !had.has(String(e.handle))); if (e) { now_.set(r.replaces, String(e.handle)); if (r.with) await run(`const car = await entity(${JSON.stringify(String(e.handle))}); ${r.with}`); } }
         if (r.act) acts.push(to(r.act)); did.push(r.say); } catch (e) { if (s.controller?.signal?.aborted) throw e; failed.push(`${r.say}: ${e.message}`); } }

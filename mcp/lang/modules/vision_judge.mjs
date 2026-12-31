@@ -152,11 +152,12 @@ export function install(ctx) {
         for (const [a, b, what] of LIMB_NAMES) if (e.b[a] && e.b[b]) todo.push(add({ from: e.b[a], to: e.b[b], flags: WORLD | OBJECTS, not: c.entity }, { do: h => { if (h?.hit) rec.through.push(what); } }));
       } else if (!bones && c.min) {
         // Columns under it: its own underside from below, the ground from inside it.
-        const gaps = [], tall = c.max[2] - c.min[2];
+        // One that is turned over or lies on its side has another underside: then the columns stand under all it takes up now.
+        const corners = obbCorners(fr, c.min, c.max), [lo, hi] = [Math.min, Math.max].map(f => [0, 1, 2].map(k => f(...corners.map(p => p[k])))), tipped = fr.up[2] < 0.7, gaps = [], tall = tipped ? hi[2] - lo[2] : c.max[2] - c.min[2];
         // Legs are thin and slip between the columns: at the corners the box itself says where its underside is.
-        const spots = [0.12, 0.37, 0.63, 0.88].flatMap(x => [0.12, 0.37, 0.63, 0.88].map(y => [x, y, type])).concat(c.kind === 'object' && type ? [[0.05, 0.05, 0], [0.05, 0.95, 0], [0.95, 0.05, 0], [0.95, 0.95, 0]] : []), beneath = [];
+        const spots = [0.12, 0.37, 0.63, 0.88].flatMap(x => [0.12, 0.37, 0.63, 0.88].map(y => [x, y, type])).concat(c.kind === 'object' && type && !tipped ? [[0.05, 0.05, 0], [0.05, 0.95, 0], [0.95, 0.05, 0], [0.95, 0.95, 0]] : []), beneath = [];
         for (const [fx, fy, own] of spots) {
-          const l = [c.min[0] + (c.max[0] - c.min[0]) * fx, c.min[1] + (c.max[1] - c.min[1]) * fy], b = [0, 1, 2].map(k => fr.pos[k] + fr.right[k] * l[0] + fr.forward[k] * l[1] + fr.up[k] * c.min[2]), col = {};
+          const l = [c.min[0] + (c.max[0] - c.min[0]) * fx, c.min[1] + (c.max[1] - c.min[1]) * fy], b = tipped ? [lo[0] + (hi[0] - lo[0]) * fx, lo[1] + (hi[1] - lo[1]) * fy, lo[2]] : [0, 1, 2].map(k => fr.pos[k] + fr.right[k] * l[0] + fr.forward[k] * l[1] + fr.up[k] * c.min[2]), col = {};
           if (own) todo.push(add({ from: [b[0], b[1], b[2] - 1.2], to: [b[0], b[1], b[2] + tall], flags: type }, { do: h => { col.low = h?.hit && same(h.entity, cells(c.handle)) ? h.pos[2] : null; } })); else col.low = b[2];
           todo.push(add({ from: [b[0], b[1], b[2] + Math.min(0.6 * tall, 1.2)], to: [b[0], b[1], b[2] - 8], flags: down, not: c.entity }, { do: h => {
             // Another of the cast above its underside stands in it or beside it, not under it: that is for "goes into".
@@ -213,7 +214,7 @@ export function install(ctx) {
     if (!(seconds >= 0 && seconds <= 40)) throw new GtaError('vision.take: seconds is 0 (one picture) to 40.');
     if (act !== undefined && typeof act !== 'function') throw new GtaError('vision.take: act is an async function that directs the scene.');
     if (act && !seconds) throw new GtaError('vision.take: with act give seconds, how long to record.');
-    if (!given || typeof given !== 'object' || given instanceof Entity || Array.isArray(given) || !Object.keys(given).length) throw new GtaError('vision.take({ woman, car }): the things the sentence names, each under its name.');
+    if (!given || typeof given !== 'object' || given instanceof Entity || Array.isArray(given) || (!Object.keys(given).length && !more?.nobody)) throw new GtaError('vision.take({ woman, car }): the things the sentence names, each under its name.');
     if (s.offline || s.h?.simulator) throw new GtaError('vision.take needs the game: the simulator has no picture. A recorded take can be judged without it: vision.judge(path, sentence).');
     const cast = await castOf(given), out = dir ? path.resolve(String(dir)) : path.join((await globals.capture.status()).outDir, `take-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`), notes = [];
     fs.mkdirSync(out, { recursive: true });

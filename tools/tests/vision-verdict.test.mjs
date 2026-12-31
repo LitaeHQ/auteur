@@ -216,3 +216,16 @@ test('warning lights that are off, a roof that is up, a car on its roof: read, a
   assert.match(no({ siren: false }, 'the car with its lights flashing').code, /lights\(\{ siren/); assert.match(no({ roof: 'up' }, 'the car with the top down').code, /roof\("down"/);
   assert.match(no({}, 'the car lies upside down').code, /turn\(\{ pitch: 0, roll: 180/); const v = check(scene({ car: { roof: 'none' } }), 'the car with the top down'), q = check(scene({ car: { roof: 'none' } }), 'the car with the top down', Object.fromEntries(v.ask.items.map(i => [i.n, 'no']))); const r = runs(q.wrong[0].repair); assert.match(r.code, /convertible/); assert.equal(r.replaces, '0x2:0x0');
 });
+test('nobody in view: the weather can still be right, and what is named is brought', () => {
+  const f = film(() => ({}), { seconds: 0 }), of = (s, a) => check({ ...f, T: { ...f.T, cast: {} } }, s, a);
+  const v = of('a bench on the street'); assert.equal(v.verdict, 'look'); assert.match(runs(of('a bench on the street', { 1: 'no' }).wrong[0].repair).code, /spawn\.model\("bench"/);
+  const car = of('a red car on the street'); assert.equal(car.verdict, 'wrong'); assert.match(runs(car.wrong.find(w => w.repair).repair).code, /spawn\.vehicle\("car"/);
+});
+test('who sits on a thing is borne by it: the feet need no ground, and the legs may hang over its edge', () => {
+  const on = level => { const f = handles(film(() => ({ woman: { p: [0, 0, 0], h: 180 }, crate: { p: [0, 0, 0] } }))); for (const r of f.T.rows) { const b = r.c.woman.b, z = r.c.woman.p[2]; b.pelvis = [b.pelvis[0], b.pelvis[1], z + 0.9]; for (const k of ['lknee', 'rknee']) b[k] = [b[k][0], b[k][1] - 0.45, z + (level ? 0.88 : 0.45)]; } for (const p of f.T.probes) { p.c.woman.gap = { least: 0.4, median: 0.4 }; p.c.woman.through = ['left thigh']; } return check(f, 'the woman is on the crate'); };
+  const sat = on(true); for (const k of ['relation', 'grounded', 'solid']) assert.equal(sat.of(k).verdict, 'yes', k); const not = on(false); for (const k of ['grounded', 'solid']) assert.equal(not.of(k).verdict, 'no', k);
+});
+test('under a table is beside its leg, and still under it', () => {
+  const f = handles(film(() => ({ car: { p: [0, 4, 0], h: 270 }, crate: { p: [3.4, 1, 0] } }))), no = check(f, 'the crate is under the car'), r = no.wrong.find(w => /under/.test(w.what))?.repair, at = /\[([-\d.]+), ([-\d.]+), /.exec(runs(r).code).slice(1).map(Number), c = f.T.rows.at(-1).c.car.p, far = Math.hypot(at[0] - c[0], at[1] - c[1]);
+  assert.ok(far > 0.3 && far < 2.2, `${far} m from its middle`);
+});

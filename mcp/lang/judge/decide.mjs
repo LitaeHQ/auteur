@@ -275,9 +275,19 @@ export function decide(m, claims) {
   // A person without the head: hair and skin are not what "in red" means.
   const below = (f, k) => { const b = f.state.c[k].b, q = b?.neck && project(viewOf(f.state.cam, m.w / m.h), b.neck); if (!q) return f.who[k].mask; const out = Uint8Array.from(f.who[k].mask); out.fill(0, 0, Math.max(0, Math.min(m.h, Math.round(q[1] * m.h))) * m.w); return out; };
 
+  // Who sits on one of the things: the hips over it and no lower than its foot, the thighs level. The seat bears them, not
+  // their feet, and their legs hang over its edge.
+  const seatedOn = k => {
+    if (!m.fuller || !isPed(k)) return null;
+    return m.names.find(n => kindOf(n) === 'object' && take.cast[n].min && shareOfRows(r => {
+      const b = r.c[k]?.b, p = b?.pelvis, knees = [b?.lknee, b?.rknee].filter(Boolean); if (!p || !knees.length || !r.c[n]?.p) return false;
+      const q = toLocal(frameOf(r.c[n]), p), { min, max } = take.cast[n]; return [0, 1].every(i => q[i] > min[i] - 0.1 && q[i] < max[i] + 0.1) && q[2] > min[2] + 0.2 && q[2] < max[2] + 0.35 && knees.some(x => Math.abs(x[2] - p[2]) < 0.25);
+    }) > 0.5) || null;
+  };
   const grounded = claim => {
     const k = claim.who, probes = (take.probes || []).filter(p => single || (p.t >= T0 - 60 && p.t <= T1 + 60)), g = probes.map(p => p.c[k]?.gap).filter(x => x && Number.isFinite(x.least));
     if (isPed(k) && shareOfRows(r => !!r.c[k]?.in) > 0.5) return say(claim, YES, 'it sits in a vehicle', { basis: ['game'], frame: 0 });
+    const seat = seatedOn(k); if (seat) return withPicture(say(claim, YES, `it sits on ${seat}`, { basis: ['game'], frame: 0 }), k);
     if (swallowed(k)) return say(claim, UNSURE, 'it stands inside a vehicle, whose floor is no ground', { frame: 0 });
     // A vehicle on its tyres has air under its body all the same.
     const tyres = probes.map(p => p.c[k]?.wheels).filter(Boolean);
@@ -319,7 +329,7 @@ export function decide(m, claims) {
   const solid = claim => {
     const k = claim.who, probes = (take.probes || []).filter(p => p.c[k]); if (!probes.length) return say(claim, UNSURE, 'not measured');
     const eaten = swallowed(k); if (eaten) return withPicture(say(claim, NO, `${Math.round(100 * eaten.share)}% of the body is inside ${eaten.n}, without sitting in it`, { basis: ['game'], frame: 0, numbers: { inside: r2(eaten.share) } }), k);
-    const bad = probes.filter(p => p.c[k].through?.length); if (bad.length >= Math.max(1, 0.5 * probes.length) && !(isPed(k) && shareOfRows(r => !!r.c[k]?.in) > 0.5)) return withPicture(say(claim, NO, `${bad[0].c[k].through.join(', ')} of it goes through something solid`, { basis: ['game'], frame: at(bad[0].t), numbers: { through: bad[0].c[k].through } }), k);
+    const legs = seatedOn(k), bad = probes.filter(p => p.c[k].through?.some(x => !legs || !/thigh|shin/.test(x))); if (bad.length >= Math.max(1, 0.5 * probes.length) && !(isPed(k) && shareOfRows(r => !!r.c[k]?.in) > 0.5)) return withPicture(say(claim, NO, `${bad[0].c[k].through.join(', ')} of it goes through something solid`, { basis: ['game'], frame: at(bad[0].t), numbers: { through: bad[0].c[k].through } }), k);
     // Lines through both, where the game was asked for them, say more than two boxes.
     const lines = probes.flatMap(p => p.inside || []).filter(x => x.a === k || x.b === k), into = lines.reduce((a, b) => b.m > (a?.m ?? 0.02) ? b : a, null), told = new Set(lines.map(x => x.a === k ? x.b : x.a));
     if (into) { const n = into.a === k ? into.b : into.a; return withPicture(say(claim, NO, `it goes ${Math.round(100 * into.m)} cm into ${n}`, { basis: ['game'], frame: 0, numbers: { intoM: into.m } }), k); }
@@ -385,6 +395,7 @@ export function decide(m, claims) {
     // "at", "by" and "with" a thing is within reach of it, "next to" and "near" it is a step away at most.
     if (rel === 'near' || rel === 'at') { const [yes, no] = rel === 'at' && !isPed(b) ? [L.reachYes, L.reachNo] : m.fuller && [a, b].every(n => kindOf(n) === 'vehicle') ? [3, 6] : [m.fuller ? 1.6 : L.nearYes, L.nearNo]; return withPicture(holds(claim, r => r.c[a]?.in === b || r.c[b]?.in === a ? 99 : near(r)?.distanceM ?? null, v => v <= yes, v => v >= no, ' m', 'the gap between them is'), a, b); }
     // What the rays found beneath it says more than two boxes: a table's box can be higher than its top.
+    if (rel === 'on' && seatedOn(a) === b) return withPicture(say(claim, YES, 'it sits on it', { basis: ['game'], frame: 0 }), a, b);
     if (rel === 'on') { const g = (take.probes || []).map(p => p.c[a]?.gap).filter(Boolean), over = g.filter(x => x.over === b); if (over.length && over.length >= 0.5 * g.length) { const up = median(over.map(x => x.least)); return withPicture(say(claim, up <= L.floatsM && up >= -0.08 ? YES : up >= 0.08 ? NO : UNSURE, up <= L.floatsM ? 'it rests on it' : `there are ${Math.round(100 * up)} cm of air between them`, { basis: ['game'], frame: 0, numbers: { gapM: r3(up) } }), a, b); } }
     if (rel === 'on') return withPicture(holds(claim, r => { const q = near(r)?.axes; return q ? (q.x.gap > 0.05 || q.y.gap > 0.05 ? 9 : q.z.side === 'top' ? Math.abs(q.z.gap) : 9) : null; }, v => v <= 0.06, v => v >= 0.1, ' m', 'the gap between its underside and the top is'), a, b);
     if (rel === 'under') return holds(claim, r => { const q = near(r)?.axes; return q ? (q.x.gap > 0 || q.y.gap > 0 ? 9 : q.z.side === 'bottom' ? 0 : 9) : null; }, v => v < 1, v => v >= 1, '', 'how far from being under it (0 is under)');

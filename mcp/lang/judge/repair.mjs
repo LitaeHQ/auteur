@@ -15,6 +15,8 @@ const CLIPS = {
   stretches: [`${S}stand@stretch@female_a@average@base`, 'base'], sits: [`${S}sit@ground@female_a@average@base`, 'base'], lies: [`${S}lying@ground@onback@male_a@average@base`, 'base'], kneels: [`${S}shared@kneel@bkneedown@male_a@average@base`, 'base'],
   handsup: ['gameplay@locomotion@male_type@arrest@handsup@unarmed@normal', 'loop'],
 };
+// sitOn says what kept somebody from it: then the repair did not work.
+const sit = (who, on) => `{ const r = await ${who}.sitOn(${on}); if (r.state === "failed") throw new Error(r.reason); }`;
 const BRINGS = new RegExp(`^(?:${Object.keys(PLACES).join('|')})$`);
 const HOUR = { night: 23, midnight: 0, day: 13, noon: 12, morning: 9, 'early morning': 7, afternoon: 15, evening: 17.75, sunset: 17.5, dusk: 18, sunrise: 6.5 };
 const FACE = { happy: 'happy', angry: 'furious', sad: 'sad', scared: 'panic', surprised: 'shocked', 'eyes closed': 'sleeping', tired: 'exhausted', nervous: 'nervous', calm: null, disgusted: 'disgust', drunk: 'drunkmedium', 'in pain': 'injuredmedium', bored: 'bored', serious: 'concentration', confused: 'wtf', flirty: 'flirtymedium' };
@@ -100,7 +102,7 @@ export function repairOf(r, c, { take, m, claims }) {
     const away = flat(cam.forward), way = { left: cam.right, right: cam.right.map(v => -v), front: away, behind: away.map(v => -v) }[rel] || cam.right, d = flat(way), p = k && at(k) ? at(k).p : null, make = `const m = await spawn.model(${j(name)}, { at: [`, look_ = `await m.face([${row.cam.pos.map(r2).join(', ')}]);`, article = /^[aeiou]/.test(name) ? 'an' : 'a';
     if (!p) { const q = [0, 1].map(i => row.cam.pos[i] + away[i] * 5); return fix(0, `bring ${article} ${name}`, `{ const g = await world.ground([${q.map(r2).join(', ')}, ${r2(row.cam.pos[2] - 1)}]); ${make}...g.pos] }); ${look_} await m.freeze(true); await vision.settle(m); }`); }
     if (rel === 'in') return null;
-    if (rel === 'on' || rel === 'under') return fix(3, `bring ${article} ${name} ${rel === 'on' ? 'under' : 'over'} ${k}`, `{ const who = ${me}; ${make}${r2(p[0])}, ${r2(p[1])}, ${r2(onGround(k))}] }); ${look_} await m.freeze(true); await vision.settle(m);${rel === 'under' ? '' : ped && claims.some(x => x.who === k && x.does === 'sits' && !x.negate) ? ' await who.sitOn(m);' : ped ? ` await intent.place(who, [${r2(p[0])}, ${r2(p[1])}, Math.max(...(await spatial.box(m)).corners.map(q => q[2])) + ${r3(at(k).p[2] - onGround(k) + 1)}], ${r2(at(k).r[2])});` : ' await place.on(who, m);'} }`);
+    if (rel === 'on' || rel === 'under') return fix(3, `bring ${article} ${name} ${rel === 'on' ? 'under' : 'over'} ${k}`, `{ const who = ${me}; ${make}${r2(p[0])}, ${r2(p[1])}, ${r2(onGround(k))}] }); ${look_} await m.freeze(true); await vision.settle(m);${rel === 'under' ? '' : ped && claims.some(x => x.who === k && x.does === 'sits' && !x.negate) ? ` ${sit('who', 'm')};` : ped ? ` await intent.place(who, [${r2(p[0])}, ${r2(p[1])}, Math.max(...(await spatial.box(m)).corners.map(q => q[2])) + ${r3(at(k).p[2] - onGround(k) + 1)}], ${r2(at(k).r[2])});` : ' await place.on(who, m);'} }`);
     return fix(3, `bring ${article} ${name} beside ${k}`, `{ ${make}${[0, 1].map(i => r2(p[i] + d[i] * 3)).join(', ')}, ${r2(onGround(k))}] }); ${look_} const b = await spatial.box(m), far = ${r2(reach(k, d) + (rel === 'near' || rel === 'at' || !rel ? 0.35 : 0.6))} + (Math.abs(b.frame.right[0] * ${r3(d[0])} + b.frame.right[1] * ${r3(d[1])}) * b.size[0] + Math.abs(b.frame.forward[0] * ${r3(d[0])} + b.frame.forward[1] * ${r3(d[1])}) * b.size[1]) / 2; await m.setPos([${r2(p[0])} + ${r3(d[0])} * far, ${r2(p[1])} + ${r3(d[1])} * far, ${r2(onGround(k) + 0.05)}], { exact: true }); await m.freeze(true); await vision.settle(m); }`);
   };
 
@@ -150,7 +152,7 @@ export function repairOf(r, c, { take, m, claims }) {
   // A suit is more than its jacket.
   if (c.kind === 'wears' && c.garment === 'suit' && !c.negate) return fix(1, `put a suit on ${k}`, `await wardrobe.wear(${j([`${c.colour ? c.colour + ' ' : ''}suit jacket`, 'white shirt', cast[k].gender === 'female' ? 'black dress pants' : 'black chinos', 'dress shoes'])}, { ped: ${me} }); await wardrobe.takeOff({ category: 'hat', ped: ${me} }).catch(() => {})`);
   // The nearest piece the game has can be of two colours or printed: then it is dyed as well.
-  if (c.kind === 'wears' && c.colour && ['shirt', 'jacket', 'trousers'].includes(c.garment)) return fix(1, `put it on ${k}`, `if ((await wardrobe.wear(${j(`${c.colour} ${c.garment}`)}, { ped: ${me} })).on.some(n => /&|stripe|print|multi|check|plaid|pattern/i.test(n))) await ${me}.color(${j(c.colour)}, { part: ${j(c.garment)} })${bare}`);
+  if (c.kind === 'wears' && c.colour && ['shirt', 'jacket', 'trousers'].includes(c.garment)) return fix(1, `put it on ${k}`, `if ((await wardrobe.wear(${j(`${c.colour} ${c.garment}`)}, { ped: ${me} })).on.some(n => /&|stripe|print|multi|check|plaid|pattern/i.test(n) || !n.toLowerCase().includes(${j(c.colour)}))) await ${me}.color(${j(c.colour)}, { part: ${j(c.garment)} })${bare}`);
   if (c.kind === 'wears') return fix(1, `put it on ${k}`, `await wardrobe.wear(${j([c.colour, c.garment].filter(Boolean).join(' '))}, { ped: ${me} })${bare}`);
   // In a picture without colour no paint helps.
   if (c.kind === 'colour' && !['black', 'white', 'grey'].includes(c.colour) && px.manyColoured(m.pic(take.frames[0].file)) <= 2.2 && !(take.world?.hour >= 18 || take.world?.hour < 6)) return fix(1, 'give the picture its colours back', 'await world.look(null)');
@@ -212,7 +214,7 @@ export function repairOf(r, c, { take, m, claims }) {
     if (d === 'falls' && ped) return fix(2, `let ${k} fall, and record it again`, `${back(k)}; ${free(k)}`, `await ${me}.ragdoll({ seconds: 5 })`);
     if (d === 'enter' && c.with) return fix(2, `let ${k} get in while it records`, back(k), `await ${me}.getIn(${e(c.with)})`);
     // Sits on something: on that, brought along if it is not there, and not on the ground beside it.
-    if (d === 'sits' && ped) { const on = claims.find(x => x.kind === 'relation' && x.who === k && ['on', 'at', 'in'].includes(x.rel) && !x.negate && (x.with ? cast[x.with]?.kind === 'object' : thingNamed(x.thing || ''))); if (on?.with) return fix(3, `seat ${k} on ${on.with}`, `await ${me}.sitOn(${e(on.with)})`); if (on && on.rel !== 'at') return thing(on.thing, 'on'); }
+    if (d === 'sits' && ped) { const on = claims.find(x => x.kind === 'relation' && x.who === k && ['on', 'at', 'in'].includes(x.rel) && !x.negate && (x.with ? cast[x.with]?.kind === 'object' : thingNamed(x.thing || ''))); if (on?.with) return fix(3, `seat ${k} on ${on.with}`, sit(me, e(on.with))); if (on && on.rel !== 'at') return thing(on.thing, 'on'); }
     if (d === 'stands' && ped) return fix(2, `let ${k} stand`, `await ${me}.unpose(); await ${me}.freeze(false); await ${me}.stop({ immediate: true })`); if (CLIPS[d] && ped) return clip(d, `let ${k} do that`);
     if (d === 'crouches' && ped) return fix(2, `let ${k} crouch`, `await ${me}.crouch(true)`); if (d === 'burns' && me) return fix(2, `set ${k} on fire`, `await ${me}.$.START_ENTITY_FIRE()`);
     return null;
@@ -223,7 +225,8 @@ export function repairOf(r, c, { take, m, claims }) {
     const o = c.kind === 'some' ? c.of.find(n => n !== k) : c.with; if (!o || !at(o)) return null; const p = at(k).p, q = at(o).p;
     if (c.rel === 'near' || c.rel === 'at') return fix(3, `move ${k} next to ${o}`, put(k, beside(k, o, 0.35), onGround(k)));
     if (c.rel === 'on') { const top = q[2] + cast[o].max[2]; return fix(3, `set ${k} on ${o}`, put(k, q, top - cast[k].min[2])); }
-    if (c.rel === 'under') return fix(3, `put ${k} under ${o}`, put(k, q, onGround(k)));
+    // What stands in the middle of a table or an umbrella may be its leg: beside that, on the side of the camera.
+    if (c.rel === 'under') { const d = flat([row.cam.pos[0] - q[0], row.cam.pos[1] - q[1]]), off = Math.min(reach(k, d) + 0.12, 0.6 * reach(o, d)); return fix(3, `put ${k} under ${o}`, put(k, [q[0] + d[0] * off, q[1] + d[1] * off], onGround(k))); }
     if (c.rel === 'left' || c.rel === 'right') { const s = c.rel === 'left' ? -1 : 1, d = flat(cam.right).map(v => v * s); return fix(3, `move ${k} to the ${c.rel} of ${o}`, put(k, beside(k, o, 0.6, d), onGround(k))); }
     if (c.rel === 'front' || c.rel === 'behind') { const s = c.rel === 'front' ? 1 : -1, own = cast[o].kind === 'vehicle' || Number.isFinite(cast[o].faces) ? (f => { const t = (cast[o].faces || 0) * Math.PI / 180; return [f[0] * Math.cos(t) - f[1] * Math.sin(t), f[0] * Math.sin(t) + f[1] * Math.cos(t)]; })(flat(axesFromRotation(at(o).r).forward)) : flat([row.cam.pos[0] - q[0], row.cam.pos[1] - q[1]]); return fix(3, `move ${k} ${c.rel === 'front' ? 'in front of' : 'behind'} ${o}`, put(k, beside(k, o, 0.6, own.map(v => v * s)), onGround(k))); }
     if (c.rel === 'in' && cast[o].kind === 'vehicle' && ped) return fix(3, `put ${k} in ${o}`, `await ${me}.$.SET_PED_INTO_VEHICLE(${e(o)}, -1)`); void p; return null;

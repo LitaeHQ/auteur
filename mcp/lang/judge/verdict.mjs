@@ -41,7 +41,7 @@ export function verdictOf({ m, claims, said, results }, sentence, answers = null
 }
 function item(m, r, c, claims) {
   const f = m.frames[r.frame ?? 0], k = c.who, box = k && f ? f.who[k]?.shape?.box || f.who[k]?.box : null, fix = repairOf(r, c, { take: m.take, m, claims });
-  return { what: r.claim, why: r.why, ...(box ? { where: box.map(r2) } : {}), ...(m.frames.length > 1 && f ? { atS: f.atS } : {}), ...(fix ? { repair: fix } : {}) };
+  return { what: r.claim, why: r.why, ...(box ? { where: box.map(r2) } : {}), ...(m.frames.length > 1 && f ? { atS: f.atS } : {}), ...(fix ? { repair: { ...fix, ...(c.assumed ? { assumed: true } : {}) } } : {}) };
 }
 // "man 2" says nothing to who looks at a picture: which one that is does. Of several of a kind it is said from the left.
 function shownAs(m) {
