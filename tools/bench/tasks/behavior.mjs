@@ -5,6 +5,8 @@
 //   node tools/bench/batch.mjs --set behavior1 --group behavior --runs 1
 import { FIELD, MY_CAR, S, STREET } from './requests.mjs';
 
+// Not in it: people in a row (no way was found that keeps them in line, so there is no right solution to hold a check against)
+// and a driver's free hands.
 const MAN = 'a_m_x_aa_activewear_casual_mixed_mid_00';
 const THREE = S`const g = await spawn.peds('${MAN}', 3, { at: await me.spot({ ahead: 7 }), spacing: 1.5 }); for (const p of g.members) handles.push(p.handle); await sleep(1500);`;
 export const tasks = [
@@ -24,14 +26,6 @@ export const tasks = [
     check: S`return { pass: (watched?.cars || []).some(t => t.top > 4 && t.highTicks >= 8 && t.last < 2.5), watched };`,
     reference: S`const c = await spawn.vehicle('sultan', { inside: false, at: (await spatial.axes(me)).toWorld([0, 10, 10]) }); await c.freeze(true); await sleep(3000); return await place.settle(c);`,
     wrong: S`const c = await spawn.vehicle('sultan', { inside: false, at: (await spatial.axes(me)).toWorld([0, 10, 10]) }); await c.freeze(true); await sleep(3000); return true;` },
-  { id: 'jogger-row', area: 'people', sentence: 'Let ten joggers run across this field side by side, in one row.', stage: FIELD(), watchMs: 250, linger: 5000,
-    watch: S`const l = (await made('ped')).slice(0, 12); if (!l.length) return null; /* all in one frame: read one after another, a runner is metres on before the last is read */ const at = await native.batch(l.map(p => ['GET_ENTITY_COORDS', p.handle, true])); return { rows: l.map((p, i) => ({ h: p.handle, p: at[i]?.x !== undefined ? [at[i].x, at[i].y, at[i].z] : at[i] })).filter(r => Array.isArray(r.p)) };`,
-    // No way of sending them keeps ten people exactly in line: 2.3 m is what was reached (they may pass through each other), 3.7 m
-    // with a goal for each and nothing else. In every moment in which they run: how far each is before or behind the middle of the row, along the way it goes.
-    reduce: `const good = []; let ran = 0; for (let i = 3; i < samples.length; i++) { const was = new Map(samples[i - 3].rows.map(r => [r.h, r.p])), l = samples[i].rows.filter(r => was.has(r.h)); if (l.length < 9) continue; const v = l.map(r => [r.p[0] - was.get(r.h)[0], r.p[1] - was.get(r.h)[1]]), m = [0, 1].map(k => v.reduce((a, x) => a + x[k], 0) / v.length), n = Math.hypot(...m); if (n < 1) continue; ran++; const s = l.map(r => (r.p[0] * m[0] + r.p[1] * m[1]) / n), mid = s.reduce((a, x) => a + x, 0) / s.length; good.push(Math.max(...s.map(x => Math.abs(x - mid)))); } good.sort((a, b) => a - b); return { ran, middleM: good.length ? +good[good.length >> 1].toFixed(2) : null };`,
-    check: S`return { pass: (watched?.ran ?? 0) >= 8 && watched.middleM < 3, watched };`,
-    reference: S`const ax = await spatial.axes(me), h = await me.heading(); const l = []; for (let i = 0; i < 10; i++) l.push(await spawn.ped('${MAN}', { at: ax.toWorld([(i - 4.5) * 1.6, 6, 0]), heading: h })); await sleep(1000); await native.batch(l.flatMap((a, i) => l.slice(i + 1).map(b => ['SET_ENTITY_NO_COLLISION_ENTITY', a.handle, b.handle, false]))); await Promise.all(l.map((p, i) => p.goTo(ax.toWorld([(i - 4.5) * 1.6, 46, 0]), { pace: 'jog', wait: false }))); await sleep(9000); return true;`,
-    wrong: S`const ax = await spatial.axes(me), h = await me.heading(); const l = []; for (let i = 0; i < 10; i++) l.push(await spawn.ped('${MAN}', { at: ax.toWorld([(i - 4.5) * 1.6, 6, 0]), heading: h })); await sleep(1000); await Promise.all(l.map(p => p.goTo(ax.toWorld([0, 46, 0]), { pace: 'jog', wait: false }))); await sleep(9000); return true;` },
   { id: 'calm-shots', area: 'people', sentence: 'Fire five shots in the air, and let the people in front of me just stay where they are.', stage: FIELD(THREE), linger: 4000,
     before: S`const was = {}; for (const h of staged.handles) was[h] = await (await entity(h)).pos(); return { was };`,
     check: S`const rows = []; for (const h of staged.handles) { try { const p = await entity(h); rows.push({ m: +flat(await p.pos(), before.was[h]).toFixed(1), health: await p.health(), cower: !!(await native.batch([['IS_PED_FLEEING', p.handle]]))[0] }); } catch { rows.push({ m: 99 }); } } return { pass: rows.every(r => r.m < 1.5 && r.health > 0 && !r.cower) && /shoot\(|SHOOT/.test(seen.code), rows };`,

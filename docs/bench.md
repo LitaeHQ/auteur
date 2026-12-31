@@ -90,8 +90,8 @@ A run counts as done at the first try when both steps pass, with no question and
 
 ### Requests that run into how the game behaves
 
-Group `behavior` (`tools/bench/tasks/behavior.mjs`): nine requests that a script gets wrong when it does not know what the game does
-by itself. Two vans come in two colors, a row of joggers falls apart, a car that was held in the air stays there. Each check measures
+Group `behavior` (`tools/bench/tasks/behavior.mjs`): eight requests that a script gets wrong when it does not know what the game does
+by itself. Two vans come in two colors, people run from a shot, a car that was held in the air stays there. Each check measures
 that very thing. Not played by agents yet; `node tools/bench/batch.mjs --set behavior1 --group behavior` does it.
 
 ### Requests nobody tuned on
@@ -138,7 +138,7 @@ What the misses showed:
 | The motorcycle did not come where the car had stood | `entity.delete()` says where it stood |
 | People on chairs sat beside or above them | `ped.sitOn(chair)` |
 | "Bring me inside a gun shop" ended at the door of two of the shops and was called verified (final, 2 of 2) | `me.goto(shop, { arrive: "inside" })` goes to the middle of the shop's room; where nobody ends up inside the answer is "partial" and names a shop that has a room |
-| A car turned upside down rolled back, or was thrown up when it was turned again (final, 2 of 2) | `vehicle.flip("roof")` and `vehicle.flip("wheels")` |
+| A car turned upside down rolled back, or was thrown up when it was turned again (final, 2 of 2) | `entity.turn({ roll: 180 })` and `entity.turn({ pitch: 0, roll: 0 })` |
 | Two police cars across a street, or two cars side by side for a race: placed by the agent's own geometry (final, group b) | `spawn.onStreet(what, { way: "across" })`, or `"beside"`, `"queue"` |
 | People round a campfire, chairs round a table, a jet on the runway, hay bales in a row: `help` named no call that fits | `help` writes the whole script |
 | `help` dropped the step that can be done when another one cannot | It writes the one and says why the other is not possible |
