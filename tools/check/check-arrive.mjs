@@ -49,10 +49,11 @@ if (args[0] === 'report') {
   process.exit(0);
 }
 const opt = (n, d) => { const i = args.indexOf('--' + n); return i < 0 ? d : args[i + 1]; };
-// Places with an entrance on file, 8 m or more from the middle of the place, by the seed.
+// Places with an entrance and the side of the street on file, by the seed. Behind is: outdoors, away from the
+// entrance on the axis through it, and with something solid between the player and the door (at one of three heights: a lobby is open).
 async function behindList() {
-  const f = JSON.parse(fs.readFileSync(new URL('../../mcp/knowledge/data/facts.json', import.meta.url), 'utf8')), all = (Array.isArray(f) ? f : f.records || Object.values(f).flat()).filter(r => r.kind === 'place' && r.coords && Array.isArray(r.entrance) && Math.hypot(r.entrance[0] - r.coords[0], r.entrance[1] - r.coords[1]) > 8).sort((a, b) => (a.id < b.id ? -1 : 1)), rnd = random(Number(opt('seed', 1)));
-  return Array.from({ length: Number(opt('count', 5)) }, (_, i) => { const p = all[Math.floor(rnd() * all.length)]; return { n: i + 1, kind: 'behind', arrive: 'behind', id: p.id, pos: p.coords, entrance: p.entrance, near: p.name }; });
+  const f = JSON.parse(fs.readFileSync(new URL('../../mcp/knowledge/data/facts.json', import.meta.url), 'utf8')), all = (Array.isArray(f) ? f : f.records || Object.values(f).flat()).filter(r => r.kind === 'place' && r.coords && Array.isArray(r.entrance) && Array.isArray(r.streetSide)).sort((a, b) => (a.id < b.id ? -1 : 1)), rnd = random(Number(opt('seed', 1)));
+  return Array.from({ length: Number(opt('count', 5)) }, (_, i) => { const p = all[Math.floor(rnd() * all.length)], d = [0, 1].map(k => p.entrance[k] - p.streetSide[k]), m = Math.hypot(...d); return { n: i + 1, kind: 'behind', arrive: 'behind', id: p.id, pos: p.coords, entrance: p.entrance, inward: d.map(v => v / m), near: p.name }; });
 }
 const seed = Number(opt('seed', 1)), seconds = Number(opt('seconds', 60)), out = opt('out', `build/arrive/visits-${seed}.jsonl`), company = opt('with', ''), quick = args.includes('--quick'), walk = args.includes('--walk'), from = Number(opt('from', 1)), count = Number(opt('count', 300));
 const done = new Set(fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l).n) : []);
@@ -88,7 +89,7 @@ const CODE = part => `
       Object.assign(row, { ms: Date.now() - t0, at: r.pos, surface: r.surface, offM: r.offM, because: r.insteadBecause, way: r.way && [r.way.to, r.way.lengthM], state: r.state, took: r.timings, warnings: r.warnings, opened: r.opened?.door, layers: r.layers });
       if (t.arrive === "inside") { let i = 0; for (let k = 0; k < 5 && !i; k++) { i = await native.call("GET_INTERIOR_FROM_ENTITY", me); if (!i) await sleep(120); } row.inRoom = !!i; }
       if (t.arrive === "under") { const p = await me.pos(); row.overhead = (await world.raycast([p[0], p[1], p[2] + 1.2], [p[0], p[1], p[2] + 60], { flags: "map,objects", ignore: me })).hit; }
-      if (t.arrive === "behind") { const p = await me.pos(), c = t.pos, e = t.entrance; row.behind = (p[0] - c[0]) * (e[0] - c[0]) + (p[1] - c[1]) * (e[1] - c[1]) < 0 && !(await native.call("GET_INTERIOR_FROM_ENTITY", me)); }
+      if (t.arrive === "behind") { const p = await me.pos(), e = t.entrance, u = t.inward; const far = [e[0] - u[0] * 0.5, e[1] - u[1] * 0.5]; row.between = []; for (const h of [1.6, 3.5, 6]) row.between.push((await world.raycast([p[0], p[1], e[2] + h], [...far, e[2] + h], { flags: "map", ignore: me })).hit); row.indoors = !!(await native.call("GET_INTERIOR_FROM_ENTITY", me)); row.behind = !row.indoors && row.between.some(Boolean) && Math.abs((p[0] - e[0]) * u[0] + (p[1] - e[1]) * u[1]) > 3; row.pastM = Math.round((p[0] - e[0]) * u[0] + (p[1] - e[1]) * u[1]); }
       if (car) { const v = await me.vehicle(), at = await car.pos(), x = await me.pos(); row.car = { inside: v?.handle === car.handle, fromM: Math.round(Math.hypot(at[0] - x[0], at[1] - x[1])), row: r.vehicle }; const [up] = await native.batch([{ name: "GET_ENTITY_UPRIGHT_VALUE", args: [car] }]).catch(() => [null]); row.car.up = up?.value ?? up; row.car.wet = await native.call("IS_ENTITY_IN_WATER", car); row.car.speed = await car.speed(); }
       if (party.length) { row.party = []; for (const p of party) { const f = await world.footing(p, { settleS: 0, way: false }); const x = await me.pos(); row.party.push({ good: f.good, problems: f.problems, fromM: Math.round(Math.hypot(f.pos[0] - x[0], f.pos[1] - x[1])) }); } }
       if (car && row.car.inside) { row.good = !row.car.wet && row.car.speed < 3 && row.car.up !== false; row.problems = row.good ? [] : ["the car does not stand well: " + JSON.stringify(row.car)]; }

@@ -43,6 +43,7 @@
 #include "engine/builds/b1794606036.h"
 #include "engine/hudframe.h"
 #include "engine/pause.h"
+#include "engine/save_routes.h"
 #include "runtime/camera_director.h"
 
 namespace {
@@ -263,6 +264,7 @@ void markerClose() {
 // 0, or the fault's code: the caller's other calls go on.
 unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe = false) {
     if (!unsafe && isRefused(id)) return kRefused;
+    if (ks::saveCallWaits(id)) return kSavesWait;  // unsafe: true does not open this
     unsigned code = 0;
     g_marker->native = id;
     ++g_marker->count;
@@ -283,6 +285,7 @@ unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, 
 }
 std::string faultText(uint64_t id, unsigned code) {
     if (code == kRefused) return "native " + hex(id) + " refused: see native.refusals or explicitly set unsafe:true on this call";
+    if (code == kSavesWait) return "native " + hex(id) + " makes a save, and something of a script is on the player's phone: phone.clear() first";
     char b[120];
     snprintf(b, sizeof b, "native 0x%llX faulted (0x%08X) with these arguments; it was caught and the game goes on",
              static_cast<unsigned long long>(id), code);
