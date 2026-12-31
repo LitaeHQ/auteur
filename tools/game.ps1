@@ -227,6 +227,18 @@ crowd_density = $($p.people)
 traffic_density = $($p.people)
 perf_alerts = off
 "@
+    # AUTEUR_PICTURE="frame_generation=2x; motion_blur=on" starts a game as a player may have set it, to check recording under it.
+    # Every key of the picture settings counts, and one that is not above is added.
+    if ($env:AUTEUR_PICTURE) {
+        $file = Join-Path $dir 'settings.ini'; $lines = [Collections.Generic.List[string]](Get-Content -LiteralPath $file)
+        foreach ($pair in $env:AUTEUR_PICTURE -split ';' | Where-Object { $_.Trim() }) {
+            $key, $value = ($pair -split '=', 2).Trim()
+            if ($key -notmatch '^\w+$' -or -not $value) { throw "AUTEUR_PICTURE: `"$pair`" is not key=value." }
+            [void]$lines.RemoveAll([Predicate[string]]{ param($l) $l -match "^$key\s*=" }); $lines.Add("$key = $value")
+        }
+        Set-Content -LiteralPath $file -Encoding utf8 -Value $lines
+        "picture settings of this start: $env:AUTEUR_PICTURE" | Out-Host
+    }
 }
 
 # Whose games run that no lane started? The player's, most likely.
@@ -253,6 +265,7 @@ function Initialize-Lane([int]$n) {
     $p = $Presets[$Profile].Clone()
     if ($Resolution) { $p.resolution = $Resolution }
     if ($FrameRate) { $p.fps = $FrameRate }
+    if ($env:AUTEUR_RESOLUTION) { $p.resolution = $env:AUTEUR_RESOLUTION }      # the shape of the window, for the same checks
     if ($RayTracing) { $p.rays = if ($RayTracing -eq 'on') { 'hardware' } else { 'off' } }
     New-Item -ItemType Directory -Force (Get-LaneDir $n) | Out-Null
     $p.cache = Copy-Cache $n

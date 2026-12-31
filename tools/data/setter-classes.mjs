@@ -70,7 +70,7 @@ cam.lookOut | A $ seconds sweepDeg heading pitchDeg pictures fov : the camera pa
 cam.behind | A $ show distanceM turn fov : the camera is made there and the person is projected into the picture
 film.passBy | A $ vehicle of seconds speedKmh otherSide reverse distanceM keep fps maxWidth : films one pass, the pass and the file read back
 film.walk | A $ of seconds pace from distanceM heading fps maxWidth : films one walk, the way gone and the file read back
-spawn.model | A $ kind at heading : makes a thing
+spawn.model | A $ kind at heading facing : makes a thing
 spawn.models | A $ count shape around radiusM spacing at heading freeze change : makes several
 metaped.strip | G $ categories stayUndressed
 metaped.restore | G $
@@ -322,6 +322,7 @@ film.shoot | R dryRun rehearse out resume settle format quality maxWidth video a
 film.stop | A $ : ends the take that is being filmed; the scene is put back
 +film.status | R $ : reads
 +film.video | R $ fps out maxWidth megabits sound : reads, or makes a file of pictures that are there
+film.cut | R $ clip color seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut what out sheet dryRun : reads files and makes a new one; nothing of the game changes
 cam.orbit cam.push cam.flyover cam.establish | A $ seconds radius height degrees direction startDeg bone lookHeight fov bob follow from to angleDeg ease lookAt arc elevationDeg sky drift distance : a moving shot; every frame is traced
 cam.inspect | A $ angles elevationDeg fov aspect margin planOnly pictures : a camera from several sides, given back
 Venue.start Venue.fill | A $ : sets people to work in a place

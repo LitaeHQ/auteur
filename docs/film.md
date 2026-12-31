@@ -123,6 +123,8 @@ Litter and leaves in the wind lie elsewhere in each take too, and the game has n
 made, and come back after it. `hud: true` in the shot keeps them. When they could not be hidden, `warnings` says so. A take of before this
 could have them in its pictures, so it is filmed whole the first time. For anything else, `hud.visible(false)` does the same until the script ends.
 
+Several takes become one film with music and titles through [`film.cut`](cutting.md).
+
 ## Frame by frame
 
 `film.shoot` is the exact way by itself, for a shot given as data. For every frame of the film the

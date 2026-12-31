@@ -26,6 +26,8 @@ export function modelFiles({ exe, game, dir = path.join(os.tmpdir(), 'auteur-tex
       return (await distant.catch(e => { distant = null; throw e; })).get(String(key)) ?? null;
     },
     async placeOf(model) { return (await places()).get(String(model).toLowerCase()) ?? null; },
+    // The model's own file, or null.
+    async body(model) { const at = (await places()).get(String(model).toLowerCase()); return at ? await run(['cat', path.join(game, at)], true) : null; },
     // readSurface's answer for a model, or null when no file has it.
     surface(model) {
       const key = String(model).toLowerCase(); if (read.has(key)) return read.get(key);

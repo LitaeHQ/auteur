@@ -53,7 +53,7 @@ const TAGS = [
     hint: () => 'ped.hold() / group.hold() (or hold: true at spawn) blocks flee and combat reactions, keeps the task and freezes in place; ped.release() undoes it. One call, no per-frame native loop.' },
   { tag: 'face', re: /\b(?:fac(?:e|es|ing)(?! paint| mask)|look(?:ing)? at|turn(?:ed|ing)? (?:to|toward|towards|around)|toward(?:s)? me|same (?:way|direction)|heading|pointing (?:at|toward|towards))\b/,
     apis: ['Ped', 'Group'],
-    hint: c => `ped.face(${c.facing === 'me' ? 'me' : 'target | degrees'}) / group.face(...) (or facing at spawn) turns them; headings in the language are DEGREES. The raw natives (SET_/GET_ENTITY_HEADING, GET_GAMEPLAY_CAM_ROT) are RADIANS: native.info(name) shows the unit.` },
+    hint: c => `ped.face(${c.facing === 'me' ? 'me' : 'target | degrees'}) / group.face(...) (or facing at spawn) turns them; entity.face(target) and spawn.model(name, { facing }) turn a prop by its real front (a screen, a seat), entity.front() says which side that is; headings in the language are DEGREES. The raw natives (SET_/GET_ENTITY_HEADING, GET_GAMEPLAY_CAM_ROT) are RADIANS: native.info(name) shows the unit.` },
   { tag: 'heal', re: /\b(?:heal|full health|restore (?:my )?(?:health|vitals)|revive)\b/,
     apis: ['me.heal'],
     hint: () => 'me.heal() restores health and vitals directly and keeps clothes and appearance.' },

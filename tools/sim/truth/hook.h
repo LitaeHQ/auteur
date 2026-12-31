@@ -183,7 +183,23 @@ VH_API int itemCount(Ped p, uint32_t item) { Ent* e = entOf(p); if (!e) return -
 VH_API BOOL giveItem(Ped p, uint32_t item, int count) { Ent* e = entOf(p); if (!e || count < 1) return FALSE; const int had = itemCount(p, item); g_items[{e->id, item}] = had + count; if (w2Weapon(item)) e->weapons.insert(item); return TRUE; }
 VH_API int64_t moneyGet(int which) { return which >= 0 && which < 4 ? g_money[which] : -1; }
 VH_API BOOL moneyAdd(int which, int64_t amount) { if (which < 0 || which > 2 || (which && amount <= 0) || g_money[which] + amount < 0) return FALSE; g_money[which] += amount; return TRUE; }
-VH_API uint32_t holdGameSaves(DWORD) { return 0; }
+// The game's own autosave, asked for by its scripts all the time and written when nothing holds it. AUTEUR_SIM_SAVES names the
+// file; without it nothing is written. What a hold does to it is as in ViceHook's trace.cpp: a save asked for meanwhile waits.
+double g_saveHoldTo = 0;
+bool g_saveWaits = false;
+VH_API uint32_t holdGameSaves(DWORD ms) { g_saveHoldTo = ms ? simNowMs() + ms : 0; return g_saveWaits ? 4 : 0; }
+static void simSaves() {
+    static const std::string file = [] { char s[1024]; const DWORD n = GetEnvironmentVariableA("AUTEUR_SIM_SAVES", s, sizeof s); return std::string(s, n < sizeof s ? n : 0); }();
+    static double next = simNowMs() + 500;
+    static int version = 0;
+    if (file.empty()) return;
+    if (simNowMs() >= next) { next = simNowMs() + 200; g_saveWaits = true; }
+    if (!g_saveWaits || simNowMs() < g_saveHoldTo) return;
+    g_saveWaits = false;
+    if (FILE* f = std::fopen(file.c_str(), "wb")) { std::fprintf(f, "save %d", ++version); std::fclose(f); }
+}
+static SimFrameReg g_simSaves([](double) { simSaves(); });
+
 VH_API BOOL poolCapacity(int kind, int* used, int* max) {
     if (kind < 0 || kind > 2 || !used || !max) return FALSE;
     *used = 0; for (const auto& [id, e] : g_world) *used += e.kind == (kind == 0 ? 1 : kind == 1 ? 2 : 3);
