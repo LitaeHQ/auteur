@@ -28,7 +28,7 @@ export const api = [
   { name: 'film.plan', sig: 'film.plan(shot)', returns: '{ state, way, why, frames, seconds, events: [{ at, frame, name }], warnings }', tags: ['check a shot', 'which way', 'live or frame by frame', 'plan a scene'],
     summary: 'Read a description for film.take without playing it: is it right, when does what happen (second and frame), which way fits and why, and what cannot be in time by the distances.', example: 'const a = await me.pos(); return await film.plan({ seconds: 2, camera: [{ at: 0, pos: [a[0] + 3, a[1], a[2] + 1], target: me }, { at: 1.9, pos: [a[0], a[1] + 3, a[2] + 1], target: me }] })' },
   { name: 'film.shotOf', sig: 'film.shotOf(take)', returns: 'the description, as film.take takes it', tags: ['same shot again', 'description of a take', 'get the shot back', 'change a shot', 'edit a scene that was filmed'],
-    summary: 'The description a take was filmed from, with its people and cars, to change one thing in it and film that: in another script the object is gone, and one worked out anew from where everybody stands now differs a little in every frame. The people and cars have to be in the game still.', example: 'const t = (await film.takes()).takes.find(t => t.way === "exact"); if (!t) return "nothing filmed exactly yet"; const shot = await film.shotOf(t); return (await film.changed(t, shot)).count' },
+    summary: 'The description a take was filmed from, with its people and cars, to change one thing in it and film that: in another script the object is gone, and one worked out anew from where everybody stands now differs a little in every frame. The people and cars have to be in the game still.', example: 'const t = (await film.takes()).takes.find(t => t.way === "exact" && t.described); if (!t) return "nothing filmed exactly yet"; const shot = await film.shotOf(t); return (await film.changed(t, shot)).count' },
   { name: 'film.changed', sig: 'film.changed(take, shot)', returns: '{ frames, changed: [[first, last]], count, same, again?: { frames, whole, why?, wholeTakeS, aboutS, note? } }', tags: ['which frames changed', 'fingerprint', 'what to film again', 'edit a shot'],
     summary: 'Which frames of a take a changed description touches: every frame of a report has a mark over all that decides its picture (camera, actors, light, cues so far, how the scene begins). Another camera move marks only the frames it moves in; where people act by themselves, a changed action marks everything after it. again says how many frames film.take(shot, { from: take }) would film for it, about how long that takes, why when it would be all of them, and in note when it saves too little to be worth it.', example: 'const t = (await film.takes()).takes[0]; const a = await me.pos(); return t ? await film.changed(t.dir, { seconds: 1, camera: { pos: [a[0] + 3, a[1], a[2] + 1], target: a } }) : "nothing filmed yet"' },
 ];
@@ -36,7 +36,7 @@ export const api = [
 const TAKE = ['from', 'way', 'final', 'sound', 'out', 'maxWidth', 'format', 'quality', 'sheet', 'attach', 'settle', 'maxSettle', 'shows'];
 let lastFps = null;  // what the game ran at in the last take of this session
 
-export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
+export function shotTakes(ctx, { cap, shoot, live, json, fail, ready }) {
   const { s, req, op, calls, call1, GtaError, Entity, Ped, Vehicle, handleOf, sleep, log, globals } = ctx;
   const r2 = v => Math.round(v * 100) / 100;
   const told = f => { try { return f(); } catch (e) { if (e instanceof GtaError) throw e; if (e.constructor?.name === 'ShotError') throw new GtaError(`film.take: ${e.message}`); throw e; } };
@@ -230,15 +230,23 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
     });
     return { problems: v.problems, events: happened, inPicture: v.visible, ...(v.arrivals.length ? { arrivals: v.arrivals } : {}) };
   }
+  const drawsHere = () => !s.h?.simulator && cap.built();
+  // Whether this take can be made now, asked before anybody is put anywhere.
+  async function readyFor(c, way, { dir, maxWidth, format }) {
+    const can = await ready('film.take', { kind: way === 'exact' ? 'exact' : drawsHere() ? 'live' : 'play', seconds: c.plan.seconds, count: c.plan.count, fps: c.plan.fps, maxWidth: maxWidth ?? (way === 'exact' ? undefined : 1920), format, dir });
+    if (can.gameFps) lastFps = can.gameFps;
+    c.frames = can.frames;
+    return can;
+  }
   const more = async c => ({ back: c.back, watch: c.watch, after: [...c.after, ...c.hold.map((w, i) => [['FREEZE_ENTITY_POSITION', w, !!c.wasHeld[i]]]), ...(c.weatherWas ??= await weatherBack(c))], witness: true });
 
   async function playLive(c, way, { dir, maxWidth, sheet, attach, shows }) {
-    const t0 = Date.now(), quick = way === 'rehearse', draws = !s.h?.simulator && cap.built();
+    const t0 = Date.now(), quick = way === 'rehearse', draws = drawsHere();
     if (!draws && !quick) fail('film.take', s.h?.simulator ? 'the simulator draws nothing: film.rehearse plays the shot and reads it back' : 'the capture helper is not built (capture\\build.bat)');
     await stage(c);
     fs.mkdirSync(dir, { recursive: true });
     const r = await live(c.plan, { ...(await more(c)), hud: c.shot.hud, eyesMs: quick ? 400 : 1500, along: draws && shows ? until => ctx.carry?.along(shows, c.plan.seconds, attach, until) : null,
-      record: draws ? { out: path.join(dir, 'film.mp4'), maxWidth: maxWidth ?? (quick ? 640 : 1920), sheetFrames: sheet ? (quick ? 12 : 9) : 0, sheetWidth: 1600, attach: attach !== false, from: 'game' } : null });
+      record: draws ? { out: path.join(dir, 'film.mp4'), maxWidth: maxWidth ?? (quick ? 640 : 1920), sheetFrames: sheet ? (quick ? 12 : 9) : 0, sheetWidth: 1600, attach: attach !== false, from: c.frames ?? 'game' } : null });
     const v = r.status, marks = fingerprints(c.plan, c.about), confirmed = r.rows.filter(q => q.confirmed).length, unheard = v.cues.filter(q => ['failed', 'refused', 'unsupported'].includes(q.state)).length;
     lastFps = v.gameFrameMs > 0 ? 1000 / v.gameFrameMs : lastFps;
     const ended = v.state === 'finished', seen = review(c, way, { rows: r.rows, cues: v.cues, missed: v.missed });
@@ -264,6 +272,14 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
     if (way === 'live' && c.shot.world === 'held') fail('film.take', 'world: "held" stands still for the whole take, which only exact can do');
     const warnings = [...c.warnings, ...c.plan.warnings], dir = path.resolve(String(opts.out ?? cap.outPath(`film-${cap.stamp()}`)));
     if (fs.existsSync(path.join(dir, 'shot.json'))) fail('film.take', `${dir} has a take already: another out starts a new one`);
+    let can = await readyFor(c, way, { dir, maxWidth, format: opts.format });
+    // How fast the game runs is known only now, and may ask for the other way.
+    if (asked === 'auto' && way === 'live') {
+      about.gameFps = lastFps;
+      ({ way, why } = chooseWay(c.shot, about));
+      if (way === 'exact') can = await readyFor(c, way, { dir, maxWidth, format: opts.format });
+    }
+    warnings.push(...can.warnings);
     const release = await dictionaries(c);
     const save = keeper();
     try {
@@ -320,7 +336,8 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
     c.hour = c.shot.time === undefined ? a.had.rows?.find(r => r.frame === 0)?.hour ?? null : null;
     // Another picture or another sound: the sound is made anew in one piece, so that nothing has to be joined in it.
     const given = opts.sound, own = given && given !== true ? given.video ?? given : null, before = a.had.soundFrom, keep = !count && a.sameSound && before && fs.existsSync(before);
-    const release = await dictionaries(c), warnings = [...c.warnings, ...c.plan.warnings];
+    const can = count ? await readyFor(c, 'exact', { dir, maxWidth: key.maxWidth, format: key.format }) : { warnings: [] };
+    const release = await dictionaries(c), warnings = [...c.warnings, ...c.plan.warnings, ...can.warnings];
     const save = keeper();
     try {
       let heard = null;

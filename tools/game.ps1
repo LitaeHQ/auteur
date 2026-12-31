@@ -228,12 +228,13 @@ traffic_density = $($p.people)
 perf_alerts = off
 "@
     # AUTEUR_PICTURE="frame_generation=2x; motion_blur=on" starts a game as a player may have set it, to check recording under it.
-    # Every key of the picture settings counts, and one that is not above is added.
+    # Every key of the picture settings counts, and one that is not above is added. LARP_... is a switch of the launcher's own (start).
     if ($env:AUTEUR_PICTURE) {
         $file = Join-Path $dir 'settings.ini'; $lines = [Collections.Generic.List[string]](Get-Content -LiteralPath $file)
         foreach ($pair in $env:AUTEUR_PICTURE -split ';' | Where-Object { $_.Trim() }) {
             $key, $value = ($pair -split '=', 2).Trim()
             if ($key -notmatch '^\w+$' -or -not $value) { throw "AUTEUR_PICTURE: `"$pair`" is not key=value." }
+            if ($key -like 'LARP_*') { continue }
             [void]$lines.RemoveAll([Predicate[string]]{ param($l) $l -match "^$key\s*=" }); $lines.Add("$key = $value")
         }
         Set-Content -LiteralPath $file -Encoding utf8 -Value $lines
@@ -339,6 +340,7 @@ switch ($Action) {
         }
         if (-not $Sound) { $envs.AUTEUR_SILENT = 'on' }
         if (-not $Front) { $envs.LARP_MNK = '0'; $envs.LARP_DISPLAY_MODE = 'windowed'; [void][AuteurBg]::Back(0) }
+        foreach ($m in [regex]::Matches("$env:AUTEUR_PICTURE", '(LARP_\w+)\s*=\s*([^;]+)')) { $envs[$m.Groups[1].Value] = $m.Groups[2].Value.Trim() }
         foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
         $began = Get-Date
         $gameArgs = "run `"$(Join-Path $Paths.gameDir 'game_scarlett_master.exe')`" --execute --console $($p.console) --card-budget $($p.card)"
