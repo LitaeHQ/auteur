@@ -55,17 +55,18 @@ learned is in `mcp/knowledge/front-weights.json`, as numbers.
 
 ## How good it is
 
-200 random props of 22 kinds were judged by eye from pictures before any answer was seen. Half served to build it, the other
-half was looked at once, at the end. Of those, 92 could be judged:
+140 random props were judged by eye from pictures before any answer was seen, and looked at once, on finished code. None of them was
+learned from. 139 could be judged; for 15 of those two answers count as right, like a stand that may or may not have a front.
 
-| | Right | Wrong |
-|---|---|---|
-| Has a front (37) | 27 | 9 called "no front", 1 the wrong way |
-| Has no front (55) | 48 | 6 given a front; 1 not on file |
+| | Right | Wrong | "unsure" |
+|---|---|---|---|
+| Has a front (63) | 35 | 1 called "none" | 27 |
+| Has no front (76) | 43 | 1 given a front | 32 |
+| All (139) | 78 | 2 | 59 |
 
-Where it was at least 85% sure, 46 of 47 were right. The calls above also turn a thing that may have no front, by its likeliest side: for
-the 37 with a front that was the right side 35 times, where the heading was right 3 times. Taking the side opposite the heading
-for every prop does as well on those 37, but cannot say which have no front.
+So 78 of the 80 answers it gave were right, and for four props in ten it says that it is not sure. What it names as likeliest was right
+for 121 of the 139. The calls above turn a thing by its likeliest side in any case: that was the right side for 51 of the 56 that
+surely have a front, where the heading was right for 8.
 
-Mostly missed: small things that stand free, like a chess piece or a microphone. When it matters, look:
-`shot({ focus: thing, angleDeg: 0 })`.
+It is mostly unsure of doors and signs with two sides, printed packages (the print is not in the model's file), figures and
+statues, and vehicles that look along their heading. When it matters, look: `shot({ focus: thing, angleDeg: 0 })`.
