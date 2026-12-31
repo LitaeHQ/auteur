@@ -1,25 +1,27 @@
 // Which way a thing faces: learned from rooms, judged for others, and used by the calls. Made-up models, no game and no local data.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { learn, judge, features, frontOfUses, familyOf, bareSides, useFronts, frontOf, turnOf, usesOf, CELLS } from '../../mcp/knowledge/fronts.mjs';
+import { judge, features, frontOfUses, familyOf, bareSides, useFronts, frontOf, turnOf, usesOf, CELLS } from '../../mcp/knowledge/fronts.mjs';
+import { learn, limits } from '../../mcp/knowledge/fronts_learn.mjs';
+import { fromFront } from '../../mcp/lang/judge/decide.mjs';
 import { install } from '../../mcp/lang/modules/fronts.mjs';
 import { install as placement } from '../../mcp/lang/modules/placement.mjs';
 
 // A look: a box whose side `front` has a relief of its own (null: all sides alike).
 function look(front, { bare = [] } = {}) {
-  const depth = new Uint8Array(CELLS * 5), mat = new Uint8Array(CELLS * 5);
+  const depth = new Uint8Array(CELLS * 5), mat = new Uint8Array(CELLS * 5), place = new Float32Array(CELLS * 8);
   if (front !== null) for (let k = 0; k < CELLS; k++) { depth[front * CELLS + k] = k % 3 ? 40 : 0; mat[front * CELLS + k] = k % 5 ? 0 : 1; }
   for (const b of bare) mat.fill(130, b * CELLS, (b + 1) * CELLS);
-  return { min: [-0.5, -0.5, 0], max: [0.5, 0.5, 1], depth, mat, bottom: 1, facing: Array(6).fill(1), count: [0, 1, 2, 3, 4, 5].map(i => (i === front ? 60 : 2)), triangles: 70 };
+  return { min: [-0.5, -0.5, 0], max: [0.5, 0.5, 1], depth, mat, place, bottom: 1, facing: Array(6).fill(1), count: [0, 1, 2, 3, 4, 5].map(i => (i === front ? 60 : 2)), triangles: 70 };
 }
 const row = (name, front, walls = null) => ({ name, kind: 'k', ...features(look(front)), walls });
 const letters = i => String.fromCharCode(97 + i % 26) + String.fromCharCode(97 + Math.floor(i / 26));
 const rooms = () => Array.from({ length: 60 }, (_, i) => { const f = i % 2 ? [2, 2, 2, 0, 1, 3][i % 6] : null, w = [0, 0, 0, 0, 0]; if (f === null) w.fill(3, 0, 4); else w[(f + 2) % 4] = 9; return row(`thing_${letters(i)}`, f, w); });
 
 test('from the rooms alone it learns what a front looks like, whichever side it is', () => {
-  const learned = learn(rooms());
-  for (const f of [0, 1, 2, 3]) assert.equal(judge(row('new_one', f), learned).front, f * 90, `front on side ${f}`);
-  assert.equal(judge(row('new_box', null), learned).front, null);
+  const { learned, families, means } = learn(rooms()), says = r => judge(r, learned, families, null, means);
+  for (const f of [0, 1, 2, 3]) assert.equal(says(row('new_one', f)).front, f * 90, `front on side ${f}`);
+  assert.equal(says(row('new_box', null)).front, null);
   assert.equal(learn(rooms().slice(0, 5)), null, 'too little to learn from');
 });
 
@@ -54,6 +56,25 @@ test('entity.front gives the way in the world, says "no front", and says when no
   assert.equal(frontOf('SCREEN').front, 180); assert.equal(turnOf('other'), 0);
   useFronts({ ...data, uses: { screen: [{ what: 'DPS_sit_chair', at: [0, 0, 0.5], deg: 180 }] } });
   assert.equal(usesOf('Screen')[0].at[2], 0.5); assert.equal(usesOf('crate'), null);
+});
+
+test('below the certainty at which it is reliable it says it is not sure, for a side and for "none" apart', async () => {
+  useFronts({ ...data, least: { front: 0.9, none: 0.94 } });
+  const e = new Entity('sideways', 10), f = await e.front({ look: false });
+  assert.deepEqual([f.front, f.headingDeg, f.turnDeg, f.sure], ['unsure', null, 90, 0.7]); assert.match(f.says, /^Not sure .* 100°/);
+  assert.equal((await new Entity('screen').front({ look: false })).front, 'known');
+  const none = await new Entity('crate').front({ look: false }); assert.equal(none.front, 'unsure'); assert.match(none.says, /it has none/);
+  assert.deepEqual([frontOf('sideways').front, frontOf('sideways').likely, turnOf('sideways')], [undefined, 90, 90], 'the calls still turn it by the likeliest side');
+  // Right down to 0.7 for a side; "none" is wrong as soon as it is less than 0.9 sure.
+  const tried = Array.from({ length: 200 }, (_, i) => ({ says: i % 2 ? 2 : -1, sure: 1 - i / 400, ok: i % 2 ? i < 121 : i < 82 }));
+  const l = limits(tried); assert.ok(l.front > 0.68 && l.front < 0.71, String(l.front)); assert.ok(l.none > 0.78 && l.none < 0.81, String(l.none));
+});
+
+test('"in front of" a prop is before its front, however its model is laid', () => {
+  const box = { min: [-1, -0.2, 0], max: [1, 0.2, 1] }, near = (a, b) => a.flat().forEach((v, i) => assert.ok(Math.abs(v - b.flat()[i]) < 1e-9, `${a} is not ${b}`));
+  near(fromFront({ ...box }, [0.5, 2, 0]), [[0.5, 2, 0], 1, 0.2]);
+  near(fromFront({ ...box, faces: 180 }, [0.5, 2, 0]), [[-0.5, -2, 0], 1, 0.2]);
+  near(fromFront({ ...box, faces: 90 }, [-3, 0, 0]), [[0, 3, 0], 0.2, 1]);
 });
 
 test('place.fit turns the front out of the face, and "front" is the parent\'s own', async () => {

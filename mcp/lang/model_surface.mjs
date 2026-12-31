@@ -48,6 +48,20 @@ export function secondPart(b) {
   throw Error('the model holds no points that can be read');
 }
 
+// The named parts of a model where they stand at rest: { name, parent, pos, turn: [x, y, z, w] } in the model's own frame. Empty when it has none.
+export function partsOf(body, virt) {
+  const p = pointers(body, virt), skeleton = p.at(drawableOf(body, p) + 0x18, -1), list = skeleton < 0 ? -1 : p.at(skeleton + 0x28, -1), out = [];
+  if (list < 0) return out;
+  const spin = ([x, y, z, w], [a, b, c]) => { const t = [2 * (y * c - z * b), 2 * (z * a - x * c), 2 * (x * b - y * a)]; return [a + w * t[0] + y * t[2] - z * t[1], b + w * t[1] + z * t[0] - x * t[2], c + w * t[2] + x * t[1] - y * t[0]]; };
+  const join = ([x, y, z, w], [a, b, c, d]) => [w * a + x * d + y * c - z * b, w * b - x * c + y * d + z * a, w * c + x * b - y * a + z * d, w * d - x * a - y * b - z * c];
+  for (let i = 0; i < p.u16(skeleton + 0x6c); i++) {
+    const o = list + i * 0x50, n = p.at(o + 0x30, -1); if (o + 0x50 > body.length || n < 0) break;
+    const f = k => body.readFloatLE(o + k), parent = body.readInt16LE(o + 0x46), up = out[parent], turn = [f(0), f(4), f(8), f(12)], pos = [f(16), f(20), f(24)];
+    out.push({ name: body.toString('latin1', n, body.indexOf(0, n)), parent, pos: up ? spin(up.turn, pos).map((v, k) => v + up.pos[k]) : pos, turn: up ? join(up.turn, turn) : turn });
+  }
+  return out;
+}
+
 // Every triangle of the most detailed level: each(material, [A, B, C] in metres, corner numbers, reader of the corner's other slots).
 // Used for what a surface shows (readSurface) and for which way a thing faces (knowledge/fronts.mjs).
 export function eachTriangle(body, virt, each, materials = Infinity) {
@@ -74,6 +88,12 @@ export function eachTriangle(body, virt, each, materials = Infinity) {
   }
 }
 
+// Which place of its material's picture each corner shows: [[u, v], ..].
+export function pictureAt(body, slot, corners) {
+  const pic = slot(PICTURE); if (!pic) return corners.map(() => [0, 0]);
+  return corners.map(v => pic.size === 8 ? [body.readFloatLE(pic.at + v * 8), body.readFloatLE(pic.at + v * 8 + 4)] : [body.readInt16LE(pic.at + v * pic.size) / 8192, body.readInt16LE(pic.at + v * pic.size + 2) / 8192]);
+}
+
 // [{ index, hash, palette: { width, points: [[r, g, b, a]] } | null, parts: [[tint, area, u, v, u, v, u, v]] a triangle }] by material. hash: of its name.
 export function readSurface(body, virt = secondPart(body)) {
   const p = pointers(body, virt), { u16, u32, at } = p, group = at(drawableOf(body, p) + 0x10), list = at(group + 0x10), palettes = palettesOf(body, virt, p), out = [];
@@ -81,9 +101,8 @@ export function readSurface(body, virt = secondPart(body)) {
   eachTriangle(body, virt, (material, [A, B, C], corners, slot) => {
     const x = B.map((v, k) => v - A[k]), y = C.map((v, k) => v - A[k]);
     const area = Math.hypot(x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]) / 2; if (!(area > 0)) return;
-    const col = slot(COLOUR), pic = slot(PICTURE);
-    const uv = v => !pic ? [0, 0] : pic.size === 8 ? [body.readFloatLE(pic.at + v * 8), body.readFloatLE(pic.at + v * 8 + 4)] : [body.readInt16LE(pic.at + v * pic.size) / 8192, body.readInt16LE(pic.at + v * pic.size + 2) / 8192];
-    const T = corners.map(uv); out[material].parts.push([col ? body[col.at + corners[0] * col.size + 2] : 0, area, ...T[0], ...T[1], ...T[2]]);
+    const col = slot(COLOUR);
+    const T = pictureAt(body, slot, corners); out[material].parts.push([col ? body[col.at + corners[0] * col.size + 2] : 0, area, ...T[0], ...T[1], ...T[2]]);
   }, out.length);
   return out;
 }

@@ -69,9 +69,11 @@ export function install({ globals, calls, call1, sleep, GtaError, handleOf, Enti
     const sides = [[0, 0.42, 180], [0, -0.42, 0], [0.42, 0, 90], [-0.42, 0, 270]], top = await feel(0, 0), felt = await Promise.all(sides.map(s => feel(s[0], s[1])));
     const seatM = top ?? Math.min(...felt.filter(z => z !== null), (hi[2] - lo[2]) * 0.5);
     if (!(seatM > 0.2 && seatM < 1.3)) return { sitting: false, on: seat, seatM: round(seatM, 2), state: 'failed', reason: `its seat is ${round(seatM, 2)} m high: nobody sits on that` };
-    // Where it is higher than the seat is the back. A stool has none: then they sit the way they already face.
+    // Where it is higher than the seat is the back, unless the game itself says which way people sit on this model. Where neither is
+    // known the front of the thing counts, and on a stool, which has none, they sit the way they already face.
     let back = null; felt.forEach((z, i) => { if (z !== null && z > seatM + 0.12 && (back === null || z > felt[back])) back = i; });
-    const turn = back === null ? (await ped.heading() - await seat.heading() + 360) % 360 : sides[back][2], a = (await seat.heading() + turn) / 57.29578;
+    const front = await seat.front?.({ look: false }).catch(() => null), own = front?.front === 'known' ? front.turnDeg : null;
+    const turn = front?.from === 'use' && own !== null ? own : back !== null ? sides[back][2] : own ?? (await ped.heading() - await seat.heading() + 360) % 360, a = (await seat.heading() + turn) / 57.29578;
     // From the floor before the seat; from further off they walk to it first.
     if (await ped.distance(seat) > 2) await ped.setPos([base[0] - Math.sin(a) * 0.8, base[1] + Math.cos(a) * 0.8, base[2]], { heading: (a * 57.29578) % 360 });
     await calls([{ name: 'FREEZE_ENTITY_POSITION', args: [ped, false] }, { name: 'SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', args: [ped, true] }, { name: 'SET_PED_KEEP_TASK', args: [ped, true] }]);
