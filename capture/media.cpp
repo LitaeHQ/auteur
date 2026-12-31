@@ -12,6 +12,11 @@
 #include <winrt/base.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
 
 // ---- sound ----------------------------------------------------------------------------------------------------
 
@@ -175,27 +180,44 @@ Mp4Writer::~Mp4Writer() {
     if (w_) static_cast<IMFSinkWriter*>(w_)->Release();
 }
 
-bool Mp4Writer::tryOpen(const std::wstring& path, int fps, bool hw, std::string& why) {
+// One try to start an encoder, with everything it touches: a try that never comes back keeps its own.
+struct Mp4Writer::Start {
+    std::wstring path;
+    int W = 0, H = 0, fps = 30, bitrate = 0;
+    bool audio = false, hw = false;
+    IMFSinkWriter* w = nullptr;
+    DWORD v = 0, a = 0;
+    std::string why;
+    std::mutex lock;
+    std::condition_variable cv;
+    bool done = false, left = false;
+};
+static std::atomic<int> g_standing{0};
+bool encoderStands() { return g_standing > 0; }
+
+void Mp4Writer::start(Start& s) {
+    const int W = s.W, H = s.H, fps = s.fps;
+    std::string& why = s.why;
     winrt::com_ptr<IMFAttributes> attrs;
     MFCreateAttributes(attrs.put(), 4);
-    attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hw ? TRUE : FALSE);
+    attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, s.hw ? TRUE : FALSE);
     attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
     attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
     winrt::com_ptr<IMFSinkWriter> w;
-    HRESULT hr = MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.get(), w.put());
-    if (FAILED(hr)) { why = "cannot create " + narrow(path) + ": " + hresultText(hr); return false; }
+    HRESULT hr = MFCreateSinkWriterFromURL(s.path.c_str(), nullptr, attrs.get(), w.put());
+    if (FAILED(hr)) { why = "cannot create " + narrow(s.path) + ": " + hresultText(hr); return; }
     // About 0.1 bit per pixel per frame: clean enough for a person to judge a scene, a few MB a minute at 720p.
-    bitrate = askBitrate ? askBitrate : std::clamp(int(double(W) * H * fps * 0.1), 1500000, 20000000);
+    s.bitrate = s.bitrate ? s.bitrate : std::clamp(int(double(W) * H * fps * 0.1), 1500000, 20000000);
     winrt::com_ptr<IMFMediaType> vo, vi, ao, ai;
     MFCreateMediaType(vo.put());
     vo->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     vo->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-    vo->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
+    vo->SetUINT32(MF_MT_AVG_BITRATE, s.bitrate);
     vo->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     MFSetAttributeSize(vo.get(), MF_MT_FRAME_SIZE, W, H);
     MFSetAttributeRatio(vo.get(), MF_MT_FRAME_RATE, fps, 1);
     MFSetAttributeRatio(vo.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    hr = w->AddStream(vo.get(), &v_);
+    hr = w->AddStream(vo.get(), &s.v);
     MFCreateMediaType(vi.put());
     vi->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     vi->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
@@ -204,9 +226,9 @@ bool Mp4Writer::tryOpen(const std::wstring& path, int fps, bool hw, std::string&
     MFSetAttributeSize(vi.get(), MF_MT_FRAME_SIZE, W, H);
     MFSetAttributeRatio(vi.get(), MF_MT_FRAME_RATE, fps, 1);
     MFSetAttributeRatio(vi.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    if (SUCCEEDED(hr)) hr = w->SetInputMediaType(v_, vi.get(), nullptr);
-    if (FAILED(hr)) { why = "H.264 video: " + hresultText(hr); return false; }
-    if (audio_) {
+    if (SUCCEEDED(hr)) hr = w->SetInputMediaType(s.v, vi.get(), nullptr);
+    if (FAILED(hr)) { why = "H.264 video: " + hresultText(hr); return; }
+    if (s.audio) {
         MFCreateMediaType(ao.put());
         ao->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
         ao->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
@@ -214,7 +236,7 @@ bool Mp4Writer::tryOpen(const std::wstring& path, int fps, bool hw, std::string&
         ao->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate);
         ao->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kChannels);
         ao->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);  // 192 kbit/s
-        hr = w->AddStream(ao.get(), &a_);
+        hr = w->AddStream(ao.get(), &s.a);
         MFCreateMediaType(ai.put());
         ai->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
         ai->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
@@ -223,13 +245,18 @@ bool Mp4Writer::tryOpen(const std::wstring& path, int fps, bool hw, std::string&
         ai->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kChannels);
         ai->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, kChannels * 2);
         ai->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kRate * kChannels * 2);
-        if (SUCCEEDED(hr)) hr = w->SetInputMediaType(a_, ai.get(), nullptr);
-        if (FAILED(hr)) { why = "AAC sound: " + hresultText(hr); return false; }
+        if (SUCCEEDED(hr)) hr = w->SetInputMediaType(s.a, ai.get(), nullptr);
+        if (FAILED(hr)) { why = "AAC sound: " + hresultText(hr); return; }
     }
     hr = w->BeginWriting();
-    if (FAILED(hr)) { why = "the MP4 writer did not start: " + hresultText(hr); return false; }
-    w_ = w.detach();
-    encoder = hw ? "hardware or software H.264 (Windows' choice)" : "software H.264";
+    if (FAILED(hr)) { why = "the MP4 writer did not start: " + hresultText(hr); return; }
+    s.w = w.detach();
+}
+
+bool Mp4Writer::take(Start& s, std::string& why) {
+    if (!s.w) { why = s.why; return false; }
+    w_ = s.w, v_ = s.v, a_ = s.a, bitrate = s.bitrate, at_ = s.path;
+    encoder = s.hw ? "hardware or software H.264 (Windows' choice)" : "software H.264";
     return true;
 }
 
@@ -238,11 +265,45 @@ bool Mp4Writer::open(const std::wstring& path, int w, int h, int fps, bool audio
     W = w;
     H = h;
     audio_ = audio;
+    path_ = path;
     std::string first;
-    if (tryOpen(path, fps, true, first)) return true;
+    const auto given = [&](Start& s, bool hw) { s.path = hw ? path + L".part" : path, s.W = w, s.H = h, s.fps = fps, s.bitrate = askBitrate, s.audio = audio, s.hw = hw; };
+    // The card's encoder now and then never comes back from its start (seen after two that did, on a busy computer). It is
+    // waited for a while, under a name of its own; then the software one takes over. While one stands no other is tried.
+    if (encoderStands()) first = "an encoder of the graphics card stands still";
+    else {
+        static const bool stuck = GetEnvironmentVariableW(L"AUTEUR_ENCODER_STANDS", nullptr, 0) > 0;  // for its test
+        auto s = std::make_shared<Start>();
+        given(*s, true);
+        std::thread([s] {
+            const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            if (stuck) Sleep(INFINITE);
+            start(*s);
+            bool left;
+            { std::lock_guard<std::mutex> l(s->lock); s->done = true; left = s->left; }
+            s->cv.notify_all();
+            if (left) {  // it came back after all, and nobody wants it any more
+                if (s->w) s->w->Release();
+                DeleteFileW(s->path.c_str());
+                --g_standing;
+            }
+            if (SUCCEEDED(co)) CoUninitialize();
+        }).detach();
+        std::unique_lock<std::mutex> l(s->lock);
+        if (s->cv.wait_for(l, std::chrono::seconds(8), [&] { return s->done; })) {
+            if (take(*s, first)) return true;
+            DeleteFileW(s->path.c_str());
+        } else {
+            s->left = true;
+            ++g_standing;
+            first = "the encoder of the graphics card did not start within 8 s";
+        }
+    }
     // Some hardware encoders refuse RGB input through the sink writer; the software one takes it.
-    DeleteFileW(path.c_str());
-    if (tryOpen(path, fps, false, why)) return true;
+    Start soft;
+    given(soft, false);
+    start(soft);
+    if (take(soft, why)) { encoder += " (" + first + ")"; return true; }
     why = first + "; without hardware: " + why;
     return false;
 }
@@ -297,6 +358,7 @@ bool Mp4Writer::finish(std::string& why) {
     static_cast<IMFSinkWriter*>(w_)->Release();
     w_ = nullptr;
     if (FAILED(hr)) { why = "finishing the MP4 failed: " + hresultText(hr); return false; }
+    if (at_ != path_ && !MoveFileExW(at_.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING)) { why = "the film is in " + narrow(at_) + " and could not be given its name (error " + std::to_string(GetLastError()) + ")"; return false; }
     return true;
 }
 
