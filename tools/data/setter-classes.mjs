@@ -70,7 +70,7 @@ cam.lookOut | A $ seconds sweepDeg heading pitchDeg pictures fov : the camera pa
 cam.behind | A $ show distanceM turn fov : the camera is made there and the person is projected into the picture
 film.passBy | A $ vehicle of seconds speedKmh otherSide reverse distanceM keep fps maxWidth : films one pass, the pass and the file read back
 film.walk | A $ of seconds pace from distanceM heading fps maxWidth : films one walk, the way gone and the file read back
-spawn.model | A $ kind at heading : makes a thing
+spawn.model | A $ kind at heading facing : makes a thing
 spawn.models | A $ count shape around radiusM spacing at heading freeze change : makes several
 metaped.strip | G $ categories stayUndressed
 metaped.restore | G $
