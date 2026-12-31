@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <vector>
 
 namespace ks {
 namespace {
@@ -50,6 +51,23 @@ Slot g_slot[kTapSlots];
 uint64_t g_fenceNext = 1;
 int64_t g_frames = 0;
 std::atomic<int64_t> g_presents{0};  // all of them, also those nobody copied
+
+// How the game runs, for whoever is about to record it: when it presented and when it worked out a frame, the last ones of each.
+// More presents than frames are pictures the game never worked out (frame generation).
+struct Beats {
+    static constexpr int kKept = 512;
+    std::atomic<int64_t> at[kKept]{};
+    std::atomic<int64_t> count{0};
+    void beat(int64_t now) { const int64_t n = count; at[n % kKept] = now; count = n + 1; }
+    // Those since then, oldest first.
+    std::vector<int64_t> since(int64_t from) const {
+        std::vector<int64_t> out;
+        for (int64_t n = count, i = std::max<int64_t>(0, n - kKept + 8); i < n; ++i) if (const int64_t t = at[i % kKept]; t >= from) out.push_back(t);
+        return out;
+    }
+};
+Beats g_presentBeats, g_frameBeats;  // written by the presenting and by the script thread alone
+int64_t g_beatsFrom = 0;             // when the presents began to be seen
 
 using RegisterFn = decltype(&::presentRegister);
 using UnregisterFn = decltype(&::presentUnregister);
@@ -143,9 +161,9 @@ bool make(ID3D12Device* dev, const D3D12_RESOURCE_DESC& like) {
 // On the thread that presents, before the frame goes out. ViceHook's command list is not ours to close, and the copy
 // has to be on its way now: a list of our own goes on the same queue.
 void onPresent(const VhPresent* p, void*) {
-    const int64_t present = ++g_presents;
+    const int64_t present = ++g_presents, now = clock100ns();
+    g_presentBeats.beat(now);
     if (!g_head) return;
-    const int64_t now = clock100ns();
     if (now > g_head->wantedUntil) return;
     std::unique_lock<std::mutex> lock(g_lock, std::try_to_lock);
     if (!lock || !g_head) return;
@@ -194,6 +212,18 @@ void stopTap() {
     if (g_head) g_head->latest = 0;
 }
 
+// The last second: how many frames the game worked out, how many it presented, and how evenly.
+Json paceOf() {
+    const int64_t now = clock100ns(), from = std::max(g_beatsFrom, now - 10000000);
+    const std::vector<int64_t> f = g_frameBeats.since(from), p = g_presentBeats.since(from);
+    Json v = Json::object().set("seconds", double(now - from) / 1e7).set("frames", double(f.size())).set("presents", double(p.size()));
+    if (f.size() < 2) return v;
+    std::vector<int64_t> gaps;
+    for (size_t i = 1; i < f.size(); ++i) gaps.push_back(f[i] - f[i - 1]);
+    std::sort(gaps.begin(), gaps.end());
+    return v.set("frameMs", double(gaps[gaps.size() / 2]) / 1e4).set("longestMs", double(gaps.back()) / 1e4);
+}
+
 bool available(std::string* why) {
     if (simAdapter()) return true;
     if (hostFn("presentRegister")) return true;
@@ -227,17 +257,19 @@ Json opTap(const Json& req, int, uint64_t, std::string& err) {
     if (!g_callback) {
         g_callback = reinterpret_cast<RegisterFn>(reinterpret_cast<void*>(hostFn("presentRegister")))(onPresent, nullptr);
         if (!g_callback) return envelope("failed", "engine.frametap", "", {}, {}, {}, "ViceHook could not hook the game's presenting (ViceHook.log says why)");
+        g_beatsFrom = clock100ns();
     }
     const auto seen = reinterpret_cast<SeenFn>(reinterpret_cast<void*>(hostFn("presentSeen")));
     return envelope("dispatched", "engine.frametap", "",
                     Json::object().set("pid", double(GetCurrentProcessId())).set("framesSeen", seen ? Json(seen() != 0) : Json()).set("latest", double(g_head->latest))
                         .set("width", double(g_head->width)).set("height", double(g_head->height)).set("format", double(g_head->format))
                         .set("colourSpace", g_head->space ? Json(double(g_head->space) - 1) : Json())
-                        .set("missed", double(g_head->missed)).set("error", g_head->error[0] ? Json(std::string(g_head->error)) : Json()));
+                        .set("pace", paceOf()).set("missed", double(g_head->missed)).set("error", g_head->error[0] ? Json(std::string(g_head->error)) : Json()));
 }
 
 void tick(double) {
     if (!g_callback || !g_head) return;
+    g_frameBeats.beat(clock100ns());
     {
         std::unique_lock<std::mutex> lock(g_lock, std::try_to_lock);
         if (lock) publish();
