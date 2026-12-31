@@ -11,6 +11,7 @@
 // lists from _GET_RADAR_BLIPS_BY_CATEGORY (shared.cs). Every result is a plain buffer (cells, packed vectors): no
 // struct argument is needed.
 #include "engine/perception.h"
+#include "runtime/borrowed.h"
 #include "engine/settings.h"
 #include "engine/builds/b1794606036.h"
 
@@ -158,6 +159,19 @@ void interiorUnpin(int64_t id) {
 
 void interiorPin(int64_t id) {
     if (!id || !hasNative(kNatPinInterior)) return;
+    // Let go when whoever asked is done and the player is not in it any more (the game holds the room it draws by itself, but
+    // a pin taken away on the way in would empty it).
+    borrow("interior", hex(uint64_t(uint32_t(id))), [id](bool now) {
+        Ent me{};
+        Vec3 p{};
+        const bool there = !now && callEnt(b1794606036::nat::kPlayerPedId, nullptr, 0, &me) && me.valid();
+        const uint64_t a3[3] = {me.a, me.b, 0};
+        if (there && callVec3(b1794606036::nat::kGetEntityCoords, a3, 3, &p) && interiorAt(p).id == id) return false;
+        const auto at = std::find(g_pinnedInteriors.begin(), g_pinnedInteriors.end(), id);
+        if (at != g_pinnedInteriors.end()) g_pinnedInteriors.erase(at);
+        interiorUnpin(id);
+        return true;
+    });
     const auto had = std::find(g_pinnedInteriors.begin(), g_pinnedInteriors.end(), id);
     if (had != g_pinnedInteriors.end()) {
         g_pinnedInteriors.erase(had);
@@ -169,12 +183,13 @@ void interiorPin(int64_t id) {
     g_pinnedInteriors.push_back(id);
     while (g_pinnedInteriors.size() > kMostPinned) {
         interiorUnpin(g_pinnedInteriors.front());
+        borrowReturned("interior", hex(uint64_t(uint32_t(g_pinnedInteriors.front()))));
         g_pinnedInteriors.pop_front();
     }
 }
 
 void interiorUnpinAll() {
-    for (int64_t id : g_pinnedInteriors) interiorUnpin(id);
+    for (int64_t id : g_pinnedInteriors) { interiorUnpin(id); borrowReturned("interior", hex(uint64_t(uint32_t(id)))); }
     g_pinnedInteriors.clear();
 }
 
