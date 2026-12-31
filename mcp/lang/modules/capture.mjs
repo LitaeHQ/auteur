@@ -583,13 +583,17 @@ export function install(ctx, cap = captureHelper) {
     // "ahead of the player" faces away from the player: its front is its far side, often with a wall behind it.
     // With no angle asked for, the camera goes on the player's side of the target, looking the way the player looks
     // at it. (A picture of the player themself keeps the director's default: from the front.)
-    let angle = angleDeg;
+    // Of a thing the front is meant, which is mostly not its heading.
+    const front = focus instanceof Entity && !(focus instanceof ctx.Ped || focus instanceof ctx.Vehicle) ? await focus.front?.({ look: false }).catch(() => null) : null;
+    let angle = angleDeg === undefined ? undefined : angleDeg + (front?.turnDeg ?? 0);
     if (angle === undefined && !(focus instanceof Entity && focus.handle === 'player')) {
       try {
         const [at, heading, mine] = await Promise.all([
           Array.isArray(target) ? target : focus.pos(), focus instanceof Entity ? focus.heading() : 0, me.pos()]);
         const d = Math.hypot(mine[0] - at[0], mine[1] - at[1]);
         if (d > 0.5) angle = (((Math.atan2(-(mine[0] - at[0]), mine[1] - at[1]) * 180 / Math.PI) - heading) % 360 + 360) % 360;
+        // From where the player stands it may have no surface at all: then from its front.
+        if (d > 0.5 && front?.front === 'known' && front.bareDeg.some(b => Math.abs(((b - heading - angle) % 360 + 540) % 360 - 180) <= 45)) angle = front.turnDeg;
       } catch { /* the director's default then */ }
     }
     const seen = await look({
