@@ -6,7 +6,7 @@ import { HELPER, built } from '../capture.mjs';
 export const MAX_MB = 1024;
 const TRIES = 3;
 // { done: the answer, stop() }. onFrame(frame, of) says how far it is. A process whose decoder got stuck ends by itself
-// (endWhenStuck in cut.cpp) and the request is asked again: it hangs by chance, not by what is in the clip.
+// (watchOver in cut.cpp) and the request is asked again: it hangs by chance, not by what is in the clip.
 export function table(request, { onFrame, exe = HELPER } = {}) {
   if (exe === HELPER && !built()) throw new Error('the capture helper is not built (run capture\\build.bat)');
   let p, stopped = false;

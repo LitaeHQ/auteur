@@ -7,32 +7,37 @@ import { bareObject, fingerprints, marksOf, planFilm, stretches } from './film_p
 import { reuse, worth } from './film_reuse.mjs';
 import { GESTURES, WAYS, apart, chooseWay, compileShot, judge, pickGesture, readShot, SHOT } from './shot_plan.mjs';
 import { optionsLike } from './options.mjs';
+import { FILM, filmShots, namesIn } from './shot_film.mjs';
 import { MOUTH, sentence } from './modules/voice.mjs';
 import { gameSound, isFile, pick } from './game-sound.mjs';
 
 const SHAPE = '{ seconds, fps = 30, camera: [{ at, pos, from, target: any, rot, fov, roll, ease: name, cut }], actors: [{ who, name, start: { pos, heading }, do: [{ at, walk: point, turn: number | point, gesture: text | { dict, clip }, say: text, drive: point, lights: "on" | "off" | "auto", getIn: vehicle, getOut: true, stop: true, ... }] }], time: hour | [{ at, value: hour }], weather: name, sound: any, cues }';
+// A film of several shots: beside shots stands what holds for all of them, and what film.cut takes.
+const WHOLE = '{ shots: [{ name: text, join: name | object, title: any, ... } | { color, seconds, title }], actors, time: any, weather: any, fps: number, music: file | object | list, titles: text | object | list, subtitles: text | object | list, voice: text | object | list, sounds: file | object | list, join: name | object, size: name | [w, h] | object, fit = "bars", bars: any, fadeIn: seconds | object | false, fadeOut: seconds | object | false, grade: object, megabits: number, name: text, loudness: number | false = -16, intended: list, timeline: folder | true | false }';
 const EXAMPLE = 'const [x, y, z] = await me.pos(); const p = await spawn.ped("s_m_x_aa_officeworkermid_00", { at: [x + 4, y, z], hold: true }); const a = await p.pos(); const shot = { seconds: 5, camera: [{ at: 0, pos: [a[0] - 3, a[1] - 3, a[2] + 0.6], target: { entity: p, bone: "head" }, fov: 45 }, { at: 4.5, pos: [a[0] - 2, a[1] - 4, a[2] + 0.4], target: { entity: p, bone: "head" }, fov: 35, ease: "smooth" }], actors: [{ who: p, name: "clerk", start: { pos: a, heading: 90 }, do: [{ at: 0.5, walk: [a[0] - 2, a[1], a[2]] }, { at: 2.5, gesture: "wave hello" }, { at: 3, say: "Over here!" }] }], time: [{ at: 0, value: 17 }, { at: 4.5, value: 18.5 }] }; return await film.rehearse(shot)';
 
 export const api = [
   { name: 'film.take',
     knows: [{ name: "no crash repeats", with: ['film.shoot', 'capture.clip', 'timeline', 'journey.drive', 'Entity.push', 'world.explode'], when: "'same|'again|'twice|'cut vehicle|crowd|push|explode|'fall video|'shoot|'record",
       say: 'A car, a crash, a crowd or anything that falls never goes the same way twice, from the same start neither. What has to match between two takes is given frame by frame (keys of an actor in film.take or film.shoot, which put it in the same place each time); a crash left to the game is another crash in every take, so cut between its takes only where nobody can compare them.' }],
-    sig: `film.take(${SHAPE}, { from: any, way = "auto" | "live" | "exact" | "rehearse", final = false, sound: any, out, maxWidth, format = "jpeg" | "png", quality = 92, sheet = true, attach = true, settle = "auto", maxSettle: number, shows: text })`,
+    sig: `film.take(${SHAPE}, { from: any, way = "auto" | "live" | "exact" | "rehearse", final = false, sound: any, out, maxWidth, format = "jpeg" | "png", quality = 92, sheet = true, attach = true, settle = "auto", maxSettle: number, shows: text })  |  film.take(${WHOLE}, { from: any, again: name | [name], way: name, final: true, out: file })`,
     returns: '{ state, way, why, video, sheet, problems: [text], events: [{ at, name, happenedAt }], inPicture: [{ name, inPictureS, out, hidden }], arrivals, sound, frames, confirmed, missed?: frames the game was too slow for, gameFps, soundFrom?, apart?, again?: { filmed, of, stretches, changed, joins, tookS, wholeTakeS, why?, twice?, note? }, verdict?, dir, report, next }',
     changes: 'camera, actors, time, weather', required: ['state', 'way'],
-    tags: ['film a scene', 'film a scene where', 'make a scene', 'make a movie scene', 'shoot a scene', 'record a scene', 'cutscene', 'short film', 'one description', 'direct a scene', 'scene with dialogue', 'walks and talks', 'car drives in', 'camera move', 'live or exact', 'take', 'cinematic', 'film only the changed frames', 'film part of it again', 'retake', 'reshoot', 'fix one moment of a film', 'change a shot without filming it all again'],
-    summary: 'Film a scene from one description: the camera, who does what and when, light, weather and sound. The same object is tried in seconds with film.rehearse, recorded live with the game\'s sound, or filmed exactly, every frame confirmed. Without way Auteur chooses, and why says for what reason; final: true asks for the exact one, with the sound of a live take laid under it. '
+    tags: ['film a scene', 'film a scene where', 'several shots in one film', 'film three shots', 'film of several shots', 'make a scene', 'make a movie scene', 'shoot a scene', 'record a scene', 'cutscene', 'short film', 'one description', 'direct a scene', 'scene with dialogue', 'walks and talks', 'car drives in', 'camera move', 'live or exact', 'take', 'cinematic', 'film only the changed frames', 'film part of it again', 'retake', 'reshoot', 'fix one moment of a film', 'change a shot without filming it all again'],
+    summary: 'Film a scene from one description: the camera, who does what and when, light, weather and sound. '
+      + 'Several shots cut into one film are one description too: { actors: [{ who, name, start }], time: 18, music, titles, timeline: true, shots: [{ name: "arrival", seconds: 4, camera, actors: [{ name: "clerk", do: [...] }] }, { name: "close", ..., join: "crossfade", title: "Later" }, { color: "black", seconds: 1, title: "The end" }] }. What stands beside shots holds for all of them, and takes the options of film.cut. Each shot is filmed and the film is made and checked. Change a shot in film.shotOf(film) and film.take(it, { from: film }): only that shot is filmed again and takes its old place, in the film and in its timeline; again: "arrival" films one once more as it is. '
+      + 'The same object is tried in seconds with film.rehearse, recorded live with the game\'s sound, or filmed exactly, every frame confirmed. Without way Auteur chooses, and why says for what reason; final: true asks for the exact one, with the sound of a live take laid under it. '
       + 'After a small change, from: the exact take before films only the frames that change, joins them to the old ones and says which those were (again); a join that could be seen is not delivered: more is filmed then, or all of it. film.shotOf(take) gives the description back to change it. '
       + 'at is seconds from the first frame and means the same in all three. do takes one thing at a time: { at, walk: [x, y, z] | entity, pace: "walk" | "jog" | "run", by }, { at, turn: heading | point | entity }, { at, gesture: "wave hello" | { dict, clip }, seconds, part: "upper" | "arms" | "full" }, { at, say: "...", voice }, { at, drive: [x, y, z], speedKmh, by, rolling: true } (who is the car or its driver; somebody has to be in the driver\'s seat; straight there when the point lies ahead, else by the road: route: "straight" | "road" decides), { at, lights: "on" }, { at, getIn: vehicle, seat }, { at, getOut: true }, { at, stop: true }. by is the second they should be there: late is told. '
       + 'camera: target can be an entity or { entity, bone, offset } and is followed; from: entity makes pos how far from it (metres, world axes). Instead of do, keys: [{ at, pos, heading, bones }] places somebody frame by frame. time: hour or [{ at, value }]; weather: "RAIN" or [{ at, value, over }]; sound: [{ at, file (a path, or a sound of the game in words: "a dog barking"), on | pos, volume, loop }]; cues: [{ at, call: ["NATIVE", ...] }]. The game\'s own signs (stars, texts, the small map) are not in the pictures; hud: true keeps them. start is where they begin in every take; afterwards everybody is put back there. problems names what goes wrong and when: somebody out of the picture, behind something, late, a camera in a wall. shows: a sentence the film should show: verdict says what of it is right, what is wrong, where in the picture and what repairs it.',
     example: EXAMPLE.replace('film.rehearse(shot)', 'film.take(shot)') },
-  { name: 'film.rehearse', sig: 'film.rehearse(shot)', returns: 'as film.take, with a small video, a contact sheet and fits: { way, why }', changes: 'camera, actors, time, weather', required: ['state', 'way'],
+  { name: 'film.rehearse', sig: `film.rehearse(shot)  |  film.rehearse(${WHOLE})`, returns: 'as film.take, with a small video, a contact sheet and fits: { way, why }; of several shots: shots: [{ name, state, problems, fits, video, sheet }]', changes: 'camera, actors, time, weather', required: ['state', 'way'],
     tags: ['rehearse', 'try a scene', 'preview a shot', 'quick look', 'dry run', 'before filming', 'test a shot'],
     summary: 'Play the description of film.take once at its own speed, small and quick, and tell what would go wrong in the real take: who is out of the picture or behind something and when, who comes too late, where the camera goes through a wall, which cue failed. fits says whether live or exact suits the shot. Then give the same object to film.take.', example: EXAMPLE },
   { name: 'film.plan', sig: 'film.plan(shot)', returns: '{ state, way, why, frames, seconds, events: [{ at, frame, name }], warnings }', tags: ['check a shot', 'which way', 'live or frame by frame', 'plan a scene'],
     summary: 'Read a description for film.take without playing it: is it right, when does what happen (second and frame), which way fits and why, and what cannot be in time by the distances.', example: 'const a = await me.pos(); return await film.plan({ seconds: 2, camera: [{ at: 0, pos: [a[0] + 3, a[1], a[2] + 1], target: me }, { at: 1.9, pos: [a[0], a[1] + 3, a[2] + 1], target: me }] })' },
-  { name: 'film.shotOf', sig: 'film.shotOf(take)', returns: 'the description, as film.take takes it', tags: ['same shot again', 'description of a take', 'get the shot back', 'change a shot', 'edit a scene that was filmed'],
-    summary: 'The description a take was filmed from, with its people and cars, to change one thing in it and film that: in another script the object is gone, and one worked out anew from where everybody stands now differs a little in every frame. The people and cars have to be in the game still.', example: 'const t = (await film.takes()).takes.find(t => t.way === "exact" && t.described); if (!t) return "nothing filmed exactly yet"; const shot = await film.shotOf(t); return (await film.changed(t, shot)).count' },
+  { name: 'film.shotOf', sig: 'film.shotOf(take, { name: entity })', returns: 'the description, as film.take takes it', tags: ['same shot again', 'description of a take', 'get the shot back', 'change a shot', 'edit a scene that was filmed'],
+    summary: 'The description a take was filmed from, with its people and cars, to change one thing in it and film that: in another script the object is gone, and one worked out anew from where everybody stands now differs a little in every frame. People and cars that are not in the game any more are given by the name they have in it: film.shotOf(film, { clerk, car }), and only what you change after that is filmed again.', example: 'const t = (await film.takes()).takes.find(t => t.way === "exact" && t.described); if (!t) return "nothing filmed exactly yet"; const shot = await film.shotOf(t); return (await film.changed(t, shot)).count' },
   { name: 'film.changed', sig: 'film.changed(take, shot)', returns: '{ frames, changed: [[first, last]], count, same, again?: { frames, whole, why?, wholeTakeS, aboutS, note? } }', tags: ['which frames changed', 'fingerprint', 'what to film again', 'edit a shot'],
     summary: 'Which frames of a take a changed description touches: every frame of a report has a mark over all that decides its picture (camera, actors, light, cues so far, how the scene begins). Another camera move marks only the frames it moves in; where people act by themselves, a changed action marks everything after it. again says how many frames film.take(shot, { from: take }) would film for it, about how long that takes, why when it would be all of them, and in note when it saves too little to be worth it.', example: 'const t = (await film.takes()).takes[0]; const a = await me.pos(); return t ? await film.changed(t.dir, { seconds: 1, camera: { pos: [a[0] + 3, a[1], a[2] + 1], target: a } }) : "nothing filmed yet"' },
 ];
@@ -123,12 +128,18 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail, ready }) {
   // ---- What a take is known by later -------------------------------------------------------------
   // The description as it can be written down, and back: an entity by its handle, which holds as long as the game runs.
   const packed = v => (v instanceof Entity || (v && typeof v === 'object' && typeof v.handle === 'string' && !Array.isArray(v)) ? { $entity: v.handle } : Array.isArray(v) ? v.map(packed) : bareObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, packed(x)])) : v);
-  const unpacked = async v => {
-    if (Array.isArray(v)) return Promise.all(v.map(unpacked));
+  // who: { name: entity }, somebody else for who is gone.
+  const unpacked = async (desc, who = {}) => {
+    const names = namesIn(desc), other = Object.keys(who).filter(n => ![...names.values()].includes(n));
+    if (other.length) fail('film.shotOf', `nobody in it is called ${other.join(', ')}: ${[...new Set(names.values())].join(', ') || 'no name is given'}`);
+    return unpack(desc, h => who[names.get(h)], names);
+  };
+  const unpack = async (v, instead, names) => {
+    if (Array.isArray(v)) return Promise.all(v.map(x => unpack(x, instead, names)));
     if (!v || typeof v !== 'object') return v;
-    if (typeof v.$entity !== 'string') return Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await unpacked(x)])));
-    const e = await globals.entity(v.$entity).catch(() => null);
-    return e ?? fail('film.shotOf', `somebody of that shot (${v.$entity}) is not in the game any more`);
+    if (typeof v.$entity !== 'string') return Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await unpack(x, instead, names)])));
+    const e = instead(v.$entity) ?? await globals.entity(v.$entity).catch(() => null);
+    return e ?? fail('film.shotOf', `${names.get(v.$entity) ?? `somebody (${v.$entity})`} is not in the game any more: put somebody there and give them, film.shotOf(take, { ${names.get(v.$entity) ?? 'name'}: entity })`);
   };
   const quiet = p => Promise.resolve(p).catch(() => null);
   // What everybody wears and how a car is painted decides the picture and is in no description.
@@ -394,19 +405,28 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail, ready }) {
     return { ...save(res, { rows, cueRows, marks, scenes, sounds, known }), ...(over ? { filmedAgain, joins, tints } : {}) };
   }
 
-  return {
-    take: optionsLike(take, SHOT),
-    rehearse: optionsLike((desc, opts = {}) => take(desc, { ...opts, way: 'rehearse' }), SHOT),
-    plan: optionsLike(async desc => {
+  const one = {
+    take,
+    rehearse: (desc, opts = {}) => take(desc, { ...opts, way: 'rehearse' }),
+    async plan(desc) {
       const c = await compile(desc, { make: false }), fit = chooseWay(c.shot, { hasSound: c.hasSound, gameFps: lastFps });
       return { state: 'valid', ...fit, frames: c.plan.count, fps: c.plan.fps, seconds: c.plan.seconds, events: c.events.map(e => ({ at: e.at, frame: Math.min(c.plan.count - 1, Math.ceil(e.at * c.plan.fps - 1e-6)), name: e.name })), warnings: [...c.warnings, ...c.plan.warnings] };
-    }, SHOT),
-    async shotOf(what) {
+    },
+  };
+  // A description with shots is a film of several: each is filmed as if it stood alone, and they are cut together.
+  const several = filmShots(ctx, { cap, json, fail, one, packed, unpacked }), ALL = [...new Set([...SHOT, ...FILM])];
+  const either = name => optionsLike((desc, ...more) => (several.many(desc) ? several : one)[name](desc, ...more), ALL);
+  return {
+    take: either('take'), rehearse: either('rehearse'), plan: either('plan'),
+    async shotOf(what, who) {
+      const whole = await several.shotOf(what, who);
+      if (whole) return whole;
       const dir = path.resolve(String(what?.dir ?? what)), had = json(path.join(dir, 'report.json'));
       if (!had?.desc) fail('film.shotOf', `there is no take with a description in ${dir}`);
-      return unpacked(had.desc);
+      return unpacked(had.desc, who);
     },
     async changed(what, desc) {
+      if (several.many(desc)) return several.changed(what, desc);
       const c = await compile(desc), { now, had, plan, exact: can } = await against(what, c, 'film.changed'), old = had.marks ?? had.all.map(r => r.mark), n = Math.max(now.marks.length, old.length), diff = Array.from({ length: n }, (_, i) => i).filter(i => now.marks[i] !== old[i]);
       const film = plan.film.reduce((k, [a, b]) => k + b - a + 1, 0);
       return { frames: now.marks.length, changed: stretches(diff), count: diff.length, same: n - diff.length, ...(can ? { again: { frames: film, whole: plan.whole, ...(plan.why ? { why: plan.why } : {}), ...(had.wholeS ? { wholeTakeS: had.wholeS } : {}), ...worth(plan, now.marks.length, had.wholeS) } } : {}) };
