@@ -66,6 +66,8 @@ cmd /c tools\sim\build.bat                 # after addon\build.bat: it takes the
 node tools\check\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
 node tools\check\check-errors.mjs                # about 120 typical wrong scripts, and every everyday call with wrong values: each works, or its error has a call that runs
 node tools\check\check-options.mjs               # every option of every everyday call with wrong values: refused before the game is asked (no game, 4 s)
+node tools\check\check-judged.mjs --tests         # the planning calls, each made again with every value wrong: refused or said (no game, 15 min; --only names: a minute)
+node tools\check\check-names.mjs --checks         # a wrong model, clip or weapon is refused and the nearest names are said (simulator, 5 min)
 node tools\check\check-errors.mjs --texts        # every error text in the source; --game: the few that only the game can show
 node tools\check\verify.mjs --sim               # the language checks (core and every module's), stress tests, coverage of the reference
 node tools\check\verify.mjs --sim --only garage,timeline   # only checks whose name holds one of these words

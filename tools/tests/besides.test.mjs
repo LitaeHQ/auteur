@@ -41,6 +41,16 @@ test('harm that comes a while after the call is told at the end', { skip }, asyn
   assert.ok((await late).ok);
 });
 
+test('others who are hurt or lose their seat are told, and not when that was asked for (switched on)', { skip }, async () => {
+  process.env.AUTEUR_OTHERS = '1';
+  try {
+    assert.equal(await also('const p = await me.pos(), a = await spawn.ped("a_m_x_aa_daywear_casual_mixed_mid_00", { at: [p[0] + 30, p[1], p[2]] }); await a.name("ann-others");'), '');
+    assert.equal(await also('await (await entity("ann-others")).setHealth(150);'), '');
+    assert.match(await also('const p = await (await entity("ann-others")).pos(); await world.explode(p); await sleep(500);'), /(?:dead or wrecked|hurt or damaged) since the script began: .*"ann-others"/);
+    assert.equal(await also('await (await entity("ann-others")).delete()'), '');
+  } finally { delete process.env.AUTEUR_OTHERS; }
+});
+
 test('a script that only asks, moves the player as asked or removes what it made has nothing to add', { skip }, async () => {
   assert.equal(await also('return [await me.pos(), (await world.peds(30)).length]'), '');
   assert.equal(await also('const p = await me.pos(); await me.teleport([p[0] + 50, p[1]])'), '');

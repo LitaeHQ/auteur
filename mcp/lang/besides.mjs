@@ -73,7 +73,10 @@ export class Besides {
   #hurt(by, was, now) { if (now.health < was.health - 1 && now.health > 0) this.say(by, `the player is hurt: health ${was.health} -> ${now.health}`); }
   // Everybody the script may touch without a word of it: what Auteur made, and the people and vehicles near the player.
   async #around(params) {
-    const r = await this.engine.bridge.request('entity.around', params, { timeout: 4000 });
+    // Not seen in the game yet, only in the simulator: off until a game turn has shown it (AUTEUR_OTHERS=1 turns it on). Without
+    // it only what was made and is gone is told: entity.find says nothing of health, seats or speed.
+    const r = process.env.AUTEUR_OTHERS === '1' ? await this.engine.bridge.request('entity.around', params, { timeout: 4000 })
+      : await this.engine.bridge.request('entity.find', { owner: 'auteur', sort: 'newest', limit: 200 }, { timeout: 4000 });
     return new Map((r?.value?.entities ?? []).map(e => [e.handle, e]));
   }
   #called(e) { return e.name ? `"${e.name}"` : `${this.names.model(e.model) ?? e.kind} (${e.id ?? e.handle})`; }
@@ -98,7 +101,7 @@ export class Besides {
     await this.first;
     if (!this.before || !this.on) return;
     const now = await this.#look().catch(() => null), was = this.before;
-    if (calls.some(c => /^(?:spawn|prefab)\b/.test(c))) this.#know(await this.#around({ radius: 0 }).catch(() => new Map()));
+    if (process.env.AUTEUR_OTHERS === '1' && calls.some(c => /^(?:spawn|prefab)\b/.test(c))) this.#know(await this.#around({ radius: 0 }).catch(() => new Map()));
     if (!now) return;
     this.before = now;
     if (now.who !== was.who) return;  // another character: the addon says so

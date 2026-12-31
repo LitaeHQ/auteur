@@ -35,7 +35,7 @@ export const api=[
     example:demo+'return cameraEditorial.reframeLocal(p,{windows:[{shot:"reveal",format:"portrait",keys:[{frame:0,deltaUV:[.01,0]},{frame:12,deltaUV:[0,0]}]}]})',
     summary:'Offline. Apply only explicit per-format source-UV crop offsets inside authorized native windows; hold the exact original path outside, do not move master or cuts, and recheck all continuous protected corners and actual proxy pixels before returning a fresh camera-edit receipt.'},
   {name:'cameraEditorial.handoff',sig:'cameraEditorial.handoff(original)',
-    returns:'{format:"auteur.camera-editorial/1",packageKey,clock,formats,shots,edit,turnover,visualConfirmed:null}',
+    returns:'{format:"auteur.camera-editorial/1",packageKey,handoffKey,clock,formats,shots,edit,turnover,visualConfirmed:null}',
     required:['format','packageKey','edit','turnover','visualConfirmed'],tags,
     example:demo+'return cameraEditorial.handoff(p)',
     summary:'Offline. Produce portable same-source-clock edit metadata and explicitly missing-media editorial turnover. Does not link proxy images as footage or certify an actual cut.'},
@@ -64,6 +64,9 @@ const nm=x=>typeof x==='string'&&/^[a-z][a-z0-9_-]{0,24}$/i.test(x)&&!(x in Obje
 const rad=Math.PI/180,edge=1e-8,MAX_TILES=1000,MAX_REPAIR_GEOMETRY=960,MAX_REPAIR_PATHS=48,nano=n=>Math.round(n*1e9)||0,micro=n=>Math.round(n*1e6)||0,
   sub=(a,b)=>a.map((v,i)=>v-b[i]),mag=x=>Math.hypot(...x),mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),
   cross=(a,b)=>a[0]*b[1]-a[1]*b[0],digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const inOrder=x=>x===null||typeof x!=='object'?x:Array.isArray(x)?x.map(inOrder):Object.fromEntries(Object.keys(x).sort().map(k=>[k,inOrder(x[k])]));
+// Of everything in a handoff but the key itself, in whatever order its fields come back from a file.
+export const handoffKeyOf=({handoffKey:_,...rest})=>digest(inOrder(JSON.parse(JSON.stringify(rest))));
 function worldPos(keys,t){
   if(keys.length===1)return keys[0].pos;
   const i=keys.findIndex(x=>x.frame>=t);
@@ -657,8 +660,10 @@ export function install({GtaError,globals,s}) {
   }
   function handoff(p) {
     const z=original(p);
-    return structuredClone({...flags,...z.portable,packageKey:z.buildKey,
+    const whole=structuredClone({...flags,...z.portable,packageKey:z.buildKey,
       proofScope:'Authored frame coordinates and conditional model proof only; editorial turnover contains missing media placeholders.'});
+    // Whoever takes it in (reviewPress.fromCamera) sees by this whether anything in it was changed on the way.
+    return {...whole,handoffKey:handoffKeyOf(whole)};
   }
   function shot(p,id) {
     const z=original(p),k=z.selected.find(k=>k.beat.id===id);need(k,'unknown selected shot');

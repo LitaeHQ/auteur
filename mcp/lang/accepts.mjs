@@ -361,6 +361,7 @@ function whereWrong(fn, key, args, ctx) {
   }
   return empty;
 }
+const answered = a => !!a && typeof a === 'object' && Object.entries(a).some(([k, v]) => v === null && /(?:Confirmed|Verified|Verdict|Clearance|^visibility)$/.test(k));
 // Makes the call of a planning tool. ctx: { note(text), shown(value), Err }.
 export function judged(fn, key, args, make, ctx) {
   if (isCore(key) || !args.length) return make(args);
@@ -374,7 +375,9 @@ export function judged(fn, key, args, make, ctx) {
   };
   const told = v => {
     const at = [];
-    for (const [i, a] of args.entries()) if (!sealed(a)) for (const [path, x] of within(a)) if (x === null) at.push(spot(path, i));
+    // What another planning call answered says with null what nobody has seen yet (visualConfirmed: null), and a bone without a
+    // parent is the root: those are values, and handing them on is what they are for.
+    for (const [i, a] of args.entries()) if (!sealed(a) && !answered(a)) for (const [path, x] of within(a)) if (x === null && path.at(-1) !== 'parent') at.push(spot(path, i));
     if (at.length) ctx.note(`${key}: ${at.slice(0, 3).join(', ')}${at.length > 3 ? ` and ${at.length - 3} more` : ''} ${at.length > 1 ? 'were' : 'was'} given as null, and counted as not given.`);
     return v;
   };

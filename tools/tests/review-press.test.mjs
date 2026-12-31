@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { install } from '../../mcp/lang/modules/review_press.mjs';
+import { handoffKeyOf } from '../../mcp/lang/modules/camera_editorial.mjs';
 import { packDeliveryBag } from '../post/pack-delivery-bag.mjs';
 import { reopenReviewDesk } from '../post/reopen-review-bag.mjs';
 import { sameData } from '../lib/same-data.mjs';
@@ -344,6 +345,8 @@ test('camera-native shot aliases share one BT.709 delivery plate, with separatel
   const refuse=run(dir,blocked,'occluded-caption.tar');
   assert.equal(refuse.status,1);assert.match(refuse.stderr,/captions do not fit/);assert.ok(!existsSync(join(dir,'occluded-caption.tar')));
   const wrongRaster=structuredClone(spec);wrongRaster.camera.formats[0].raster=[158,120];
+  assert.match(run(dir,wrongRaster,'wrong-raster.tar').stderr,/handoff was changed after/);
+  wrongRaster.camera.handoffKey=handoffKeyOf(wrongRaster.camera);
   const noRaster=run(dir,wrongRaster,'wrong-raster.tar');
   assert.equal(noRaster.status,1);assert.match(noRaster.stderr,/selected camera deliverable raster/);
 });

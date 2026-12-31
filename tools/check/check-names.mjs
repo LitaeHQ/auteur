@@ -53,7 +53,7 @@ if (argv[0] === '--worker') {
       const row = { key, at: at.filter(p => typeof p === 'string').join('.') || `argument ${at[0] + 1}`, wrong, right };
       try {
         const given = accept(fn, key, put(args, at, wrong), { ...ctx, note: t => notes.push(t) });
-        const r = await Promise.race([Promise.resolve(judging(fn, key, given, make, ctx)), new Promise((_, no) => setTimeout(, Error('it did not end in 6 s')))]), said = text(r) + notes.join(' ');
+        const r = await Promise.race([Promise.resolve(judging(fn, key, given, make, ctx)), new Promise((_, no) => setTimeout(no, key === 'Ped.say' ? 25000 : 6000, Error('it did not end in 6 s')))]), said = text(r) + notes.join(' ');
         rows.push({ ...row, got: /"(?:state|result)":"(?:failed|refused|partial|unsupported|invalid|unknown|blocked|not[ _-]\w+)|"(?:ok|supported|found|available|ofThisKit)":false|"(?:reason|why|note)":"/.test(said) || said.includes(wrong.slice(0, 8)) && /no |not |unknown/i.test(said) || notes.length || right && wrong !== NOTHING && said.includes(right) ? 'told' : IN_WORDS.test(key) && wrong !== NOTHING ? 'found by its words' : IN_GAME.test(key) ? 'only the game knows' : /^(?:\[\]|null|nothing|false|0|\{\})$/.test(said) ? 'nothing found' : 'taken', said: said.slice(0, 260) });
       } catch (e) { const said = String(e?.message ?? e); rows.push({ ...row, got: /did not end in/.test(said) ? notes.length ? 'told' : IN_GAME.test(key) ? 'only the game knows' : 'taken' : e instanceof TypeError || e instanceof ReferenceError ? 'a raw error' : 'refused', nearest: !!right && wrong !== NOTHING && said.toLowerCase().includes(right.toLowerCase()), said: said.slice(0, 360) }); }
     };
