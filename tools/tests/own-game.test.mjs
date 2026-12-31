@@ -148,7 +148,7 @@ for (const shell of ['powershell', 'pwsh']) test(`a game of its own is made read
   assert.deepEqual([hashes(launcher), hashes(home)], before);
 });
 
-// A game that has just been stopped is listed by Windows for a while without a start time. Taken for the user's, it kept the next one from starting.
+// A game that has just been stopped is listed by Windows for a while and PowerShell 7 does not find it by its number. Taken for the user's, it kept the next one from starting.
 for (const shell of ['powershell', 'pwsh']) test(`a lane's game that is still closing is the lane's, and another program under an old number is not (${shell})`, { skip: process.platform !== 'win32' || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0'], { windowsHide: true }).status !== 0 }, () => {
   // Process 0 is always there and never tells when it began.
   const script = put(dir, 'seen.ps1', `param([string]$Script, [string]$Dir)
@@ -163,7 +163,31 @@ Set-Content -LiteralPath $file -Value '0 639343451951090766', "$PID 639343451951
 "running: $(@(Get-Seen 1 | ForEach-Object Id) -join ',')"
 Set-Content -LiteralPath $file -Value "$PID $($me.StartTime.Ticks)"
 "itself: $(@(Get-Seen 1 | ForEach-Object Id) -join ',')" -replace "$PID", 'yes'
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class Held {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct SI { public int cb; public string a,b,c; public int d,e,f,g,h,i,j,k; public short l,m; public IntPtr n,o,p,q; }
+  [StructLayout(LayoutKind.Sequential)] public struct PI { public IntPtr p,t; public int pid,tid; }
+  [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessW(string app, string cmd, IntPtr a, IntPtr b, bool i, uint fl, IntPtr env, string dir, ref SI si, out PI pi);
+  [DllImport("kernel32")] static extern bool TerminateProcess(IntPtr h, uint c);
+  [DllImport("kernel32")] static extern bool WaitForDebugEvent(byte[] ev, uint ms);
+  [DllImport("kernel32")] static extern bool ContinueDebugEvent(int pid, int tid, uint st);
+  static PI pi;
+  // A hidden process, ended while its debugger does not let it go: it stays listed as one that is closing.
+  public static int Start(string exe, string args) { var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI)); if (!CreateProcessW(exe, "x " + args, IntPtr.Zero, IntPtr.Zero, false, 0x08000002, IntPtr.Zero, null, ref si, out pi)) throw new System.ComponentModel.Win32Exception(); Pump(false); return pi.pid; }
+  static void Pump(bool end) { var ev = new byte[256]; while (WaitForDebugEvent(ev, 1500)) { int code = BitConverter.ToInt32(ev, 0); if (code == 5 && !end) return; ContinueDebugEvent(BitConverter.ToInt32(ev,4), BitConverter.ToInt32(ev,8), 0x00010002); if (code == 5) return; } }
+  public static void End() { TerminateProcess(pi.p, 1); System.Threading.Thread.Sleep(500); }
+  public static void Free() { Pump(true); }
+}
+"@
+$id = [Held]::Start("$env:SystemRoot\\System32\\PING.EXE", '-n 60 127.0.0.1')
+try {
+    Set-Content -LiteralPath $file -Value "$id $((Get-Process -Id $id).StartTime.Ticks)"
+    [Held]::End()
+    "ended, closing: $(@(Get-Seen 1 -Closing | ForEach-Object Id) -join ',')" -replace "$id", 'yes'
+    "ended, running: $(@(Get-Seen 1 | ForEach-Object Id) -join ',')"
+} finally { [Held]::End(); [Held]::Free() }
 `);
   const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, path.join(ROOT, 'tools/game.ps1'), dir], { encoding: 'utf8', windowsHide: true });
-  assert.deepEqual(r.stdout.trim().split(/\r?\n/).map(l => l.trim()), ['noted: 1', 'closing: 0', 'running:', 'itself: yes'], r.stdout + r.stderr);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/).map(l => l.trim()), ['noted: 1', 'closing: 0', 'running:', 'itself: yes', 'ended, closing: yes', 'ended, running:'], r.stdout + r.stderr);
 });

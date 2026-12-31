@@ -198,6 +198,9 @@ Ped.magazine | G rounds total
 Ped.magazine | R $ : without a value it reads
 fx.play | A $ at on bone offset scale seconds every colour alpha rot : an effect in the air; that it runs is read
 fx.stop | A $ now : ends an effect
+lamp.on | A $ from distance brightness colour reach seconds stay : a light drawn in every frame until it is let go; lamp.list tells which are drawn, their light has no record in the game
+lamp.set | A $ brightness colour reach seconds on : how that light is drawn from now on
+lamp.off | A $ : ends a light
 Ped.mood | A seconds body force : how long, with the body or without, and over which other mood
 Ped.expression | A $ seconds over : a face pulled for a moment; the clip on the face is read
 Ped.holdFace | A $ clip phase speed loop jaw eyelid brows smile eyes look rest fade time step : a face held until it is let go; the values the game makes the face of are read a frame later

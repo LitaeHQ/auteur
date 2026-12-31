@@ -145,6 +145,22 @@ agree. `value.layout` names this assumption.
 or when only the drawable box was read. It is `failed` when no bounds could be read. The simulator has no geometry,
 so there the operation answers `unsupported`.
 
+## What is borrowed from the game
+
+A streaming focus, a loaded place, a pinned interior, a script camera, a requested model or dictionary, an anim scene: the
+game keeps each until it is told otherwise, and one left behind can stop the rest of the world from loading. The addon
+writes down every one a client takes (`addon/src/runtime/borrowed.cpp`) and gives it back when its owner is over. The
+owner is the script that asked, a job, or the connection when no script is named. A thing two owners hold goes back with
+the last of them. One still in use (a scene that plays, an interior the player stands in) follows when it no longer is.
+
+| Operation | Fields | Result |
+|---|---|---|
+| any | `by` | The mark of the script that asks. What the request takes from the game belongs to that script. |
+| `borrowed.over` | `by` | The script is over: `returned` (how many went back), `inUse` (what follows later) |
+| `borrowed.list` | | `borrowed: [{ what, key, ageS, ownerOver, script, client }]`, `count`, `returned` |
+
+`hello` answers `borrowed: true` when the addon keeps this list. A dropped connection counts as the end of all its scripts.
+
 ## Anim scenes and engine methods
 
 Engine type methods do not pass through the native table. The addon finds a method from the object's
@@ -155,7 +171,7 @@ type record and calls its handler with the object as `this`, under the same faul
 |---|---|---|
 | `object.methods` | `objectId` or `address`, or a type with no live object: `type` (a `script.types` token) or `record` (a `0x` record address) | `typeToken`, `count`, `methods: [{ slot, hash, token, argCells, resultCells, kinds, handlerRva }]`; `record` too when listed by type |
 | `call` with `method` | `method` (name, `0x` hash or `slot:N`), `this` (`{ objectId }`, `0x` address or `$step.cell`), `args` (cells) | `{ cells, method }`. Works inside batches and jobs. |
-| `animscene.create` | `scene`, `flags` | A pinned `objectId` (`scene:N`) |
+| `animscene.create` | `scene`, `flags` | A pinned `objectId` (`scene:N`). It goes back by itself when its script is over ([what is borrowed](#what-is-borrowed-from-the-game)) |
 | `animscene.bind` | `objectId`, `role`, `ped` or `entity`, `flags`, `remove` | `SetEntity` or `RemoveEntity`, then `GetPed` readback. Verified when it matches. |
 | `animscene.start` | `objectId`, `reset`, `timeoutMs` | Async. Load if needed, wait for `IsLoaded`, `Start`, then check `IsRunning`. Needs a pinned `objectId`: a raw address is refused, because the wait re-resolves the scene every frame and the GC moves objects. |
 | `animscene.stop` | `objectId`, `mode` | `Abort`, then `IsRunning` |

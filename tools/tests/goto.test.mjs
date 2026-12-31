@@ -9,7 +9,7 @@ import { Engine } from '../../mcp/lang/engine.mjs';
 import { Natives } from '../../mcp/natives.mjs';
 
 // me.goto against a game that answers as told: what it asks world.teleport for, and what it makes of the answer.
-function world({ records = {}, lands = [], simulator = false, way = null, doors = [], spots = { spots: [] }, wet = () => false, layers = [], inRoom = false } = {}) {
+function world({ records = {}, lands = [], simulator = false, way = null, doors = [], spots = { spots: [] }, wet = () => false, layers = [], inRoom = false, sky = () => 0 } = {}) {
   class Entity { constructor(h) { this.handle = h; } async exists() { return true; } }
   class Ped extends Entity {} class Vehicle extends Entity {}
   const asked = [], native = [], at = { pos: [0, 0, 1], heading: 90 }, E = { resolve: async (_, n) => { if (!records[n]) throw new Error('no such place'); return records[n]; }, know: async () => ({ all: () => Object.values(records) }) };
@@ -19,6 +19,7 @@ function world({ records = {}, lands = [], simulator = false, way = null, doors 
   const ctx = { E, s: { h: { game_build: 7, instance: 'a', simulator } }, Entity, Ped, Vehicle, me, GtaError: Error, vec: p => p, round: (v, n = 0) => Math.round(v * 10 ** n) / 10 ** n, sleep: async () => {}, op: async (n, q) => (n === 'world.stroll' ? { way: q.to || doors.some(d => d.isOpen) ? { to: 'outdoors', by: 'probes', lengthM: 6 } : null, path: [] } : spots), calls: async l => l.map(() => null),
     call1: async (n, ...a) => { native.push([n, ...a]); if (n === 'IS_ENTITY_IN_WATER') return wet(at.pos); if (n === 'GET_INTERIOR_FROM_ENTITY') return inRoom ? 5 : 0; return n === 'IS_IPL_ACTIVE_HASH' ? native.filter(x => x[0] === 'REQUEST_IPL_HASH').length > native.filter(x => x[0] === 'REMOVE_IPL_HASH').length : null; }, until: async () => {}, handleOf: async e => e.handle, wayOut: async () => ({ way: doors.some(d => d.isOpen) ? { to: 'road', lengthM: 9 } : way, refused: 0 }),
     globals: { game: { jobs: async () => [] }, world: { surfaces: async () => ({ layers }), doors: async (_, o) => { assert.equal(o.open, false); return doors.map(d => new Proxy(d, { get: (t, k) => { if (!['name', 'id', 'pos', 'open', 'release'].includes(k)) throw new Error(`a Door has no ${String(k)}`); return t[k]; } })); }, path: async () => ({ points: [], lengthM: 3 }), interior: async () => ({ interior: { ready: true } }) } } };
+  ctx.req = async (n, q) => ({ ok: true, value: { hit: true, pos: [q.from[0], q.from[1], sky(q.from)] } });
   return { goto: install(ctx).into.Player.goto, asked, native, at };
 }
 
@@ -48,13 +49,13 @@ test('a part of the map that is off is on for the visit and off after it', async
   const r = await w.goto('yacht'); assert.equal(r.mapPart.name, 'p'); assert.ok(!w.native.some(n => n[0] === 'REMOVE_IPL_HASH'));
   await w.goto([5000, 0]); assert.deepEqual(w.native.find(n => n[0] === 'REMOVE_IPL_HASH'), ['REMOVE_IPL_HASH', '0x5']);
 });
-test('behind a place is through it from its entrance, outdoors', async () => {
-  const w = world({ records: { diner: { kind: 'place', name: 'Diner', coords: [0, 10, 0], entrance: [0, 20, 0], streetSide: [0, 23, 0] } }, lands: [{}] });
-  const no = await w.goto('diner', { arrive: 'behind' }); assert.deepEqual(w.asked.at(-1)[0], [0, -5, 0]); assert.equal(w.asked.at(-1)[1].openSky, true); assert.equal(no.state, 'verified');
-  // Of the spots found only one on the far side will do: a roof is not asked for, and beside the door is not behind.
-  const v = world({ records: { diner: { kind: 'place', name: 'Diner', coords: [0, 10, 0], entrance: [0, 20, 0], streetSide: [0, 23, 0] } }, lands: [{}], spots: { spots: [{ pos: [9, 15, 0] }, { pos: [3, -9, 0] }] } }), r = await v.goto('diner', { arrive: 'behind' });
-  assert.deepEqual(v.asked.map(a => a[0]), [[0, -5, 4], [3, -9, 0]]); assert.equal(r.state, 'verified'); assert.equal(r.offM, 5);
-  const front = await world({ records: { diner: { kind: 'place', name: 'Diner', coords: [0, 10, 0], entrance: [0, 20, 0], streetSide: [0, 23, 0] } }, lands: [{ pos: [0, 25, 1] }] }).goto('diner', { arrive: 'behind' });
+test('behind a place is past its measured depth from its entrance, outdoors', async () => {
+  // The building stands from 1 to 30 m behind the door; its own point, as for most places, lies at the door.
+  const records = () => ({ diner: { kind: 'place', name: 'Diner', coords: [0, 19, 0], entrance: [0, 20, 0], streetSide: [0, 23, 0] } }), sky = p => (p[1] < 19 && p[1] > -10 ? 9 : 0);
+  // Of the spots found only one past it will do: beside the door is not behind.
+  const v = world({ records: records(), sky, lands: [{}], spots: { spots: [{ pos: [9, 15, 0] }, { pos: [3, -14, 0] }] } }), r = await v.goto('diner', { arrive: 'behind' });
+  assert.deepEqual(v.asked.at(-1)[0], [3, -14, 0]); assert.equal(v.asked.at(-1)[1].openSky, true); assert.equal(r.state, 'verified'); assert.ok(r.offM < 5, `${r.offM} m from the point behind it`);
+  const front = await world({ records: records(), sky, lands: [{ pos: [0, 25, 1] }] }).goto('diner', { arrive: 'behind' });
   assert.equal(front.state, 'partial'); assert.match(front.warnings.join(), /not behind it/);
 });
 test('the seeded points are the same each time', { skip: !fs.existsSync(new URL('../../mcp/knowledge/data/instances.bin', import.meta.url)) && 'needs the local map data' }, async () => {

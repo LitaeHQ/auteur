@@ -20,6 +20,7 @@ export const api = [
 const ARRIVE = ['auto', 'entrance', 'inside', 'street', 'ground', 'roof', 'under', 'behind', 'nearest', 'water', 'aboard'];
 // How far from the point a good spot may lie before it is another place: in a room and on a roof less than in the open.
 const REACH = { inside: 14, roof: 60, under: 160, nearest: 45, street: 80, ground: 80, auto: 80 };
+const LOOK_MS = 6000;   // for the way out, once the player stands there
 const FAR = { inside: 8, roof: 20, under: 35 };   // further than this is said, and "partial"
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const doorWay = o => `a ${o.locked ? 'locked ' : ''}door, opened for the visit`;
@@ -32,7 +33,7 @@ const SORTS = [
 ];
 
 export function install(ctx) {
-  const { E, s, Entity, Ped, Vehicle, vec, GtaError, round, me, sleep, op, calls, call1, globals, until, handleOf } = ctx;
+  const { E, s, req, Entity, Ped, Vehicle, vec, GtaError, round, me, sleep, op, calls, call1, globals, until, handleOf } = ctx;
   const teleport = (p, o) => me.teleport(p, o);
   // Kept between scripts, for this game: where one came from, and what was switched on for the visit.
   const game = () => String(s.h?.instance ?? s.h?.pid ?? s.h?.game_build ?? '');
@@ -84,11 +85,9 @@ export function install(ctx) {
       // The side away from the street: through the building from its entrance, as far again as its middle lies, and out.
       const door = points.find(p => p.kind === 'entrance')?.pos, side = points.find(p => p.kind === 'street')?.pos, d = door && side ? [side[0] - door[0], side[1] - door[1]] : door && own && flat(door, own) > 4 ? [door[0] - own[0], door[1] - own[1]] : null, m = d && Math.hypot(...d);
       if (!m || !own) throw new GtaError(`"${rec.name}" has no entrance on file that tells its front, so its back is not known. me.goto("${rec.name}", { arrive: "street" }), or me.goto([x, y]) with the point you mean.`);
-      const n = [d[0] / m, d[1] / m], deep = Math.max(4, (door[0] - own[0]) * n[0] + (door[1] - own[1]) * n[1]), k = 2 * deep + 5;
-      // Behind is the far side of its middle from the entrance; where the two lie close together, past the door by its depth.
-      const w = [door[0] - own[0], door[1] - own[1]], far = Math.hypot(...w) > 4;
-      const behind = p => (far ? (p[0] - own[0]) * w[0] + (p[1] - own[1]) * w[1] < 0 : (p[0] - door[0]) * n[0] + (p[1] - door[1]) * n[1] < -deep);
-      return { ...base, openSky: true, behind, target: [door[0] - n[0] * k, door[1] - n[1] * k, door[2]], layer: 'nearest', arrivedBy: `behind it: ${round(k, 0)} m through the building from its entrance, outdoors` };
+      // How deep the building is, no file says: backOf measures it there. For half of all places their own point is at the door.
+      const n = [d[0] / m, d[1] / m];
+      return { ...base, openSky: true, door, inward: [-n[0], -n[1]], target: [door[0] - n[0] * 15, door[1] - n[1] * 15, door[2]], layer: 'nearest', arrivedBy: 'behind it, outdoors, on the far side from its entrance' };
     }
     // A part of the map that is off in free play: it can be had for the visit.
     if (rec.arrivalPart && inward) { const c = await room(); if (c?.at) return { ...base, part: rec.arrivalPart, target: c.at, layer: 'inside', arrivedBy: `inside${c.name ? `, ${c.name}` : ''}: this part of the map (${rec.arrivalPart.name}) is off in free play and was switched on for the visit` }; }
@@ -213,15 +212,35 @@ export function install(ctx) {
     await teleport([home[0], home[1], home[2] - 1], { layer: 'nearest', spotM: 2 }).catch(() => {});
     return null;
   }
-  // Behind a building: outdoors on its far side, at the height of its entrance and not on a roof.
+  // Behind a building: outdoors on its far side, at the height of its entrance and not on a roof. Lines from the sky, further and
+  // further in from the entrance, tell its depth: the building ends where the ground lies open for 2 m.
   async function backOf(a, home, until = Infinity) {
-    const [x, y, z] = a.target, who = await handleOf(me);
-    let spots = [], first = null;
+    const { door } = a, who = await handleOf(me), MOST = 130, STEP = 1;
+    let [ix, iy] = a.inward;
+    const sky = async (k, aside) => {
+      const x = door[0] + ix * k - iy * aside, y = door[1] + iy * k + ix * aside, r = await req('world.raycast', { from: [x, y, door[2] + 90], to: [x, y, door[2] - 8], flags: 'map', ignore: who }, { timeout: 10000 }).catch(() => null);
+      return r?.ok && r.value.hit ? r.value.pos[2] - door[2] : null;
+    };
+    const hold = async (k, up) => { await teleport([door[0] + ix * k, door[1] + iy * k, door[2] + up], { air: true, holdMs: 1500 }); await me.freeze(true); };
+    let spots = [], first = null, deep = null;
+    const past = (p, k) => (p[0] - door[0]) * ix + (p[1] - door[1]) * iy >= k;
     try {
-      await teleport([x, y, z + 4], { air: true, holdMs: 1500 }); await me.freeze(true);
-      spots = (await op('world.spots', { pos: [x, y, z], radius: 60, want: 32, apartM: 5, upM: 2.5, downM: 5, openSky: true, ignore: who }, { timeout: 15000 })).spots || [];
+      for (let from = 0; from < MOST && deep === null && Date.now() < until - 3000; from += 40) {
+        await hold(from + 20, 25);
+        const lines = () => Promise.all([0, -5, 5].map(w => Promise.all(Array.from({ length: 44 }, (_, i) => sky(from + i * STEP, w)))));
+        let rows = await lines();
+        // Nothing built within 8 m of the door: its street side is wrong on file, and the building lies the other way.
+        if (!from && !rows.some(z => z.slice(0, 9).some(v => v > 2.4))) { ix = -ix; iy = -iy; await hold(20, 25); rows = await lines(); }
+        // Something has to stand there first: before the door the ground is open as well. Each line may find the way out.
+        for (const z of rows) { let open = 0, seen = from > 0; for (let i = 0; i < z.length; i++) { seen ||= z[i] > 2.4; open = seen && z[i] !== null && Math.abs(z[i]) < 4 && z[i] <= 2.4 ? open + 1 : 0; if (open > 2) { const k = from + i - 2; if (k > 2 && (deep === null || k < deep)) deep = k; break; } } }
+      }
+      if (deep === null) deep = 10;
+      const k = deep + 2;
+      a.behind = p => past(p, deep - 1); a.target = [door[0] + ix * k, door[1] + iy * k, door[2]];
+      await hold(k, 4);
+      spots = (await op('world.spots', { pos: a.target, radius: 40, want: 32, apartM: 3, upM: 4, downM: 5, openSky: true, ignore: who }, { timeout: 15000 })).spots || [];
     } catch { /* none, then */ } finally { await me.freeze(false).catch(() => {}); }
-    for (const p of spots.filter(p => a.behind(p.pos)).slice(0, 3)) {
+    for (const p of spots.filter(p => a.behind?.(p.pos)).slice(0, 4)) {
       const q = await teleport(p.pos, { layer: 'nearest', spotM: 3, way: true, openSky: true, timeoutMs: 12000 }).catch(() => null);
       if (!q || !a.behind(q.pos)) { if (Date.now() > until - 4000) break; continue; }
       const r = { ...q, spot: { ...q.spot, offM: flat(q.pos, a.target) } };
@@ -241,7 +260,7 @@ export function install(ctx) {
     const reach = within ?? REACH[a.layer] ?? 45, home = await me.pos();
     const go = (layer, spotM = reach) => teleport(a.target, { layer, spotM, way: true, timeoutMs: 15000, ...(a.openSky ? { openSky: true } : {}), ...(entity ? { entity } : {}) });
     let r;
-    try { r = (a.behind && await backOf(a, home, limit.until)) || await go(a.layer); }
+    try { r = (a.door && await backOf(a, home, limit.until)) || await go(a.layer); }
     catch (e) {
       if (/store for what it draws/.test(e.message)) throw e;
       // It sank in or fell there: that spot is no floor after all, and the next best one is taken.
@@ -259,6 +278,7 @@ export function install(ctx) {
       else if (a.surveyed && a.rec.arrivalException && !a.rec.arrivalPart) throw new GtaError(`"${a.rec.name}" cannot be arrived at on this build: ${a.rec.arrivalException}. You are where you were. (${e.message.slice(0, 200)})`);
       else { const n = await nearestGood(a.target), sea = /no-spot/.test(e.message) && /top first\): water [-\d.]+\./.test(e.message); throw new GtaError(`me.goto: no good place to stand within ${reach} m of [${a.target.map(v => round(v, 1)).join(', ')}]${sea ? ': there is only water (arrive: "water" goes in to swim)' : ''}. You are where you were.${n ? ` The nearest place that works: "${n.r.name}", ${Math.round(n.d)} m from there: me.goto([${n.r.arrival.map(v => round(v, 1)).join(', ')}]).` : ''} (${e.message.slice(0, 420)})`); }
     }
+    limit.until = Math.max(limit.until, Date.now() + LOOK_MS);
     // Shallow water that no line meets (a brook, a wet jetty) is known once one stands in it: then further from there.
     if (!entity && r.surface?.kind !== 'water') {
       const dry = async () => !await call1('IS_ENTITY_IN_WATER', me), first = r, off = [];
@@ -306,7 +326,7 @@ export function install(ctx) {
     // Said by where the player is now, not by what was asked for.
     if (!entity && !s.h?.simulator) {
       if (r.way) r.way = await leads(r.way);
-      if (a.behind) r.notBehind = !a.behind(r.pos) || !!await call1('GET_INTERIOR_FROM_ENTITY', me);
+      if (a.door) r.notBehind = !a.behind?.(r.pos) || !!await call1('GET_INTERIOR_FROM_ENTITY', me);
       if (a.layer === 'inside') r.outside = !await until(async () => await call1('GET_INTERIOR_FROM_ENTITY', me), { timeout: 600, every: 100 }).catch(() => null);
       if (a.layer === 'under') {
         const above = async () => { const p = await me.pos(); return !!(await op('world.raycast', { from: [p[0], p[1], p[2] + 1.2], to: [p[0], p[1], p[2] + 60], flags: 'map,objects', ignore: await handleOf(me) }, { timeout: 5000 }).catch(() => ({ hit: true }))).hit; };
@@ -398,6 +418,7 @@ export function install(ctx) {
     }
     if (parkIt && !party.rows.some(r => r.e.handle === parkIt.handle)) party.rows.push({ e: parkIt, veh: true, pos: from, frozen: false });
     // A closed room has no way out, and looking for one ends: what is not found ten seconds after the start is said to be missing.
+    // A room that takes long to load has used those up by the time one stands in it: it gets LOOK_MS from then on (land).
     let r, part; const limit = { until: Date.now() + 9000 };
     if (a.part) part = await switchOn(a.part, a.target).catch(e => { throw new GtaError(`"${a.rec.name}" is off in free play, and could not be switched on: ${e.message}. You are where you were.`); });
     if (a.on) {
@@ -450,7 +471,7 @@ export function install(ctx) {
     if (a.surveyed && rec.arrivalException && !a.part) warnings.push(`the survey of this build found no good arrival here: ${rec.arrivalException}. Check with world.footing()`);
     if (r.outside) { const other = a.rec ? await openRoom(a, r.pos).catch(() => null) : null; warnings.push(`this is not inside: no floor of the room was found that holds, so it is the nearest good place outside${other ? `. The nearest of its kind with a room: me.goto(${JSON.stringify(other)}, { arrive: "inside" })` : ''}`); }
     if (r.beside) warnings.push(r.deck ? 'this is on top of it, not under it: no good place below was found' : 'this is beside it, not under it: nothing is overhead here');
-    if (r.notBehind) warnings.push('this is not behind it: no good place was found on its far side from the entrance');
+    if (r.notBehind) warnings.push('this is not behind it: no good place was found on its far side');
     const offZ = !a.pointed && !exact && a.target.length > 2 && ['inside', 'nearest', 'auto', 'roof'].includes(a.layer) && Number.isFinite(z) ? round(z - a.target[2], 1) : 0, otherFloor = Math.abs(offZ) > 3;
     if (otherFloor) warnings.push(`this floor is ${Math.abs(offZ)} m ${offZ < 0 ? 'below' : 'above'} the point asked for: ${a.layer === 'roof' && surf?.kind === 'ground' ? 'the ground, no roof' : 'another storey, or the roof'}`);
     if (r.wet) warnings.push('the feet are in shallow water: no dry place to stand was found near by');
