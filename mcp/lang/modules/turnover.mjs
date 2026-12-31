@@ -2,6 +2,8 @@
 import { createHash } from 'node:crypto';
 import { isProxy } from 'node:util/types';
 import { install as makeEdit } from './edit_time.mjs';
+import * as OT from '../otio.mjs';
+const {range}=OT;
 
 const schema='auteur.editorial-turnover/1';
 const limitations='Links and available ranges are declarations. No media read, picture retime rendered, audio or source synchronization checked, editor import certified, or game accessed.';
@@ -10,10 +12,6 @@ const int=(x,a,b)=>Number.isInteger(x)&&x>=a&&x<=b;
 const check=(ok,why)=>{if(!ok) throw new Error('editorial turnover: '+why);};
 const fields=(x,ks,label)=>check(object(x)&&Object.keys(x).every(k=>ks.includes(k)),'invalid '+label+' fields');
 const trim=(x,label)=>{check(typeof x==='string'&&x.length>0&&x.length<=100&&x===x.trim()&&!/[\u0000-\u001f\u007f]/.test(x),'invalid '+label);return x;};
-const grid=(value,rate)=>({OTIO_SCHEMA:'RationalTime.1',rate,value});
-const range=(start,rate,duration,durationRate=rate)=>({OTIO_SCHEMA:'TimeRange.1',start_time:grid(start,rate),duration:grid(duration,durationRate)});
-const item=(type,name,source_range=null,metadata={})=>({OTIO_SCHEMA:type,name,source_range,metadata,
-  effects:[],markers:[],enabled:true,color:null});
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const localFile=x=>typeof x==='string'&&x.length<=200&&x.split('/').every(p=>/^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$/.test(p)&&!p.endsWith('.'));
 const allowedPictureFile=x=>localFile(x)&&/\.(mov|mp4|mxf|avi|mkv|webm)$/i.test(x);
@@ -42,14 +40,9 @@ function plainInput(input) {
   return read(input,0);
 }
 
-function reference(target,available,title) {
-  return {OTIO_SCHEMA:target?'ExternalReference.1':'MissingReference.1',name:title,metadata:{},
-    available_range:available,available_image_bounds:null,...target&&{target_url:target}};
-}
+function reference(target,available,title) {return target?OT.external(target,available,title):OT.missing(available,title);}
 function clip(label,available,selected,target,metadata,title) {
-  return {...item('Clip.2',label,selected,ns(metadata)),
-    media_references:{DEFAULT_MEDIA:reference(target,available,title)},
-    active_media_reference_key:'DEFAULT_MEDIA'};
+  return OT.clip(label,selected,reference(target,available,title),ns(metadata));
 }
 
 // On each pin/beat interval the exact public planner defines a cubic.
@@ -134,16 +127,16 @@ export function exportEditorialOtio(data) {
         row.issue='missing_source';
         if(!placeholders) {blocked.push(id);continue;}
         draft.push(id);
-        children.push(clip(id,range(0,sourceRate,sourceInfo.frames),
-          range(sourceRange[0],sourceRate,sourceRange[1]-sourceRange[0]),null,metadata,source));
+        children.push(clip(id,range(0,sourceInfo.frames,sourceRate),
+          range(sourceRange[0],sourceRange[1]-sourceRange[0],sourceRate),null,metadata,source));
         continue;
       }
       const offset=sourceRange[0]-direct.sourceFrame0,limit=sourceRange[1]-direct.sourceFrame0;
       if(offset<0||limit>direct.frames) {row.issue='trim_outside_declared_media';blocked.push(id);continue;}
       requireFile(direct.file,'original',sourceRate,direct.sourceFrame0,direct.mediaStart,direct.frames);
       row.target=direct.file;
-      children.push(clip(id,range(direct.mediaStart,sourceRate,direct.frames),
-        range(direct.mediaStart+offset,sourceRate,limit-offset),direct.file,metadata,direct.label));
+      children.push(clip(id,range(direct.mediaStart,direct.frames,sourceRate),
+        range(direct.mediaStart+offset,limit-offset,sourceRate),direct.file,metadata,direct.label));
       continue;
     }
     if(!pre||pre.planKey!==planKey||pre.frames!==frames) {
@@ -152,12 +145,11 @@ export function exportEditorialOtio(data) {
     }
     requireFile(pre.file,'conformed',p.fps,pre.mediaStart,pre.frames,pre.planKey);
     row.target=pre.file;
-    children.push(clip(id,range(pre.mediaStart,p.fps,frames),range(pre.mediaStart,p.fps,frames),
+    children.push(clip(id,range(pre.mediaStart,frames,p.fps),range(pre.mediaStart,frames,p.fps),
       pre.file,{...metadata,preconformedDeclared:true},pre.label));
   }
-  const picture={...item('Track.1','Picture'),kind:'Video',children};
-  picture.markers=p.beats.map(b=>({OTIO_SCHEMA:'Marker.2',name:b.id,color:'GREEN',comment:'',
-    marked_range:range(b.atFrame,p.fps,0),metadata:ns({segment:b.segment,source:b.source,sourceFrame:b.sourceFrame})}));
+  const picture=OT.track('Picture','Video',children,{markers:p.beats.map(b=>
+    OT.marker(b.id,range(b.atFrame,0,p.fps),ns({segment:b.segment,source:b.source,sourceFrame:b.sourceFrame})))});
   const tracks=[picture];
   let audio=null;
   if(mix!==undefined) {
@@ -170,17 +162,16 @@ export function exportEditorialOtio(data) {
     const required=p.outputFrames*sampleRate/p.fps;
     audio={target:file,sampleRate,frames,offsetSamples,requiredSamples:required};
     if(frames-offsetSamples<required-1e-8) {audio.issue='mix_is_shorter_than_edit';blocked.push('Audio mix');}
-    else tracks.push({...item('Track.1','Edit mix'),kind:'Audio',children:[
-      clip('Edit mix',range(0,sampleRate,frames),range(offsetSamples,sampleRate,p.outputFrames,p.fps),
+    else tracks.push(OT.track('Edit mix','Audio',[
+      clip('Edit mix',range(0,frames,sampleRate),range(offsetSamples,p.outputFrames,sampleRate,p.fps),
         file,{declaredStereoMix:true},label)
-    ]});
+    ]));
   }
   const report={...base,state:blocked.length?'blocked':draft.length?'draft':'exported',
     fps:p.fps,outputFrames:p.outputFrames,globalStartFrame,manifest,beats:p.beats,blocked,draft,audio};
   if(blocked.length) return {otio:null,report};
-  return {otio:{OTIO_SCHEMA:'Timeline.1',name,global_start_time:grid(globalStartFrame,p.fps),
-    metadata:ns({format:schema,offline:true,draft:!!draft.length,frameRate:p.fps,frameCount:p.outputFrames,limitations}),
-    tracks:{...item('Stack.1','Tracks'),children:tracks}},report};
+  return {otio:OT.timeline(name,tracks,{start:globalStartFrame,rate:p.fps,
+    metadata:ns({format:schema,offline:true,draft:!!draft.length,frameRate:p.fps,frameCount:p.outputFrames,limitations})}),report};
 }
 
 export const api=[{

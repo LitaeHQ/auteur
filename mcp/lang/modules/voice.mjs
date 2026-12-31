@@ -12,7 +12,7 @@ const DIR = path.join(os.tmpdir(), 'auteur-voice');
 export const MOUTH = 'face@face_human@gen_male@moods@layering';
 const making = new Map();
 // The text goes in through stdin, never into the command: it is anyone's sentence.
-const SCRIPT = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $in=[Console]::In.ReadToEnd() | ConvertFrom-Json; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; if($in.list){ $s.GetInstalledVoices() | Where-Object Enabled | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Gender + '|' + $_.VoiceInfo.Culture }; exit }; if($in.voice){ $v=$s.GetInstalledVoices() | Where-Object { $_.Enabled -and ($_.VoiceInfo.Name -like ('*'+$in.voice+'*') -or [string]$_.VoiceInfo.Gender -eq $in.voice) } | Select-Object -First 1; if(-not $v){ throw ('no voice ' + $in.voice) }; $s.SelectVoice($v.VoiceInfo.Name) }; $s.Rate=[int]$in.rate; $l=New-Object System.Collections.ArrayList; $s.add_VisemeReached({ param($from,$e) [void]$l.Add([string][int]$e.Viseme + ',' + [string][int]$e.Duration.TotalMilliseconds) }); $s.SetOutputToWaveFile($in.out); $s.Speak([string]$in.text); $s.Dispose(); $l -join ';'`;
+const SCRIPT = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $in=[Console]::In.ReadToEnd() | ConvertFrom-Json; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; if($in.list){ $s.GetInstalledVoices() | Where-Object Enabled | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Gender + '|' + $_.VoiceInfo.Culture }; exit }; if($in.voice){ $v=$s.GetInstalledVoices() | Where-Object { $_.Enabled -and ($_.VoiceInfo.Name -like ('*'+$in.voice+'*') -or [string]$_.VoiceInfo.Gender -eq $in.voice) } | Select-Object -First 1; if(-not $v){ throw ('no voice ' + $in.voice) }; $s.SelectVoice($v.VoiceInfo.Name) }; $s.Rate=[int]$in.rate; $l=New-Object System.Collections.ArrayList; $s.add_VisemeReached({ param($from,$e) [void]$l.Add([string][int]$e.Viseme + ',' + [string][int]$e.Duration.TotalMilliseconds) }); $s.add_SpeakProgress({ param($from,$e) [void]$l.Add('w' + [string]$e.CharacterPosition + ',' + [string]$e.CharacterCount) }); $s.SetOutputToWaveFile($in.out); $s.Speak([string]$in.text); $s.Dispose(); $l -join ';'`;
 function speech(input) {
   return new Promise((resolve, reject) => {
     const p = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', SCRIPT], { windowsHide: true });
@@ -58,14 +58,19 @@ export async function sentence(text, { voice, fallback, rate = 0, GtaError = Err
     let named;
     try { named = await make(v); } catch (e) { if (voice !== undefined) throw new GtaError(`ped.say: ${e.message}. sound.voices() lists the voices of this PC.`); named = await make(); }
     // The mouth shapes the voice named, for lips that match the words (mouth.mjs).
-    const long = wavSeconds(part), shapes = placed(named.split(';').filter(Boolean).map(x => x.split(',').map(Number)), long);
-    fs.writeFileSync(file + '.lips.json', JSON.stringify({ seconds: long, shapes }));
+    const long = wavSeconds(part), said = named.split(';').filter(Boolean), shapes = placed(said.filter(x => x[0] !== 'w').map(x => x.split(',').map(Number)), long);
+    // The voice names a word right before the first shape of it, so a word begins where that shape does.
+    const words = []; let k = 0;
+    for (const x of said) if (x[0] === 'w') { const [at, n] = x.slice(1).split(',').map(Number); words.push({ word: text.slice(at, at + n), at: shapes[k]?.[0] ?? long, first: k }); } else k++;
+    words.forEach((w, i) => { let to = words[i + 1]?.first ?? shapes.length; while (to > w.first + 1 && !shapes[to - 1][1]) to--; const l = shapes[to - 1]; w.to = l ? l[0] + l[2] : long; delete w.first; });
+    fs.writeFileSync(file + '.lips.json', JSON.stringify({ seconds: long, shapes, words }));
     try { fs.renameSync(part, file); } catch (e) { fs.rmSync(part, { force: true }); if (!fs.existsSync(file)) throw e; }  // an older one that plays now is the same sound
   };
+  const wordsOf = () => { try { return JSON.parse(fs.readFileSync(file + '.lips.json', 'utf8')).words ?? null; } catch { return null; } };
   // Several people can say the same line at once: it is made one time.
   if (making.has(file)) await making.get(file);
-  else if (!fs.existsSync(file) || !fs.existsSync(file + '.lips.json')) { making.set(file, made()); try { await making.get(file); } finally { making.delete(file); } }
-  return { file, voice: v, seconds: wavSeconds(file) || text.length / 14, words: fs.existsSync(file + '.lips.json') };
+  else if (!fs.existsSync(file) || !wordsOf()) { making.set(file, made()); try { await making.get(file); } finally { making.delete(file); } }
+  return { file, voice: v, seconds: wavSeconds(file) || text.length / 14, words: fs.existsSync(file + '.lips.json'), when: wordsOf() ?? [] };
 }
 
 export const api = [

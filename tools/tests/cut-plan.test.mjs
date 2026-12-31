@@ -116,6 +116,7 @@ test('what cannot be meant is refused with what would be right', () => {
   refused(() => lay([{ clip: 'a.mp4', from: 9 }]), /begins at 9 s, and the clip lasts 4 s/);
   refused(() => lay([{ clip: 'a.mp4', to: 5 }]), /up to 5 s, and lasts 4 s/);
   refused(() => lay([{ clip: 'a.mp4', frames: [0, 120] }]), /frame 120\), and lasts 4 s \(120 frames\)/);
+  refused(() => readCut([{ clip: 'a.mp4', crop: [100, 0, 500, 500] }]), /parts of the picture from 0 to 1/); refused(() => readCut(['a.mp4'], { intended: ['night'] }), /"dark"/); refused(() => readCut([{ color: 'red', grade: { warmth: 1 } }]), /no grade/);
   refused(() => lay(['song.mp3']), /belongs in music/);
   refused(() => lay(['a.mp4'], { titles: { text: 'x', clip: 4 } }), /there is no clip 4/);
 });
@@ -143,7 +144,7 @@ function made(change = {}) {
   const looked = r => [...new Set([0, r.frames - 1, ...r.clips.flatMap(c => [c.start - 1, c.start + c.over])])].filter(f => f >= 0).map(frame => ({ frame, right: !change.wrong?.includes(frame) }));
   const run = r => { asked.push(r); if (change.fails) return { done: Promise.reject(Error(change.fails)), stop: async () => {} }; fs.writeFileSync(r.out, 'film'); return { stop: async () => {}, done: Promise.resolve({ file: { ok: true, videoFrames: r.frames - (change.lost ?? 0), videoMs: r.frames * 1000 * r.fpsDen / r.fpsNum, hasAudio: true }, looked: looked(r), listened: r.clips.map(() => ({ lateMs: change.late ?? 1 })), lufs: -16, peakDb: -2, clipsLufs: -20, limitedDb: 0, peakMB: 200, encoder: 'test' }) }; };
   const cap = { built: () => true, stamp: () => 'now', outPath: f => path.join(dir, f), call: async () => { throw Error('no sheet here'); } };
-  const look = async q => (q.cmd === 'fonts' ? { fonts: ['Segoe UI', 'Georgia', 'Impact'] } : { files: q.files.map(file => ({ file, ok: true, ...video(4) })) });
+  const look = async q => (q.cmd === 'levels' ? { parts: q.parts.map(p => ({ db: Buffer.alloc(Math.round(p.seconds * 100), 25).toString('base64'), full: 0 })) } : q.cmd === 'fonts' ? { fonts: ['Segoe UI', 'Georgia', 'Impact'] } : { files: q.files.map(file => ({ file, ok: true, ...video(4) })) });
   const s = { deadline: 1e6, images: [] }, ctx = { s, E: { bridge: { clock: () => 0 } }, GtaError, log: (...a) => says.push(a) };
   return { ...install(ctx, { cap, run, look }).into.film, asked, says };
 }

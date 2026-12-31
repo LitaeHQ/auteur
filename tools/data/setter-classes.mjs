@@ -152,7 +152,7 @@ anim.pair | A $ spacingM durationMs place hold tries withinM bone picture : a cl
 anim.perform | A $ attempts durationMs checkMs : plays what the words say
 anim.load | A $ seconds fps bones move path face base as clip instead : a clip of your own put in; that it is this version that plays is read from the holders of its memory
 anim.load | R save : also writes it as a file on this PC
-anim.compose | A $ who with steps over face at heading ground as : makes one clip of a whole performance and loads it; where hips and toes are is measured when it plays
+anim.compose | A $ who with steps hands say over face at heading ground as : makes one clip of a whole performance and loads it; where hips, toes and hands are is measured when it plays
 anim.compose | R save load : also writes it as a file on this PC, or only plans it
 anim.unload | A $ all : takes clips of your own out; the dictionary is read afterwards
 anim.sequence | A $ * : clips after each other
@@ -213,6 +213,15 @@ hud.objective | A $ seconds : a text for some seconds; the game's own objective 
 hud.subtitle hud.hint hud.tip hud.toast | N $ title seconds : the game gives the text a number and no native says which text is up; the pictures of the check on texts show them
 hud.clear | A $ : takes a text off
 hud.ask | A $ seconds : a question; the answer is read
+phone.message | A $ from name answers seconds quiet : a message on the phone, taken off by phone.clear() or when its seconds are over; phone.messages() reads it back
+phone.message | R wait : how long an answer is waited for
+phone.messages | R $ inside : reads
+phone.contacts | R $ : reads
+phone.clear | A $ : takes the messages of one's own off again; the call compares the phone with what it was before the first
+phone.call | A $ from name lines voice subtitles answer hangUp : a call that rings and is over after its lines or phone.hangUp(); phone.call() reads how it stands
+phone.call | R ring : how long an answer is waited for
+phone.hangUp | A $ : ends the call; how it ended is read
+phone.screen | A $ title text picture color background accent stay : drawn over the phone's screen while it is out, null takes it off; the answer says whether the phone's screen was seen to be drawn
 hud.label | G $
 hud.visible | A $ stay : the game's own signs away and back; the interface says whether
 Ped.ammo Ped.items | R $ : reads
@@ -322,7 +331,7 @@ film.shoot | R dryRun rehearse out resume settle format quality maxWidth video a
 film.stop | A $ : ends the take that is being filmed; the scene is put back
 +film.status | R $ : reads
 +film.video | R $ fps out maxWidth megabits sound : reads, or makes a file of pictures that are there
-film.cut | R $ clip color seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut what out sheet dryRun : reads files and makes a new one; nothing of the game changes
+film.cut | R $ clip color crop grade speech intended timeline seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut what out sheet dryRun : reads files and makes a new one; nothing of the game changes
 cam.orbit cam.push cam.flyover cam.establish | A $ seconds radius height degrees direction startDeg bone lookHeight fov bob follow from to angleDeg ease lookAt arc elevationDeg sky drift distance : a moving shot; every frame is traced
 cam.inspect | A $ angles elevationDeg fov aspect margin planOnly pictures : a camera from several sides, given back
 Venue.start Venue.fill | A $ : sets people to work in a place
