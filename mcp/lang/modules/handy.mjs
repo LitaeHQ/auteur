@@ -30,6 +30,8 @@ export const api = [
     example: 'return await me.invincible()' },
 ];
 
+// How far from the seat's heading somebody on it looks: front is what entity.front() says, back what the felt back says, or null.
+export const sitTurn = (front, back) => { const own = front?.front === 'known' ? front.turnDeg : null; return front?.from === 'use' && own !== null ? own : back ?? own; };
 export function install({ E, globals, calls, call1, sleep, GtaError, handleOf, Entity, Ped, Vehicle, round }) {
   const until = async (fn, ms) => { for (const end = Date.now() + ms; ;) { if (await fn()) return true; if (Date.now() > end) return false; await sleep(80); } };
   const known = (o, list, what) => { const bad = Object.keys(o ?? {}).filter(k => !list.includes(k)); if (bad.length) throw new GtaError(`${what}: unknown option ${bad.join(', ')}. It takes ${list.join(', ')}.`); };
@@ -71,9 +73,10 @@ export function install({ E, globals, calls, call1, sleep, GtaError, handleOf, E
     const sides = [[0, 0.42, 180], [0, -0.42, 0], [0.42, 0, 90], [-0.42, 0, 270]], top = await feel(0, 0), felt = await Promise.all(sides.map(s => feel(s[0], s[1])));
     const seatM = top ?? Math.min(...felt.filter(z => z !== null), (hi[2] - lo[2]) * 0.5);
     if (!(seatM > 0.2 && seatM < 1.3)) return { sitting: false, on: seat, seatM: round(seatM, 2), state: 'failed', reason: `its seat is ${round(seatM, 2)} m high: nobody sits on that` };
-    // Where it is higher than the seat is the back. A stool has none: then they sit the way they already face.
+    // Where it is higher than the seat is the back, unless the game itself says which way people sit on this model. Where neither is
+    // known the front of the thing counts, and on a stool, which has none, they sit the way they already face.
     let back = null; felt.forEach((z, i) => { if (z !== null && z > seatM + 0.12 && (back === null || z > felt[back])) back = i; });
-    const turn = back === null ? (await ped.heading() - await seat.heading() + 360) % 360 : sides[back][2], a = (await seat.heading() + turn) / 57.29578;
+    const turn = sitTurn(await seat.front?.({ look: false }).catch(() => null), back === null ? null : sides[back][2]) ?? (await ped.heading() - await seat.heading() + 360) % 360, a = (await seat.heading() + turn) / 57.29578;
     // Who sits in the middle of something deep has their shins in it, so there they sit further to the front. edge: how far the seat goes on before the
     // middle; front: where it is closed below, for shins cannot go under that (null: legs can go under it).
     const ahead = [-Math.sin(a), Math.cos(a)], over = (d, z) => [base[0] + ahead[0] * d, base[1] + ahead[1] * d, base[2] + z], reach = Math.max(hi[0] - lo[0], hi[1] - lo[1]) / 2, ray = (f, t) => globals.world.raycast(f, t, { ignore: ped, solid: true }).catch(() => null);

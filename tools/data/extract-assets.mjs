@@ -32,6 +32,7 @@ import { parseXml, MEMBERS as M, child, items, val, nums, int, hash } from '../.
 import { joaat as joaatOf } from '../../mcp/natives.mjs';
 import { isMapPiece } from '../../mcp/knowledge/assets.mjs';
 import { looksAt, features, bareSides } from '../../mcp/knowledge/fronts.mjs';
+import { partsOf, secondPart } from '../../mcp/lang/model_surface.mjs';
 import { effectNames } from '../../mcp/knowledge/effects.mjs';
 
 const OUT = path.join(ROOT, 'mcp', 'knowledge', 'raw', 'game');
@@ -530,8 +531,10 @@ async function stageShapes() {
         for (const f of by.get(arc)) {
           const name = f.slice(f.lastIndexOf('/') + 1, -4).toLowerCase(); if (FAR.test(name)) continue;
           try {
-            const look = looksAt(fs.readFileSync(path.join(tmp, f))), x = look && features(look);
-            if (x) rows.push([name, f.split('/props/')[1].split('/')[0], x.sides.map(s => s.map(v => Math.round(v * 1e4) / 1e4)), x.whole.map(v => Math.round(v * 1e4) / 1e4), bareSides(look)]);
+            const body = fs.readFileSync(path.join(tmp, f)), virt = secondPart(body), look = looksAt(body, virt), parts = look ? partsOf(body, virt).filter(p => p.parent >= 0) : [], x = look && features(look, parts);
+            // What lies flat has a look from above only, and no numbers for its sides.
+            if (look && !x) rows.push([name, f.split('/props/')[1].split('/')[0], null, null, [], []]);
+            if (x) rows.push([name, f.split('/props/')[1].split('/')[0], x.sides.map(s => s.map(v => Math.round(v * 1e4) / 1e4)), x.whole.map(v => Math.round(v * 1e4) / 1e4), bareSides(look), [...new Set(parts.map(p => p.name.toLowerCase()))].slice(0, 80)]);
           } catch { bad++; }
         }
         fs.writeFileSync(path.join(dir, keyOf(arc) + '.json'), JSON.stringify({ archive: arc, bad, rows }));

@@ -2,7 +2,7 @@
 
 Made by `node tools/data/audit-setters.mjs` from the language's own code, the decisions in `tools/data/setter-classes.mjs` and the rows of `mcp/lang/modules/setters.mjs`; do not edit it by hand.
 
-The unit is one option of one call. 473 calls can change something in the game or belong to an entry that can; with their options they are 1684 units, and each has one class:
+The unit is one option of one call. 473 calls can change something in the game or belong to an entry that can; with their options they are 1689 units, and each has one class:
 
 | Class | Units | What it means |
 |---|---|---|
@@ -10,7 +10,7 @@ The unit is one option of one call. 473 calls can change something in the game o
 | setting without a getter | 19 | nothing on this build says it back; what was looked for is told |
 | action | 945 | something is done once or for a while, or this says how, how long and on whom; a check shows the effect |
 | one-way | 60 | it cannot be undone |
-| changes nothing | 425 | it reads, chooses, limits or waits |
+| changes nothing | 430 | it reads, chooses, limits or waits |
 
 - 204 rows measure the settings in the game. Each asks for an impossible value first (refused, nothing changed), sets the value, reads it from a later request than the one that set it, asks for the impossible value again, puts the old value back and reads that too. 168 rows read by something else than the call that sets. 1 more is measured by a check of its own. The other 36 are read by the same call, asked again without a value: weaker. Some calls share a row: one sets and another puts back (metaped.remove and equip), and the impossible value is then tried on one of them.
 - 37 of the settings with a getter lack a passing check on record.
@@ -721,7 +721,7 @@ No check on record passes these to their call: `shot cutSettleMs`, `me.teleport 
 - `spatial.inShot` (the call, `occlusion`, `camera`): reads
 - `story.pass / leave / fail / skip / retry / restart` (the call): six calls told in one entry; each has a line of its own
 - `timeline.status` (the call): reads
-- `film.take` (`from`, `way`, `out`, `maxWidth`, `sheet`, `shows`): which way it is filmed, which take its unchanged frames are from, and what is kept and shown
+- `film.take` (`from`, `way`, `out`, `maxWidth`, `format`, `quality`, `sheet`, `attach`, `settle`, `maxSettle`, `shows`): which way it is filmed, which take its unchanged frames are from, and what is kept and shown
 - `film.shoot` (`dryRun`, `rehearse`, `out`, `resume`, `settle`, `format`, `quality`, `maxWidth`, `video`, `attach`, `shows`): what is checked, waited for, kept and shown
 - `film.status` (the call): reads
 - `film.video` (the call, `fps`, `out`, `maxWidth`, `megabits`, `sound`): reads, or makes a file of pictures that are there
@@ -849,9 +849,9 @@ Worked out from the code: what a call that changes something sets with, what it 
 | `game.pause` | `SET_GAME_PAUSED`, `SET_CONTROL_VALUE_NEXT_FRAME` | the game's own records | verified when it reads as asked |
 | `game.daySpeed` | `_RESET_MILLISECONDS_PER_GAME_MINUTE`, `_SET_MILLISECONDS_PER_GAME_MINUTE`, `PAUSE_CLOCK` | `GET_MILLISECONDS_PER_GAME_MINUTE`, `_IS_CLOCK_PAUSED` | verified when it reads as asked |
 | `game.save` | `_REQUEST_AUTO_SAVE` | `_IS_AUTO_SAVE_PENDING` | verified, or dispatched when it cannot read |
-| `game.lightStudy` | `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST`, `SET_WEATHER_TYPE` and 12 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_CLOCK_HOURS`, `IS_CAM_ACTIVE` and 17 more | verified, or dispatched when it cannot read |
-| `game.weather` | `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST`, `SET_WEATHER_TYPE` and 1 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME` | verified, or dispatched when it cannot read |
-| `game.restore` | `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_PLAYER_WANTED_LEVEL`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 2 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PLAYER_WANTED_LEVEL`, `GET_CLOCK_HOURS` and 1 more | verified when it reads as asked |
+| `game.lightStudy` | `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST`, `SET_WEATHER_TYPE`, `_SET_WEATHER_TYPE_FROZEN` and 12 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_CLOCK_HOURS`, `IS_CAM_ACTIVE` and 17 more | verified, or dispatched when it cannot read |
+| `game.weather` | `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST`, `SET_WEATHER_TYPE`, `_SET_WEATHER_TYPE_FROZEN` and 1 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PED_BONE_INDEX` | verified, or dispatched when it cannot read |
+| `game.restore` | `CLEAR_PLAYER_WANTED_LEVEL`, `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 2 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PLAYER_WANTED_LEVEL`, `GET_CLOCK_HOURS` and 2 more | verified when it reads as asked |
 | `native.NAME` |  | nothing: a raw native answers what the game answers | no state |
 | `native.call` | `REQUEST_COLLISION_AT_COORD` | `PLAYER_PED_ID`, `GET_ENTITY_COORDS`, `GET_VEHICLE_PED_IS_USING`, `GET_ENTITY_HEADING` and 7 more | verified when it reads as asked |
 | `native.batch` | `REQUEST_COLLISION_AT_COORD` | `PLAYER_PED_ID`, `GET_ENTITY_COORDS`, `GET_VEHICLE_PED_IS_USING`, `GET_ENTITY_HEADING` and 7 more | verified when it reads as asked |
@@ -995,7 +995,7 @@ Worked out from the code: what a call that changes something sets with, what it 
 | `place.snap` | `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION` | `GET_ENTITY_ROTATION` | verified when it reads as asked |
 | `place.around` | `SET_ENTITY_ROTATION`, `SET_ENTITY_COORDS_NO_OFFSET` | `GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS`, `DOES_ENTITY_EXIST`, `GET_ENTITY_COORDS`, `GET_ENTITY_ROTATION` and 3 more | verified when it reads as asked |
 | `place.undo` | `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION` | `GET_ENTITY_ROTATION` | verified when it reads as asked |
-| `practical.take` | `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST`, `SET_WEATHER_TYPE` and 25 more | `GET_CLOCK_HOURS`, `GET_CLOCK_MINUTES`, `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME` and 31 more | verified, or dispatched when it cannot read |
+| `practical.take` | `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST`, `SET_WEATHER_TYPE`, `_SET_WEATHER_TYPE_FROZEN` and 25 more | `GET_CLOCK_HOURS`, `GET_CLOCK_MINUTES`, `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME` and 31 more | verified, or dispatched when it cannot read |
 | `prefab.build` | `SET_ENTITY_VISIBLE`, `SET_ENTITY_AS_MISSION_ENTITY`, `SET_ENTITY_HEADING`, `SET_PED_INTO_VEHICLE` and 8 more | `GET_PED_IN_VEHICLE_SEAT`, `IS_ENTITY_VISIBLE`, `GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS`, `PLAYER_PED_ID` and 9 more | verified when it reads as asked |
 | `prefab.car` | `SET_VEHICLE_ON_GROUND_PROPERLY`, `SET_MODEL_AS_NO_LONGER_NEEDED`, `REQUEST_MODEL` | `IS_MODEL_IN_CDIMAGE`, `GET_MODEL_DIMENSIONS` | verified when it reads as asked |
 | `Assembly.show` | `SET_ENTITY_VISIBLE`, `_SET_OBJECT_SCALE`, `SET_ENTITY_ALPHA`, `RESET_ENTITY_ALPHA` and 8 more | `IS_ENTITY_VISIBLE`, `GET_ENTITY_ALPHA`, `GET_ENTITY_COLLISION_DISABLED`, `_IS_ENTITY_FROZEN` and 8 more | verified when it reads as asked |
@@ -1043,16 +1043,16 @@ Worked out from the code: what a call that changes something sets with, what it 
 | `story.jump` | `_CAM_SET_GAMEPLAY_RELATIVE_HEADING_AND_PITCH`, `SET_ENTITY_HEADING`, `FREEZE_ENTITY_POSITION`, `SET_ENTITY_VELOCITY` and 2 more | `GET_ENTITY_COORDS`, `_GET_STATE_FLAGS_OF_CONTENT_LOCATION`, `_GET_TRANSFORM_POSITION_FROM_GUID`, `_GET_IS_UNLOCKED_FOR_GUID` and 7 more | verified when it reads as asked |
 | `place.on` | `ACTIVATE_PHYSICS` |  | verified when it reads as asked |
 | `place.settle` | `ACTIVATE_PHYSICS` |  | verified when it reads as asked |
-| `timeline.start` | `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_PLAYER_WANTED_LEVEL`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 3 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PLAYER_WANTED_LEVEL`, `GET_ENTITY_COORDS` and 3 more | verified when it reads as asked |
+| `timeline.start` | `CLEAR_PLAYER_WANTED_LEVEL`, `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 3 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PLAYER_WANTED_LEVEL`, `GET_ENTITY_COORDS` and 4 more | verified when it reads as asked |
 | `cam.orbit` | `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION` | `GET_ENTITY_COORDS`, `GET_FINAL_RENDERED_CAM_COORD`, `GET_ENTITY_ROTATION`, `GET_FRAME_COUNT` | verified when it reads as asked |
 | `cam.push` | `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION` | `GET_ENTITY_COORDS`, `GET_FINAL_RENDERED_CAM_COORD`, `GET_ENTITY_ROTATION`, `GET_FRAME_COUNT` | verified when it reads as asked |
 | `cam.flyover` | `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION` | `GET_ENTITY_COORDS`, `GET_FINAL_RENDERED_CAM_COORD`, `GET_ENTITY_ROTATION`, `GET_FRAME_COUNT` | verified when it reads as asked |
 | `cam.establish` | `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION` | `GET_ENTITY_COORDS`, `GET_FINAL_RENDERED_CAM_COORD`, `GET_ENTITY_ROTATION`, `GET_FRAME_COUNT` | verified when it reads as asked |
 | `cam.inspect` | `START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE`, `CREATE_CAMERA`, `SET_CAM_ACTIVE`, `RENDER_SCRIPT_CAMS` and 10 more | `GET_FINAL_RENDERED_CAM_COORD`, `PLAYER_PED_ID`, `GET_SHAPE_TEST_RESULT`, `GET_SCREEN_COORD_FROM_WORLD_COORD` and 19 more | verified when it reads as asked |
-| `controller.start` | `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_PLAYER_WANTED_LEVEL`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 3 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PLAYER_WANTED_LEVEL`, `GET_ENTITY_COORDS` and 3 more | verified when it reads as asked |
+| `controller.start` | `CLEAR_PLAYER_WANTED_LEVEL`, `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 3 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PLAYER_WANTED_LEVEL`, `GET_ENTITY_COORDS` and 4 more | verified when it reads as asked |
 | `Venue.start` |  |  | no state |
 | `Venue.fill` |  |  | no state |
-| `vision.take` | `START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE`, `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 15 more | `IS_ENTITY_VISIBLE`, `GET_CLOCK_HOURS`, `GET_CLOCK_MINUTES`, `DOES_ENTITY_EXIST` and 45 more | verified, or dispatched when it cannot read |
+| `vision.take` | `START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST`, `SET_WEATHER_TYPE` and 15 more | `IS_ENTITY_VISIBLE`, `GET_CLOCK_HOURS`, `GET_CLOCK_MINUTES`, `DOES_ENTITY_EXIST` and 45 more | verified, or dispatched when it cannot read |
 | `vision.check` |  | `GET_FRAME_COUNT`, `IS_ENTITY_ATTACHED`, `IS_ENTITY_PLAYING_ANIM`, `DOES_ENTITY_EXIST` and 2 more | no state |
 | `vision.repair` |  |  | no state |
 | `vision.frame` |  |  | verified when it reads as asked |
