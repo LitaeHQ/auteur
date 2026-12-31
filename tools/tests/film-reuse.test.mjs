@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { aimHeld, reuse, sawAt, shareOf, weighJoin, weighPops, weighTints, worth } from '../../mcp/lang/film_reuse.mjs';
+import { accept } from '../../mcp/lang/accepts.mjs';
 import { marksOf } from '../../mcp/lang/film_plan.mjs';
 import { install } from '../../mcp/lang/modules/film.mjs';
 
@@ -251,3 +252,11 @@ test('the game\'s own signs are out of the pictures unless asked for, and a take
   assert.equal(r.again.filmed, 100);
   assert.match(r.again.why, /own signs/);
 }));
+
+// from is a place in nearly every other call, and here it is a take: the check of the options once refused every refilm.
+test('from takes a take: the answer of film.take, or its folder', () => {
+  const ask = from => accept(null, 'film.take', [{ seconds: 1 }, { from }], { note() {}, shown: String, Err: Error })[1].from;
+  const answer = { state: 'verified', way: 'exact', dir: 'C:/films/one', problems: [] };
+  assert.equal(ask(answer), answer);
+  assert.equal(ask(answer.dir), answer.dir);
+});
