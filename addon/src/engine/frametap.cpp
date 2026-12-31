@@ -295,4 +295,10 @@ const OpModule kTap{"engine.frametap", available, {
 // For filming frame by frame (film.cpp): the block both sides see, and how often the game has presented.
 FilmDesk* tapFilmDesk() { return g_head ? &g_head->film : nullptr; }
 int64_t tapPresents() { return g_presents; }
+// How many pictures the game showed to each frame it worked out, in the last second: 1, or more with frame generation.
+int tapPicturesPerFrame() {
+    const int64_t from = std::max<int64_t>(g_beatsFrom, clock100ns() - 10000000);
+    const size_t f = g_frameBeats.since(from).size(), p = g_presentBeats.since(from).size();
+    return f < 10 || p * 10 < f * 13 ? 1 : int((p * 10 + f * 7) / (f * 10));  // 1.3 is 2
+}
 }  // namespace ks

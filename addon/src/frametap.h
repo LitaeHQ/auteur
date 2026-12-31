@@ -18,6 +18,8 @@ struct TapSlot {
 // which game frame to which, the helper which ones it has the picture of. Each field has one writer, so nobody waits for a lock.
 // Every game frame is presented once, so the number of a present and the game's frame count keep their distance. How far
 // apart they are is measured before a take: the camera cuts, and the helper sees in which present each cut shows.
+// With frame generation on there are more presents than game frames (`per`), and not evenly many. Then flipAt, since and until
+// are no game frames but how many presents there had been in them.
 constexpr int kFilmSlots = 8;
 constexpr int64_t kFilmStands = int64_t(1) << 60;
 struct FilmSlot {
@@ -46,6 +48,7 @@ struct FilmDesk {
     volatile int32_t slack;   // game frames a state has to stand longer, because not every picture is equally late
     volatile int32_t busy;    // it cannot keep up with packing: leave the frame standing
     FilmSlot slot[kFilmSlots];
+    volatile int32_t per;     // presents to a game frame, rounded up; 0 (an older addon) and 1: as many as frames
 };
 struct TapHeader {
     uint32_t magic, version, pid, slots;

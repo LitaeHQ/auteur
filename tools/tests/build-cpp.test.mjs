@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PROJECTS, closure, objectKey, store } from '../build-cpp.mjs';
+import { spawn } from 'node:child_process';
+import { PROJECTS, aside, closure, objectKey, store } from '../build-cpp.mjs';
 
 const folder = t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-build-cpp-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const put = (dir, f, s) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); return p; };
@@ -50,4 +51,16 @@ test('the shared objects: what was put is given back, an unknown one is not, and
   assert.equal(s.get('bb22', to), false); assert.equal(s.get('aa11', to), true);
   s.tidy(14, 3); assert.equal(s.get('aa11', to), false);
   assert.equal(store(null).get('aa11', to), false);
+});
+
+test('a program that runs is moved aside for a new one, and goes on', { skip: process.platform !== 'win32' }, async t => {
+  const d = folder(t), exe = path.join(d, 'helper.exe'); fs.copyFileSync(process.execPath, exe);
+  const runs = spawn(exe, ['-e', 'process.stdin.once("data", () => { console.log("still here"); process.exit(0); }); console.log("up")'], { windowsHide: true });
+  const said = () => new Promise(r => runs.stdout.once('data', b => r(String(b).trim())));
+  assert.equal(await said(), 'up');
+  aside(exe); fs.writeFileSync(exe, 'the new one');
+  assert.equal(fs.readdirSync(d).length, 2);
+  const over = said(), gone = new Promise(r => runs.once('close', r)); runs.stdin.write('x'); assert.equal(await over, 'still here'); await gone;
+  aside(exe);
+  assert.deepEqual(fs.readdirSync(d), ['helper.exe'], 'the old one goes when nobody runs it');
 });

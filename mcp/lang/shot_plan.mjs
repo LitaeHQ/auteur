@@ -329,7 +329,7 @@ export function judge({ rows, fps, seconds, watch, names, events = [], arrivals 
     return { name: a.name, ...(a.by ? { by: a.by } : {}), arrivedAt: at, nearestM: left };
   });
   for (const c of cues) if (c.state === 'failed' || c.state === 'refused' || c.state === 'unsupported') say(c.at, `${c.cue} (${c.at} s) did not happen: ${c.reason || c.state}`);
-  if (missed > rows.length * 0.03 && way !== 'exact') say(0, `the game was slower than the film: ${missed} of ${rows.length} frames have no moment of their own. Exact has every one`);
+  if (missed && way !== 'exact') say(0, `the game was slower than the film: ${missed} of ${rows.length} frames have no moment of their own. Exact has every one`);
   const bad = rows.filter(r => !r.confirmed && !/slower than the film/.test(r.why ?? ''));
   if (bad.length) say(bad[0].frame / fps, `${bad.length} frame${bad.length > 1 ? 's do' : ' does'} not stand as asked, the first at ${r2(bad[0].frame / fps)} s: ${bad[0].why ?? 'not read back'}`);
   return { problems: problems.sort((a, b) => a.at - b.at).map(p => p.text), visible, arrivals: came };
