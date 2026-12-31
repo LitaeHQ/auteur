@@ -4,7 +4,7 @@ import { onOff } from '../onoff.mjs';
 import { tidy } from '../check_tidy.mjs';
 
 export const api = [
-  { name: 'Ped.endless', sig: 'ped.endless({ ammo, magazine, stamina })  |  ped.endless()', returns: '{ ammo?, magazine?, stamina?, state, reason? }', changes: 'person',
+  { name: 'Ped.endless', sig: 'ped.endless({ ammo: true, magazine: true, stamina: true })  |  ped.endless()', returns: '{ ammo?, magazine?, stamina?, state, reason? }', changes: 'person',
     tags: ['infinite ammo', 'unlimited ammo', 'endless ammo', 'never run out of ammo', 'never run out of bullets', 'no reload', 'never reload', 'bottomless magazine', 'unlimited bullets', 'infinite stamina', 'unlimited stamina', 'never get tired', 'run forever', 'out of breath'],
     summary: 'What does not run out for the player (me.endless) or anybody else. ammo: true keeps the rounds in reserve the same for every weapon, so each reload is free, with reloading as usual; magazine: true also leaves the magazine full, so there is no reloading; stamina: true lets them sprint without getting tired and fills it at once. false puts each back as it was; without options it only reads. It lasts until then, or until the character is swapped or the game is loaded again. Stamina is read back; that ammo stays the same shows when they shoot (me.magazine reads it).',
     example: 'const r = await me.endless({ ammo: true, magazine: true, stamina: true }); await sleep(1000); await me.endless({ ammo: false, magazine: false, stamina: false }); return r' },

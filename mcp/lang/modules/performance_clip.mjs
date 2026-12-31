@@ -13,7 +13,7 @@ import { PACES, PART_NAMES, direct, layers, library, sized } from '../performanc
 import { BODY, FACE, boneOf, make, timed, turned } from './own_clips.mjs';
 
 export const api = [
-  { name: 'anim.compose', sig: 'await anim.compose({ who, steps, over, face, with: { who, right = 0.8, ahead = 0, over, face }, at, heading, ground = true }, { as, save, load = true } = {})',
+  { name: 'anim.compose', sig: 'await anim.compose({ who, steps: list, over: any, face: any, with: { who, right = 0.8, ahead = 0, over: any, face: any }, at, heading, ground = true }, { as: name, save, load = true } = {})  |  anim.composed(name?)',
     returns: '{ name, seconds, metres, begin: { pos, heading }, end: { pos, heading }, steps: [{ step, do, from, to, metres? }], people: [{ who, dict, clip, size, begin }], slideM, notes, at(t, person), play({ from, rate, wait, measure }), show(t), stop(), unload(), state }',
     changes: 'adds a clip to a loaded animation dictionary, in memory only; nobody moves until play()', required: ['state', 'seconds', 'people'],
     tags: ['performance', 'whole performance', 'one animation', 'walk', 'walk and turn', 'walk to the bench and sit', 'walking animation', 'root motion', 'foot slide', 'choreography', 'acting', 'actor', 'walk in step', 'two people walk together', 'side by side', 'path', 'waypoints', 'gesture while walking', 'where will they be', 'timing', 'scrub', 'compose animation', 'blend animations', 'sequence of clips'],

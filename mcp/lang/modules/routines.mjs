@@ -3,7 +3,7 @@
 import { aName, oneOrAll } from '../given.mjs';
 
 export const api = [
-  { name: 'routines.start', sig: 'routines.start(name, code, { stay = false, with, for, undo, replace = false } = {})', returns: '{ name, kind, state, stays, value? }', changes: 'what the script does',
+  { name: 'routines.start', sig: 'routines.start(name, code: text | function, { stay = false, with: object, for: ms, undo: text | function, replace = false } = {})', returns: '{ name, kind, state, stays, value? }', changes: 'what the script does',
     tags: ['keep running after the chat closes', 'stay in the game', 'make it stay', 'permanent', 'mod', 'make a mod', 'goes on without you', 'keep it going when i close this', 'background script', 'forever', 'always', 'every night', 'from now on', 'run in the background', 'resident', 'persist'],
     summary: 'Start a script of its own that goes on when this one has ended. stay: true: it goes on as long as the game runs, also when the agent, its chat and this server are closed. code: a function, or the text of a script. It begins without the variables of this script: hand over what it needs as with: { car }, and read given.car in it. '
       + 'for: at most so many ms. undo: a function or text run when it is stopped, for what is not a thing in the world (the weather, a setting). It waits in a loop of its own: while (true) { await until(condition, { timeout: 600000, soft: true }); ... }. '

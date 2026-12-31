@@ -234,7 +234,7 @@ test('follow: a later session starts the game as saved, and wrong values are ref
   await session(async a => {
     await a.run(`await setup.save({ name: "A", location: ${JSON.stringify(dir)}, start: "press Play" }); await setup.prefer({ window: "windowed", sound: "silent", show: "video" })`);
     assert.match(await a.run('await setup.prefer({ sound: "loud" })'), /sound is "on" \| "silent"/);
-    assert.match(await a.run('await setup.prefer({ colour: 1 })'), /there is no "colour"/);
+    assert.match(await a.run('await setup.prefer({ colour: 1 })'), /no option "colour"/);
     assert.match(await a.run('await setup.save({ preferences: { sound: "silent" } })'), /setup\.prefer/);
   });
   await session(async (a, told) => {

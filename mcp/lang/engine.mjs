@@ -8,6 +8,7 @@
 // for a condition, repeating something every frame) is handed to the addon as one request.
 import { thingNamed } from '../knowledge/thing_names.mjs';
 import { strangers, numberFirst, lostPerson, textForOptions } from './options.mjs';
+import { accept } from './accepts.mjs';
 import { awaitable } from './awaitable.mjs';
 import { onOff, onlyNumbers } from './onoff.mjs';
 import { oneOrAll, noLostOptions, whose, aName, nameOrOptions } from './given.mjs';
@@ -36,6 +37,7 @@ import { everyday } from './plain_models.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RAD = 180 / Math.PI;
+const AsyncFunction = (async () => {}).constructor;
 const round = (x, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(d)) : x);
 const lower = s => String(s).toLowerCase();
 const deg = rad => round(((rad * RAD) % 360 + 360) % 360, 1);
@@ -2827,15 +2829,17 @@ export class Engine {
       sess.logs.push(`NOTE: ${call} has no option "${name}" and did not use it: ${rest}.`);
     };
     const nobody = (key, name, got) => new GtaError(`${key}: ${name} was given and is ${got}, which is nobody. Left out it is the player; to mean the player, leave it out or say me.`);
+    E.live = new Map();  // every call a script can make, by its name: tools/check/check-options.mjs goes through them
     let renamedAt = null;  // where the script made a call that goes by another name here: read by the call it becomes, at once
     const wrap = (fn, key, fallback) => {
       const entry = operations.get(key) || operations.get(fallback);
       if (!entry || typeof fn !== 'function') return fn;
+      E.live.set(key, fn);
       const get = (target, k) => {
         if (k !== Symbol.toPrimitive && k !== Symbol.iterator && !(typeof k === 'string' && /^\d+$/.test(k))) return Reflect.get(target, k);
         throw new GtaError(`${key} is a call, and it was read without calling it.`, { fix: src => mistakes.calling(src, key), line: mistakes.scriptLine(get)?.line });
       };
-      const invoke = (target, self, args, sess) => {
+      const invoke = (target, self, args, sess, named) => {
         const finish = value => {
           if (key === entry.name) for (const field of entry.contract.verify.required) {
             if (value?.[field] === undefined) throw new GtaError(key + ' returned no ' + field + '. Check help for its result and status for build compatibility.');
@@ -2857,8 +2861,13 @@ export class Engine {
         const lost = lostPerson(target, args);
         if (lost) wrong ??= nobody(key, lost, args.some(a => a === null || a?.[lost] === null) ? 'null' : 'undefined');
         if (wrong) return Promise.reject(wrong);  // these calls are all async: a .catch() on one gets this like any other error
-        // An option the call does not take would be dropped without a word, and the script would go on as if it had worked.
-        for (const o of strangers(target, args)) unused(sess, key, o.name, `${o.meant ? `here it is "${o.meant}"; it` : 'it'} takes ${o.takes.join(', ') || 'no options'}`);
+        // What the reference says a call takes is held against what the script gives (accepts.mjs): a wrong value or an option
+        // nobody reads is refused before anything is done. Modules calling each other are only told of an option not used.
+        if (named) {
+          try { args = accept(target, named, args, { note: text => sess.note(text), shown: mistakes.shown, Err: GtaError }); }
+          catch (e) { if (target instanceof AsyncFunction) return Promise.reject(e); throw e; }
+        }
+        else for (const o of strangers(target, args)) unused(sess, key, o.name, `${o.meant ? `here it is "${o.meant}"; it` : 'it'} takes ${o.takes.join(', ') || 'no options'}`);
         const value = Reflect.apply(target, self, args);
         return value instanceof Promise ? value.then(finish) : finish(value);
       };
@@ -2870,7 +2879,7 @@ export class Engine {
         if (!at) return invoke(target, self, args, sess);
         const named = self === me && !key.startsWith('me.') ? key.replace(/^\w+/, 'me') : key;
         const mark = e => { if (e && typeof e === 'object' && !e.key) try { e.key = named; e.at = at; e.given = args; } catch { /* a frozen error stays as it is */ } return e; };
-        const go = given => invoke(target, self, mistakes.repairArgs(target, named, given, text => sess.note(text), GtaError), sess);
+        const go = given => invoke(target, self, mistakes.repairArgs(target, named, given, text => sess.note(text), GtaError), sess, named);
         const done = meter(sess, named);
         try {
           const value = mistakes.needsWaiting(key, args) ? mistakes.waitedFor(args).then(given => { sess.note(`${named} was given something that was not awaited yet, and waited for it.`); return go(given); }) : go(args);
