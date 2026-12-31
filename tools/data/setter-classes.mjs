@@ -331,7 +331,7 @@ story.pass/leave/fail/skip/retry/restart | R $ : six calls told in one entry; ea
 timeline.start controller.start | A $ duration tracks inputs params cues loop hold sheet restoreScene : moves things for a while; every frame is traced
 timeline.status | R $ : reads
 film.take | A $ seconds frames fps world camera spline actors time weather values sound cues final hud : plays a scene from one description and puts it back; the report has each event's own time, and where everybody and the camera stood in every frame
-film.take | R from way out maxWidth sheet shows : which way it is filmed, which take its unchanged frames are from, and what is kept and shown
+film.take | R from way out maxWidth format quality sheet attach settle maxSettle shows : which way it is filmed, which take its unchanged frames are from, and what is kept and shown
 film.rehearse | A $ seconds frames fps world camera spline actors time weather values sound cues hud : the same scene once, small, and put back
 film.shoot | A $ seconds fps camera actors time values cues each spline world hud : sets each frame of a shot, reads it back in the game, and puts the scene back
 film.shoot | R dryRun rehearse out resume settle format quality maxWidth video attach shows : what is checked, waited for, kept and shown

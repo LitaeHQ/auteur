@@ -382,6 +382,8 @@ switch ($Action) {
         if (-not $Sound) { $envs.AUTEUR_SILENT = 'on' }
         if (-not $Front) { $envs.LARP_MNK = '0'; $envs.LARP_DISPLAY_MODE = 'windowed'; [void][AuteurBg]::Back(0) }
         elseif ($Window) { $envs.LARP_DISPLAY_MODE = $Window }
+        # LARP_... in -Set is a switch of the launcher's own, not a picture setting.
+        foreach ($m in [regex]::Matches($Set, '(LARP_\w+)\s*=\s*([^;]+)')) { $envs[$m.Groups[1].Value] = $m.Groups[2].Value.Trim() }
         foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
         $began = Get-Date
         $gameArgs = "run `"$(Join-Path $Paths.gameDir 'game_scarlett_master.exe')`" --execute"

@@ -38,7 +38,8 @@ function fixture() {
       },
     },
   };
-  const ctx = { globals, GtaError: Error, sleep: async ms => { f.sleeps.push(ms); f.onSleep?.(); }, calls: async rows => {
+  const op = async () => ({});  // weather.hold of the addon: held-weather.test.mjs looks at it
+  const ctx = { globals, op, GtaError: Error, sleep: async ms => { f.sleeps.push(ms); f.onSleep?.(); }, calls: async rows => {
     return rows.map(({ name, args }) => {
       if (name === 'GET_PREV_WEATHER_TYPE_HASH_NAME') return f.hash;
       if (name === 'GET_NEXT_WEATHER_TYPE_HASH_NAME') return f.next ?? f.hash;
