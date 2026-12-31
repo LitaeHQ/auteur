@@ -110,8 +110,9 @@ export function install(ctx) {
   } } };
 }
 
-// How evenly a face is lit, from the pictures: the middle brightness of a box on it, picture by picture.
-const EVEN = `const even = files => { const l = files.map(f => vision.tones(f, [0.46, 0.32, 0.54, 0.48]).luma.median), mean = l.reduce((a, b) => a + b) / l.length;
+// How evenly a face is lit, from the pictures: how bright its brightest skin is in a box round the head, picture by picture.
+// Not the middle of a small box: somebody who leans forward puts a beard or glasses there, and the light has not changed.
+const EVEN = `const even = files => { const l = files.map(f => vision.tones(f, [0.42, 0.12, 0.58, 0.5]).luma.p95), mean = l.reduce((a, b) => a + b) / l.length;
   return { mean: +mean.toFixed(1), spread: +(Math.sqrt(l.reduce((a, b) => a + (b - mean) ** 2, 0) / l.length) / mean).toFixed(3), step: +(Math.max(...l.slice(1).map((v, i) => Math.abs(v - l[i]))) / mean).toFixed(3) }; };`;
 export const checks = [
   { name: 'lamp: on a driver it goes with the car, and off is off', changes: true, in: ['sim'], code: `
@@ -139,6 +140,6 @@ export const checks = [
         // The same drive at its own speed: how far the lamp was from its place beside the face, read in every frame.
         const exactOff = (await lamp.list())[0].offCm; await lamp.off(); await lamp.on(p); await film.rehearse(shot); const liveOff = (await lamp.list())[0].offCm;
         log({ dark, lit, exactOff, liveOff });
-        return lit.mean > dark.mean * 1.3 && lit.spread < 0.08 && lit.step < 0.08 && liveOff.mean < 8;
+        return lit.mean > dark.mean * 1.3 && lit.spread < 0.04 && lit.step < 0.05 && liveOff.mean < 8;
       } finally { await world.population(null).catch(() => {}); for (const x of made) await x.delete().catch(() => {}); await me.teleport(home).catch(() => {}); }` },
 ];
