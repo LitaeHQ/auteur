@@ -374,8 +374,8 @@ export class Engine {
     } catch { s.playerFresh = false; }
   }
 
-  async run(code, { timeoutMs = 120000, requestId, whole = false } = {}) {
-    const s = new Session(this);
+  async run(code, { timeoutMs = 120000, requestId, whole = false, file, folder } = {}) {
+    const s = new Session(this, file, folder);
     code = mistakes.withoutFence(code);
     mistakes.readBefore(code, text => s.note(text));
     if (requestId != null) this.running.set(requestId, s);
@@ -421,19 +421,19 @@ export class Engine {
 
   // With no game to talk to, also how this user starts it. (A call kept with ext wraps the error, so its text counts.)
   #errorText(s, e, code) {
-    const error = mistakes.describe(e, e instanceof GtaError || e instanceof GameError, { code, sess: s, natives: this.natives, globals: this._shared?.names ?? [] }), said = s.offline?.closed && s.offline.message;
+    const error = mistakes.describe(e, e instanceof GtaError || e instanceof GameError, { code, file: s.file, sess: s, natives: this.natives, globals: this._shared?.names ?? [] }), said = s.offline?.closed && s.offline.message;
     if (!said || !(error.includes(said) || /game is not (reachable|running)/.test(error))) return error;
     const { why, how } = files.closedNow(s.offline);
     return `${error.replace(said, () => why)}\n${how}`;
   }
 
   // A script that keeps running after the tool call returns (a watch, a timed event, a long drive).
-  start(name, code, { timeoutMs = 30 * 60000 } = {}) {
+  start(name, code, { timeoutMs = 30 * 60000, file, folder } = {}) {
     const old = this.routines.get(name);
     if (old && old.state === 'running') old.session.stop('replaced');
     const r = { name, code, started: Date.now(), state: 'running', result: null, session: null };
     this.routines.set(name, r);
-    const s = new Session(this);
+    const s = new Session(this, file, folder);
     r.session = s;
     code = mistakes.withoutFence(code);
     (async () => {
@@ -2993,8 +2993,10 @@ class Session {
     this.stopped = reason;
     this.controller.abort(new GtaError('Script stopped: ' + reason));
   }
-  constructor(engine) {
+  constructor(engine, file = null, folder = file && path.dirname(file)) {
     this.engine = engine;
+    this.file = file;       // where the script came from, when it was a file
+    this.folder = folder;   // what the names of its data files count from
     this.logs = [];
     this.images = [];
     this.checks = [];

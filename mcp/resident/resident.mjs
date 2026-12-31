@@ -126,7 +126,7 @@ async function begin(t) {
     t.first = r.value; t.routine = `mission ${r.value.name}`;
   } else {
     t.routine = 'main';
-    await t.host.start('main', t.spec.code, { timeoutMs: t.forMs ? Math.max(1000, t.forMs - (Date.now() - Date.parse(t.since))) : FOREVER_MS });
+    await t.host.start('main', t.spec.code, { timeoutMs: t.forMs ? Math.max(1000, t.forMs - (Date.now() - Date.parse(t.since))) : FOREVER_MS, file: t.spec.file, folder: t.spec.folder });
   }
 }
 async function failed(t, error) {
@@ -183,7 +183,7 @@ async function stop(t, { keep: leave = false } = {}) {
     if (was && t.host && !leave) {
       if (t.kind === 'mission') removed += (await quietly(() => t.host.run(`return await mission.stop(${JSON.stringify(t.first?.name ?? t.name)})`, { timeoutMs: 40000 })))?.value?.removed ?? 0;
       else await quietly(() => t.host.stop('main'));
-      if (t.undo) { const r = await quietly(() => t.host.run(t.undo, { timeoutMs: 20000 })); if (!r?.ok) left.push(`its undo failed: ${r?.error ?? 'it did not answer'}`); }
+      if (t.undo) { const r = await quietly(() => t.host.run(t.undo, { timeoutMs: 20000, folder: t.spec.folder })); if (!r?.ok) left.push(`its undo failed: ${r?.error ?? 'it did not answer'}`); }
     }
     if (!leave && t.kind !== 'rule') { const b = await takeBack(t); removed += b.removed; left.push(...b.left); }
     close(t);

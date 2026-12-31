@@ -322,6 +322,7 @@ film.shoot | R dryRun rehearse out resume settle format quality maxWidth video a
 film.stop | A $ : ends the take that is being filmed; the scene is put back
 +film.status | R $ : reads
 +film.video | R $ fps out maxWidth megabits sound : reads, or makes a file of pictures that are there
+film.cut | R $ clip color seconds from to frames speed zoom focus name title titles subtitle subtitles join fit sounds music voice volume fps size loudness fadeIn fadeOut what out sheet dryRun : reads files and makes a new one; nothing of the game changes
 cam.orbit cam.push cam.flyover cam.establish | A $ seconds radius height degrees direction startDeg bone lookHeight fov bob follow from to angleDeg ease lookAt arc elevationDeg sky drift distance : a moving shot; every frame is traced
 cam.inspect | A $ angles elevationDeg fov aspect margin planOnly pictures : a camera from several sides, given back
 Venue.start Venue.fill | A $ : sets people to work in a place

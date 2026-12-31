@@ -9,6 +9,8 @@ namespace ks {
 bool pauseFrame(int clients);
 // Whether the last pauseFrame said so.
 bool pausedNow();
+// How many clients the last pauseFrame was told of.
+int clientsNow();
 // The hold on the game's saves (hostsdk.cpp), which must not run out while the world stands still.
 void renewSaveHold();
 // What the pause is, for hello, for the line that tells the clients, and for pause.status.
