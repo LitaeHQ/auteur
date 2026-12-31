@@ -8,7 +8,7 @@ import path from 'node:path';
 import { printRun, runArguments } from './lib/run-print.mjs';
 
 const root = path.join(import.meta.dirname, '..'), base = path.join(root, 'build', 'sim'), files = ['auteur-sim.exe', 'ViceHook.dll', 'Auteur.asi'];
-const { code, seconds, out } = runArguments(process.argv.slice(2));
+const { code, file, seconds, out } = runArguments(process.argv.slice(2));
 if (!code) { console.error('node tools/sim-run.mjs "<code>" | <file.js> [seconds] [--out <file>]'); process.exit(2); }
 if (files.some(f => !fs.existsSync(path.join(base, f)))) { console.error('The simulator is not built: addon\\build.bat, then tools\\sim\\build.bat.'); process.exit(2); }
 
@@ -21,7 +21,7 @@ let sim;
 try {
   sim = await startSim({ map: true });
   const { LanguageHost } = await import('../mcp/lang/host.mjs'), host = new LanguageHost();
-  const r = await host.run(code, { timeoutMs: seconds * 1000, whole: true }).catch(e => ({ ok: false, error: e.message, logs: [], said: [], images: [] }));
+  const r = await host.run(code, { file, timeoutMs: seconds * 1000, whole: true }).catch(e => ({ ok: false, error: e.message, logs: [], said: [], images: [] }));
   await sim.stop(); sim = null;
   await printRun(r, { out, how: 'sim-run' });
   const { doubts } = await import('./sim/truth/unmodelled.mjs'), { natives: names, about } = doubts(root, dir);

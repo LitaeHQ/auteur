@@ -44,6 +44,18 @@ includes, the options and the compiler, not by dates, so a build with nothing ne
 objects are kept in `auteur-objects` in the temp folder for all checkouts on the computer (two weeks, at most 2 GB): a new
 worktree copies them. `AUTEUR_FULL=1` compiles everything, as `tools\pack-release.ps1` does; `AUTEUR_OBJECTS` names another folder, or `0` for none.
 
+## A film in another editor
+
+`tools/check/open-film.py` plays the timeline that `film.cut` writes with `timeline: true` and compares it with the film, picture by
+picture and with its sound. It shares no code with Auteur: the official OpenTimelineIO library reads the file and ffmpeg decodes the media.
+uv fetches the library for the one run and installs nothing.
+
+```powershell
+uv run --no-project --no-config --python 3.12 --with opentimelineio --with numpy python -I -X utf8 tools/check/open-film.py film-edit/film.otio film.mp4
+```
+
+`apart` is the mean difference of a picture in levels of 255, `sound.restDb` what is left when the sound of the timeline is taken from that of the film.
+
 ## Without the game
 
 The simulator (`tools/sim/`) is a stand-in `ViceHook.dll` that loads the real `Auteur.asi`. The knowledge checks
@@ -171,14 +183,15 @@ including a temporary Git checkout with a fake host. It cannot certify the game.
 `pwsh tools\game.ps1 start -Wait` starts the game under Tequila's native engine and waits until the player is in the world.
 It starts in the background and stays behind your other windows; `-Front` starts it the ordinary way. Each test game runs in a
 **lane**: its own settings, saves, mods folder, caches, log and pipe in `.local\lanes\<n>`. Tequila's launcher settings and your
-saves are read, never written, and `stop` closes only what this script started.
+saves are read, never written, and `stop` closes only what this script started. Lane `own`, with the profile `film`, is
+[Auteur's own game](setup.md#a-game-of-auteurs-own), the one agents film in; the numbered lanes are for tests.
 
 | `-Profile` | For | Picture | Rest |
 |---|---|---|---|
 | `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
 | `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, ray tracing: coarse, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
 
-Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start.
+Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start. `AUTEUR_PICTURE="frame_generation=2x; motion_blur=on"` starts one with picture settings a player may have, and `AUTEUR_RESOLUTION=3440x1440` with another window.
 A second checkout uses lanes that are prepared already with `AUTEUR_LANES=<that checkout>\.local\lanes`; never start one lane from two checkouts.
 
 ```powershell
@@ -281,6 +294,7 @@ Some things cannot be shown by one script, because they are about losing a clien
 |---|---|
 | `node tools\check\check-pause.mjs 5 menu` | Work of one client goes on after a pause of 5 seconds that another one made. `0` is the control, `dialog` puts a page up. |
 | `node tools\check\check-pause-shared.mjs` | One client cannot end another's hold on the saves or change its choice about dialogs. |
+| `node tools\check\check-save-hold.mjs <saves>` | The save files are the same before and after a job of many separate connections, the hold ends by itself, and then the game saves. `tools/tests/save-hold.test.mjs` runs it in the simulator. |
 | `node tools\check\check-camera-held.mjs` | A camera call names the client that has the camera, and works again once it is free. Also with `--sim`. |
 | `node tools\check\check-sim-truth.mjs` | How far [the simulator](simulator.md) answers like the game, against the game's recorded answers. Needs no game. |
 | `node tools\check\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |

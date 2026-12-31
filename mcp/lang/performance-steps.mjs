@@ -5,8 +5,8 @@ import * as P from './performance-plan.mjs';
 import { onSeat } from './seat-fit.mjs';
 
 const bad = why => { throw new ClipError(why); };
-const num = (v, what, low = -Infinity, high = Infinity) => (typeof v === 'number' && Number.isFinite(v) && v >= low && v <= high ? v : bad(`${what} is a number${low > -Infinity ? ` from ${low} to ${high}` : ''}, got ${JSON.stringify(v)}`));
-const only = (o, keys, what) => { const more = Object.keys(o).filter(k => !keys.includes(k)); if (more.length) bad(`${what}: unknown ${more.join(', ')}. There ${keys.length > 1 ? 'are' : 'is'} ${keys.join(', ')}`); };
+export const num = (v, what, low = -Infinity, high = Infinity) => (typeof v === 'number' && Number.isFinite(v) && v >= low && v <= high ? v : bad(`${what} is a number${low > -Infinity ? ` from ${low} to ${high}` : ''}, got ${JSON.stringify(v)}`));
+export const only = (o, keys, what) => { const more = Object.keys(o).filter(k => !keys.includes(k)); if (more.length) bad(`${what}: unknown ${more.join(', ')}. There ${keys.length > 1 ? 'are' : 'is'} ${keys.join(', ')}`); };
 const RAD = Math.PI / 180;
 
 const NAMES = { female: 'lucia', male: 'jason' };

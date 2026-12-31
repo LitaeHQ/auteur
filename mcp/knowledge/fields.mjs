@@ -159,7 +159,7 @@ export const FIELDS = {
   // query) and/or near with within: facts.query("placement", { model: "...", near: me, within: 300 }).
   placement: {
     model: { from: 'files' }, modelKind: { from: 'files', facet: true }, pos: { unit: '[x, y, z]', from: 'files' },
-    headingDeg: { unit: 'degrees (sign unproven)', from: 'files' }, topZ: { unit: 'm above sea level', from: 'files' }, scale: { unit: '[xy, z]', from: 'files' },
+    headingDeg: { unit: 'degrees, as entity.heading() gives it', from: 'files' }, topZ: { unit: 'm above sea level', from: 'files' }, scale: { unit: '[xy, z]', from: 'files' },
     interior: { from: 'files' }, room: { from: 'files' },
     distanceM: { unit: 'm', from: 'query', words: [['nearest', 1], ['closest', 1]] },
   },

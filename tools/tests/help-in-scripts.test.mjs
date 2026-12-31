@@ -46,7 +46,8 @@ test('the calls marked [no game needed] run without a game', async () => {
   assert.ok(marked.length > 700, String(marked.length));
   // An example may use a value its caller has to bring; what it may not do is ask for the game.
   // log and check are shown on a car, and looks.find goes on to make the person: they are tried on their own below.
-  const parts = marked.filter((a, i) => (isCore(a.name) || i % 12 === 0) && !['log', 'check', 'looks.find'].includes(a.name));
+  // capture.matchTones is shown on two pictures of the game taken first; tone-match.test.mjs runs it without a game on reports.
+  const parts = marked.filter((a, i) => (isCore(a.name) || i % 12 === 0) && !['log', 'check', 'looks.find', 'capture.matchTones'].includes(a.name));
   for (const a of parts) assert.doesNotMatch(await run(a.example), /^ERROR: .*(?:still work with the game closed|Can't reach the game)/m, a.name);
   assert.match(await run('return (await looks.find({ has: "hat", limit: 1 })).models.length'), /\b1\b/);
   assert.match(await run('log("hello"); return await check("two is two", 2 === 2)'), /hello[\s\S]*passed: two is two/);

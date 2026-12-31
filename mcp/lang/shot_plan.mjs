@@ -158,7 +158,7 @@ const rad = d => ((((d + 180) % 360) + 360) % 360 - 180) * Math.PI / 180;
 //          drivers: Map(action -> { ped, car, pos, heading: where the car stands before the shot }), points: Map(action -> [x, y, z]), at: Map(actor index -> [x, y, z]), weather: Map(entry -> hash) }
 export function compileShot(shot, found) {
   const cues = [], events = [], after = [], back = [], watch = [], hold = [], loose = new Set(), arrivals = [], near = [], dicts = new Set(), warnings = [], end = shot.seconds;
-  const cue = (at, name, c, x) => { if (at < end) { cues.push({ at, name, ...c }); if (x) events.push({ at, name, what: x.verb ?? x.what, ...(x.who ? { who: x.who, actor: x.actor } : {}) }); } };
+  const cue = (at, name, c, x) => { if (at < end) { cues.push({ at, name, ...c }); if (x) events.push({ at, name, what: x.verb ?? x.what, ...(x.verb === 'say' ? { seconds: r2(found.voices.get(x).seconds) } : {}), ...(x.who ? { who: x.who, actor: x.actor } : {}) }); } };
   // One car is found twice, as an actor and as what a driver sits in: they are the same by their handle, not as objects.
   const key = x => x.handle ?? x, has = (set, x) => set.some(y => key(y) === key(x)), add = (set, x) => { if (!has(set, x)) set.push(x); };
   for (const a of shot.actors) if (a.see !== false) add(watch, a.who);

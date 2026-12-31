@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { setAside } from './gamefiles.mjs';
 import { tooOld } from './node_version.mjs';
 import { fileVersion, peImports } from './pe.mjs';
+import { gameIsUp, given, nameOf } from './pipes.mjs';
 import { fullPath, gameDirs, known, localProblem, setupFile } from './setup.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,12 +36,11 @@ function loadTrouble(mods) {
   const lines = (read(path.join(mods, 'ViceHook.log')) || '').split(/\r?\n/).filter(l => /plugin Auteur\.asi/i.test(l)), last = lines.findLastIndex(l => /plugin Auteur\.asi loaded/i.test(l));
   return lines.slice(last + 1).find(l => /did not load|not loaded/i.test(l))?.replace(/^\[[^\]]*\] /, '') ?? null;
 }
-const pipeName = () => (process.env.AUTEUR_PIPE || 'auteur').replace(/^.*[\\/]/, '');
-const pipeThere = () => { try { return fs.readdirSync('//./pipe/').includes(pipeName()); } catch { return null; } };
 
 // hello: what the game answered, null when it did not. reached: the error it was met with. quick: leave out what only
-// somebody who builds Auteur sees all the time (status asks this way).
-export function checkInstall({ hello = null, reached = null, parts = [], root = ROOT, node = process.versions.node, system, quick = false } = {}) {
+// somebody who builds Auteur sees all the time (status asks this way). pipe: the one that answers. ours: it is Auteur's own game,
+// which takes its files from the install at each start, so the install is what is looked at.
+export function checkInstall({ hello = null, reached = null, parts = [], ours = false, pipe = given() ?? 'auteur', root = ROOT, node = process.versions.node, system, quick = false } = {}) {
   const problems = [], optional = [], fine = [];
   const bad = (what, next) => problems.push({ what, next }), maybe = (what, next) => optional.push({ what, next }), good = what => fine.push(what);
   const here = `in ${root}`, sync = dir => `Run ${here}: powershell -ExecutionPolicy Bypass -File tools\\sync.ps1${dir ? ` -GameDir "${dir}"` : ''}`;
@@ -52,8 +52,8 @@ export function checkInstall({ hello = null, reached = null, parts = [], root = 
   const broken = localProblem(), k = known();
   if (broken) bad(broken, 'Repair the file, or delete it and run tools\\sync.ps1 again: it holds only the game folder and optional paths.');
   if (k.problem) bad(k.problem, `Repair ${setupFile()}, or move it aside.`);
-  const dirs = hello?.mods_dir && !hello.simulator ? [path.dirname(hello.mods_dir)] : gameDirs().map(d => fullPath(d));
-  const mods = hello?.mods_dir && !hello.simulator ? hello.mods_dir : dirs.flatMap(d => [path.join(d, 'mods'), path.join(d, 'runtime', 'mods')]).find(d => there(path.join(d, 'ViceHook.dll')));
+  const dirs = hello?.mods_dir && !hello.simulator && !ours ? [path.dirname(hello.mods_dir)] : gameDirs().map(d => fullPath(d));
+  const mods = hello?.mods_dir && !hello.simulator && !ours ? hello.mods_dir : dirs.flatMap(d => [path.join(d, 'mods'), path.join(d, 'runtime', 'mods')]).find(d => there(path.join(d, 'ViceHook.dll')));
   const game = mods ? path.dirname(mods) : dirs.find(d => there(d));
   if (hello?.simulator) good('the simulator answers, so no game folder is looked at');
   else if (!dirs.length && broken) { /* said above: that file has it */ }
@@ -93,18 +93,18 @@ export function checkInstall({ hello = null, reached = null, parts = [], root = 
       if (own) bad(text, sync(game)); else if (!quick) maybe(text, `Only when something is missing or odd: ${sync(game)}`);
     } else good(same.length ? 'Auteur.asi is the build that belongs to this server' : 'Auteur.asi is there (nothing here to compare it with)');
     // Loaded before the file was replaced?
-    if (hello?.built && !fs.readFileSync(asi).includes(Buffer.from(String(hello.built), 'latin1'))) bad(`The game runs an older Auteur.asi (${hello.built}) than the file that is installed.`, 'Press Insert in the game, or start it again.');
+    if (hello?.built && !ours && !fs.readFileSync(asi).includes(Buffer.from(String(hello.built), 'latin1'))) bad(`The game runs an older Auteur.asi (${hello.built}) than the file that is installed.`, 'Press Insert in the game, or start it again.');
   }
 
   // ---- the server and the addon that answers
   const version = serverVersion(root);
   if (hello) {
     if ((hello.protocol || 1) < PROTOCOL || (hello.auteur && version && hello.auteur !== version && !hello.simulator)) bad(`The addon in the game (${hello.auteur ?? 'version unknown'}, protocol ${hello.protocol || 1}) and this server (${version}, protocol ${PROTOCOL}) are not the same version.`, `${sync(game)}. If the game answers with the newer one already, end this agent session and start a new one.`);
-    else good(`the game answers on the pipe "${pipeName()}"`);
+    else good(`the game answers on the pipe "${nameOf(pipe)}"`);
   } else {
-    const up = pipeThere(), closed = reached?.closed || !reached;
-    if (up && !closed) bad(`A game holds the pipe "${pipeName()}" and does not answer.`, 'It is loading, paused or shows a dialog: look at its window (status has a picture), end that, and ask again.');
-    else if (process.env.AUTEUR_PIPE && up === false) maybe(`No game listens on the pipe "${pipeName()}", which AUTEUR_PIPE names.`, 'The game uses "auteur" unless it was started with the same AUTEUR_PIPE. Take the variable out of the agent\'s MCP settings if you did not mean it.');
+    const up = gameIsUp(), closed = reached?.closed || !reached;
+    if (up && !closed) bad(`A game holds the pipe "${nameOf(pipe)}" and does not answer.`, 'It is loading, paused or shows a dialog: look at its window (status has a picture), end that, and ask again.');
+    else if (given() && !up) maybe(`No game listens on the pipe "${nameOf(pipe)}", which AUTEUR_PIPE names.`, 'The game uses "auteur" unless it was started with the same AUTEUR_PIPE. Take the variable out of the agent\'s MCP settings if you did not mean it.');
     else good(up ? 'the pipe is there' : 'no game runs, or none with Auteur in it: that alone is no fault of the install');
   }
   if (!k.problem && !k.setup?.start) maybe('How the user starts the game is not saved.', k.prefers.ask === 'never' ? 'Find it out, then setup.save({ start }).' : 'Ask them once, then setup.save({ start: "<a command, or the steps in words>" }).');

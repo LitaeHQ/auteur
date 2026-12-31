@@ -164,6 +164,7 @@ test('the clip says what the plan says: the way, the poses and a tag for every s
   const base = [{ signature: 1, flags: 0x140, tracks: [{ bone: 0, kind: KINDS.moverotation, type: 0 }, { bone: 0, kind: KINDS.movetranslation, type: 2 }, ...REST(LEG).map(b => ({ bone: joaat(b.name), kind: KINDS.bonerotation, type: 0 })), { bone: joaat('SKEL_ROOT'), kind: KINDS.bonetranslation, type: 2 }, { bone: 0xfa019324, kind: 770636509, type: 4 }] }];
   base[0].values = base[0].tracks.map(t => ({ still: t.type === 0 ? [0, 0, 0, 1] : t.type === 4 ? [1] : [0, 0, 0] }));
   const c = P.clipFrom(base, one, begin), made = clipOf('act', c.animations, c.tags), v = decode(c.animations[0]);
+  // Somebody whose skeleton is another than the dictionary's has the hips written that much higher, and nothing else.
   assert.equal(c.animations[0].flags & 0x10, 0x10, 'the game is told that the clip carries the person');
   assert.equal((v.at(-1).still ?? v.at(-1).frames[0])[0], 0, 'the game does not fit the hips to the person a second time');
   one.move.forEach((m, k) => { const at = P.place(begin, { p: v[1].frames[k], h: 0 }).p, b = one.move[Math.max(0, k - 1)]; under(Math.hypot(...at.map((x, i) => x - m.p[i] - (b.p[i] - m.p[i]) * P.LATE)), 0.001, `the place in frame ${k}`); });

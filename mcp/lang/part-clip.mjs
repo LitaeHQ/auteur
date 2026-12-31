@@ -9,7 +9,7 @@ export const ONE_ARM = { rightArm: 'SKEL_R_CLAVICLE', leftArm: 'SKEL_L_CLAVICLE'
 // (measured: the hand moved 8 cm in a wave of 60). What lets go of one is in the clip: a tag for each hand says how much it is held, and the game's own
 // clips of a driver who does something with one hand have it at 0 there for as long as it is away. The names of its fields are not known, their hashes are.
 const HOLD = { leftArm: 0x5dce3bfe, rightArm: 0x3c31f816 }, NONE = [0x0346bc37, 0x1dd06e38, 0x2028c70e, 0x67b98c71, 0x7ae9fcfc, 0xa5f6d578, 0xacab5ac9, 0xc5b03292], UNSET = [0x26eafe5b, 0x2abd6c34, 0x3a93156f, 0x673b8ec4, 0x869af3be, 0x886bd0b4, 0x8fced612, 0x980ea26e, 0xc6b62ea6], float = v => { const b = Buffer.alloc(4); b.writeFloatLE(v); return b.readUInt32LE(0); };
-// (Not understood: with a tag beside it that holds the other hand on, no hand moved in one run and did in two others. Without it each of 11 tries did.)
+// (Not understood: with a tag beside it that holds the other hand on, no hand moved in one run and did in two others. Without it each of 14 tries did.)
 export const letGo = arm => ({ name: HOLD[arm], from: 0, to: 1, values: [...NONE.map(name => ({ name, type: 1, value: 0 })), ...UNSET.map(name => ({ name, type: 1, value: float(-1) })), { name: 0x20fdfc74, type: 12, value: 0x30ac337f }, { name: 0x815a9dee, type: 12, value: 0x04bee39e }, { name: 0xdcc26aaa, type: 12, value: 0x30ac337f }, { name: 0xe7125eef, type: 3, value: 0 }].sort((a, b) => a.name - b.name) });
 // bones: the skeleton, [{ name, up }]; all that hangs on a root, the fingers too.
 export function bonesUnder(bones, root) {

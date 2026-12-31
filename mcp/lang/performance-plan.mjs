@@ -464,6 +464,32 @@ export function beside(row, by, height = null, lower = 0) {
 // How much of a layer shows at a time: in and out over `fade` seconds.
 export const showing = (t, from, to, fade) => Math.min(ease((t - from) / Math.max(1e-3, fade)), ease((to - t) / Math.max(1e-3, fade)));
 
+// ---- Between the frames ------------------------------------------------------------------------------------------------
+// The same performance with a frame between every two: every value goes on along one curve without a kink through all frames (a cubic spline), where the
+// game itself goes straight from one to the next. rows: lists of numbers.
+export function filled(rows, turns = false) {
+  const n = rows.length, size = rows[0].length;
+  if (rows.every(v => v === rows[0])) return Array(2 * n - 1).fill(rows[0]);
+  const v = rows.map(r => [...r]);
+  if (turns) for (let k = 1; k < n; k++) if (v[k].reduce((s, x, i) => s + x * v[k - 1][i], 0) < 0) v[k] = v[k].map(x => -x);
+  // How much the curve is bent at each frame; at both ends as at the next one.
+  const bend = v.map(() => Array(size).fill(0)), c = Array(n).fill(0);
+  if (n > 3) {
+    for (let k = 1; k < n - 1; k++) { const m = (k === 1 || k === n - 2 ? 5 : 4) - c[k - 1]; c[k] = 1 / m; for (let i = 0; i < size; i++) bend[k][i] = (6 * (v[k + 1][i] - 2 * v[k][i] + v[k - 1][i]) - bend[k - 1][i]) / m; }
+    for (let k = n - 3; k > 0; k--) for (let i = 0; i < size; i++) bend[k][i] -= c[k] * bend[k + 1][i];
+    bend[0] = bend[1]; bend[n - 1] = bend[n - 2];
+  }
+  const out = [];
+  for (let k = 0; k < n; k++) { out.push(turns ? unit(v[k]) : v[k]); if (k + 1 < n) { const m = v[k].map((x, i) => (x + v[k + 1][i]) / 2 - (bend[k][i] + bend[k + 1][i]) / 16); out.push(turns ? unit(m) : m); } }
+  return out;
+}
+export function finer({ poses: shown, move, ...rest }) {
+  const out = Array.from({ length: 2 * shown.length - 1 }, () => new Map());
+  for (const key of shown[0].keys()) filled(shown.map(p => p.get(key)), key.endsWith(':' + TURN)).forEach((v, k) => out[k].set(key, v));
+  const h = [move[0].h]; for (let k = 1; k < move.length; k++) h.push(h[k - 1] + wrap(move[k].h - move[k - 1].h));
+  return { ...rest, poses: out, move: filled(move.map((m, k) => [...m.p, h[k]])).map(v => ({ p: v.slice(0, 3), h: v[3] })), fps: 2 * FPS };
+}
+
 // ---- As a clip ----------------------------------------------------------------------------------------------------------
 // The performance as animations of a clip and its tags. base: the animations of a clip that has the skeleton and says where the person
 // goes ({ tracks, values: [{ still }], signature, flags }); a bone the performance does not move stands as there. begin: where the person starts.
@@ -472,11 +498,11 @@ export const showing = (t, from, to, fade) => Math.min(ease((t - from) / Math.ma
 // little while they walk faster or slower. LATE, in frames of the clip, holds the way back by 23 ms: between what 30 and 60 frames a second need.
 export const LATE = 0.7;
 // A number in each of the game's clips: 1 and the game moves the hips up or down by how the person differs from the one the clip was made on. Here the
-// bones are already worked out for this person, and it did so again: a woman was 5.5 cm too low in every such clip, a man 2.9.
+// bones are already worked out for this person, and it did so again: a woman was 8.8 cm too low in every such clip (a body of size 1). With 0 the hips are where the plan has them, within 1 mm.
 const REFIT = 0xfa019324;
-export function clipFrom(base, { poses: shown, move, steps }, begin, size = 1, name = 'performance') {
-  const frames = shown.length, seconds = (frames - 1) / FPS, from = { p: begin.p, h: begin.h };
-  const ways = move.map((at, k) => { const b = move[Math.max(0, k - 1)]; return seen(from, { p: mix(at.p, b.p, LATE), h: at.h + (b.h - at.h) * LATE }); }), has = kind => base.some(b => b.tracks.some(t => t.kind === kind));
+export function clipFrom(base, { poses: shown, move, steps, fps = FPS }, begin, size = 1, name = 'performance') {
+  const frames = shown.length, seconds = (frames - 1) / fps, late = LATE * fps / FPS, held = k => { const x = Math.max(0, k - late), a = Math.floor(x), b = Math.min(frames - 1, a + 1); return { p: mix(move[a].p, move[b].p, x - a), h: move[a].h + (move[b].h - move[a].h) * (x - a) }; }, from = { p: begin.p, h: begin.h };
+  const ways = move.map((_, k) => seen(from, held(k))), has = kind => base.some(b => b.tracks.some(t => t.kind === kind));
   if (!has(KINDS.movetranslation) || !has(KINDS.moverotation)) bad('the clip it begins with does not say where the person goes');
   const animations = base.map((b, i) => animationOf({ name: `pack:/${name}_${i}.anim`, frames, seconds, signature: b.signature, flags: b.tracks.some(t => t.kind === KINDS.movetranslation) ? b.flags | 0x10 : b.flags, tracks: b.tracks,
     values: b.tracks.map((t, k) => {
@@ -487,6 +513,6 @@ export function clipFrom(base, { poses: shown, move, steps }, begin, size = 1, n
       return shown[0].has(key) ? { frames: shown.map(p => (t.kind === PLACE ? p.get(key).map(v => v / size) : p.get(key))) } : { still: b.values[k].still };
     }) }));
   // Where a foot comes down in a step; where it already stands at the beginning is none.
-  const tags = steps.flatMap((list, s) => list.filter(f => f.from > 0).map(f => footTag(f.from / (frames - 1), s === 1))).sort((a, b) => a.from - b.from);
+  const tags = steps.flatMap((list, s) => list.filter(f => f.from > 0).map(f => footTag(f.from * fps / FPS / (frames - 1), s === 1))).sort((a, b) => a.from - b.from);
   return { animations, tags, seconds, frames };
 }

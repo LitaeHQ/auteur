@@ -45,7 +45,7 @@ test('the real MCP entry point initializes and advertises tool schemas without t
   }));
   assert.equal(responses.get(1)?.serverInfo.name, 'auteur');
   const tools = responses.get(2)?.tools ?? [];
-  assert.ok(tools.some(t => t.name === 'run' && t.inputSchema.required.includes('code')));
+  assert.ok(tools.some(t => t.name === 'run' && t.inputSchema.properties.code && t.inputSchema.properties.file));
   assert.ok(tools.some(t => t.name === 'help' && t.annotations.readOnlyHint === true));
   assert.deepEqual(responses.get(3), {});
 });
