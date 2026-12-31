@@ -17,7 +17,7 @@
 //   node tools/data/extract-assets.mjs effects     the names of the particle effects, per file of effects (seconds)
 //   node tools/data/extract-assets.mjs uses        where people sit on, lie on and use a model (its scenario points; 3 minutes)
 //   node tools/data/extract-assets.mjs shapes      what every prop looks like from its four sides, in a few numbers each: what
-//                                             its front is worked out from (mcp/knowledge/fronts.mjs; about 30 minutes)
+//                                             its front is worked out from (mcp/knowledge/fronts.mjs; about 12 minutes)
 //   node tools/data/extract-assets.mjs all         all of them, in that order
 // Options: --limit N (entries per stage, to sample), --workers N (parallel vicerpf processes, default 10).
 //
