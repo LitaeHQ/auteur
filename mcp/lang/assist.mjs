@@ -6,6 +6,7 @@ import { commandEntry, sceneRoutes, routeLines } from './scene-routes.mjs';
 import { NO_GAME, callsOf, worksWithoutGame } from './areas.mjs';
 import { suppliedReview } from './supplied-review.mjs';
 import { closestCalls } from './closest.mjs';
+import { callables } from './callables.mjs';
 import { areaCard, card, production as productionCard } from './card.mjs';
 import { productionClauses } from './production-leads.mjs';
 import { MODULE_PROBLEMS } from './modules.mjs';
@@ -77,32 +78,48 @@ export async function reference(engine) {
 
 // Several names at once ("Ped.follow, sound.play, vehicles"): each in full. Agents guess names too: one that does not exist is
 // answered with the closest that do, so that it does not turn the others into a search for words.
-function severalEntries(goal, ev, natives) {
+function severalEntries(goal, ev, natives, list) {
   const words = String(goal).replace(/\([^)]*\)/g, '').split(/\s*[,;]\s*|\s+and\s+|\s+/).filter(Boolean), said = String(goal).trim();
-  const known = n => (n.includes('.') ? commandEntry(API, n) : API.some(a => a.name === n)), name = n => /^[A-Za-z]\w*(?:\.\w+)+$/.test(n) || /^_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(n);
+  const known = n => (n.includes('.') ? commandEntry(API, n) || list.find(n) : API.some(a => a.name === n)), name = n => /^[A-Za-z]\w*(?:\.\w+)+$/.test(n) || /^_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(n);
   if (!words.some(n => name(n) || known(n)) || !words.every(n => name(n) || known(n) || areaCard(n))) return null;
   if (words.length === 1 && !name(said)) return null;
-  const out = new Set(), left = words.length - 12, roots = new Map();
-  for (const c of new Set(API.flatMap(callsOf))) { const [r, ...m] = c.split('.'); if (m.length) roots.set(r, [...(roots.get(r) || []), m.join('.')]); }
+  const out = new Set(), left = words.length - 12;
   for (const n of words.slice(0, 12)) {
     const native = /^_?[A-Z][A-Z0-9_]+$/.test(n) && natives?.byName?.get(n);
-    const own = native ? `native.${n}: ${natives.signature(native)}${native.desc ? '\n    ' + native.desc : ''}` : n.includes('.') || known(n) ? (known(n) || !n.includes('.') ? entry(n, ev) : null) : areaCard(n);
+    const own = native ? `native.${n}: ${natives.signature(native)}${native.desc ? '\n    ' + native.desc : ''}` : n.includes('.') || known(n) ? (known(n) || !n.includes('.') ? entry(n, ev, list) : null) : areaCard(n);
     if (own) { out.add(own); continue; }
     if (!n.includes('.') && !natives?.byName?.size) { out.add(`${n}: the list of natives is not on this computer.`); continue; }
-    const [root, last] = [n.split('.')[0], n.split('.').pop()], near = closestCalls(last).slice(0, 4), others = roots.get(root) || [];
+    const [root, last] = [n.split('.')[0], n.split('.').pop()], near = closestCalls(last).slice(0, 4), others = list.of(root);
     out.add(`There is no ${n}.${near.length ? ` Closest: ${near.join(', ')}.` : ''}${others.length && others.length <= 24 ? ` ${root} has: ${others.join(', ')}.` : ''}`);
   }
   if (left > 0) out.add(`(${left} more names were not looked up: at most 12 at once.)`);
   return [...out].join('\n');
 }
-function entry(goal, ev) {
+// A call that works, whatever name it was asked by, with the entry that tells of it. What the language has is the measure
+// (callables.mjs): a shorter way of another call, a method of what a call gives back, one that has no text of its own.
+function calledSo(f, ev) {
+  if (f.entry?.name === f.name && !f.how) return apiLine(f.entry, ev);
+  const why = f.how ?? (f.entry && f.name.startsWith(f.entry.name + '.') || /^[A-Z]\w*$|^me$/.test(f.entry?.name ?? '') ? null : f.entry && callsOf(f.entry).includes(f.name) ? `a shorter way of ${f.entry.name}` : null);
+  // Without a text that names it, its own line of the program says what it does.
+  const told = f.entry && new RegExp(`\\b${f.name.split('.').at(-1)}\\b`).test(`${f.entry.sig} ${f.entry.returns} ${f.entry.summary}`), family = f.name.split('.')[0];
+  return `${f.sig}${why ? '  (' + why + ')' : ''}${told ? '' : `\n    It works, and the reference has no text for it.${f.short ? ` It runs: ${f.short}` : ''}${!f.entry && areaCard(family) ? ` help("${family}") lists what it belongs to.` : ''}`}` + (f.entry ? `\n${told ? '' : 'Nearest entry: '}${apiLine(f.entry, ev)}` : '');
+}
+function entry(goal, ev, list) {
   const g = goal.trim().replace(/\(.*$/, '').toLowerCase();
   if (/\s/.test(goal.trim())) return null;
   // Full method names (including grouped signatures and class methods) must win over loose suffixes.
-  const direct = commandEntry(API, goal);
+  const direct = commandEntry(API, goal), found = list.find(goal);
+  // The entry says how this call is written ("game.clock()  |  game.setClock(hours)", "Entity: .pos()"): it speaks for itself.
+  if (direct?.name === goal.trim()) return apiLine(direct, ev);  // Entity is a class, entity a call
+  if (direct && found?.entry === direct && !found.how && (!direct.name.includes('.') || direct.name === found.name || new RegExp(`\\b${g.replace(/[^\w.]/g, '').replace(/\./g, '\\.')}\\(`, 'i').test(direct.sig))) return apiLine(direct, ev);
+  if (found) return calledSo(found, ev);
   if (direct) return apiLine(direct, ev);
+  if (g.includes('.')) return null;
   const named = API.filter(a => a.name.toLowerCase() === g || a.name.toLowerCase().endsWith('.' + g) || new RegExp(`\\.${g.replace(/[^\w]/g, '')}\\(`, 'i').test(a.sig));
-  return named.length ? named.map(a => apiLine(a, ev)).join('\n') : null;
+  if (named.length) return named.map(a => apiLine(a, ev)).join('\n');
+  // resetAlpha is a name; "fill" may as well be a wish, and is answered as one.
+  const having = /[a-z][A-Z]/.test(goal) ? list.having(g).slice(0, 6) : [];
+  return having.length ? having.map(f => calledSo(f, ev)).join('\n') : null;
 }
 
 // The game as it is this moment, in one script: who and where the player is, what is around, what is running.
@@ -156,12 +173,12 @@ export async function orient(engine, goal) {
   const down = await engine.hello().then(() => null, e => e);
   const K = await engine.know();
   if (/[A-Z]_[A-Z]/.test(goal) && !engine.natives.list.length) engine.natives.load();
-  const ev = engine.evidence().verified, named = entry(goal, ev) ?? severalEntries(goal, ev, engine.natives);
+  const ev = engine.evidence().verified, list = await callables(engine), named = entry(goal, ev, list) ?? severalEntries(goal, ev, engine.natives, list);
   if (named) return named;
   // Names and things to search for in one go ("Ped.follow, sound.play; wedding cake; how to pause"): agents need both to finish a
   // script, and asked for them in two or three lookups. Each part is answered as it is by itself, the searches with few matches.
   // A request with guessed names behind it ("make it rain frogs; game.when, spawn.rain") is answered as the request first.
-  const parts = String(goal).split(/\s*;\s*/).filter(Boolean).slice(0, 8), read = parts.map(p => entry(p, ev) ?? severalEntries(p, ev, engine.natives));
+  const parts = String(goal).split(/\s*;\s*/).filter(Boolean).slice(0, 8), read = parts.map(p => entry(p, ev, list) ?? severalEntries(p, ev, engine.natives, list));
   if (parts.length > 1 && read.some(Boolean)) {
     const request = !read[0] && parts[0].split(/\s+/).length > 4;
     return (await Promise.all(parts.map(async (p, i) => read[i] ?? (request && !i ? await orient(engine, p) : `"${p}":\n` + await Promise.all([find(engine, { query: p, limit: 4 }), clipLine(p)]).then(([t, clips]) => (clips && /^Nothing indexed/.test(t) ? clips.trim() : t + clips)))))).join('\n\n');
@@ -209,6 +226,9 @@ export async function find(engine, args) {
   // Several things at once ("fish; wooden sword"): each answered by itself, with fewer matches.
   const each = String(args.query).split(/\s*;\s*/).filter(Boolean).slice(0, 6);
   if (each.length > 1) return (await Promise.all(each.map(async query => `"${query}":\n` + await find(engine, { ...args, query, limit: Math.min(args.limit ?? 5, 5) })))).join('\n\n');
+  // The name of a call is answered with that call, whatever else has the word in it.
+  const name = /^\s*[a-z]\w*(?:\.\w+)+\s*(?:\(.*\))?\s*$/i.test(args.query) && (!args.kind || args.kind === 'api') ? (await callables(engine)).find(args.query) : null;
+  if (name) return `${calledSo(name, engine.evidence().verified)}\n\n` + await matches(engine, { ...args, limit: Math.min(args.limit ?? 5, 5) });
   return known(String(args.query), args.kind) + await matches(engine, args);
 }
 async function matches(engine, { query, kind, limit = 12 }) {

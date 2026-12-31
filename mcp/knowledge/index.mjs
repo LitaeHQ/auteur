@@ -16,7 +16,7 @@ import { sceneRoutes, routeLines, commandEntry } from '../lang/scene-routes.mjs'
 import { asksPlanning, planningFor, rankApi, rankedSteps, stem as apiStem, stepsIn } from './api_search.mjs';
 import { typeOf } from '../lang/recipe/read.mjs';
 import { writeScript } from '../lang/recipe/index.mjs';
-import { ruleOf, useCatalogue } from './everyday.mjs';
+import { ruleOf, useCatalogue, isWish } from './everyday.mjs';
 import { factsFor, named as behaviorNames, told } from './behavior.mjs';
 import { cannot } from './cannot.mjs';
 import { keep, keptOf, prepare } from './kept.mjs';
@@ -270,6 +270,7 @@ function nativeHits(q, limit) {
 // With no explicit family, equally ranked related methods should not fill
 // every result slot. Diversify ties only: no weaker category outranks a
 // stronger result, and a named family keeps its normal method order.
+const CLEAR = 24;  // a call that fits a wish at least this well (rankApi) is an answer to it
 function rankApiTies(rows,q) {
   if(rows.some(h=>completeApiFamily(apiFamily(h.name),q)))return rows;
   const result=[];
@@ -351,6 +352,11 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
     for (const h of by.values()) results.push({ ...h, partial: true, matched: h.words, score: Math.round(h.score * 0.5) + h.words.length * 30, words: undefined });
   }
   if (relax && selected.includes('ped')) results.push(...lookHits(query, only !== undefined, limit));
+  // A wish ("make a chair bigger") is no name of anything: the calls that do it stand before pages that have its words somewhere in their text.
+  if (relax && !only && pages && ws.length > 2 && isWish(query)) for (const x of rankApi(query, { limit: 3, min: CLEAR })) {
+    const r = x.core && !x.behind && groups.api.find(a => a.id === x.a.name), had = r && results.find(h => h.kind === 'api' && h.id === r.id), s = Math.round(100 + Math.min(14, x.score / 4));
+    if (had) { if (had.score < s) Object.assign(had, { score: s, partial: undefined }); } else if (r) results.push(hit(r, s));
+  }
   const ranked=results.sort((a,b)=>b.score-a.score);
   if(!apiOnly)return ranked.slice(0,limit);
   // Exact and whole-phrase matches first; a request in ordinary words is answered by the calls whose words fit it.

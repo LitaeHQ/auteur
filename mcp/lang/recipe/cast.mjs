@@ -51,6 +51,9 @@ export class Cast {
     const known = this.word(kind, n.text), fallback = kind === 'vehicle' ? 'car' : kind === 'ped' ? (/wom[ae]n|girl|lady|waitress|nurse/.test(n.text) ? 'woman' : 'man') : null;
     if (!known && (!fallback || n.type === 'animal')) return null;
     if (!known) this.unsure.push(`the game has no ${kind === 'ped' ? 'person' : kind} under "${n.text}": the script takes an ordinary ${fallback}. find(${q(n.text)}) shows what comes near`);
+    // "A wooden chair", "a big table": the game was asked for a chair and a table, and the rest is said, so that nobody takes it for done.
+    const left = kind === 'ped' || !known ? [] : n.text.replace(colourIn(n.text) ?? '', '').split(' ').filter(x => x && !known.split(' ').includes(x) && x !== n.word && !/^(?:new|nice|cool|random|real|good|matte|other|normal|regular|ordinary)$/.test(x));
+    if (left.length) this.unsure.push(`"${n.text}": the script makes a ${known}, and nothing in it sees to "${left.join(' ')}"`);
     const word = known ?? fallback, m = { name: this.name(n.word + (many && !/s$|men$|people$/.test(n.word) ? 's' : '')), type: n.type, word: n.word, text: n.text, many, made: true };
     const side = this.beside++, spot = at ?? `await me.spot({ ahead: ${kind === 'vehicle' ? 9 : 5}, right: ${kind === 'vehicle' ? 4 * (side % 3) - 2 : 1.5 * (side % 4) - 1.5} })`;
     if (kind === 'vehicle' && many) this.say(`const ${m.name} = []; for (let i = 0; i < ${n.count}; i++) ${m.name}.push(await spawn.vehicle(${q(word)}, { at: await me.spot({ ahead: 10, right: 4 * i - ${2 * (n.count - 1)} }), inside: false, keepPrevious: true }));`);
@@ -59,8 +62,8 @@ export class Cast {
     else if (many) this.say(`const ${m.name} = await spawn.peds(${q(word)}, ${n.count}, { ${['facing: me', ...opts].join(', ')} });`);
     else this.say(`const ${m.name} = await spawn.ped(${q(word)}, { ${[`at: ${spot}`, 'facing: me', ...opts].join(', ')} });`);
     if (/^(?:campfire|bonfire)$/.test(n.word) && !many) this.say(`await fx.play("campfire", { at: ${m.name}, seconds: 600 });  // it burns`);
-    const colour = kind === 'vehicle' ? colourIn(n.text) : null;
-    if (colour) this.say(many ? `for (const c of ${m.name}) await c.paint(${q(colour)});` : `await ${m.name}.paint(${q(colour)});`);
+    const colour = kind === 'ped' ? null : colourIn(n.text), how = kind === 'vehicle' ? 'paint' : 'color';
+    if (colour) this.say(many ? `for (const c of ${m.name}) await c.${how}(${q(colour)});` : `await ${m.name}.${how}(${q(colour)});`);
     if (many) m.list = kind === 'ped' ? `${m.name}.members` : m.name;
     return this.add(m);
   }

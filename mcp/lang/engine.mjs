@@ -522,6 +522,9 @@ export class Engine {
     }));
   }
 
+  // What a script really has: its globals and the classes of its things. help makes its list of names from this (callables.mjs).
+  language() { const { globals, classes, behind } = this.#sharedScope(); return { globals, classes, behind }; }
+
   // ---- the globals of a script (built once per Engine; per-script state comes from AsyncLocalStorage) ----
   #sharedScope() {
     if (this._shared) return this._shared;
@@ -2891,6 +2894,7 @@ export class Engine {
     const nobody = (key, name, got) => new GtaError(`${key}: ${name} was given and is ${got}, which is nobody. Left out it is the player; to mean the player, leave it out or say me.`);
     E.live = new Map();  // every call a script can make, by its name: tools/check/check-options.mjs goes through them
     let renamedAt = null;  // where the script made a call that goes by another name here: read by the call it becomes, at once
+    const behind = new WeakMap();  // a wrapped call -> the function itself, whose text says what it hands out
     const wrap = (fn, key, fallback) => {
       const entry = operations.get(key) || operations.get(fallback);
       if (!entry || typeof fn !== 'function') return fn;
@@ -2901,6 +2905,7 @@ export class Engine {
       };
       const invoke = (target, self, args, sess, named) => {
         const finish = value => {
+          E.gave?.(key, value);  // a check that compares what calls hand out with what help knows (tools/check/verify.mjs)
           if (key === entry.name) for (const field of entry.contract.verify.required) {
             if (value?.[field] === undefined) throw new GtaError(key + ' returned no ' + field + '. Check help for its result and status for build compatibility.');
           }
@@ -2950,7 +2955,9 @@ export class Engine {
           return value;
         } catch (e) { throw mark(e); }
       };
-      return new Proxy(fn, { apply, get });
+      const call = new Proxy(fn, { apply, get });
+      behind.set(call, fn);
+      return call;
     };
     const globals = { sleep, until, cond, log, shot, check, expect, game, me, entity, Group, group, scene, spawn, world, looks, metaped, cam, anim, scripts, hooks, trace, mem, native, facts, wiki, wardrobe };
     // Language modules (mcp/lang/modules/*.mjs, see modules.mjs): new globals, and members added to or replacing
@@ -3042,7 +3049,7 @@ export class Engine {
     stand('setTimeout', (fn, ms = 0, ...args) => { const st = cur(); void sleep(ms).then(() => fn(...args)).catch(e => { if (!st.stopped) E.lateFailure(e); }); return 0; });
     for (const cls of ['Entity', 'Ped', 'Vehicle']) stand(cls, function (x) { return globals.entity(x); }, `${cls}(handle) is entity(handle) here.`);
     const context = vm.createContext(base, { name: 'gta' });
-    this._shared = { context, names, baseKeys: new Set(Object.getOwnPropertyNames(context)) };
+    this._shared = { context, names, baseKeys: new Set(Object.getOwnPropertyNames(context)), globals, classes: { ...classes, ...own }, behind };
     return this._shared;
   }
 }

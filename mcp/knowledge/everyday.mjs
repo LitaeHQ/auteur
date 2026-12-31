@@ -653,9 +653,14 @@ export function ideas(text, ours = false) {
   }
   // "Put jason on the wing": said of a thing or somebody that is there, that is to set it down somewhere.
   if (!out.question && !out.types[0]?.fresh && !out.has('wear') && /^(?:please |then |and )*(?:put|set|place|lay) .+ (?:on|onto|in|into|under|behind|beside|between|next to|at) /.test(t) && ![...out].some(([k, v]) => v >= 0.9 && DOES.has(k))) put('place', 0.8);
+  // "Make a chair bigger", "make a crate invisible": what stands behind the thing says how it is to become. It is to be changed, and that
+  // there has to be one first is no more than the way there.
+  const thing = out.types[0], behind = thing?.fresh && /^(?:make|get|want)$/.test(wants?.[1]) ? tokens.slice(thing.at + 1) : [], stop = behind.findIndex(w => PLACE_WORD.test(w) || /^(?:and|with|for|of|that|who|which|like|to)$/.test(w));
+  const become = out.question ? [] : (stop < 0 ? behind : behind.slice(0, stop)).map(w => known.get(stem(w)) || []).filter(l => l.some(x => x[1] === 1) && (l.some(x => LOOKS.has(x[0])) || !l.some(x => TYPES.has(x[0]) || THINGY.has(x[0])))).flat().filter(x => x[1] === 1).map(x => x[0]);
+  if (become.length) { out.changes = become; out.set('new', Math.min(out.get('new') ?? 0, 0.3)); }
   // "Paint" is not said when the colour is: "make the bottle green".
   if (out.question && out.has('list')) out.delete('new');
-  if (!out.question && !out.types[0]?.fresh && out.has('colour') && (known.get(stem(tokens.at(-1))) || []).some(x => x[0] === 'colour')) { put('paint', 0.7); if (out.types[0]?.type === 'thing') put('material', 0.8); }
+  if (!out.question && (!out.types[0]?.fresh || out.changes) && out.has('colour') && (known.get(stem(tokens.at(-1))) || []).some(x => x[0] === 'colour')) { put('paint', 0.7); if (out.types[0]?.type === 'thing') put('material', 0.8); }
   // Somebody has to do what no list here has a word for: that is a gesture, if it is anything.
   if (!out.question && out.types.length === 1 && out.types[0].type === 'person' && !out.types[0].fresh && out.words.some(x => !known.has(x)) && ![...out].some(([k, v]) => v >= 0.9 && known.has(k) && !TYPES.has(k))) { put('animation', 0.8); put('do-act', 0.6); }
   if (out.question && out.has('whenever') && !/^\W*whenever/.test(t)) out.delete('whenever');  // "what happens when I ..." is no rule
@@ -665,7 +670,7 @@ export function ideas(text, ours = false) {
     && ![...out].some(([k, v]) => v >= 0.9 && (DOES.has(k) || VERBAL.has(k)))) { named.fresh = true; put('new', 1); put('spawn', 0.4); }
   // "Make a ladder", "a bench by the sea": the first thing said is new, and nothing else is asked of it. That is to make it.
   const first = out.types[0];
-  if (wants && first?.fresh && first.share >= 0.8 && ![...out.keys()].some(k => DOES.has(k) && out.get(k) >= 0.9)) { put('spawn', 0.55); if (wants[1] === 'make' || wants[1] === 'build') put('build', first.type === 'thing' || first.type === 'building' ? 0.7 : 0.2); }
+  if (!out.changes && wants && first?.fresh && first.share >= 0.8 && ![...out.keys()].some(k => DOES.has(k) && out.get(k) >= 0.9)) { put('spawn', 0.55); if (wants[1] === 'make' || wants[1] === 'build') put('build', first.type === 'thing' || first.type === 'building' ? 0.7 : 0.2); }
   // "Film the party" is about filming: the first verb of a request says more than what it is done to.
   if (!out.question && out.size > 2) for (const k of lead) if (out.get(k) >= 1) out.set(k, 1.25);
   for (const rule of RULES) if (out.has(rule)) out.set(rule, 1.7);   // a rule is a rule whatever it is about
@@ -681,6 +686,8 @@ const VERBAL = new Set(('spawn delete move teleport walk follow enter exit drive
 const LIGHT = /\b(?:make|makes|give|gives|put|puts|get|gets|let|lets|take|takes|show|shows|play|plays|add|call|send|turn|set|go|goes|start|starts|bring|have|has|switch|change|use|pick|drop|buy|look|press|hit|load|throw|raise|cut|break|swap|check|find|tell|ask|leave|reload|mark|tie|fill|start|record|film|order|orders|steal|rob|dress|hang|pull|pulls|want)\b/;
 const BEGINS = /^(?:an?|two|three|four|five|six|seven|eight|nine|ten|some|\d+) \S+ \S+/;  // "five cops surround me"
 const acts = part => { const m = ideas(part); return LIGHT.test(part) || (BEGINS.test(part) && ['person', 'vehicle'].includes(m.type) && m.types[0].fresh && m.words.length > 1) || [...m.keys()].some(k => VERBAL.has(k) && m.get(k) >= 0.9); };
+// Whether words ask for something to be done, or only name something: "make a chair bigger", and not "red sports car".
+export const isWish = t => { const p = plainText(t).trim(); return !!ideas(p).changes || LIGHT.test(p.split(' ')[0]) || acts(p) && !ideas(p).types.some(x => x.at === 0); };
 // "Every time I get in a car, put the radio off", "play a bonk when I punch somebody": { when, then, before? }, what sets it off and what is
 // to happen. null for anything else. Without a comma the second half starts at the first word that asks for something.
 const SETS_OFF = 'whenever|when(?!ever)|every time|each time|any time|anytime|as soon as|as long as|the moment|next time|if|once(?= (?:i|he|she|it|the|we|they|someone)\\b)|every (?:\\w+ ){0,2}(?:second|minute|hour|day|night|morning|evening|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|in (?:\\w+ ){1,3}(?:second|minute|hour)s?';

@@ -149,6 +149,10 @@ New capability is added in new files. Three extension points keep it out of the 
 | A call of the language | a new `.mjs` in `mcp/lang/modules/` | Export `api` (reference entries; one with the name of an existing entry replaces it), `install(ctx)` (new globals, or members added to or replacing those of a namespace or entity class) and `checks` (scripts for `tools/check/verify.mjs`, with `in: ['sim']` or `in: ['game']` where they can only run there, and `changes: true` when they move or spawn things). `mcp/lang/modules.mjs` describes `ctx`. |
 | A native or behaviour of the simulator | a new `.inc` in `tools/sim/ext/` | `SIM_NATIVE(NAME) { ... }` and `SIM_FRAME(name) { ... }` (see `sim.cpp`). `gen.mjs` picks the names up. |
 
+`help` finds a new call, a shorter way of one and the methods of what it gives back by their names without anything written for it:
+`mcp/lang/callables.mjs` reads them from the program. It follows plain `return { stop, pause() {} }`, variables, helpers and classes, and
+not members put together under computed names. What a call does is found by its tags and the first sentence of its text.
+
 Rules that go with them:
 
 - A native id used by a module is declared in that module's file as

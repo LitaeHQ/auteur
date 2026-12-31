@@ -121,6 +121,7 @@ node tools\check\check-discovery.mjs             # does help name the right call
 node tools\check\check-plain-goals.mjs           # how often the expected call comes first, over every area; a third of the goals is held back
 node tools\check\check-player-asks.mjs          # 300 requests the way players type them, half held back, and 518 written later; --why "..." shows how one is read
 node tools\check\check-lookups.mjs --round 4 --first  # does help's first answer to a request name the calls; without --first it asks fresh agents (about 1 minute, costs tokens)
+node tools\check\check-callables.mjs --sim --part 1/4   # runs the examples and holds every method on what calls give back against the names help finds; without --sim the calls that need no game
 node tools\check\check-release.mjs <zip> --vicehook <ViceHook.dll>   # installs a packed release the way a newcomer does
 ```
 
