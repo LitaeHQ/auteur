@@ -466,6 +466,7 @@ struct TpState {
 
 constexpr float kHoldHeights[] = {40.0f, 140.0f, 8.0f, 280.0f, 450.0f, 650.0f, 850.0f};
 constexpr double kStepMs = 400.0;
+constexpr double kRoomMs = 5000.0;   // for the game to name an interior where a room was asked for
 constexpr float kFellM = 3.0f;
 constexpr float kNearbyM = 150.0f;  // within this the world is loaded already, as a rule
 
@@ -666,7 +667,7 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
         }
 
         if (s.phase == TpState::Find) {
-            const float holdZ = s.haveHint && now - s.startMs < 1500.0 ? s.hint + 1.5f : kHoldHeights[s.stepIdx % 7];
+            const float holdZ = s.haveHint && (s.layer == "inside" || now - s.startMs < 1500.0) ? s.hint + 1.5f : kHoldHeights[s.stepIdx % 7];
             tpPlace(s.mover, Vec3{s.target.x, s.target.y, holdZ});
             requestCollisionAt(Vec3{s.target.x, s.target.y, holdZ});
             if (s.haveHint) requestCollisionAt(Vec3{s.target.x, s.target.y, s.hint});
@@ -692,7 +693,9 @@ Json opWorldTeleport(const Json& req, int connId, uint64_t connGen, std::string&
             // Not steady within 0.3 s: what is there still changes, and it gets the longer looks of any other landing.
             s.quick = s.quick && loaded && s.stack.interiors.empty() && now - s.startMs < 300.0;
             const bool steady = s.lastCount > 0 && now - s.stableSinceMs >= 600.0;
-            if (s.lastCount > 0 && ((known && loaded && now - s.stableSinceMs >= (s.quick ? 60.0 : 150.0)) || steady)) {
+            // A room that was asked for: the ground there is loaded long before the game knows of an interior at the point.
+            const bool noRoomYet = s.layer == "inside" && s.stack.interiors.empty() && now - s.startMs < kRoomMs;
+            if (!noRoomYet && s.lastCount > 0 && ((known && loaded && now - s.stableSinceMs >= (s.quick ? 60.0 : 150.0)) || steady)) {
                 s.collisionSaid = known && loaded;
                 // An interior that matters: the one asked for, the one at the hint, or none.
                 // GET_INTERIOR_AT_COORDS answers for an interior's whole box, so an interior at the hint is only

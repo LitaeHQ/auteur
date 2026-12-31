@@ -31,8 +31,15 @@ The navigation knows nothing of many a yard, bank and roof. There the ground is 
 wall, no deep water, at most half a metre up. Such a way says `by: "probes"`, and `jumpDownM` when it has a jump down in it (up to 5 m).
 Without one, a surveyed point within 8 m on the same floor is tried. Then a shut door beside the player is opened when they stand in a room (`opened`); it only counts when a way out is found behind it. Then the spots around are tried, from where the
 player stands, until one has a way out, and last the doorways further off. Some places have none: a small roof, a closed room, a room that
-stands apart from the map. The search ends some ten seconds after the start. A warning then
+stands apart from the map. The search ends some ten seconds after the start, or six after the landing where the place took long to load. A warning then
 says so and names the nearest place with a way out, and `me.goto("back")` leaves.
+
+## Behind, in front of, on which roof
+
+"Behind" a building is past its far side from the entrance, outdoors. No file says how deep a building is, so lines from the sky measure
+it on arrival, from the entrance inward up to 130 m. "Behind" and "in front of" a thing go by its real front
+([fronts](fronts.md)) and its size; `arrivedBy` says when it has none. A roof asked for with a height is the one at that height; without a
+height, or with a place's own, it is the topmost.
 
 ## Who comes along
 
@@ -44,6 +51,17 @@ player by `ped.follow`. They stand around the player as they stood before, and e
 
 Some places are parts of the map that are off in free play, a mission's house or a yacht. `me.goto` switches such a part on (`mapPart`)
 and off again once the player has gone somewhere else. A door it opened is given back in the same way.
+
+## The game's own ways
+
+The game has a teleport for its missions (`START_PLAYER_TELEPORT`). On 11 seeded points the player stood well after it at 4, and at all 11
+after `me.goto`: it looks for no floor and needs the exact height. It took 3 to 12 seconds.
+
+## When the game ends on arriving
+
+The game watches its own main loop and ends itself when that stands still for 30 seconds. The crash logs then name only the watching
+thread (`+0x2215C35` in build 1794606036). After 20 seconds without a frame the addon writes what every thread was doing to
+`Auteur.stall.txt` in the mods folder (`addon/src/engine/stall.cpp`), and the answer about the ended game names that file.
 
 ## How it works
 

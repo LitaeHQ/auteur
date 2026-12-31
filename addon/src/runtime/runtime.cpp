@@ -4,6 +4,7 @@
 #include "engine/builds/b1794606036.h"
 #include "engine/hooks_mem.h"
 #include "engine/pause.h"
+#include "engine/stall.h"
 #include "engine/pools.h"
 #include "engine/weapons.h"
 
@@ -120,6 +121,7 @@ void runtimeInit() {
 }
 
 void runtimeShutdown() {
+    stallShutdown();
     pauseShutdown();
     // Stop observers before cleanup can dispatch further native calls.
     hooksMemShutdown();

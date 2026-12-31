@@ -203,6 +203,14 @@ export function crashes() {
   return out;
 }
 
+// What the addon wrote when the game stood still (addon/src/engine/stall.cpp), or null.
+function stoodStill(h) {
+  try {
+    const file = path.join(h.mods_dir, 'Auteur.stall.txt'), m = /^(\d+-\d+-\d+ \d+:\d+:\d+) process (\d+): no frame of ours for ([\d.]+) s/.exec(fs.readFileSync(file, 'utf8').slice(0, 300));
+    return m && { file, atMs: Date.parse(m[1].replace(' ', 'T')), pid: Number(m[2]), forS: Math.round(Number(m[3])) };
+  } catch { return null; }
+}
+
 // What is known of game processes that are gone: the requests the journal shows unanswered, the operations the
 // marker had in flight, and the launcher's crash entry for that process when there is one. Newest last.
 // h needs mods_dir (a hello, or what the bridge kept of the last game that answered).
@@ -227,13 +235,15 @@ export function deadProcesses(h, { exceptPid, isRunning = runs } = {}) {
     const m = l.mark === '#' && /^started process (\d+) addon built (\S+)/.exec(l.text);
     if (m && procs.has(Number(m[1]))) procs.get(Number(m[1])).built = m[2];
   }
-  const crashed = crashes();
+  const crashed = crashes(), still = stoodStill(h);
   const out = [];
   for (const p of procs.values()) {
     if (p.pid === exceptPid) continue;
     const crash = crashed.filter(c => c.pid === p.pid).pop() || null;
     // Windows gives numbers out again: a crash logged after the last thing this process wrote means it is gone all the same.
     if (!(crash && crash.atMs + 1000 >= Date.parse(p.lastAt.replace(' ', 'T'))) && isRunning(p.pid)) continue;
+    // The game ends itself when its main loop stands still for 30 s, and its log then shows only the thread that did that.
+    if (crash && still?.pid === p.pid && still.atMs <= crash.atMs + 1000 && crash.atMs - still.atMs < 60000) crash.what += `; it had stood still for ${still.forS} s before that, and the game ends itself then (${still.file} has what each of its threads did)`;
     const unfinished = [...p.open.values()];
     if (!unfinished.length && !p.inFlight.length && !crash) continue;
     out.push({ pid: p.pid, lastAt: p.lastAt, unfinished, inFlight: p.inFlight, crash, built: p.built || null });

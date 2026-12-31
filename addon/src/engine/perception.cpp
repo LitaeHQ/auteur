@@ -488,6 +488,9 @@ int pickLayer(const SurfaceStack& s, const std::string& layer, bool haveHint, fl
         return -1;
     }
     if (layer == "roof" || layer == "top") {
+        // A height that is a roof's own means that roof, not the tower's top over it. A place's height is its street's: then the top.
+        const int meant = layer == "roof" && haveHint ? nearest([&](int i) { const std::string& k = L[size_t(i)].kind; return k != "water" && k != "ground" && k != "interior"; }) : -1;
+        if (meant >= 0 && std::fabs(L[size_t(meant)].z - hint) <= 4.0f) { chosenBy = "the roof at the height given"; return meant; }
         for (int i = 0; i < int(L.size()); ++i)
             if (standable(i) && L[size_t(i)].kind != "water") { chosenBy = "the highest layer"; return i; }
     } else if (layer == "inside") {
