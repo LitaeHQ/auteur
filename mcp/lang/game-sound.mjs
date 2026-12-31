@@ -9,7 +9,7 @@ import { searchSounds, soundNamed, soundsSummary } from '../knowledge/sounds_ind
 
 const DIR = path.join(os.tmpdir(), 'auteur-game-sounds'), making = new Map();
 // A path of the user's, and not words or the name of a sound in the game.
-export const isFile = v => path.isAbsolute(v) || /^\.{1,2}[\\/]/.test(v) || /\.(?:wav|mp3|flac|m4a|aac|wma|ogg|opus|mp4)$/i.test(v);
+export const isFile = v => path.isAbsolute(v) || /^[a-z]+:\/\//i.test(v) || /^\.{1,2}[\\/]/.test(v) || /\.(?:wav|mp3|flac|m4a|aac|wma|ogg|opus|mp4)$/i.test(v);
 
 // Which sound the words mean. Half of what was asked has to be in the name; what is not is said (without).
 export function pick(words, fail) {

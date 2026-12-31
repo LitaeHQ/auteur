@@ -22,6 +22,7 @@ const SAME = [
   'train railway', 'fridge refrigerator', 'tv television', 'zip zipper', 'whistle whistling', 'glass window', 'clock tick ticking', 'fire flame', 'tap faucet', 'police cop', 'swoosh whoosh', 'distant distance far away faraway', 'applause clap clapping cheer',
 ].map(l => l.split(' ').map(stem));
 const OTHER = new Map(); for (const l of SAME) for (const w of l) OTHER.set(w, [...new Set([...(OTHER.get(w) ?? []), ...l.filter(x => x !== w)])]);
+const FAR = ['distant', 'distance', 'far', 'away', 'faraway'].map(stem);
 const EMPTY = new Set([...STOP, ...'sound sounds noise audio effect sfx play playing hear heard loop looping make makes making like when very really please somewhere up going goes game'.split(' ')]);
 // Words that say how a sound is, whatever its file is called: 0 to 1.
 const near = (v, a, b) => (v >= a && v <= b ? 1 : 0);
@@ -59,6 +60,7 @@ function fit(asked, w) {
   if (w === asked) return 1;
   if (OTHER.get(asked)?.includes(w)) return 0.85;
   if (asked.length >= 4 && w.length > asked.length && (w.endsWith(asked) || w.startsWith(asked))) return 0.8;  // gaspump, clattervan
+  if (w.length >= 5 && asked.startsWith(w) && asked.length - w.length <= 2) return 0.9;  // creaky, creaks
   if (w.length >= 4 && asked.length > w.length && asked.endsWith(w)) return 0.7;  // a motorboat is a boat
   return 0;
 }
@@ -68,12 +70,15 @@ export function searchSounds(query, { limit = 6, perFile = 4 } = {}) {
   const x = load(); if (!x) return { ...soundsSummary(), files: [], found: 0 };
   const all = [...new Set(split(String(query)))], some = all.filter(w => !EMPTY.has(w)), asked = (some.length ? some : all).map(w => ({ w, s: stem(w), trait: traitOf(stem(w)) }));
   if (!asked.length) return { available: true, files: [], found: 0, reason: 'say what makes the sound: "a dog barking", "gas pump", "toilet flush"' };
-  const total = asked.reduce((a, q) => a + x.weight(q.s), 0), hits = [];
+  // What sounds is the last word of the first phrase: the siren of "a police siren", the beep of "the beep of a truck". It counts most.
+  const phrase = split(String(query).toLowerCase().replace(/(?<=\w\s+(?:\w+\s+)*)(?:of|on|in|at|from|by|with|near|behind|over)\b.*$/, '')), head = asked.findLast(q => phrase.includes(q.w) && !q.trait && !FAR.includes(q.s)) ?? asked.findLast(q => phrase.includes(q.w));
+  const weigh = q => x.weight(q.s) * (q === head ? 1.6 : 1), total = asked.reduce((a, q) => a + weigh(q), 0), hits = [];
   for (const f of x.files) {
     let score = 0, named = 0; const missing = [], traits = [], inner = [];
     for (const q of asked) {
-      const weight = x.weight(q.s); let best = 0;
-      for (const w of f.words) best = Math.max(best, fit(q.s, w));
+      const weight = weigh(q); let best = 0, times = 0;
+      for (const w of f.words) { const v = fit(q.s, w); if (v) times++; best = Math.max(best, v); }
+      if (times > 1) best = Math.min(1, best + 0.05);
       if (!best) for (const w of f.inside) if (fit(q.s, w)) { best = 0.8; inner.push(q.s); break; }
       if (best) named++;
       if (q.trait) { traits.push(q.trait); if (!best && f.sounds.some(s => q.trait(s) >= 0.7)) best = 0.4; }

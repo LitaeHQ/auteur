@@ -7,6 +7,7 @@ import * as captureHelper from '../../capture.mjs';
 import { closest } from '../options.mjs';
 import { absolute, changeCut, CutError, filesOf, FORMAT, layCut, nextName, OPTIONS, planBeside, readCut, readSubtitles } from '../cut_plan.mjs';
 import { ask, table } from '../cut_run.mjs';
+import { gameSound, isFile } from '../game-sound.mjs';
 import { sentence } from './voice.mjs';
 
 const LATE_MS = 25;
@@ -63,6 +64,8 @@ export function install(ctx, { cap = captureHelper, run = table, look = ask } = 
     let plan = told(() => (had ? changeCut(had.plan, options) : readCut(clips, options)));
     const { out: asked, sheet = true, attach, dryRun = false } = options;
     for (const c of plan.clips) if (/\.tar$/i.test(c.clip ?? '')) fail(`${c.clip} is an archive and no clip a player opens. The order and lengths of the plan stand; give each chapter its film: film.cut(plan, { clips: { ${plan.clips.map(x => `${x.name}: "${x.name}.mp4"`).join(', ')} } })`);
+    // Words are a sound of the game's own (sound.find).
+    for (const k of ['sounds', 'music']) if (plan[k]) plan[k] = await Promise.all(plan[k].map(async v => (isFile(v.file) ? v : { ...v, file: (await gameSound(v.file, fail)).file })));
     plan = absolute(plan, find);
 
     // ---- what the files hold, the subtitles, the spoken lines

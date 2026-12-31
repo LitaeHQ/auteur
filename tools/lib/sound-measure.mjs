@@ -102,6 +102,6 @@ export function measure({ rate, mono: a }) {
   }
   if (beat) { out.beat = beat.every; out.on = beat.share; }
   const part = Math.max(1, Math.floor(frames / 10)), mean = (x, y) => { let s = 0; for (let i = x; i < y; i++) s += env[i]; return s / Math.max(1, y - x); };
-  if (out.s >= 0.5) { const p = Array.from({ length: 10 }, (_, i) => mean(i * part, (i + 1) * part)), edge = Math.min(env[0], env[1] ?? env[0], env[frames - 1], env[frames - 2] ?? env[frames - 1]); if (Math.max(...p) - Math.min(...p) < 6 && edge > mean(0, frames) - 12) out.steady = true; }
+  if (out.s >= 0.5 && !(out.beat > 0.2)) { const p = Array.from({ length: 10 }, (_, i) => mean(i * part, (i + 1) * part)), edge = Math.min(env[0], env[1] ?? env[0], env[frames - 1], env[frames - 2] ?? env[frames - 1]); if (Math.max(...p) - Math.min(...p) < 6 && edge > mean(0, frames) - 12) out.steady = true; }
   return out;
 }

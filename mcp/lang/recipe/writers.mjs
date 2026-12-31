@@ -259,7 +259,14 @@ export const WRITERS = {
   'hud.mark': s => { const m = s.object(), to = m ? (m.list ? `${m.list}[0]` : m.name) : place(s); return to && to !== 'me' && `await hud.mark(${to})`; },
   'radio.now': s => { if (has(s, /\b(?:off|no|stop|silent|mute)\b/)) return `await radio.volume(0, ${s.car().name})`; const k = /\b(rap|hip ?hop|rock|country|jazz|classical|pop|electronic|dance|reggae|latin|metal|soul|funk|news|talk)\b/.exec(s.step)?.[1]; return { pre: s.memo.seated ? [] : [`if (!(await me.vehicle())) await me.enter(${s.car().name});`], expr: `await radio.tune(${q(k ?? 'rock')})`, ...(k ? {} : { choice: 'which music: radio.stations() lists the stations with what they play' }) }; },
   'radio.volume': s => `await radio.volume(${has(s, /\b(?:down|quiet|low)/) ? 20 : has(s, /\b(?:off|mute|silent)/) ? 0 : 100}, ${s.car().name})`,
-  'sound.play': s => ({ expr: 'await sound.play("C:/Windows/Media/tada.wav")', choice: 'the sound: put the path of a file of the user\'s there' }),
+  // A song is a file of the user's; any other noise the game has itself, by the words it was asked for with.
+  'sound.play': s => {
+    const m = /\b(?:sounds?|noise) (?:of|like) (.+)$/.exec(s.step) ?? /\bplay (.+?)(?: (?:sound|noise)s?)?$/.exec(s.step), what = m?.[1].replace(/\s+(?:on|at|near|next to|beside|by|from|behind|in) (?:the|a|an|my|his|her|me|it|them)\b.*$/, '').replace(/^(?:the|an?|some) /, '').trim();
+    if (!what || has(s, /\b(?:music|song|mp3|wav|file|track|tune)\b/)) return { expr: 'await sound.play("C:/Windows/Media/tada.wav")', choice: 'the sound: put the path of a file of the user\'s there' };
+    // What it sounds from comes last: the truck in "the beep of a truck" is no truck to put it on.
+    const last = s.things.at(-1), on = !/\b(?:on|from) (?:it|him|her|the|my)\b/.test(s.step) || !last ? null : /\b(?:on|from) it\b/.test(s.step) ? s.cast.last.it : ['vehicle', 'person', 'animal'].includes(last.type) ? s.cast.get(last) : null;
+    return { expr: `await sound.play(${q(what)}${on && !on.list && on.name ? `, { on: ${on.name}, range: 40 }` : ''})`, choice: 'the sound: sound.find(words) lists what the game has' };
+  },
 };
 // The colour as Vehicle.paint knows it: "matte purple" is purple.
 const paintOf = t => { const c = colourIn(t); if (!c) return null; for (const k of [c, c.replace(/^\S+ /, ''), c.split(' ')[0]]) if (colourNamed(k)) return k; return null; };
