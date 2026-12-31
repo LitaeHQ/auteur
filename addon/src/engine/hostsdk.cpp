@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 
 extern HMODULE ksModule();
 
@@ -970,17 +971,38 @@ Json opView(const Json& req, int connId, uint64_t connGen, std::string& err) {
 }
 
 // ---- The story, money, saves -----------------------------------------------------------------
-double g_holdUntil = 0;
-std::map<std::pair<int, uint64_t>, double> g_holds;  // who asked for a hold and until when: one that leaves ends its own only
+// A hold belongs to the time it was asked for, not to the connection that asked: an agent's job is often many short
+// connections, and a hold that went with the first let the game save in the middle of it. The time (an hour at most) is what
+// ends it when no agent comes back. Whoever gave the game a name keeps its hold as its own over connections.
+struct SaveHold { std::string by; int conn; uint64_t gen; double until; };
+std::vector<SaveHold> g_holds;
+double g_holdUntil = 0;  // the longest of them, 0: none
+struct { double at = 0; std::string why; } g_holdEnded;  // how the last one ended, until there is another
+bool holdOf(const SaveHold& h, int conn, uint64_t gen) {
+    const std::string name = runtimeConnClient(conn, gen);
+    return name.empty() ? h.conn == conn && h.gen == gen : h.by == name;
+}
 void holdsLeft() {
     g_holdUntil = 0;
-    for (auto it = g_holds.begin(); it != g_holds.end();) {
-        if (it->second <= nowMs()) { it = g_holds.erase(it); continue; }
-        g_holdUntil = std::max(g_holdUntil, it->second);
-        ++it;
-    }
+    for (const SaveHold& h : g_holds) if (h.until > nowMs()) g_holdUntil = std::max(g_holdUntil, h.until);
+    g_holds.erase(std::remove_if(g_holds.begin(), g_holds.end(), [](const SaveHold& h) { return h.until <= nowMs(); }), g_holds.end());
+}
+Json holdsJson() {
+    Json list = Json::array();
+    for (const SaveHold& h : g_holds) list.push(Json::object().set("by", h.by.empty() ? Json() : Json(h.by)).set("leftS", std::ceil((h.until - nowMs()) / 1000)));
+    return list;
 }
 uint32_t g_held = 0;
+// How the saves stand, the same in every answer about them.
+Json savesInto(Json v) {
+    std::string by;
+    double changedMs = 0;
+    const bool timed = g_holdUntil > nowMs(), changed = storyUnsaved(&by, &changedMs);
+    return v.set("savesHeld", timed || changed)
+        .set("savesHeldForS", timed ? std::ceil((g_holdUntil - nowMs()) / 1000.0) : 0.0)
+        .set("savesHoldEnded", timed || !g_holdEnded.at ? Json() : Json::object().set("agoS", std::floor((nowMs() - g_holdEnded.at) / 1000)).set("why", g_holdEnded.why))
+        .set("storyChanged", changed ? Json::object().set("by", by).set("agoS", std::floor(changedMs / 1000)) : Json());
+}
 constexpr DWORD kSaveHoldMs = 60000;  // what is said to ViceHook each time: see renewSaveHold
 Json moneyAll() {
     Json m = Json::object();
@@ -1021,13 +1043,8 @@ Json opStory(const Json& req, int, uint64_t, std::string& err) {
                  .set("activeNodes", n)
                  .set("nodes", std::move(nodes))
                  .set("money", moneyAll())
-                 .set("autosaving", saving < 0 ? Json() : Json(saving == 1))
-                 .set("savesHeld", g_holdUntil > nowMs() || storyUnsaved())
-                 .set("savesHeldForS", g_holdUntil > nowMs() ? std::ceil((g_holdUntil - nowMs()) / 1000.0) : 0.0);
-    std::string by;
-    double changedMs = 0;
-    v.set("storyChanged", storyUnsaved(&by, &changedMs) ? Json::object().set("by", by).set("agoS", std::floor(changedMs / 1000)) : Json());
-    return envelope(read ? "verified" : "partial", "engine.story", "flow", std::move(v), Json::object().set("method", "the story flow's own controller"), {},
+                 .set("autosaving", saving < 0 ? Json() : Json(saving == 1));
+    return envelope(read ? "verified" : "partial", "engine.story", "flow", savesInto(std::move(v)), Json::object().set("method", "the story flow's own controller"), {},
                     read ? "" : "the flow could not be read on this frame: ask again");
 }
 Json opFlow(const Json& req, int, uint64_t, std::string& err) {
@@ -1084,18 +1101,26 @@ Json opMoneyAdd(const Json& req, int connId, uint64_t connGen, std::string& err)
 }
 Json opSavesHold(const Json& req, int connId, uint64_t connGen, std::string& err) {
     NEED(holdGameSaves, "engine.story")
+    if (!req.has("ms")) return envelope("verified", "engine.story", "saves", savesInto(Json::object().set("waiting", g_holdUntil > nowMs() || storyUnsaved() ? g_held != 0 : false).set("holds", holdsJson())));
     const double ms = std::clamp(req.num("ms", 0), 0.0, 3600000.0);
     if (!ms && req.boolean("keepStory", false)) storyKept();
-    if (!ms) { if (req.boolean("everyone", false)) g_holds.clear(); else g_holds.erase({connId, connGen}); }
+    const bool all = !ms && req.boolean("everyone", false);
+    const size_t had = g_holds.size();
+    if (!ms) g_holds.erase(std::remove_if(g_holds.begin(), g_holds.end(), [&](const SaveHold& h) { return all || holdOf(h, connId, connGen); }), g_holds.end());
+    const bool ended = g_holds.size() < had;
     holdsLeft();  // held only once the game's own saving is hooked
     uint32_t bits = 0;
     if (!guard([&] { bits = VH(holdGameSaves)(ms || g_holdUntil || storyUnsaved() ? kSaveHoldMs : 0); }, err)) return {};
-    if (bits != 0xFFFFFFFFu && ms) {
-        g_holds[{connId, connGen}] = nowMs() + ms;
-        holdsLeft();
-    }
     if (bits == 0xFFFFFFFFu) return envelope("unsupported", "engine.story", "saves", {}, {}, {}, "the save natives could not be hooked");
-    return envelope("verified", "engine.story", "saves", Json::object().set("held", g_holdUntil > 0 || storyUnsaved()).set("storyChanged", storyUnsaved()).set("ms", ms).set("waiting", bits != 0).set("clients", double(g_holds.size())));
+    if (ms) {
+        const SaveHold mine{runtimeConnClient(connId, connGen), connId, connGen, nowMs() + ms};
+        const auto old = std::find_if(g_holds.begin(), g_holds.end(), [&](const SaveHold& h) { return holdOf(h, connId, connGen); });
+        if (old != g_holds.end()) *old = mine; else g_holds.push_back(mine);
+        holdsLeft();
+    } else if (ended && !g_holdUntil) g_holdEnded = {nowMs(), all ? "ended by a call for every hold (everyone: true)" : "ended by the client that asked for it"};
+    Json v = Json::object().set("held", g_holdUntil > 0 || storyUnsaved()).set("storyChanged", storyUnsaved()).set("ms", ms).set("waiting", bits != 0).set("clients", double(g_holds.size()));
+    if (!ms && g_holdUntil) v.set("goesOn", holdsJson()).set("note", "holds of other connections go on until their time is up; everyone: true ends them too");
+    return envelope("verified", "engine.story", "saves", std::move(v));
 }
 
 // ---- Events ----------------------------------------------------------------------------------
@@ -1537,22 +1562,55 @@ void outfitDrop(uint32_t outfit) {
     std::string ignore;
     if (outfit && VH(outfitRelease)) guard([&] { VH(outfitRelease)(outfit); }, ignore);
 }
+// Loading the plugins again ends every connection and this addon, not the time that was asked for: what is left of it waits in
+// the environment of this process, as a changed story does (story.cpp). Meanwhile ViceHook holds for kSaveHoldMs by itself.
+constexpr const char* kHoldsVar = "AUTEUR_SAVES_HELD";
+static void holdsKeep() {
+    std::string s = std::to_string(GetCurrentProcessId());
+    for (const SaveHold& h : g_holds) s += " " + std::to_string(int64_t(h.until - nowMs())) + "/" + h.by;
+    SetEnvironmentVariableA(kHoldsVar, s.c_str());
+}
+static void holdsBack() {
+    static bool read = false;
+    if (read) return;
+    read = true;
+    std::string s(8192, '\0');
+    const DWORD n = GetEnvironmentVariableA(kHoldsVar, s.data(), DWORD(s.size()));
+    SetEnvironmentVariableA(kHoldsVar, nullptr);
+    if (!n || n >= s.size()) return;
+    std::istringstream in(s.substr(0, n));
+    unsigned long pid = 0;
+    // A game started from a game inherits the variable: the number of the process says whose it is.
+    if (!(in >> pid) || pid != GetCurrentProcessId()) return;
+    for (std::string one; in >> one;) {
+        const size_t cut = one.find('/');
+        const double left = std::clamp(std::atof(one.c_str()), 0.0, 3600000.0);
+        if (cut != std::string::npos && left > 0) g_holds.push_back({one.substr(cut + 1), -1, 0, nowMs() + left});
+    }
+    holdsLeft();
+}
 // ViceHook lets the saves go a while after the last word from here, in a pause too: so this is said in every frame.
 void renewSaveHold() {
     // Longer than any frame takes: with half a second, a teleport's long frame was enough for ViceHook to make the waiting
     // save before the next word from here (December 24). An ending is said outright, so nothing waits for this to run out.
     static bool heldForStory = false;
-    const bool changed = storyUnsaved();
+    holdsBack();
+    const bool changed = storyUnsaved(), timed = g_holdUntil > 0;
+    holdsLeft();
+    if (timed && !g_holdUntil) {
+        g_holdEnded = {nowMs(), "the time that was asked for is up"};
+        lateNotice(std::string("the hold on the game's saves has ended, the time that was asked for is up: ") +
+                   (changed ? "they still wait, for the changed story" : g_held ? "the game makes the save that waited now" : "the game saves as usual") + ". story.holdSaves(seconds) holds them again");
+    }
     if (!g_holdUntil && !changed) {
         std::string none;
-        if (heldForStory) guard([&] { VH(holdGameSaves)(0); }, none);
+        if (heldForStory || timed) guard([&] { VH(holdGameSaves)(0); }, none);
         heldForStory = false;
         return;
     }
     heldForStory = changed;
     std::string ignore;
-    if (changed || g_holdUntil > nowMs()) guard([&] { g_held = VH(holdGameSaves)(kSaveHoldMs); }, ignore);
-    else { g_holdUntil = 0; guard([&] { VH(holdGameSaves)(0); }, ignore); }
+    guard([&] { g_held = VH(holdGameSaves)(kSaveHoldMs); }, ignore);
 }
 namespace {
 
@@ -1566,6 +1624,14 @@ void tick(double) {
     }
     storyLockFrame();
     renewSaveHold();
+    // With no agent left nobody else can say why the game writes no save.
+    static double alone = 0;
+    if (!g_holdUntil || clientsNow()) alone = nowMs();
+    else if (nowMs() - alone >= 300000) {
+        alone = 1e18;
+        const std::string text = "The game does not autosave for another " + std::to_string(int(std::ceil((g_holdUntil - nowMs()) / 60000))) + " minutes: an agent asked for it. You can save in the pause menu.";
+        guard([&] { VH(showNotification)(text.c_str()); }, ignore);
+    }
     if (storyUnsaved() && nowMs() >= g_storyTellAt) {
         g_storyTellAt = nowMs() + 600000;
         guard([&] { VH(showNotification)("Auteur changed the story. The game does not autosave until you start it again. To keep the change, save in the pause menu."); }, ignore);
@@ -1585,7 +1651,6 @@ void tick(double) {
 }
 void left(int connId, uint64_t connGen) {
     std::string ignore;
-    if (g_holds.erase({connId, connGen})) { holdsLeft(); if (!g_holdUntil && !storyUnsaved()) guard([&] { VH(holdGameSaves)(0); }, ignore); }
     if (storyUnsaved()) g_storyTellAt = 0;  // whoever changed the story may be gone: the player is told
     std::vector<int> stop;
     for (const auto& s : g_sounds) if (s.second.first == connId && s.second.second == connGen) stop.push_back(s.first);
@@ -1595,7 +1660,8 @@ void unload() {
     std::string ignore;
     // A changed story outlives the addon: what waits is forgotten, and ViceHook goes on holding for the rest of the session.
     if (storyUnsaved()) guard([&] { VH(dropHeldSaves)(0xFFFFFFFFu); VH(holdGameSaves)(0x7FFFFFFF); }, ignore);
-    else if (g_holdUntil) guard([&] { VH(holdGameSaves)(0); }, ignore);
+    else if (g_holdUntil) guard([&] { VH(holdGameSaves)(kSaveHoldMs); }, ignore);
+    if (g_holdUntil) holdsKeep();
     if (g_eventSub) guard([&] { VH(eventUnsubscribe)(g_eventSub); }, ignore);
     std::vector<int> stop;
     for (const auto& s : g_sounds) stop.push_back(s.first);
@@ -1631,7 +1697,7 @@ const OpModule kHost{"engine.host", hostAvailable, {
     {"story.status", opStory, "running?: bool; nodes?: how many ids to list", "the story flow's controller"},
     {"story.flow", opFlow, "line: ViceHook's flow command", "its output"},
     {"money.add", opMoneyAdd, "amount; to: wallet | stash | checking", "total read before and after", true},
-    {"saves.hold", opSavesHold, "ms: 0 lets them go", "the hold answered"},
+    {"saves.hold", opSavesHold, "ms?: how long (0 ends this client's own, none only reads); everyone?: with 0, every client's; keepStory?: with 0, a changed story may be saved", "the hold answered"},
     {"events.read", opEventsRead, "since?; names?; limit?", "the event bus"},
     {"events.wait", opEventsWait, "names?; ms; since?", "the event itself", true},
     {"phone.read", opPhone, "thread?; limit?", "the phone's own store"},
