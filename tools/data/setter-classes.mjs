@@ -282,7 +282,7 @@ Vehicle.popTyres | A $ : each wheel is read back
 spawn.onStreet | A $ count way aheadM of gapM : makes vehicles, and where each stands and how it is turned is read back
 Entity.rot | R $ : reads how it is turned
 Entity.turn | A $ pitch roll heading rot hold : how it is turned is read back from its rotation, and once a loose thing lies still
-Ped.sitOn | A $ : where the hips are is read back from the bones
+Ped.sitOn | A $ clip seconds : where the hips are is read back from the bones
 me.putAway Ped.putAway | A $ hide : the hand and what shows on the body are read back
 me.dropWeapon Ped.dropWeapon | A $ leave : what they carry is read back
 me.invincible | A $ : whether the player can be damaged is read back
