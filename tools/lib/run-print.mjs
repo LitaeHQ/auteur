@@ -1,6 +1,8 @@
 // Prints what a script of the language answered, the same for the game (tools/gta-run.mjs) and the simulator (tools/sim-run.mjs).
 import fs from 'node:fs';
+import path from 'node:path';
 import { imageWriter } from '../save-image.mjs';
+import { readScript } from '../../mcp/lang/data_files.mjs';
 
 // The arguments both programs take: "<code>" or a .js file, seconds, --out <file>.
 export function runArguments(args) {
@@ -8,7 +10,9 @@ export function runArguments(args) {
   const at = args.indexOf('--out'), out = at < 0 ? null : args.splice(at, 2)[1];
   if (at >= 0 && !out) { console.error('--out needs a file name'); process.exit(2); }
   const arg = args[0] || '';
-  return { code: /\.js$/.test(arg) && fs.existsSync(arg) ? fs.readFileSync(arg, 'utf8') : arg, seconds: Number(args[1] || 60), out };
+  let script = { code: arg };
+  if (/\.m?js$/.test(arg) && fs.existsSync(arg)) try { script = readScript(path.resolve(arg)); } catch (e) { console.error(e.message); process.exit(2); }
+  return { ...script, seconds: Number(args[1] || 60), out };
 }
 
 export async function printRun(r, { out = null, how = 'gta-run' } = {}) {

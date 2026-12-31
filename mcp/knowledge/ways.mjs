@@ -53,7 +53,7 @@ export const WAYS = [
   { name: 'gravity', when: /\b(?:gravity|weightless|float like on the moon|moon jump)\b/,
     say: 'Gravity is taken from one thing at a time: entity.gravity(false), and entity.push moves it from there. The gravity of the whole world is no setting of this game: for everything around, once for each of world.scan().' },
   { name: 'saving the game', when: /\bsave\b(?=(?: (?:my|the|a|this))?(?: game| progress)?(?: here| now| first| it| before\b.*| and (?:close|quit|exit).*| automatically.*)?\s*(?:$|[,.;]))|\b(?:save|autosave) (?:the |my )?(?:game|progress)\b|\bauto ?save\b|\bnew save\b|\bsave (?:slot|file)\b/, not: /\b(?:clip|video|picture|photo|outfit|look|scene)\b/,
-    say: 'Saving: game.save() asks for the game\'s own autosave (story.holdSaves keeps it waiting). No call picks a save slot, starts a new game or closes the game. For one try only: game.snapshot() and game.restore().' },
+    say: 'Saving: game.save() asks for the game\'s own autosave (not while story.holdSaves holds the saves). No call picks a save slot, starts a new game or closes the game. For one try only: game.snapshot() and game.restore().' },
   { name: 'the last car', when: /\b(?:where)\b.*\b(?:my (?:last )?(?:car|bike|truck|boat|ride|vehicle))\b|\b(?:my|the) last (?:car|vehicle|ride)\b|\bwhere did i (?:leave|park|put)\b/,
     say: 'The vehicle the player drove last: const car = await entity(await native.GET_PLAYERS_LAST_VEHICLE()); then car.pos(), hud.mark(car).' },
   { name: 'running faster', when: /\b(?:run|runs|running|sprint|walk)\b.*\b(?:faster|quicker|like the flash|really fast|twice as fast|super fast)\b|\bsuper ?speed\b|\bfaster on foot\b/, not: /\b(?:car|truck|bike|boat|horse|time|clock)\b/,

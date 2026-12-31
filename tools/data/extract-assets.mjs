@@ -15,6 +15,9 @@
 //   node tools/data/extract-assets.mjs bones       the skeleton of every fragment (vehicles first), from its glTF
 //   node tools/data/extract-assets.mjs catalogue   every ped model the game has a kit for
 //   node tools/data/extract-assets.mjs effects     the names of the particle effects, per file of effects (seconds)
+//   node tools/data/extract-assets.mjs uses        where people sit on, lie on and use a model (its scenario points; 3 minutes)
+//   node tools/data/extract-assets.mjs shapes      what every prop looks like from its four sides, in a few numbers each: what
+//                                             its front is worked out from (mcp/knowledge/fronts.mjs; about 12 minutes)
 //   node tools/data/extract-assets.mjs all         all of them, in that order
 // Options: --limit N (entries per stage, to sample), --workers N (parallel vicerpf processes, default 10).
 //
@@ -28,6 +31,7 @@ if (!GAME) { console.error('Where are the game\'s own files? Set AUTEUR_GAME_DIR
 import { parseXml, MEMBERS as M, child, items, val, nums, int, hash } from '../../mcp/knowledge/pso.mjs';
 import { joaat as joaatOf } from '../../mcp/natives.mjs';
 import { isMapPiece } from '../../mcp/knowledge/assets.mjs';
+import { looksAt, features, bareSides } from '../../mcp/knowledge/fronts.mjs';
 import { effectNames } from '../../mcp/knowledge/effects.mjs';
 
 const OUT = path.join(ROOT, 'mcp', 'knowledge', 'raw', 'game');
@@ -404,8 +408,7 @@ export function scanEntities(xml, keep) {
     if (!p) continue;
     const [x, y, z] = num3(p[1]);
     const [qx, qy, qz, qw] = q ? num3(q[1]) : [0, 0, 0, 1];
-    // The heading of the quaternion as stored; whether the game applies it or its inverse to a map entity is not
-    // established here (GTA V stored the inverse), so headings may need negating: tested by a check in the game.
+    // The heading as stored, which is the inverse for a map entity: mcp/knowledge/instances.mjs turns it round.
     const heading = Math.round(Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) * 180 / Math.PI);
     const sxy = Number((/<_0x9CA32637>([^<]*)</.exec(c) || [])[1]), sz = Number((/<_0x10FB7C42>([^<]*)</.exec(c) || [])[1]);
     out.push([a[1], x, y, z, heading, sxy > 0 ? sxy : 1, sz > 0 ? sz : 1, 0]);
@@ -485,7 +488,63 @@ async function stageEffects() {
   console.log(`effects.json: ${Object.values(assets).reduce((n, l) => n + l.length, 0)} effects in ${Object.keys(assets).length} files`);
 }
 
-const stages = { types: stageTypes, placements: stagePlacements, rooms: stageRooms, roomnames: stageRoomNames, materials: stageMaterials, instances: stageInstances, bones: stageBones, catalogue: stageCatalogue, effects: stageEffects };
+// ---- which way things face ------------------------------------------------------------------------------------------
+// The scenario points a model carries itself, in its own frame: [scenario, x, y, z, heading in degrees].
+export function usesOf(xml) {
+  const out = {}, re = /<Extensions n="\d+">([\s\S]*?)<\/Extensions>/g; let m;
+  while ((m = re.exec(xml))) {
+    if (!m[1].includes('_0x12B53255')) continue;
+    // Whose they are: the archetype named last before them. Points of an entity in an interior are that entity's.
+    const before = xml.slice(Math.max(0, m.index - 4000), m.index), type = before.lastIndexOf('<_0x66D9CB52>');
+    if (type < 0 || before.lastIndexOf('<_0xA023A02C>') > type) continue;
+    const who = />([^<]+)</.exec(before.slice(type))[1].toLowerCase();
+    out[who] ??= [...m[1].matchAll(/<_0x0B675857>([^<]+)<[\s\S]*?<_0xEF33AEF9>([^<]+)</g)].map(q => { const v = q[2].split(',').map(Number); return [q[1], ...v.slice(0, 3).map(r3), (Math.round(v[3] * 180 / Math.PI) % 360 + 360) % 360]; });
+  }
+  return out;
+}
+async function stageUses() {
+  const T = JSON.parse(fs.readFileSync(path.join(OUT, 'types.json'), 'utf8')), names = JSON.parse(fs.readFileSync(path.join(OUT, 'names.json'), 'utf8')).names;
+  const entries = [...new Set(T.archetypes.filter(a => String(a[13]).includes('_0xD1CDA668')).map(a => T.files[a[12]]))];
+  const all = await pool('uses', entries, async (e, v) => ({ uses: usesOf(await v.call('convert', { path: e, max_bytes: 1e9 })) }));
+  let known = {}; try { known = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'knowledge', 'raw', 'vi-data', 'scenarios.json'), 'utf8')).scenarios.map(s => [s.hash, s.name])); } catch {}
+  const models = {};
+  for (const f of all) for (const [who, l] of Object.entries(f.uses || {})) models[(names[who] ?? who).toLowerCase()] = l.map(([what, x, y, z, deg]) => ({ what: known[what] ?? 'hash_' + String(what).replace(/^_?0x/, ''), at: [x, y, z], deg }));
+  fs.writeFileSync(path.join(OUT, 'uses.json'), JSON.stringify({ from: 'the scenario points in the archetypes of the .ztyp files', models }));
+  console.log(`uses.json: ${Object.keys(models).length} models people use`);
+}
+const FAR = /_(hi|s?lod\d?|slod\d?)$/, NO_PROP = /\/(batchslod|vfx|secmotion_hair|code|animation)\//;
+async function stageShapes() {
+  const by = new Map();
+  for (const f of [...find('*.zdr'), ...find('*.zft')]) if (/\/props\//.test(f) && !NO_PROP.test(f)) { const a = f.slice(0, f.lastIndexOf('/')); (by.get(a) ?? by.set(a, []).get(a)).push(f); }
+  const entries = [...by.keys()].sort((a, b) => by.get(b).length - by.get(a).length);
+  // Four at a time at most: an archive is taken out whole, and the biggest holds gigabytes.
+  const scratch = path.join(ROOT, 'build', 'scratch', 'extract-assets', 'shapes'), dir = path.join(OUT, 'cache', 'shapes');
+  fs.mkdirSync(dir, { recursive: true });
+  const todo = entries.filter(e => !fs.existsSync(path.join(dir, keyOf(e) + '.json'))).slice(0, LIMIT); let i = 0;
+  console.log(`shapes: ${entries.length} archives, ${todo.length} to read`);
+  await Promise.all(Array.from({ length: Math.min(4, WORKERS, todo.length) }, async () => {
+    while (i < todo.length) {
+      const arc = todo[i++], tmp = path.join(scratch, keyOf(arc)), rows = []; let bad = 0;
+      try {
+        for (const kind of ['.zdr', '.zft']) if (by.get(arc).some(f => f.endsWith(kind))) await execFileP(VICERPF, ['extract', path.join(GAME, arc), '-o', tmp, '-p', '*' + kind]);
+        for (const f of by.get(arc)) {
+          const name = f.slice(f.lastIndexOf('/') + 1, -4).toLowerCase(); if (FAR.test(name)) continue;
+          try {
+            const look = looksAt(fs.readFileSync(path.join(tmp, f))), x = look && features(look);
+            if (x) rows.push([name, f.split('/props/')[1].split('/')[0], x.sides.map(s => s.map(v => Math.round(v * 1e4) / 1e4)), x.whole.map(v => Math.round(v * 1e4) / 1e4), bareSides(look)]);
+          } catch { bad++; }
+        }
+        fs.writeFileSync(path.join(dir, keyOf(arc) + '.json'), JSON.stringify({ archive: arc, bad, rows }));
+      } catch (e) { console.log(`  ${arc}: ${e.message}`); }  // not kept, so the next run reads it again
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }));
+  const models = new Map(); for (const f of fs.readdirSync(dir)) for (const r of JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).rows) if (!models.has(r[0])) models.set(r[0], r);
+  fs.writeFileSync(path.join(OUT, 'shapes.json'), JSON.stringify({ from: 'the drawables of every prop, looked at from its four sides', models: [...models.values()] }));
+  console.log(`shapes.json: ${models.size} props`);
+}
+
+const stages = { types: stageTypes, placements: stagePlacements, rooms: stageRooms, roomnames: stageRoomNames, materials: stageMaterials, instances: stageInstances, bones: stageBones, catalogue: stageCatalogue, effects: stageEffects, uses: stageUses, shapes: stageShapes };
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) await main();
 async function main() {
 const which = args.find(a => !a.startsWith('--') && !/^\d+$/.test(a)) || 'all';

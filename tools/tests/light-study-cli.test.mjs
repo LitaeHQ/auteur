@@ -123,6 +123,7 @@ test('Engine.run: regional light ranking and both terminal commands preserve num
     copyFileSync(new URL('../' + file, import.meta.url), join(cwd, 'tools', file));
   mkdirSync(join(cwd, 'tools/lib'));
   copyFileSync(new URL('../lib/run-print.mjs', import.meta.url), join(cwd, 'tools/lib/run-print.mjs'));
+  copyFileSync(new URL('../../mcp/lang/data_files.mjs', import.meta.url), join(cwd, 'mcp/lang/data_files.mjs'));
   writeFileSync(join(cwd, 'mcp/lang/host.mjs'), `
     export class LanguageHost { async run() { return { ok: true, value: {}, images: ${JSON.stringify(images)} }; } }
   `);

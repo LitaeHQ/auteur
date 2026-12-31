@@ -38,6 +38,7 @@ Most pages below **Direct in the game** describe planning tools: they work on da
 Work from a request to a scene, look at it, correct it.
 
 - [Missions: the game's own, and your own](missions.md)
+- [The phone: a message, a call and a screen of your own](phone.md)
 - [What stays in the game without an agent](resident.md)
 - [Arriving anywhere](arriving.md)
 - [Does it look right?](looks-right.md)
@@ -70,6 +71,7 @@ Work from a request to a scene, look at it, correct it.
 - [Did the moving shot frame the cast, or just move the camera?](tracking-audit.md)
 - [Try it again from the same scene](scene-state.md)
 - [Film a scene: one description, tried, live or frame by frame](film.md)
+- [Cut a film: several clips, music and titles become one video](cutting.md)
 - [Recover after a take](recovery.md)
 - [Brief the next agent on a take](handoff.md)
 - [Give a take one clock, not one verdict](composition.md)
@@ -197,6 +199,7 @@ Plan a set or a moving prop before building it.
 - [Find the rooms and usable openings in a fictional set](room-map.md)
 - [Fit a level fictional set to uneven supplied ground](ground-fit.md)
 - [Terrain Mesh: export a checked adaptive terrain OBJ](terrain-mesh.md)
+- [Which way a thing faces](fronts.md)
 - [Surface Board: lay out props on a checked irregular plane](surface-board.md)
 - [Carry a virtual finish across a folded set](surface-inlay.md)
 - [Build a draft set from matching sockets](socket-kits.md)

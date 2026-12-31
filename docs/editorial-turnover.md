@@ -1,5 +1,8 @@
 # Hand an Auteur edit to a finishing editor
 
+A film that `film.cut` makes brings its own timeline and files: [Go on in another editor](cutting.md#go-on-in-another-editor). This page is
+for an edit that was planned frame by frame with [`editTime`](edit-time.md), whose files somebody else has.
+
 Use `turnover.inspect` to see which cuts are ready to link and which
 need rendered files. Use `tools/export/export-edit-otio.mjs` to write the
 actual OpenTimelineIO project. Straight-speed cuts stay editable with
