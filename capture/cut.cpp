@@ -2,7 +2,7 @@
 // (mcp/lang/cut_plan.mjs) and comes here with every length in frames and samples; here the pictures are read, laid over
 // each other and written.
 //
-// It runs as a process of its own (auteur-capture.exe cut): below normal priority, because it works for minutes beside a
+// It runs as a process of its own (auteur-capture.exe cut): below normal priority for a film of some length, because it works for minutes beside a
 // game, and with a limit on its memory that Windows holds. Nothing of the film is kept: one frame goes through at a time.
 //
 // Pictures stay in NV12 (BT.709, 16 to 235), what the decoder gives and the encoder takes: a clip that needs no scaling
@@ -251,10 +251,45 @@ void applyRecolour(Canvas& c, int x0, int y0, int x1, int y1, const Recolour& r)
     });
 }
 
+// A change of colour, worked out in the language (cut_grade.mjs): what each of 33 x 33 x 33 colours becomes, in sixty-fourths of a
+// level, brightness running fastest, then u, then v. Between them it is a straight line in each direction.
+struct Lattice { static constexpr int N = 33; std::vector<int16_t> v; };
+void applyLattice(Canvas& c, int x0, int y0, int x1, int y1, const Lattice& g) {
+    pool().rows((y1 - y0) / 2, 1, [&](int a, int b) {
+        for (int j = a; j < b; ++j) {
+            uint8_t *p = c.y(y0 + 2 * j), *q = c.y(y0 + 2 * j + 1), *t = c.uv(y0 / 2 + j);
+            for (int x = x0; x < x1; x += 2) {
+                const int u = t[x], v = t[x + 1], iu = u >> 3, iv = v >> 3, fu = u & 7, fv = v & 7;
+                const int16_t* col[4];
+                for (int k = 0; k < 4; ++k) col[k] = &g.v[size_t(((iv + (k >> 1)) * Lattice::N + iu + (k & 1)) * Lattice::N) * 3];
+                const int w[4] = {(8 - fu) * (8 - fv), fu * (8 - fv), (8 - fu) * fv, fu * fv};
+                const auto at = [&](int y, int part) {  // of 64 * 8 * 64 parts
+                    const int i = (y >> 3) * 3 + part, f = y & 7;
+                    int s = 0;
+                    for (int k = 0; k < 4; ++k) s += w[k] * (col[k][i] * (8 - f) + col[k][i + 3] * f);
+                    return (s + 16384) >> 15;
+                };
+                uint8_t* luma[4] = {p + x, p + x + 1, q + x, q + x + 1};
+                const int mean = (*luma[0] + *luma[1] + *luma[2] + *luma[3] + 2) >> 2;
+                for (uint8_t* s : luma) *s = uint8_t(std::clamp(at(*s, 0), 16, 235));
+                t[x] = uint8_t(std::clamp(at(mean, 1), 16, 240)), t[x + 1] = uint8_t(std::clamp(at(mean, 2), 16, 240));
+            }
+        }
+    });
+}
+
 // What part of a picture is seen: scale and the point of it that lies in the middle of the film's frame.
-struct Look { bool fill = false; double z0 = 1, z1 = 1, fx0 = 0.5, fy0 = 0.5, fx1 = 0.5, fy1 = 0.5; Yuv bar; };
+struct Look { bool fill = false; double z0 = 1, z1 = 1, fx0 = 0.5, fy0 = 0.5, fx1 = 0.5, fy1 = 0.5; double crop[4] = {0, 0, 1, 1}; const Lattice* grade = nullptr; Yuv bar; };
+// The part of a picture that is kept, on whole pixels of its colour.
+Planes cropped(Planes s, const double* c) {
+    const auto even = [](double v) { return int(std::lround(v / 2)) * 2; };
+    const int x = std::clamp(even(s.w * c[0]), 0, s.w - 2), y = std::clamp(even(s.h * c[1]), 0, s.h - 2);
+    const int w = std::clamp(even(s.w * c[2]), 2, s.w - x), h = std::clamp(even(s.h * c[3]), 2, s.h - y);
+    return {s.y + ptrdiff_t(y) * s.stride + x, s.uv + ptrdiff_t(y / 2) * s.stride + x, s.stride, w, h};
+}
 // Lays a picture on the canvas. `shape` is how much wider a pixel of the source is than high.
-void place(const Planes& s, double shape, const Recolour& rc, const Look& k, double u, Canvas& c) {
+void place(const Planes& whole, double shape, const Recolour& rc, const Look& k, double u, Canvas& c) {
+    const Planes s = cropped(whole, k.crop);
     const double sw = s.w * shape, sh = s.h;
     const double in = std::min(c.w / sw, c.h / sh), over = std::max(c.w / sw, c.h / sh);
     // Bars nobody would take for bars (a window of 1366 x 768 in 16:9) are filled instead.
@@ -274,6 +309,7 @@ void place(const Planes& s, double shape, const Recolour& rc, const Look& k, dou
             for (int y = y0; y < y1; ++y) memcpy(c.y(y) + x0, s.y + ptrdiff_t(sy + y - y0) * s.stride + sx, x1 - x0);
             for (int y = y0 / 2; y < y1 / 2; ++y) memcpy(c.uv(y) + x0, s.uv + ptrdiff_t(sy / 2 + y - y0 / 2) * s.stride + sx, x1 - x0);
             if (rc.on) applyRecolour(c, x0, y0, x1, y1, rc);
+            if (k.grade) applyLattice(c, x0, y0, x1, y1, *k.grade);
             return;
         }
     }
@@ -288,6 +324,7 @@ void place(const Planes& s, double shape, const Recolour& rc, const Look& k, dou
     ay.make((y1 - y0) / 2, (firstY + 0.5 * stepY - 0.5) / 2, stepY, s.h / 2);
     scalePlane(s.uv, s.stride, s.w / 2, s.h / 2, 2, ax, ay, c.uv(y0 / 2) + x0, c.w, (x1 - x0) / 2, (y1 - y0) / 2);
     if (rc.on) applyRecolour(c, x0, y0, x1, y1, rc);
+    if (k.grade) applyLattice(c, x0, y0, x1, y1, *k.grade);
 }
 
 // b over a, `t` of 256 parts of it.
@@ -318,6 +355,20 @@ void fadeTo(Canvas& a, Yuv k, int t) {
         for (int y = from; y < to; ++y) { uint8_t* p = a.y(y); for (int x = 0; x < a.w; ++x) p[x] = ty[p[x]]; }
         for (int y = from / 2; y < to / 2; ++y) { uint8_t* p = a.uv(y); for (int x = 0; x < a.w; x += 2) p[x] = tu[p[x]], p[x + 1] = tv[p[x + 1]]; }
     });
+}
+
+std::vector<uint8_t> unbase64(const std::string& s) {
+    std::vector<uint8_t> out;
+    out.reserve(s.size() * 3 / 4);
+    uint32_t v = 0;
+    int bits = 0;
+    for (char c : s) {
+        const int k = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (k < 0) continue;
+        v = v << 6 | uint32_t(k), bits += 6;
+        if (bits >= 8) bits -= 8, out.push_back(uint8_t(v >> bits));
+    }
+    return out;
 }
 
 // ---- a clip's pictures ----------------------------------------------------------------------------------------
@@ -596,6 +647,7 @@ struct Title {
     std::vector<int> box;      // of the letters, in the film's pixels: x, y, w, h
     std::string font;
     int lines = 0;
+    std::vector<uint8_t> bgra;  // only where it becomes a file: colour and cover, not multiplied
 };
 winrt::com_ptr<IDWriteFactory> writeFactory() {
     winrt::com_ptr<IDWriteFactory> f;
@@ -636,7 +688,7 @@ void boxBlur(std::vector<float>& p, int w, int h, int r) {
         for (int x = 0; x < w; ++x) line(&p[x], h, w);
     }
 }
-Title makeTitle(const JVal& q, int W, int H) {
+Title makeTitle(const JVal& q, int W, int H, bool file = false) {
     Title t;
     t.from = int(q.num("from", 0)), t.to = int(q.num("to", 0)), t.in = int(q.num("fadeIn", 0)), t.out = int(q.num("fadeOut", 0));
     t.roll = q.flag("roll", false);
@@ -702,11 +754,13 @@ Title makeTitle(const JVal& q, int W, int H) {
     } else if (boxed) for (float& v : dark) v = float(back->a[3].n / 255);
     t.a.resize(dark.size());
     t.yuv.resize(dark.size() * 3);
+    if (file) t.bgra.resize(dark.size() * 4);
     const double br = boxed ? back->a[0].n : 0, bg = boxed ? back->a[1].n : 0, bb = boxed ? back->a[2].n : 0;
     for (size_t i = 0; i < dark.size(); ++i) {
         const double ta = px[i * 4 + 3] / 255.0, under = dark[i] * (1 - ta), a = ta + under;
         const double r = px[i * 4 + 2] + br * under, g = px[i * 4 + 1] + bg * under, b = px[i * 4] + bb * under;
         t.a[i] = uint8_t(std::lround(a * 255));
+        if (file && a > 0) { const double part[4] = {b / a, g / a, r / a, a * 255}; for (int k = 0; k < 4; ++k) t.bgra[i * 4 + k] = uint8_t(std::clamp(std::lround(part[k]), 0l, 255l)); }
         t.yuv[i * 3] = int16_t(std::lround(16 * a + 0.18259 * r + 0.61423 * g + 0.06201 * b));
         t.yuv[i * 3 + 1] = int16_t(std::lround(128 * a - 0.10064 * r - 0.33857 * g + 0.43922 * b));
         t.yuv[i * 3 + 2] = int16_t(std::lround(128 * a + 0.43922 * r - 0.39894 * g - 0.04027 * b));
@@ -875,20 +929,22 @@ public:
             if (clipsOnly && !t.clip) continue;
             const int64_t a = std::max(at_, t.at), b = std::min(at_ + n, t.at + t.n);
             if (b <= a) { if (at_ >= t.at + t.n) t.src.reset(), t.win.clear(); continue; }
-            const int k = int(b - a);
-            part_.resize(size_t(k) * 2);
-            pull(t, a - t.at, part_.data(), k);
-            float* o = out + (a - at_) * 2;
-            for (int i = 0; i < k; ++i) {
-                const int64_t in = a + i - t.at, left = t.n - 1 - in;
-                double g = t.gain;
-                if (in < t.in) g *= curve((in + 0.5) / t.in, t.power);
-                if (left < t.out) g *= curve((left + 0.5) / t.out, t.power);
-                if (t.duck) g *= ducked(a + i);
-                o[i * 2] += float(part_[size_t(i) * 2] * g), o[i * 2 + 1] += float(part_[size_t(i) * 2 + 1] * g);
-            }
+            one(t, a, int(b - a), out + (a - at_) * 2);
         }
         at_ += n;
+    }
+    // Adds k sample pairs of one track, from sample a of the film on, as they are heard in the mix.
+    void one(Track& t, int64_t a, int k, float* o) {
+        part_.resize(size_t(k) * 2);
+        pull(t, a - t.at, part_.data(), k);
+        for (int i = 0; i < k; ++i) {
+            const int64_t in = a + i - t.at, left = t.n - 1 - in;
+            double g = t.gain;
+            if (in < t.in) g *= curve((in + 0.5) / t.in, t.power);
+            if (left < t.out) g *= curve((left + 0.5) / t.out, t.power);
+            if (t.duck) g *= ducked(a + i);
+            o[i * 2] += float(part_[size_t(i) * 2] * g), o[i * 2 + 1] += float(part_[size_t(i) * 2 + 1] * g);
+        }
     }
 
 private:
@@ -939,6 +995,8 @@ public:
     static constexpr int kAhead = kRate / 200;
     Limiter(Mixer& m, double gain, double ceiling) : m_(m), gain_(gain), top_(ceiling) { line_.resize(kAhead * 2); raw(line_.data(), kAhead); for (int i = 0; i < kAhead; ++i) need(i, &line_[size_t(i) * 2]); }
     double least = 1;
+    static constexpr int kStep = 16;
+    std::vector<float>* trace = nullptr;  // how far it was down, at every kStep-th sample
     void read(float* out, int n) {
         next_.resize(size_t(n) * 2);
         raw(next_.data(), n);
@@ -951,6 +1009,7 @@ public:
             const size_t k = size_t(t % kAhead) * 2;
             for (int c = 0; c < 2; ++c) { out[i * 2 + c] = float(std::clamp(line_[k + c] * g_, -top_, top_)); line_[k + c] = next_[size_t(i) * 2 + c]; }
             least = std::min(least, g_);
+            if (trace && t % kStep == 0) trace->push_back(float(g_));
         }
     }
 
@@ -975,6 +1034,7 @@ public:
     std::string encoder;
     bool hardware = false;
     int bitrate = 0;
+    int keyEvery = 0;  // frames from one whole picture to the next; 0: two seconds
     void open(const std::string& path, int w, int h, int num, int den, bool sound, double megabits, bool brief) {
         W = w, H = h;
         bitrate = int(std::clamp(megabits > 0 ? megabits * 1e6 : double(w) * h * num / den * 0.2, 1e6, 120e6));
@@ -1056,7 +1116,7 @@ private:
         auto vo = picture(MFVideoFormat_H264, W, H, num, den), vi = picture(MFVideoFormat_NV12, W, H, num, den);
         vo->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
         vo->SetUINT32(MF_MT_MPEG2_PROFILE, 100);  // High
-        vo->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, UINT32(std::max(1, 2 * num / den)));  // a player jumps to within two seconds
+        vo->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, UINT32(keyEvery > 0 ? keyEvery : std::max(1, 2 * num / den)));  // a player jumps to within two seconds
         vi->SetUINT32(MF_MT_DEFAULT_STRIDE, W);
         must(w_->AddStream(vo.get(), &v_), "H.264 video");
         // No pictures out of their order: Windows writes their delay into the times of the file, and the picture comes a frame
@@ -1197,10 +1257,77 @@ struct Clip {
     std::unique_ptr<VideoSrc> src;
     std::unique_ptr<Canvas> picture;
     int64_t shown = -1;  // the time of the source frame that was shown last
+    // For the check of its pictures: what each of them looks like beside the two before it (Watch).
+    std::string watched;
+    std::array<std::vector<uint8_t>, 2> before;
+    int64_t was = -1;
 };
+// What is kept of each picture of a clip, before titles and fades: whether the file had a new one, how far it is from the
+// one before and from the one before that (mean, in 256ths of a level), how much of it changed (in 65535ths), and the
+// brightness of 16 x 9 fields. The language says what is wrong with it (cut_check.mjs).
+constexpr int kLookW = 160, kLookH = 90, kFieldW = 16, kFieldH = 9;
+void watch(Clip& c, Canvas& p) {
+    std::vector<uint8_t> now(size_t(kLookW) * kLookH);
+    for (int y = 0; y < kLookH; ++y) { const uint8_t* row = p.y((2 * y + 1) * p.h / (2 * kLookH)); for (int x = 0; x < kLookW; ++x) now[size_t(y) * kLookW + x] = row[(2 * x + 1) * p.w / (2 * kLookW)]; }
+    const auto put = [&](double v) { const int n = int(std::clamp(v, 0.0, 65535.0)); c.watched += char(n & 255), c.watched += char(n >> 8); };
+    double mean = 0, two = 0, changed = 0;
+    if (!c.before[0].empty()) for (size_t i = 0; i < now.size(); ++i) { const int d = std::abs(int(now[i]) - c.before[0][i]); mean += d, changed += d > 4; }
+    if (!c.before[1].empty()) for (size_t i = 0; i < now.size(); ++i) two += std::abs(int(now[i]) - c.before[1][i]);
+    c.watched += char(c.shown != c.was);
+    put(mean / now.size() * 256), put(two / now.size() * 256), put(changed / now.size() * 65535);
+    uint8_t g[kFieldW * kFieldH];
+    gridOf({p.y(0), p.uv(0), p.w, p.w, p.h}, kFieldW, kFieldH, g);
+    c.watched.append(reinterpret_cast<char*>(g), sizeof g);
+    c.was = c.shown;
+    c.before[1] = std::move(c.before[0]), c.before[0] = std::move(now);
+}
 struct Seen { int frame = 0; Grid grid{}; int64_t from = -1; };
 
 void say(const JOut& o) { static std::mutex m; std::lock_guard<std::mutex> l(m); const std::string s = JOut(o).done() + "\n"; fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); }
+
+void readSounds(const JVal& q, Mixer& mixer) {
+    if (auto v = q.get("sounds")) for (const JVal& c : v->a) {
+        Track t;
+        t.name = c.str("name"), t.file = c.str("file"), t.from = c.num("from", 0), t.speed = c.num("speed", 1), t.gain = c.num("volume", 1);
+        t.at = int64_t(c.num("at", 0)), t.n = int64_t(c.num("samples", 0)), t.in = int64_t(c.num("fadeIn", 0)), t.out = int64_t(c.num("fadeOut", 0));
+        t.duck = c.flag("duck", false), t.power = c.flag("power", false), t.aim = c.get("over") != nullptr, t.target = c.num("over", 0), t.clip = c.str("kind") == "clip";
+        if (t.n > 0) mixer.tracks.push_back(std::move(t));
+    }
+    if (auto v = q.get("ducks")) for (const JVal& c : v->a) mixer.ducks.push_back({std::llround(c.num("from", 0) * kRate), std::llround(c.num("to", 0) * kRate), std::pow(10, c.num("db", -10) / 20)});
+}
+// How loud: voices and music are laid so many dB above or below what the clips themselves sound like, whatever their
+// files are; then the whole is brought to one loudness.
+struct Loud { double clips = -120, before = -120, gain = 1, ceiling = 1; };
+Loud levelSounds(const JVal& q, Mixer& mixer, int64_t total) {
+    Loud l;
+    std::vector<float> f32(9600 * 2);
+    const auto measure = [&] {
+        Meter m;
+        for (int64_t left = total; left > 0; left -= 9600) { const int n = int(std::min<int64_t>(9600, left)); mixer.mix(f32.data(), n); m.add(f32.data(), n); }
+        mixer.rewind();
+        return m.lufs();
+    };
+    if (std::any_of(mixer.tracks.begin(), mixer.tracks.end(), [](const Track& t) { return t.aim; })) {
+        mixer.clipsOnly = true;
+        l.clips = measure();
+        mixer.clipsOnly = false;
+    }
+    const double base = l.clips < -45 ? -20 : std::clamp(l.clips, -34.0, -12.0);
+    for (Track& t : mixer.tracks) {
+        if (!t.aim || t.gain <= 0) continue;
+        SoundSrc s(t.file, t.from);
+        Meter m;
+        for (int64_t left = std::min<int64_t>(std::llround(t.n * t.speed), int64_t(kRate) * 600); left > 0 && !s.over(); left -= 9600) m.add(f32.data(), s.read(f32.data(), int(std::min<int64_t>(9600, left))));
+        t.measured = m.lufs();
+        if (t.measured > -70) t.gain *= std::pow(10, std::clamp(base + t.target - t.measured, -40.0, 24.0) / 20);
+    }
+    l.gain = std::pow(10, q.num("gainDb", 0) / 20), l.ceiling = std::pow(10, q.num("ceilingDb", -1) / 20);
+    if (auto v = q.get("loudness"); v && !mixer.tracks.empty()) {
+        l.before = measure();
+        if (l.before > -70) l.gain = std::pow(10, std::clamp(v->num("target", -16) - l.before, -v->num("maxCut", 40), v->num("maxBoost", 12)) / 20);
+    }
+    return l;
+}
 
 std::string unfinished;  // the film that is being written: one that fails leaves no half of a file
 void cutFilm(const JVal& q, JOut& o) {
@@ -1211,6 +1338,15 @@ void cutFilm(const JVal& q, JOut& o) {
     const auto timeOf = [&](int64_t n) { return n * kSecond * den / num; };
     const auto sampleOf = [&](int64_t n) { return n * kRate * den / num; };
 
+    std::vector<Lattice> grades;
+    if (auto v = q.get("grades")) for (const JVal& g : v->a) {
+        const std::vector<uint8_t> b = unbase64(g.s);
+        if (b.size() != size_t(Lattice::N) * Lattice::N * Lattice::N * 6) failed("a change of colour has " + std::to_string(b.size()) + " bytes");
+        Lattice l;
+        l.v.resize(b.size() / 2);
+        memcpy(l.v.data(), b.data(), b.size());
+        grades.push_back(std::move(l));
+    }
     std::vector<Clip> clips;
     if (auto v = q.get("clips")) for (const JVal& c : v->a) {
         Clip k;
@@ -1220,56 +1356,21 @@ void cutFilm(const JVal& q, JOut& o) {
         k.look.fill = c.str("fit") == "fill", k.look.bar = yuvOf(c.get("bars"));
         if (auto z = c.get("zoom"); z && z->a.size() == 2) k.look.z0 = z->a[0].n, k.look.z1 = z->a[1].n;
         if (auto f = c.get("focus"); f && f->a.size() == 4) k.look.fx0 = f->a[0].n, k.look.fy0 = f->a[1].n, k.look.fx1 = f->a[2].n, k.look.fy1 = f->a[3].n;
+        if (auto r = c.get("crop"); r && r->a.size() == 4) for (int i = 0; i < 4; ++i) k.look.crop[i] = r->a[i].n;
+        if (auto g = c.get("grade")) { const size_t i = size_t(g->n); if (i >= grades.size()) failed("a clip names a change of colour that is not there"); k.look.grade = &grades[i]; }
         clips.push_back(std::move(k));
     }
     if (clips.empty()) failed("no clips");
     Mixer mixer;
-    if (auto v = q.get("sounds")) for (const JVal& c : v->a) {
-        Track t;
-        t.name = c.str("name"), t.file = c.str("file"), t.from = c.num("from", 0), t.speed = c.num("speed", 1), t.gain = c.num("volume", 1);
-        t.at = int64_t(c.num("at", 0)), t.n = int64_t(c.num("samples", 0)), t.in = int64_t(c.num("fadeIn", 0)), t.out = int64_t(c.num("fadeOut", 0));
-        t.duck = c.flag("duck", false), t.power = c.flag("power", false), t.aim = c.get("over") != nullptr, t.target = c.num("over", 0), t.clip = c.str("kind") == "clip";
-        if (t.n > 0) mixer.tracks.push_back(std::move(t));
-    }
-    if (auto v = q.get("ducks")) for (const JVal& c : v->a) mixer.ducks.push_back({std::llround(c.num("from", 0) * kRate), std::llround(c.num("to", 0) * kRate), std::pow(10, c.num("db", -10) / 20)});
+    readSounds(q, mixer);
     std::vector<Title> titles;
     if (auto v = q.get("titles")) for (const JVal& c : v->a) titles.push_back(makeTitle(c, W, H));
     const bool sound = !mixer.tracks.empty();
     const int64_t total = sampleOf(frames);
 
-    // How loud: voices and music are laid so many dB above or below what the clips themselves sound like, whatever their
-    // files are; then the whole is brought to one loudness.
     std::vector<float> f32;
-    double clipsLufs = -120;
-    if (std::any_of(mixer.tracks.begin(), mixer.tracks.end(), [](const Track& t) { return t.aim; })) {
-        mixer.clipsOnly = true;
-        Meter m;
-        f32.resize(9600 * 2);
-        for (int64_t left = total; left > 0; left -= 9600) { const int n = int(std::min<int64_t>(9600, left)); mixer.mix(f32.data(), n); m.add(f32.data(), n); }
-        mixer.rewind();
-        mixer.clipsOnly = false;
-        clipsLufs = m.lufs();
-    }
-    const double base = clipsLufs < -45 ? -20 : std::clamp(clipsLufs, -34.0, -12.0);
-    for (Track& t : mixer.tracks) {
-        if (!t.aim || t.gain <= 0) continue;
-        SoundSrc s(t.file, t.from);
-        Meter m;
-        f32.resize(9600 * 2);
-        for (int64_t left = std::min<int64_t>(std::llround(t.n * t.speed), int64_t(kRate) * 600); left > 0 && !s.over(); left -= 9600) m.add(f32.data(), s.read(f32.data(), int(std::min<int64_t>(9600, left))));
-        t.measured = m.lufs();
-        if (t.measured > -70) t.gain *= std::pow(10, std::clamp(base + t.target - t.measured, -40.0, 24.0) / 20);
-    }
-    double gain = std::pow(10, q.num("gainDb", 0) / 20), before = -120;
-    const double ceiling = std::pow(10, q.num("ceilingDb", -1) / 20);
-    if (auto v = q.get("loudness"); v && sound) {
-        Meter m;
-        f32.resize(9600 * 2);
-        for (int64_t left = total; left > 0; left -= 9600) { const int n = int(std::min<int64_t>(9600, left)); mixer.mix(f32.data(), n); m.add(f32.data(), n); }
-        mixer.rewind();
-        before = m.lufs();
-        if (before > -70) gain = std::pow(10, std::clamp(v->num("target", -16) - before, -v->num("maxCut", 40), v->num("maxBoost", 12)) / 20);
-    }
+    const Loud loud = levelSounds(q, mixer, total);
+    const double gain = loud.gain, ceiling = loud.ceiling, clipsLufs = loud.clips, before = loud.before;
     const int64_t tSound = qpcNow100ns();
 
     // What is looked at again in the finished file: both sides of every cut, the first frame and the last.
@@ -1285,6 +1386,7 @@ void cutFilm(const JVal& q, JOut& o) {
     std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.frame < b.frame; });
 
     Writer w;
+    w.keyEvery = int(q.num("keyEvery", 0));
     w.open(out, W, H, num, den, sound, q.num("megabits", 0), int64_t(W) * H * frames < 250000000);
     unfinished = out;
     const int64_t tOpen = qpcNow100ns();
@@ -1300,6 +1402,7 @@ void cutFilm(const JVal& q, JOut& o) {
     int64_t told = qpcNow100ns(), sent = 0;
 
     int64_t tDraw = 0, tSend = 0;
+    const bool watching = q.flag("watch", false);
     const auto draw = [&](Clip& c, int f, Canvas& to) {
         const int k = f - c.start;
         const double u = c.n > 1 ? double(k) / (c.n - 1) : 0;
@@ -1312,13 +1415,15 @@ void cutFilm(const JVal& q, JOut& o) {
             Held h(*p, turned);
             const bool side = p->shape.turn == 90 || p->shape.turn == 270;
             place(h.planes, side ? 1 / p->shape.pixel : p->shape.pixel, recolour(p->shape.m601, p->shape.full), c.look, u, to);
+            if (watching) watch(c, to);
         } else if (!c.still.empty()) {
             if (!c.picture) { c.picture = std::make_unique<Canvas>(); loadStill(c.still, W, H, std::max(c.look.z0, c.look.z1), *c.picture); }
             Canvas& p = *c.picture;
             place({p.y(0), p.uv(0), p.w, p.w, p.h}, 1, {}, c.look, u, to);
         } else paint(to, c.colour);
-        if (k < c.in) fadeTo(to, c.inTo, 256 - int(std::lround(256.0 * (k + 0.5) / c.in)));
-        if (c.n - 1 - k < c.out) fadeTo(to, c.outTo, 256 - int(std::lround(256.0 * (c.n - 1 - k + 0.5) / c.out)));
+        // The steps of a dissolve, as in any other editor: none of its frames is only the one or the other.
+        if (k < c.in) fadeTo(to, c.inTo, 256 - int(std::lround(256.0 * (k + 1) / (c.in + 1))));
+        if (c.n - 1 - k < c.out) fadeTo(to, c.outTo, 256 - int(std::lround(256.0 * (c.n - k) / (c.out + 1))));
     };
 
     for (int f = 0; f < frames; ++f) {
@@ -1360,6 +1465,11 @@ void cutFilm(const JVal& q, JOut& o) {
             sent = to;
         }
         if (qpcNow100ns() - told > kSecond / 2) { told = qpcNow100ns(); JOut p; p.add("frame", f + 1).add("of", frames); say(p); }
+    }
+    if (watching) {
+        std::string e = "[";
+        for (Clip& c : clips) { e += e.size() > 1 ? "," : ""; e += jstr(base64(reinterpret_cast<const uint8_t*>(c.watched.data()), c.watched.size())); std::string().swap(c.watched); }
+        o.raw("watched", e + "]");
     }
     for (Clip& c : clips) c.src.reset(), c.picture.reset();
     w.finish();
@@ -1487,15 +1597,161 @@ void cmdRead(const JVal& q, JOut& o) {
     }
     o.raw("frames", a + "]");
 }
+// How loud a stretch of a file is, a hundredth of a second at a time: the loudest sample in dB below full scale (0 to 120, a byte
+// each), and how many of them stand at full scale.
+void cmdLevels(const JVal& q, JOut& o) {
+    std::string a = "[";
+    if (auto v = q.get("parts")) for (const JVal& p : v->a) {
+        const double from = std::max(0.0, p.num("from", 0));
+        SoundSrc s(p.str("file"), from);
+        std::vector<uint8_t> out;
+        std::vector<float> f(kRate / 100 * 2);
+        int full = 0;
+        for (int64_t left = std::llround(p.num("seconds", 0) * 100); left > 0 && !s.over(); --left) {
+            const int got = s.read(f.data(), kRate / 100);
+            if (!got) break;
+            double top = 0;
+            int run = 0;
+            bool hit = false;
+            for (int i = 0; i < got * 2; ++i) top = std::max(top, double(std::fabs(f[i])));
+            for (int c = 0; c < 2; ++c, run = 0) for (int i = c; i < got * 2; i += 2) { run = std::fabs(f[i]) > 0.998 ? run + 1 : 0; hit |= run >= 3; }
+            full += hit;
+            out.push_back(uint8_t(std::lround(std::clamp(-toDb(top), 0.0, 120.0))));
+        }
+        JOut e;
+        e.add("db", base64(out.data(), out.size())).add("full", full);
+        a += (a.size() > 1 ? "," : "") + e.done();
+    }
+    o.raw("parts", a + "]");
+}
+// Each sound of a film as a file of its own, at the level it has in the film with its fades: laid at their places they add up
+// to the sound of the film. 24 bits, so a quiet one loses nothing.
+void cmdSounds(const JVal& q, JOut& o) {
+    Mixer mixer;
+    readSounds(q, mixer);
+    // lead and tail: silence that lets a file begin and end on whole frames, where every editor can lay it.
+    struct File { std::string path; int64_t lead, tail; };
+    std::vector<File> files;
+    if (auto v = q.get("sounds")) for (const JVal& c : v->a) if (c.num("samples", 0) > 0) files.push_back({c.str("out"), int64_t(c.num("lead", 0)), int64_t(c.num("tail", 0))});
+    const int64_t total = int64_t(q.num("frames", 0)) * kRate * int64_t(q.num("fpsDen", 1)) / std::max<int64_t>(1, int64_t(q.num("fpsNum", 30)));
+    const Loud loud = levelSounds(q, mixer, total);
+    std::vector<float> down, f(9600 * 2);
+    {
+        Limiter lim(mixer, loud.gain, loud.ceiling);
+        lim.trace = &down;
+        for (int64_t left = total; left > 0; left -= 9600) lim.read(f.data(), int(std::min<int64_t>(9600, left)));
+        if (lim.least >= 1) down.clear();
+        o.add("limitedDb", r1(toDb(lim.least)));
+    }
+    mixer.rewind();
+    std::vector<uint8_t> raw;
+    for (size_t i = 0; i < mixer.tracks.size(); ++i) {
+        Track& t = mixer.tracks[i];
+        if (files[i].path.empty()) continue;
+        FILE* w = _wfopen(widen(files[i].path).c_str(), L"wb");
+        if (!w) failed(files[i].path + " cannot be written");
+        const uint32_t bytes = uint32_t((files[i].lead + t.n + files[i].tail) * 6);
+        const auto u32 = [&](uint32_t v) { fwrite(&v, 4, 1, w); };
+        const auto u16 = [&](uint16_t v) { fwrite(&v, 2, 1, w); };
+        fwrite("RIFF", 1, 4, w), u32(36 + bytes), fwrite("WAVEfmt ", 1, 8, w), u32(16), u16(1), u16(2), u32(kRate), u32(kRate * 6), u16(6), u16(24), fwrite("data", 1, 4, w), u32(bytes);
+        const auto quiet = [&](int64_t n) { raw.assign(size_t(n) * 6, 0); fwrite(raw.data(), 1, raw.size(), w); };
+        quiet(files[i].lead);
+        for (int64_t at = t.at; at < t.at + t.n; at += 9600) {
+            const int n = int(std::min<int64_t>(9600, t.at + t.n - at));
+            std::fill(f.begin(), f.end(), 0.0f);
+            mixer.one(t, at, n, f.data());
+            raw.resize(size_t(n) * 6);
+            for (int k = 0; k < n; ++k) {
+                double g = loud.gain;
+                if (!down.empty()) {
+                    const size_t d = std::min(down.size() - 1, size_t((at + k) / Limiter::kStep)), e = std::min(down.size() - 1, d + 1);
+                    g *= down[d] + (down[e] - down[d]) * double((at + k) % Limiter::kStep) / Limiter::kStep;
+                }
+                for (int c = 0; c < 2; ++c) {
+                    const int32_t v = int32_t(std::lround(std::clamp(f[size_t(k) * 2 + c] * g, -1.0, 1.0) * 8388607));
+                    for (int b = 0; b < 3; ++b) raw[size_t(k) * 6 + c * 3 + b] = uint8_t(v >> (8 * b));
+                }
+            }
+            fwrite(raw.data(), 1, raw.size(), w);
+        }
+        quiet(files[i].tail);
+        t.src.reset();
+        const bool bad = ferror(w) != 0;
+        if (fclose(w) || bad) failed(files[i].path + " cannot be written");
+    }
+    o.add("gainDb", r1(toDb(loud.gain)));
+}
+void savePng(IWICImagingFactory* wic, const std::string& path, const std::vector<uint8_t>& bgra, int W, int H) {
+    winrt::com_ptr<IWICStream> st;
+    winrt::com_ptr<IWICBitmapEncoder> e;
+    winrt::com_ptr<IWICBitmapFrameEncode> f;
+    must(wic->CreateStream(st.put()), path);
+    must(st->InitializeFromFilename(widen(path).c_str(), GENERIC_WRITE), path + " cannot be written");
+    must(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, e.put()), path);
+    must(e->Initialize(st.get(), WICBitmapEncoderNoCache), path);
+    must(e->CreateNewFrame(f.put(), nullptr), path);
+    must(f->Initialize(nullptr), path);
+    WICPixelFormatGUID px = GUID_WICPixelFormat32bppBGRA;
+    must(f->SetSize(W, H), path);
+    must(f->SetPixelFormat(&px), path);
+    must(f->WritePixels(H, W * 4, UINT(bgra.size()), const_cast<BYTE*>(bgra.data())), path);
+    must(f->Commit(), path);
+    must(e->Commit(), path);
+}
+// Titles as pictures of the size of the film, see-through where there is no letter, so that they lie in their place in any editor.
+// One that rolls is a picture a frame: `out` then has the number in it, as %05d.
+void cmdTitles(const JVal& q, JOut& o) {
+    const int W = int(q.num("width", 0)), H = int(q.num("height", 0));
+    if (W < 16 || H < 16 || W > 4096 || H > 4096) failed("titles need the size of the film");
+    auto wic = wicFactory();
+    int files = 0;
+    std::vector<uint8_t> px(size_t(W) * H * 4);
+    if (auto v = q.get("titles")) for (const JVal& c : v->a) {
+        const Title t = makeTitle(c, W, H, true);
+        const std::string out = c.str("out");
+        for (int f = t.from; f < (t.roll ? t.to : t.from + 1); ++f) {
+            const int ty = t.roll ? int(std::lround(H + (double(-t.h) - H) * (f - t.from) / std::max(1, t.to - t.from - 1))) : t.y;
+            std::fill(px.begin(), px.end(), uint8_t(0));
+            for (int y = std::max(0, ty); y < std::min(H, ty + t.h); ++y) {
+                const int x0 = std::max(0, t.x), x1 = std::min(W, t.x + t.w);
+                if (x1 > x0) memcpy(&px[(size_t(y) * W + x0) * 4], &t.bgra[(size_t(y - ty) * t.w + (x0 - t.x)) * 4], size_t(x1 - x0) * 4);
+            }
+            std::string name = out;
+            if (const size_t at = name.find("%05d"); at != std::string::npos) { char n[16]; snprintf(n, sizeof n, "%05d", f - t.from); name.replace(at, 4, n); }
+            savePng(wic.get(), name, px, W, H);
+            ++files;
+        }
+    }
+    o.add("files", files);
+}
 void cmdFonts(const JVal&, JOut& o) {
     std::string a = "[";
     for (const std::string& f : fontNames()) a += (a.size() > 1 ? "," : "") + jstr(f);
     o.raw("fonts", a + "]");
 }
+// The H.264 decoder of Windows can wait for its own threads for good, and then so does whoever asked it for a picture. That
+// shows in the processor time: a computer that is busy gives little, a process that is stuck takes none at all.
+void endWhenStuck(double seconds) {
+    std::thread([seconds] {
+        uint64_t last = 0;
+        for (double still = 0; still < seconds;) {
+            Sleep(1000);
+            uint64_t all = 0, mine = 0;
+            QueryProcessCycleTime(GetCurrentProcess(), &all);
+            QueryThreadCycleTime(GetCurrentThread(), &mine);
+            const uint64_t now = all - std::min(all, mine);
+            still = now - std::min(now, last) < 1000000 ? still + 1 : 0;  // under a millisecond of work in this second
+            last = now;
+        }
+        JOut o;
+        o.add("ok", false).add("stuck", true).add("error", "Windows' decoder stood still and did not go on");
+        say(o);
+        TerminateProcess(GetCurrentProcess(), 4);  // ExitProcess would wait for what the stuck threads hold
+    }).detach();
+}
 }  // namespace
 
 int cutMain() {
-    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     // One line in, the plan; lines out: how far it is, and at last the answer.
     std::string line;
     char chunk[65536];
@@ -1513,6 +1769,11 @@ int cutMain() {
     AssignProcessToJobObject(job, GetCurrentProcess());
     // When whoever asked is gone, nobody waits for the film: the pipe ends and so does this.
     std::thread([in] { char c; DWORD n = 0; while (ReadFile(in, &c, 1, &n, nullptr) && n) {} ExitProcess(3); }).detach();
+    // A film leaves the processor to the game that runs beside it. What takes a second or two does not: on a busy computer it would
+    // wait ten times as long as it works.
+    const double pictures = q.num("frames", 0) * q.num("width", 0) * q.num("height", 0);
+    if (q.str("cmd") == "cut" && pictures > 300.0 * 1280 * 720) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    endWhenStuck(q.num("stuckS", 30));
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     std::string why;
     const std::string cmd = q.str("cmd");
@@ -1524,7 +1785,11 @@ int cutMain() {
         else if (cmd == "look") cmdLook(q, o);
         else if (cmd == "read") cmdRead(q, o);
         else if (cmd == "fonts") cmdFonts(q, o);
-        else failed("unknown request \"" + cmd + "\" (cut, look, read, fonts)");
+        else if (cmd == "levels") cmdLevels(q, o);
+        else if (cmd == "sounds") cmdSounds(q, o);
+        else if (cmd == "titles") cmdTitles(q, o);
+        else if (cmd == "stuck") Sleep(INFINITE);  // for the test of endWhenStuck
+        else failed("unknown request \"" + cmd + "\" (cut, look, read, fonts, levels, sounds, titles)");
         code = 0;
     } catch (const CutFail& f) { o = JOut{}; o.add("ok", false).add("error", f.why); }
     catch (const std::bad_alloc&) { o = JOut{}; o.add("ok", false).add("error", "it needs more memory than it may take (" + std::to_string(int(q.num("maxMB", 1024))) + " MB): a smaller size helps"); }

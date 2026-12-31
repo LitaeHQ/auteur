@@ -7,9 +7,9 @@ const whole = (min, max) => ({ ok: v => Number.isInteger(v) && v >= min && v <= 
 // says: how it reads in a sentence. fallback: what happens when nobody said anything.
 export const PREFERENCES = {
   window: { ...oneOf('windowed', 'borderless', 'fullscreen'), fallback: null, unset: 'as the game is set', used: 'when the game is started', says: v => v,
-    start: v => `The game's window: ${v}. Set that where the launcher or the game keeps it, before the game starts.` },
+    start: v => `The game's window: ${v}.` },
   sound: { ...oneOf('on', 'silent'), fallback: 'on', used: 'when the game is started', says: v => (v === 'silent' ? 'silent' : 'with sound'),
-    start: v => (v === 'silent' ? 'Silent: start the game with AUTEUR_SILENT=on in the environment of the program you start. Nobody hears it, and recordings still have its sound. A game that already runs stays as it is.' : 'With sound.') },
+    start: v => (v === 'silent' ? 'Silent: start the user\'s game with AUTEUR_SILENT=on in the environment of the program you start. Nobody hears it, and recordings still have its sound. A game that already runs stays as it is.' : 'With sound.') },
   show: { ...oneOf('pictures', 'video', 'both', 'nothing'), fallback: 'pictures', used: 'capture.show', says: v => `show ${v}`,
     start: v => (v === 'nothing' ? 'Results: show none unless asked.' : `Results: show them as ${v === 'both' ? 'pictures and video' : v}. capture.show() does that by itself.`) },
   ask: { ...oneOf('never', 'when unclear', 'before big changes'), fallback: 'when unclear', used: 'how much you ask the user', says: v => (v === 'never' ? 'never ask questions' : `ask ${v}`),
