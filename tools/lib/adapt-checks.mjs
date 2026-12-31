@@ -34,7 +34,6 @@ export const PART_CHECKS = {
   dialogs: ['a dialog is read', 'a dialog that offers to retry'],
   save_routes: ['a message of one\'s own with two answers is on the phone'],
   autosave: ['with saves held'],
-  save_routes: ['with saves held'],
   drawn_store: ['me.teleport turns back when the store'],
   sound_again: ['without a sound output a recording still holds the game'],
   pose_early: ['a turned chest and neck stand in the animation itself'],
