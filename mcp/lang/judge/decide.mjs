@@ -49,6 +49,13 @@ export function stateAt(rows, t) {
   return { t, cam: { pos: mix(a.cam.pos, b.cam.pos, k), rot: mixAngle(a.cam.rot, b.cam.rot, k), fov: a.cam.fov + (b.cam.fov - a.cam.fov) * k }, c };
 }
 export const frameOf = s => ({ pos: s.p, rot: s.r, ...axesFromRotation(s.r) });
+// A point in a thing's own frame as its front sees it ([to its side, before it, up]), and how wide and how long it is that way.
+// cast.faces: how far a prop's front is from its heading, where it has one.
+export const fromFront = (cast, l) => {
+  const a = (cast.faces || 0) * D2R, x = Math.cos(a), y = Math.sin(a), to = p => [p[0] * x + p[1] * y, p[1] * x - p[0] * y, p[2]]; if (!cast.max) return [to(l), 0.5, 0.5];
+  const c = [[0, 0], [0, 1], [1, 0], [1, 1]].map(([i, j]) => to([(i ? cast.max : cast.min)[0], (j ? cast.max : cast.min)[1], 0]));
+  return [to(l), (Math.max(...c.map(p => p[0])) - Math.min(...c.map(p => p[0]))) / 2, Math.max(...c.map(p => p[1]))];
+};
 // The box of a model is that of its standing self. Somebody who lies, sits or stretches is where their bones are.
 const cornersOf = (s, cast, room = 0.22) => {
   const b = cast.kind === 'ped' && s.b && Object.values(s.b).filter(Boolean); if (!b || b.length < 6 || !s.b.head) return obbCorners(frameOf(s), cast.min, cast.max);
@@ -386,7 +393,7 @@ export function decide(m, claims) {
     // In front of or behind: as the picture has it, or as the other thing itself faces. Both mean something, so where they
     // differ neither is the answer; and what is far to the side is beside it, not before it.
     const r = run[Math.floor(run.length / 2)], s = rel === 'front' ? 1 : -1; if (!r.c[a]?.p || !r.c[b]?.p) return say(claim, UNSURE, 'one of the two is not there');
-    const cam = viewOf(r.cam, m.w / m.h), A = toLocal(cam, r.c[a].p), B = toLocal(cam, r.c[b].p), depth = (B[1] - A[1]) * s, aside = Math.abs(A[0] - B[0]), l = toLocal(frameOf(r.c[b]), r.c[a].p), faces = kindOf(b) !== 'object' && kindOf(b) !== 'effect', c = take.cast[b], wide = c.max ? (c.max[0] - c.min[0]) / 2 : 0.5, long = c.max ? c.max[1] : 0.5;
+    const cam = viewOf(r.cam, m.w / m.h), A = toLocal(cam, r.c[a].p), B = toLocal(cam, r.c[b].p), depth = (B[1] - A[1]) * s, aside = Math.abs(A[0] - B[0]), c = take.cast[b], faces = Number.isFinite(c.faces) || !['object', 'effect'].includes(kindOf(b)), [l, wide, long] = fromFront(c, toLocal(frameOf(r.c[b]), r.c[a].p));
     const seen = depth > 0.4 && aside <= depth * 1.2 + 0.9 ? 1 : depth < -0.4 ? -1 : 0, own = !faces ? seen : l[1] * s > 0.6 * long && Math.abs(l[0]) <= wide + 0.7 * Math.max(0, Math.abs(l[1]) - long) + 0.4 ? 1 : l[1] * s < 0 ? -1 : 0;
     return withPicture(say(claim, (seen > 0 && own > 0) || (m.fuller && isPed(b) && own > 0 && seen === 0 && Math.abs(l[0]) < 0.5 && Math.abs(l[1]) < 2.5) ? YES : seen < 0 && own < 0 ? NO : UNSURE, `from the camera ${r2(Math.abs(depth))} m ${depth * s > 0 ? 'nearer' : 'farther'} and ${r2(aside)} m to the side${faces ? `; on the ${l[1] > 0 ? 'front' : 'back'} side of ${b}, ${r2(Math.abs(l[0]))} m to its side` : ''}${seen > 0 !== own > 0 ? ': the two do not agree' : ''}`, { basis: ['game'], frame: 0, numbers: { nearerM: r2(depth * s), frontM: r2(l[1]), asideM: r2(aside) } }), a, b);
   };

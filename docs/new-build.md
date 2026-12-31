@@ -104,7 +104,7 @@ The same tool writes a file that is compiled in. Do this for a release, so that 
 2. **Read the report.** `moved` means that a part's structures have changed: read that part's code again.
 3. **Build** the addon (`addon/build.bat`). It chooses by the timestamp in the exe's own header.
 4. **In the game**, in this order: `return await game.build()`, then `node tools/check/verify.mjs`, then `--all`.
-5. **Its data**: `node tools/data/index-clips.mjs` for the clips, an export of the scripts, then `node tools/data/mine-natives.mjs`.
+5. **Its data**: `node tools/data/index-clips.mjs` for the clips, `node tools/data/index-sounds.mjs` for the sounds, an export of the scripts, then `node tools/data/mine-natives.mjs`.
    A set stands in `mcp/knowledge/data` as `<kind>-<timestamp>`, or together with the others of its build in a folder
    `<timestamp>/`. The one of the running game is taken.
 6. **Learn from the new build** when it works, so that the build after it is compared with this one:

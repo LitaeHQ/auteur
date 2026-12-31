@@ -234,7 +234,7 @@ export function compileShot(shot, found) {
     const hash = found.weather.get(w), over = w.over ?? (w.at ? 2 : 0);
     if (w.at > 0) cue(w.at, `weather ${w.value}`, { calls: [['CLEAR_OVERRIDE_WEATHER'], ['CLEAR_WEATHER_TYPE_PERSIST'], ['SET_WEATHER_TYPE', hash, true, true, over > 0, over, false, true]] }, { what: 'weather' });
   }
-  for (const s of shot.sound) cue(s.at, `sound ${String(s.file).split(/[\\/]/).at(-1)}`, { op: 'sound.play', args: { path: s.file, volume: s.volume ?? 1, range: s.range ?? 25, loop: !!s.loop, ...(s.on ? { entity: s.on } : s.pos ? { at: s.pos } : {}) }, liveOnly: true }, { what: 'sound', ...(s.on ? { who: s.on } : {}) });
+  for (const s of shot.sound) cue(s.at, `sound ${s.name ?? String(s.file).split(/[\\/]/).at(-1)}`, { op: 'sound.play', args: { path: s.file, volume: s.volume ?? 1, range: s.range ?? 25, loop: !!s.loop, ...(s.on ? { entity: s.on } : s.pos ? { at: s.pos } : {}) }, liveOnly: true }, { what: 'sound', ...(s.on ? { who: s.on } : {}) });
   for (const c of shot.cues) { cues.push(c); if (isNum(c?.at)) events.push({ at: c.at, name: String(c.name ?? c.op ?? c.call?.[0] ?? c.calls?.[0]?.[0]), what: 'cue' }); }
   cues.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));  // the order of those at one time stays
   events.sort((a, b) => a.at - b.at);

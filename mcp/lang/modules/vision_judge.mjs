@@ -11,6 +11,7 @@ import { measure, decide, conclude, bonePoints, viewOf, project, LIMITS } from '
 import { stateOf } from '../judge/state.mjs';
 import { joaat } from '../../natives.mjs';
 import { kindOfThing } from '../../knowledge/thing_names.mjs';
+import { frontOf } from '../../knowledge/fronts.mjs';
 import { sheet, sharpness, tonesIn, flickers } from '../judge/pixels.mjs';
 
 export const api = [{
@@ -75,6 +76,7 @@ export function install(ctx) {
       const id = files?.modelName?.(typeof model === 'number' ? '0x' + (model >>> 0).toString(16).toUpperCase() : model) || '', c = { kind, handle: key(await handleOf(e)), model: id, words: [], called: [...(own.words || []), ...(own.colour ? [own.colour] : [])].map(w => String(w).toLowerCase()), min: dim?.bufs?.[0]?.floats?.slice(0, 3), max: dim?.bufs?.[1]?.floats?.slice(0, 3) };
       Object.defineProperty(c, 'entity', { value: e, enumerable: false });
       if (v?.aside) c.aside = true;
+      if (kind === 'object') { const f = frontOf(id.match(/\(([^)]+)\)$/)?.[1] ?? id); if (Number.isFinite(f?.front)) c.faces = f.front; }  // which way a prop faces; not there: it has no front, or nobody is sure
       const parts = String(id).toLowerCase().split('_');
       if (kind === 'ped') {
         if (/^cr/.test(parts[0])) { c.animal = parts[1] || 'animal'; c.words.push(...parts.slice(1).filter(w => w.length > 2)); }
