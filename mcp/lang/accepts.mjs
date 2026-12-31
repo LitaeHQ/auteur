@@ -361,7 +361,9 @@ function whereWrong(fn, key, args, ctx) {
   }
   return empty;
 }
-const answered = a => !!a && typeof a === 'object' && Object.entries(a).some(([k, v]) => v === null && /(?:Confirmed|Verified|Verdict|Clearance|^visibility)$/.test(k));
+// Something on the way to it is an answer of a call: it says how it went, or what nobody has seen yet.
+const SAYS = /^(?:reason|state|status|visibility|clearance)$|(?:Confirmed|Verified|Verdict|Clearance)$/;
+const answered = (a, path) => { for (const k of [null, ...path]) { if (k !== null) a = a?.[k]; if (a && typeof a === 'object' && !Array.isArray(a) && Object.keys(a).some(n => SAYS.test(n))) return true; } return false; };
 // Makes the call of a planning tool. ctx: { note(text), shown(value), Err }.
 export function judged(fn, key, args, make, ctx) {
   if (isCore(key) || !args.length) return make(args);
@@ -370,14 +372,14 @@ export function judged(fn, key, args, make, ctx) {
     let at = null; try { at = whereWrong(fn, key, args, ctx); } catch { /* the call's own words are enough */ }
     // Its own rules did not see it, and it fell over the value: the words are the engine's then, and not the call's.
     if ((e instanceof TypeError || e instanceof RangeError) && !String(e.message).startsWith(key.split('.')[0])) return new ctx.Err(`${key} cannot use what it was given: ${at ?? `something in it is of another kind than the call takes (${e.message})`}. help("${key}") shows how it is called.`, { cause: e });
-    if (at && !String(e.message).includes(at)) try { e.message = `${String(e.message).replace(/\.$/, '')} (${at}).`; } catch { /* a frozen error stays as it is */ }
+    if (at && !/ is null$/.test(at) && !String(e.message).includes(at)) try { e.message = `${String(e.message).replace(/\.$/, '')} (${at}).`; } catch { /* a frozen error stays as it is */ }
     return e;
   };
   const told = v => {
     const at = [];
     // What another planning call answered says with null what nobody has seen yet (visualConfirmed: null), and a bone without a
     // parent is the root: those are values, and handing them on is what they are for.
-    for (const [i, a] of args.entries()) if (!sealed(a) && !answered(a)) for (const [path, x] of within(a)) if (x === null && path.at(-1) !== 'parent') at.push(spot(path, i));
+    for (const [i, a] of args.entries()) if (!sealed(a)) for (const [path, x] of within(a)) if (x === null && path.at(-1) !== 'parent' && !answered(a, path)) at.push(spot(path, i));
     if (at.length) ctx.note(`${key}: ${at.slice(0, 3).join(', ')}${at.length > 3 ? ` and ${at.length - 3} more` : ''} ${at.length > 1 ? 'were' : 'was'} given as null, and counted as not given.`);
     return v;
   };
