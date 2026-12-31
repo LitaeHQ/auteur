@@ -10,6 +10,7 @@
 //   name                                    what that name means in every call: NAMES
 //   a | b                                   (among options) either of two options
 // tools/check/check-options.mjs gives every option of every call wrong values and names those it cannot read a kind for.
+import { types } from 'node:util';
 import { API } from './api.mjs';
 import { isCore } from './areas.mjs';
 import { optionKeys, optionDefaults, closest } from './options.mjs';
@@ -152,6 +153,9 @@ function argumentOf(text) {
   if (text === '…') return { kinds: null };
   if (text[0] === '{') return { kinds: kindsOf(text.replace(/\}\s+and\s+\{/g, ',').replace(/\s*=\s*\{\s*\}\s*$/, '').replace(/\?$/, ''), null) };
   const m = /^([A-Za-z_$][\w$]*)(\??)\s*(?=[=:]|$)/.exec(text);
+  // One text by itself in the place of an argument, find("red dress"), is an example of what goes there.
+  const example = !m && cut(text, '|').filter(p => /^"[^"]*"$/.test(p)).length === 1 && /"[^"]*"/.exec(text)[0];
+  if (example) text = cut(text, '|').map(p => (p === example ? 'text' : p)).join(' | ');
   return { name: m?.[1], kinds: m ? one(m[1], text.slice(m[0].length)) : kindsOf(text, null) };
 }
 const CLASS = { entity: 'Entity', ped: 'Ped', vehicle: 'Vehicle', group: 'Group', door: 'Door', rope: 'Rope', assembly: 'Assembly' };
@@ -222,7 +226,8 @@ export function takenBy(key, fn) {
 export const callsRead = () => { if (!forms.size) readAll(); return forms; };
 
 // ---- holding a value against it ----
-const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.prototype.toString.call(v) === '[object Object]' && (v.constructor === undefined || v.constructor.name === 'Object');
+// Reading a value must not run code of the script: a proxy is not looked into, and a getter not called.
+const plain = v => v !== null && typeof v === 'object' && !types.isProxy(v) && !Array.isArray(v) && Object.prototype.toString.call(v) === '[object Object]' && (v.constructor === undefined || v.constructor.name === 'Object');
 const isThing = v => v !== null && typeof v === 'object' && ((v.handle !== undefined && v.handle !== null) || Array.isArray(v.members) || (v.root !== undefined && v.root !== null) || HELD.some(k => typeof v[k] === 'string' || isThing(v[k])));
 // { entity: car, bone: "door" }: somebody with more about them.
 const HELD = ['entity', 'ped', 'vehicle'];
@@ -260,7 +265,7 @@ const notANumber = (v, path, depth = 0) => {
   if (depth > 5 || v === null || typeof v !== 'object') return null;
   if (Array.isArray(v)) { for (let i = 0; i < v.length && i < 2000; i++) { const at = notANumber(v[i], `${path}[${i}]`, depth + 1); if (at) return at; } return null; }
   if (!plain(v)) return null;
-  for (const k of Object.keys(v)) { const at = notANumber(v[k], path ? `${path}.${k}` : k, depth + 1); if (at) return at; }
+  for (const k of Object.keys(v)) { const at = notANumber(Object.getOwnPropertyDescriptor(v, k).value, path ? `${path}.${k}` : k, depth + 1); if (at) return at; }
   return null;
 };
 // One value, taken by the first kind that fits. Gives the value as the call takes it.
@@ -309,7 +314,7 @@ export function accept(fn, key, args, { note, shown, Err }) {
   if (!args.length) return args;
   const { args: taken, core, known } = takenBy(key, fn), ctx = { key, note, shown };
   try {
-    if (known && key !== 'check' && key !== 'expect' && key !== 'log') for (let i = 0; i < args.length; i++) {
+    if (core && known && key !== 'check' && key !== 'expect' && key !== 'log') for (let i = 0; i < args.length; i++) {
       const at = notANumber(args[i], ''); if (at === null) continue;
       throw new Wrong(`${at || taken[i]?.name || `argument ${i + 1}`} is not a number that can be used: it got NaN or Infinity, which comes of a value that was not there.`);
     }
@@ -317,7 +322,7 @@ export function accept(fn, key, args, { note, shown, Err }) {
       const t = taken[i]; if (!t || v === undefined) return v;
       // A place where the options go, of a call that has the place among them.
       if (core && t.object?.fields.has('at') && Array.isArray(v) && isPlace(v) && !t.kinds?.some(k => k !== t.object)) { note(`${key}: the place ${shown(v)} was taken as { at }.`); return { at: v }; }
-      if (t.object && plain(v) && (core || !t.object.unsaid)) return options(t.object, v, '', ctx);
+      if (t.object && plain(v) && (core || !t.object.unsaid)) { const as = options(t.object, v, '', ctx); return core ? as : v; }  // a planning tool judges the values themselves
       return core && t.kinds ? hold(t.kinds, v, t.name ?? `argument ${i + 1}`, ctx) : v;
     }));
   } catch (e) {
