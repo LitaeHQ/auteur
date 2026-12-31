@@ -325,6 +325,8 @@ timeline.start controller.start | A $ duration tracks inputs params cues loop ho
 timeline.status | R $ : reads
 film.take | A $ seconds frames fps world camera spline actors time weather values sound cues final hud : plays a scene from one description and puts it back; the report has each event's own time, and where everybody and the camera stood in every frame
 film.take | R from way out maxWidth sheet shows : which way it is filmed, which take its unchanged frames are from, and what is kept and shown
+film.take | R shots name join music titles subtitles voice sounds size fit bars fadeIn fadeOut loudness megabits grade intended timeline again : which shots there are and how they are cut; the film is a file and is read back
+film.rehearse | R shots name join music titles subtitles voice sounds size fit bars fadeIn fadeOut loudness megabits grade intended timeline : the cut of a film of several shots, which is only read here
 film.rehearse | A $ seconds frames fps world camera spline actors time weather values sound cues hud : the same scene once, small, and put back
 film.shoot | A $ seconds fps camera actors time values cues each spline world hud : sets each frame of a shot, reads it back in the game, and puts the scene back
 film.shoot | R dryRun rehearse out resume settle format quality maxWidth video attach shows : what is checked, waited for, kept and shown

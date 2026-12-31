@@ -8,6 +8,8 @@ import vm from 'node:vm';
 import { fingerprints, planFilm, stretches } from '../../mcp/lang/film_plan.mjs';
 import { apart, chooseWay, compileShot, judge, onScreen, pickGesture, readShot } from '../../mcp/lang/shot_plan.mjs';
 import { install } from '../../mcp/lang/modules/film.mjs';
+import { readFilm } from '../../mcp/lang/shot_film.mjs';
+import { changeCut, readCut } from '../../mcp/lang/cut_plan.mjs';
 
 const clerk = { handle: '1:1' }, car = { handle: '2:1' }, driver = { handle: '3:1' };
 const CAM = { pos: [0, -5, 1], target: [0, 0, 1] };
@@ -137,8 +139,10 @@ function stand(dir, { missed = 0 } = {}) {
   };
   const cap = { built: () => true, stamp: () => 'now', outPath: n => path.join(dir, n), call: async (cmd, p) => { if (cmd === 'filmStart') { helperDir = p.dir; return { film: 1 }; } if (cmd === 'filmVideo') { made.push(p); return { path: p.out }; } return {}; } };
   const capture = { start: async p => { sent.push(['capture.start', p]); return { clip: 1, path: p.out, startClockMs: 5600 }; }, stop: async () => ({ path: path.join('live', 'film.mp4'), sound: { present: true }, frames: {} }) };
-  const { globals } = install({ s: { h: { pid: 1 }, images: [], deadline: 1e6 }, E: { natives: {}, bridge: { clock: () => 0, request: async () => {} } }, req, calls: async () => [], call1: async () => 1, GtaError: Error, Ped, Vehicle, Entity, handleOf: async e => e.handle, sleep: async () => {}, log: () => {}, globals: { capture, world: {}, anim: {} } }, cap);
-  return { film: globals.film, sent, made, crate: new Entity('5:1') };
+  const shared = { capture, world: {}, anim: {} };
+  const { globals } = install({ s: { h: { pid: 1 }, images: [], deadline: 1e6 }, E: { natives: {}, bridge: { clock: () => 0, request: async () => {} } }, req, calls: async () => [], call1: async () => 1, GtaError: Error, Ped, Vehicle, Entity, handleOf: async e => e.handle, sleep: async () => {}, log: () => {}, globals: shared }, cap);
+  shared.film = globals.film;
+  return { shared, film: globals.film, Ped, sent, made, crate: new Entity('5:1') };
 }
 const within = async f => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shot-')); try { await f(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); } };
 const song = crate => ({ seconds: 1, fps: 10, camera: { pos: [0, -5, 1], target: { entity: crate } }, actors: [{ who: crate, name: 'crate', keys: [{ at: 0, pos: [0, 0, 1] }] }], sound: [{ at: 0.5, file: 'bell.wav' }] });
@@ -194,3 +198,57 @@ test('a car that is held is let go when its driver is the one who drives, and on
   assert.match(told(0), /does not get under way/);
   assert.doesNotMatch(told(2), /under way/);
 });
+
+test('a film of several shots: each has what it needs, and a mistake is told by its shot before anything is filmed', () => within(async dir => {
+  const all = { fps: 10, time: 18, music: 'song.mp3', actors: [{ who: clerk, name: 'clerk', start: { pos: [0, 0, 0] } }, { who: car, name: 'car' }] }, one = { seconds: 2, camera: CAM };
+  const f = readFilm({ ...all, shots: [{ ...one, name: 'walk', actors: [{ name: 'clerk', do: [{ at: 0, walk: [3, 0, 0] }] }], join: 'crossfade' }, { ...one, time: 9, frames: 5 }, { color: 'black', seconds: 1, title: 'The end' }] });
+  assert.deepEqual(f.shots.map(x => x.name), ['walk', 'shot 2', 'shot 3']);
+  assert.deepEqual(f.shots[0].shot.actors, [{ who: clerk, start: { pos: [0, 0, 0] }, name: 'clerk', do: [{ at: 0, walk: [3, 0, 0] }] }]);
+  assert.deepEqual([f.shots[0].shot.time, f.shots[1].shot.time, f.shots[1].shot.seconds, f.shots[1].shot.actors.length], [18, 9, undefined, 1]);
+  assert.deepEqual([f.shots[0].cut, f.shots[2].shot, f.whole], [{ join: 'crossfade', name: 'walk' }, undefined, { music: 'song.mp3' }]);
+  const told = shots => { try { readFilm({ ...all, shots }); return 'nothing'; } catch (e) { return e.message; } };
+  assert.match(told([{ ...one, actors: [{ name: 'guard' }] }]), /"guard" is nobody of the film's actors \(clerk, car\)/);
+  assert.match(told([{ ...one, name: 'a' }, { ...one, name: 'a' }]), /two shots are called "a"/);
+  assert.match(told([{ ...one, join: 'swirl' }]), /crossfade/);
+  const on = stand(dir), s = song(on.crate);
+  await assert.rejects(on.film.take({ shots: [s, { ...s, seconds: 1, sound: undefined, actors: [{ who: on.crate, do: [{ at: 3, stop: true }] }] }] }, { out: path.join(dir, 'x') }), /shots\[1\] \(shot 2\).*3 s is not in a shot of 1 s/);
+  assert.equal(on.sent.length, 0);
+}));
+
+test('a film of several shots is filmed and cut, and only a shot that changed is filmed again and takes its old place', () => within(async dir => {
+  const on = stand(dir), s = song(on.crate), cuts = [];
+  // film.cut with its real plan and no picture.
+  on.film.cut = async (from, o) => { const { out, sheet, attach, ...rest } = o, had = typeof from === 'string' ? JSON.parse(fs.readFileSync(from.replace('.mp4', '.cut.json'), 'utf8')) : null, plan = had ? changeCut(had, rest) : readCut(from, rest); cuts.push({ had: !!had, rest, plan }); fs.writeFileSync(out, 'x'); fs.writeFileSync(out.replace('.mp4', '.cut.json'), JSON.stringify(plan)); return { state: 'verified', path: out, problems: [] }; };
+  const live = () => on.sent.filter(([op]) => op === 'capture.start').length, out = path.join(dir, 'f');
+  const desc = { fps: 10, timeline: true, shots: [{ ...s, name: 'one' }, { ...s, name: 'two', join: 'crossfade' }, { color: 'black', seconds: 1 }] };
+  const f = await on.film.take(desc, { out });
+  assert.equal(f.way, 'live');  // every answer of film.take has one
+  assert.deepEqual([f.state, f.path, live(), f.shots.map(x => x.name)], ['verified', path.join(out, 'film.mp4'), 2, ['one', 'two', 'shot 3']]);
+  const next = JSON.parse(JSON.stringify(desc)); next.shots.forEach((x, i) => { if (x.actors) { x.actors[0].who = on.crate; x.camera.target.entity = on.crate; } }); next.shots[1].camera.fov = 30; next.shots[1].join = 'cut';
+  assert.deepEqual(await on.film.changed(f, next), { again: ['two'], same: ['one'] });
+  const g = await on.film.take(next, { from: f });
+  assert.deepEqual([g.path, live(), g.shots.map(x => !!x.kept)], [path.join(out, 'film-2.mp4'), 3, [true, false, false]]);
+  assert.deepEqual([cuts[1].had, Object.keys(cuts[1].rest), Object.keys(cuts[1].rest.clips)], [true, ['clips'], ['two']]);  // the plan, and with it the folder of the timeline, stays
+  assert.deepEqual([cuts[1].plan.clips.map(c => c.name), cuts[1].plan.clips[1].clip === g.shots[1].video, cuts[1].plan.clips[0].clip === f.shots[0].video], [['one', 'two', 'shot 3'], true, true]);
+  const h = await on.film.take(next, { from: g.path, again: 'one' });
+  assert.deepEqual([live(), h.shots.map(x => !!x.kept)], [4, [false, true, false]]);
+  // Another day: somebody else plays the crate, and only what is changed is filmed.
+  const other = Object.assign(Object.create(Object.getPrototypeOf(on.crate)), { handle: '9:9' }); on.shared.entity = async () => null;
+  await assert.rejects(on.film.shotOf(h), /crate is not in the game any more.*film\.shotOf\(take, \{ crate: entity \}\)/);
+  await assert.rejects(on.film.shotOf(h, { crate: other, nobody: other }), /nobody in it is called nobody: crate/);
+  const again = await on.film.shotOf(h, { crate: other }); assert.equal(again.shots[0].actors[0].who, other); assert.equal(again.shots[0].camera.target.entity, other);
+  assert.deepEqual(await on.film.changed(h, again), { again: [], same: ['one', 'two'] });
+  again.shots[0].camera.fov = 25; assert.deepEqual(await on.film.changed(h, again), { again: ['one'], same: ['two'] });
+  // A person who takes a part over gets its clothes.
+  const worn = []; on.shared.looks = { save: async p => ({ outfit: `of ${p.handle}` }), put: async (p, o) => { worn.push([p.handle, o.outfit]); return { state: 'verified' }; } };
+  const first = new on.Ped('7:1'), role = { ...s, actors: [...s.actors, { who: first, name: 'clerk', keys: [{ at: 0, pos: [0, 0, 0] }] }] }, m = await on.film.take({ shots: [{ ...role, name: 'one' }] }, { out: path.join(dir, 'm') });
+  const recast = await on.film.shotOf(m, { crate: on.crate, clerk: new on.Ped('8:1') }); assert.deepEqual(await on.film.changed(m, recast), { again: [], same: ['one'] });
+  const before = live(); recast.shots[0].camera.fov = 22; await on.film.take(recast, { from: m }); assert.deepEqual([worn, live() - before], [[['8:1', 'of 7:1']], 1]);
+  const count = live();
+  // The script ends in the cut: the shots that were filmed are taken as they are, and the film gets the name it was to have.
+  const cutter = on.film.cut; on.film.cut = async () => { throw Error('stopped'); };
+  const part = path.join(dir, 'part'); await assert.rejects(on.film.take(desc, { out: part }), /stopped/); assert.equal(live() - count, 2);
+  on.film.cut = cutter; const k = await on.film.take(desc, { from: part });
+  assert.deepEqual([live() - count, k.path, k.shots.map(x => !!x.kept)], [2, path.join(part, 'film.mp4'), [true, true, false]]);
+  await assert.rejects(on.film.take(next, { from: g, again: 'three' }), /no shot is called "three": one, two/);
+}));

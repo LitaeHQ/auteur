@@ -27,12 +27,15 @@ export function judgePictures(rows, { fps, at = 0, what }) {
   const dark = stretches(rows, r => r.light < 22 && r.top < 40).filter(([a, b]) => b - a + 1 >= 0.4 * fps);
   for (const [a, b] of dark.slice(0, 3)) say('dark', a === 0 && b === n - 1 ? 'is black from beginning to end' : `is black from ${when(a)} to ${when(b + 1)} of the film`);
   const black = i => dark.some(([a, b]) => i >= a && i <= b);
-  // The same picture again although the file had a new one.
+  // The same picture again although the file had a new one. In a calm scene as little changes from each picture to the next, evenly:
+  // only what moves far less than the pictures around it stands still.
   const same = r => r.fresh && r.moved < 0.15 && r.changed < 0.0005;
-  const frozen = stretches(rows, (r, i) => i > 0 && !black(i) && (same(r) || !r.fresh)).filter(([a, b]) => b - a + 1 >= 0.5 * fps && rows.slice(a, b + 1).filter(same).length >= 0.2 * fps);
+  const most70 = (a, b) => { const l = rows.slice(Math.max(1, a), Math.max(1, b)).filter(r => r.fresh).map(r => r.moved).sort((x, y) => x - y); return l.length ? l[Math.floor(l.length * 0.7)] : 0; };
+  const near = Math.round(fps / 2), calm = (a, b, moved) => moved > (a <= 1 && b >= n - 1 ? 0.02 : 0.3 * Math.max(most70(a - near, a), most70(b + 1, b + 1 + near)));
+  const frozen = stretches(rows, (r, i) => i > 0 && !black(i) && (same(r) || !r.fresh)).filter(([a, b]) => b - a + 1 >= 0.5 * fps && rows.slice(a, b + 1).filter(same).length >= 0.2 * fps && !calm(a, b, most70(a, b + 1)));
   for (const [a, b] of frozen.slice(0, 3)) say('frozen', a <= 1 && b === n - 1 ? 'does not move at all: it is one picture from beginning to end' : `stands still from ${when(a - 1)} to ${when(b + 1)} of the film, while the clip goes on`);
   const stands = i => frozen.some(([a, b]) => i >= a && i <= b);
-  const again = rows.flatMap((r, i) => (i > 0 && same(r) && !stands(i) && !black(i) ? [i] : [])), [most, from] = fullest(again, fps), fresh = rows.filter(r => r.fresh).length;
+  const again = rows.flatMap((r, i) => (i > 0 && same(r) && r.moved < 0.3 * most70(i - 5, i + 6) && !stands(i) && !black(i) ? [i] : [])), [most, from] = fullest(again, fps), fresh = rows.filter(r => r.fresh).length;
   if (most >= 4) say('repeated', `jerks: ${again.length} of its ${fresh} pictures show the one before once more, ${most} of them in the second from ${when(from)} on. It was recorded more slowly than its ${Math.round(fps)} pictures a second`);
   // One picture unlike both neighbours, which are like each other.
   const odd = rows.flatMap((r, i) => { const next = rows[i + 1]; return i > 0 && next?.fresh && r.fresh && Math.min(r.moved, next.moved) > 6 && next.two < 0.35 * Math.min(r.moved, next.moved) ? [i] : []; });

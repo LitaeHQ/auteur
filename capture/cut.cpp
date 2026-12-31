@@ -1731,16 +1731,29 @@ void cmdFonts(const JVal&, JOut& o) {
 }
 // The H.264 decoder of Windows can wait for its own threads for good, and then so does whoever asked it for a picture. That
 // shows in the processor time: a computer that is busy gives little, a process that is stuck takes none at all.
-void endWhenStuck(double seconds) {
+// And below normal priority is no turn at all where others keep every core at work: 17 seconds of work took ten minutes. Whoever
+// gets less than a tenth of a core for three seconds goes on at normal priority.
+void watchOver(double seconds) {
     std::thread([seconds] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        LARGE_INTEGER hz, a, b;
+        QueryPerformanceFrequency(&hz), QueryPerformanceCounter(&a);
+        const uint64_t c0 = __rdtsc();
+        Sleep(50);
+        QueryPerformanceCounter(&b);
+        const double second = double(__rdtsc() - c0) * hz.QuadPart / double(b.QuadPart - a.QuadPart);  // cycles in one
         uint64_t last = 0;
+        int little = 0;
         for (double still = 0; still < seconds;) {
             Sleep(1000);
             uint64_t all = 0, mine = 0;
             QueryProcessCycleTime(GetCurrentProcess(), &all);
             QueryThreadCycleTime(GetCurrentThread(), &mine);
             const uint64_t now = all - std::min(all, mine);
-            still = now - std::min(now, last) < 1000000 ? still + 1 : 0;  // under a millisecond of work in this second
+            const uint64_t did = now - std::min(now, last);
+            still = did < second / 1000 ? still + 1 : 0;
+            little = did < second / 10 ? little + 1 : 0;
+            if (little == 3) SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
             last = now;
         }
         JOut o;
@@ -1773,7 +1786,7 @@ int cutMain() {
     // wait ten times as long as it works.
     const double pictures = q.num("frames", 0) * q.num("width", 0) * q.num("height", 0);
     if (q.str("cmd") == "cut" && pictures > 300.0 * 1280 * 720) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-    endWhenStuck(q.num("stuckS", 30));
+    watchOver(q.num("stuckS", 30));
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     std::string why;
     const std::string cmd = q.str("cmd");
@@ -1788,7 +1801,7 @@ int cutMain() {
         else if (cmd == "levels") cmdLevels(q, o);
         else if (cmd == "sounds") cmdSounds(q, o);
         else if (cmd == "titles") cmdTitles(q, o);
-        else if (cmd == "stuck") Sleep(INFINITE);  // for the test of endWhenStuck
+        else if (cmd == "stuck") Sleep(INFINITE);  // for the test of watchOver
         else failed("unknown request \"" + cmd + "\" (cut, look, read, fonts, levels, sounds, titles)");
         code = 0;
     } catch (const CutFail& f) { o = JOut{}; o.add("ok", false).add("error", f.why); }

@@ -23,6 +23,11 @@ test('pictures that are as they should be are left alone', () => {
   assert.deepEqual(judge(times(90, i => (i === 40 ? still : {}))), [], 'one lost picture is not seen');
   assert.deepEqual(judge(times(90, i => (i === 40 ? { moved: 60, two: 60 } : {}))), [], 'a cut inside the clip');
   assert.deepEqual(judge(times(90, () => ({ fields: f => (f === 5 ? 90 : 17) }))), [], 'night with one lamp');
+  // Measured in recordings of the game: a parked view changes by 0.05 to 0.15 of 255 from picture to picture, and one picture shown twice by up to 0.1.
+  const calm = i => ({ moved: 0.06 + 0.03 * Math.sin(i / 4), two: 0.1, changed: 0.0002 });
+  assert.deepEqual(judge(times(90, calm)), [], 'a calm scene, in which hardly anything moves');
+  assert.deepEqual(judge(times(90, i => (i % 40 === 20 ? { moved: 0.3, changed: 0.01 } : calm(i)))), [], 'a calm scene in which a bird flies by');
+  assert.equal(kinds(judge(times(90, i => (i % 3 === 2 ? { moved: 0.05, two: 0.3, changed: 0 } : { moved: 0.28, two: 0.4, changed: 0.009 })))), 'repeated', 'the game at 20 pictures a second');
 });
 test('frozen, black, jerking and flickering pictures are named with their time in the film', () => {
   const frozen = judge(times(90, i => (i >= 30 && i < 60 ? still : {})));

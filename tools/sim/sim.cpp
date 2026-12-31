@@ -466,6 +466,9 @@ int sa_metaped_probe(uint64_t a, uint64_t b, uint32_t item, uint32_t, int* resid
 }
 
 uint32_t inferSimCat(uint32_t item) {
+    // The trousers and shoes everybody here is made with go back where they were.
+    if (item == 0xB0000002u) return kCatLower;
+    if (item == 0xB0000003u) return kCatFootwear;
     if ((item & 0xFF000000u) == 0x22000000u) return kCatHair;
     if ((item & 0xFF000000u) == 0x33000000u) return kCatLower;
     if ((item & 0xFF000000u) == 0x44000000u) return kCatFootwear;

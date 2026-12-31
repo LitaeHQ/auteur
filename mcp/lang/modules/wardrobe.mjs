@@ -170,6 +170,7 @@ export function install(ctx) {
       if (Date.now() - start > 6000) return { state: 'dispatched', why: 'asked for, but not on after 6 s (its files did not load, or something else covers its place)' };
     }
   };
+  ctx.putOn = putOn;  // one piece, waited for: lookfx.mjs puts a kept outfit on with it
   const split = items => { const flat = items.flat(); return isOptions(flat.at(-1)) ? [flat.slice(0, -1), listOf(flat.at(-1), 'wardrobe')] : [flat, {}]; };
 
   return {

@@ -12,6 +12,7 @@ const film1 = await film.cut(["arrival.mp4", take, { clip: "chase.mp4", from: 2,
 ```
 
 A clip is a path, or what `capture.clip`, `film.take`, `film.shoot`, `film.video` or `film.cut` answered.
+Shots that still have to be filmed go into one description with their cut: [several shots, one film](film.md#several-shots-one-film).
 `film.cut([a, b, c])` alone is a whole film: size and frame rate are those of most of the clips, and the sound is brought
 to one loudness.
 
@@ -132,5 +133,5 @@ never written over: the new one is put beside it.
   started again, at most three times.
 - The film is SDR (BT.709, H.264 and AAC), at most 4096 pixels on a side.
 - It is made in a process of its own with at most 1 GB of memory, and below normal priority when it is longer than about ten
-  seconds, so a game beside it keeps its turn. A script that ends or is
+  seconds, so a game beside it keeps its turn. Where the game leaves it almost nothing, it goes on at normal priority. A script that ends or is
   stopped stops it, and no half of a film stays.

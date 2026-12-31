@@ -123,7 +123,38 @@ Litter and leaves in the wind lie elsewhere in each take too, and the game has n
 made, and come back after it. `hud: true` in the shot keeps them. When they could not be hidden, `warnings` says so. A take of before this
 could have them in its pictures, so it is filmed whole the first time. For anything else, `hud.visible(false)` does the same until the script ends.
 
-Several takes become one film with music and titles through [`film.cut`](cutting.md).
+## Several shots, one film
+
+A film of several shots is one description as well. What stands beside `shots` holds for each of them, and the options of
+[`film.cut`](cutting.md) (music, titles, a narrator, colours, `timeline`) stand there too.
+
+```js
+const film1 = await film.take({
+  actors: [{ who: clerk, name: "clerk", start: { pos: door, heading: 90 } }, { who: car, name: "car", start: { pos: far, heading: 90 } }],
+  time: 18, music: "song.mp3", timeline: true,
+  shots: [
+    { name: "arrival", seconds: 5, camera: wide, actors: [{ name: "car", do: [{ at: 0, drive: kerb, speedKmh: 30, rolling: true }] }] },
+    { name: "greeting", seconds: 4, camera: close, actors: [{ name: "clerk", do: [{ at: 0.5, say: "You are late." }] }], join: { crossfade: 0.4 } },
+    { color: "black", seconds: 2, title: "The end" },
+  ],
+});
+const next = await film.shotOf(film1);       // the whole description, also in a later script
+next.shots[1].camera.fov = 30;
+await film.take(next, { from: film1 });      // films "greeting" only
+await film.take(next, { from: film1, again: "arrival" });  // the same shot once more
+```
+
+On another day the people are gone: spawn them again and `film.shotOf(film1, { clerk, car })` puts them in the place of the old ones. They
+are who their name says: they get the clothes of the film, and the shots you do not change are kept.
+
+A shot names people of the film by `name`, and has what it needs of its own: `start`, an hour, a way they are filmed. A shot without
+`actors` has everybody of the film who has a `start` or something to do. Each shot is filmed live or exactly, as fits it. Everything
+is read before the first is filmed, so a mistake in the last shot is told at once. `film.rehearse` and `film.plan` take the same description.
+
+The answer is that of `film.cut` with `shots: [{ name, state, way, video, dir, problems, kept }]`. The takes lie in `shots/` beside
+`film.mp4`. They are 1920 wide unless `maxWidth` or `final: true` says otherwise, so live and exact
+shots fit together. When a script ends before the film is done, `film.take(film, { from: folder })` goes on with the shots that are there.
+A new version is `film-2.mp4` in the same folder, and the folder of the timeline stays the same: only the files of the new shot are other ones.
 
 ## Frame by frame
 
