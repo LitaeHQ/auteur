@@ -32,6 +32,7 @@ export const PART_CHECKS = {
   story: ['the story offers named missions', 'Unwanted Attention is started and given up', 'a stage skipped'],
   pause: ['work under way stands still in a pause'],
   dialogs: ['a dialog is read', 'a dialog that offers to retry'],
+  save_routes: ['a message of one\'s own with two answers is on the phone'],
   autosave: ['with saves held'],
   drawn_store: ['me.teleport turns back when the store'],
   sound_again: ['without a sound output a recording still holds the game'],

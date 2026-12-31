@@ -90,7 +90,7 @@ export const checks = [
     await expect('it is the build the addon reports, and it is described', b.known === true && b.build === st.build && (b.from === 'file' || b.described.includes(st.build)));
     await expect('every part is on', b.of > 20 && b.on === b.of && b.off.length === 0);
     // Where pause.cpp, paint.cpp, hooks_mem.cpp, pose.cpp and store_swap.cpp put their own jumps, all but the first only once they are needed. None but these may differ.
-    const own = ['script_step', 'thread_turn', 'native_frame_count', 'paint_body_call', 'paint_body_after', 'paint_layer_call', 'vm_native_call', 'method_invoker_resolve', 'method_invoker_dispatch', 'pose_publish', 'store_order', 'store_orders', 'store_read', 'style_pack', 'expressions_job'];
+    const own = ['script_step', 'thread_turn', 'native_frame_count', 'paint_body_call', 'paint_body_after', 'paint_layer_call', 'vm_native_call', 'method_invoker_resolve', 'method_invoker_dispatch', 'pose_publish', 'store_order', 'store_orders', 'store_read', 'style_pack', 'expressions_job', 'native_auto_save'];
     await expect("80 routines or more are compared with the game's memory, and each stands there but for Auteur's own hooks", b.code.routines >= 80 && b.code.same + b.code.changed.length === b.code.routines && b.code.changed.every(c => own.includes(c.name)));
     await expect('each of those leads out of the game, as a hook does', b.code.changed.every(c => c.hooked === true) && b.code.hooked === b.code.changed.length);
     await expect('the same comparison one byte further fits none', moved.code.routines === b.code.routines && moved.code.same === 0);
