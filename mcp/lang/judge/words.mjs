@@ -21,8 +21,8 @@ alias('headwear', ['hat'], 'hat,cap'); alias('headwear', ['hat'], 'baseball cap,
 delete pieces.phone; delete pieces.bag;
 export const GARMENTS = new Map(Object.entries(pieces));
 const names = [...GARMENTS.keys()].sort((a, b) => b.length - a.length).map(w => w.replace(/[-]/g, '[- ]'));
-// [4] is the piece, [3] what stands before it. A top that is down is a car's, and a hat that is off is worn by nobody.
-export const GARMENT = new RegExp(`^((?:is |are )?(?:wearing|wears|wear|dressed in|has on|in|with|and)) (a |an |the |his |her |their |some )?((?:[a-z-]+ ){0,3}?)(${names.join('|')})(?: on)?(?![a-z'-])(?! (?:is )?(?:down|off|open)\\b)`);
+// [4] is the piece, [3] what stands before it.
+export const GARMENT = new RegExp(`^((?:is |are )?(?:wearing|wears|wear|dressed in|has on|in|with|and)) (a |an |the |his |her |their |some )?((?:[a-z-]+ ){0,3}?)(${names.join('|')})(?: on)?(?![a-z'-])`);
 
 // A request says first that it is one ("can you put", "I'd like to see"), and may tell the camera what to do. What is left
 // is what the picture has to show.
@@ -65,8 +65,8 @@ export const WORDS = [
   // a car's roof, tyres and lights
   [/^(?:with )?(?:its |the |an? )?(?:(?:top|roof) (?:is )?(?:down|open|off)|open (?:top|roof))\b/, { t: 'eye', car: 'roof' }], [/^(?:with |has |have )?(?:an? |its )?(?:flat|burst|blown) (?:front |rear |back |left |right )*(?:tire|tyre|wheel)s?\b/, { t: 'eye', car: 'tyre' }], [/^(?:with )?(?:its |the |an? )?(?:(?:blue |emergency |police |warning )?lights? (?:are )?(?:flashing|blinking)|flashing (?:blue |police |emergency )?lights?|sirens?(?: (?:on|going))?)\b/, { t: 'eye', car: 'siren' }],
   // what people do that the game has a clip for and only an eye can tell
-  [/^(?:is |are )?(?:turns?|turning|spins?|spinning) (?:all the way )?(?:around|round)(?! the\b| a\b)/, { t: 'verb', kind: 'spins', event: true }],
-  [/^(?:is |are )?(?:does|do|doing|practices|practicing) (?:some )?yoga\b/, { t: 'eye', play: 'yoga', act: true }], [/^(?:is |are )?(?:sunbathes?|sunbathing|tanning)\b/, { t: 'eye', play: 'sunbathe', act: true }], [/^(?:is |are )?(?:takes?|taking) an? selfie\b/, { t: 'eye', phone: 'selfie' }],
+  [/^(?:is |are )?(?:turns?|turning|spins?|spinning) (?:all the way )?(?:around|round)(?! the\b| a\b)/, { t: 'eye', spin: true }],
+  [/^(?:is |are )?(?:does|do|doing|practices|practicing) (?:some )?yoga\b/, { t: 'eye', play: 'yoga', act: true }], [/^(?:is |are )?(?:sunbathes?|sunbathing|tanning)\b/, { t: 'eye', play: 'sunbathe', act: true }], [/^(?:is |are )?(?:takes?|taking) an? selfie\b/, { t: 'eye', play: 'selfie', act: true }],
   [/^(?:is |are )?(?:takes?|taking) (?:an? )?(?:picture|photo|photograph)s?\b(?: of(?= ))?/, { t: 'eye', play: 'take a photo' }], [/^(?:is |are )?(?:yells?|yelling|shouts?|shouting|screams?|screaming|argues?|arguing|tells? off|telling off|scolds?|scolding)\b(?: (?:at|with)(?= ))?/, { t: 'eye', play: 'argue angry' }],
   [/^(?:is |are )?(reading|reads|writing|writes|sweeping|sweeps|fishing|fishes|praying|prays|digging|digs|begging|begs|juggling|juggles|typing|types|painting|paints|cooking|cooks|mopping|mops|hammering|hammers|welding|welds|posing|poses|whistling|whistles|singing|sings|coughing|coughs|shrugging|shrugs|bowing|bows|nodding|nods)\b(?: (?:a|the|his|her) (?:book|newspaper|paper|magazine|floor|street|song|letter))?/, { t: 'eye', fill: (it, x) => { it.play = x[1].replace(/ies$/, 'y').replace(/(?:ing|es|s)$/, ''); } }],
   // a phone at the ear, and one that is looked at

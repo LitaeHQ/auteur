@@ -21,7 +21,7 @@ if (!isMainThread) {
   for (const { id, side, say, dir, picture } of workerData) {
     try {
       const T = read(path.join(dir, 'take.json')), t = performance.now(), x = judged(T, f => decodePng(fs.readFileSync(path.join(dir, f))), say), v = verdictOf(x, say), ms = Math.round(performance.now() - t); let pic = null;
-      if (v.verdict === 'look' && picture) { const p = eyePicture(x, v.ask.items); fs.writeFileSync(picture, p.png); pic = picture; }
+      if (v.ask && picture) { const p = eyePicture(x, v.ask.items); fs.writeFileSync(picture, p.png); pic = picture; }
       parentPort.postMessage({ id, side, v, ms, pic, claims: x.results.map(r => ({ kind: r.kind, claim: r.claim, verdict: r.verdict, why: r.why, assumed: r.assumed, numbers: r.numbers })) });
     } catch (e) { parentPort.postMessage({ id, side, error: e.message }); }
   }

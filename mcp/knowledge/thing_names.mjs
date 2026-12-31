@@ -74,10 +74,3 @@ const by = new Map(); for (const t of THINGS) for (const w of t.words) if (!by.h
 export const thingNamed = what => { const w = plain(what); return by.get(w) ?? by.get(w.replace(/es$/, '')) ?? by.get(w.replace(/s$/, '')) ?? null; };
 // The words of each prop, for the search.
 export const wordsOfThings = () => { const out = new Map(); for (const t of THINGS) for (const m of t.models) out.set(m, [...(out.get(m) ?? []), ...t.words]); return out; };
-// The other way round: what people call a prop. A kind this list has not (table_dining_44x) goes by the names of its
-// nearest relation, and one it knows nothing of by a word of its own model that names a thing.
-const stem = m => String(m).toLowerCase().replace(/(?:_\d+[a-z]*)+(?:_.*)?$/, ''), kinds = new Map(); for (const t of THINGS) for (const m of t.models) if (!kinds.has(stem(m))) kinds.set(stem(m), t.words);
-export function kindOfThing(model) {
-  const words = wordsOfThings().get(String(model).toLowerCase()) ?? kinds.get(stem(model)); if (words) return { word: words.find(w => !w.includes(' ') && String(model).toLowerCase().includes(w)) ?? words[0].split(' ').at(-1), also: words };
-  const own = String(model).toLowerCase().split('_').find(w => w.length > 2 && by.has(w)); return own ? { word: own, also: [own] } : null;
-}
