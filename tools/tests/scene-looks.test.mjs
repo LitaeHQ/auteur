@@ -67,7 +67,13 @@ test('Engine.run: discover, plan, compare three fixed views, choose nearest medi
   const runner = new Engine();
   runner.hello = engine.hello;
   t.mock.method(MODULES.find(m => m.name === 'lighting'), 'install', () => install(f.ctx));
-  const result = await runner.run(byName.get('game.lightStudy').example);
+  // The example in the help is several hours of one day, by the clock alone.
+  const hours = (await runner.run(byName.get('game.lightStudy').example)).value;
+  assert.equal(hours.state, 'verified', hours.stopped);
+  assert.deepEqual(hours.takes.map(x => x.look), ['07:00', '10:00', '12:00', '15:00', '18:00', '19:30'].map(time => ({ name: time, time })));
+  assert.equal(hours.restore.time, '10:47');
+  f.images.length = 0;
+  const result = await runner.run('return await game.lightStudy(["dawn", "golden-hour", "neon-rain"], { region: [0.25, 0.2, 0.75, 0.85], targetLuma: 120 })');
   assert.equal(result.ok, true, result.error);
   assert.ok(result.invoked.includes('game.lightStudy'));
   const r = result.value;
@@ -183,4 +189,20 @@ test('recovery attempts both controls, surfaces secondary failures and checks th
 test('embedded verifier exercises the same public entry points with local stand-ins', async () => {
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   assert.equal(await new AsyncFunction('game', checks[0].code)(fixture().game), true);
+});
+
+test('hours are compared under one sky: weather that the game changes with the hour is set again, once', async () => {
+  const f = fixture(), sunny = f.hash;
+  f.onClock = () => { if (f.time === '15:00') { f.hash = joaat('OVERCAST'); f.next = joaat('RAIN'); } };
+  f.onWeather = () => { f.next = undefined; };
+  const r = await f.game.lightStudy(['12:00', '15:00'], { take: async () => ({ ok: true }) });
+  assert.equal(r.state, 'verified', r.stopped);
+  assert.deepEqual(r.takes.map(t => t.start.hash), [sunny, sunny]);
+  assert.equal(f.writes.filter(w => w === sunny).length, 2, 'once for the hour, once when it was put back at the end');
+  // A game that changes it again at once is told, not fought.
+  const g = fixture();
+  g.onClock = g.onWeather = () => { if (g.time === '15:00') g.hash = joaat('OVERCAST'); };
+  const no = await g.game.lightStudy(['15:00'], { take: async () => ({ ok: true }) });
+  assert.equal(no.state, 'partial');
+  assert.match(no.stopped, /did not settle/);
 });

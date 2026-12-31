@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { Engine } from '../../mcp/lang/engine.mjs';
 import { MODULES } from '../../mcp/lang/modules.mjs';
+import { decodePng } from '../../mcp/lang/modules/capture.mjs';
 import { joaat } from '../../mcp/natives.mjs';
 
 // The subject is the middle two columns on rows 1..4. The rest of the
@@ -85,7 +86,7 @@ async function study(t, stale = false) {
   assert.equal(r.value.restore.state, 'verified');
   assert.equal(r.value.restore.time, '10:42');
   assert.equal(r.value.semanticVerdict, null);
-  assert.deepEqual(r.images.map(x => Buffer.from(x.data, 'base64')), images);
+  assert.deepEqual(r.images.slice(0, 3).map(x => Buffer.from(x.data, 'base64')), images);
   return r;
 }
 
@@ -93,14 +94,20 @@ test('Engine.run: a nonadvancing final helper frame cancels ranking but not cloc
   const { value: r } = await study(t, true);
   assert.equal(r.state, 'partial');
   assert.equal(r.nearest, null);
+  assert.equal(r.sheet, undefined);
   assert.match(r.stopped, /frame-index-not-advanced/);
   assert.deepEqual(r.takes.map(x => x.ok), [true, false]);
   assert.equal(r.takes[1].frame.delta.skipped, 'unreliable-frame');
 });
 
 test('Engine.run: regional light ranking and both terminal commands preserve numbered PNGs', async t => {
-  const { value: r, images } = await study(t);
+  const { value: r, images: all } = await study(t);
   assert.equal(r.state, 'verified', r.stopped);
+  // After the pictures one with both hours side by side: the darker one on the left.
+  assert.deepEqual(r.sheet, { image: 4, columns: 2, order: ['06:15', '12:00'] });
+  const both = decodePng(Buffer.from(all[3].data, 'base64')), at = (x, y) => both.px[(y * both.width + x) * both.channels];
+  assert.deepEqual([both.width, both.height, at(6, 6), at(16, 6), at(7, 7), at(17, 7)], [26, 17, 120, 240, 30, 119]);
+  const images = all.slice(0, 3);
   assert.equal(r.baseline.frame.image, 1);
   assert.deepEqual(r.takes.map(x => [x.frame.image, x.frame.delta.fromImage, x.frame.delta.changed,
     x.frame.tones.median]), [[2, 1, 8, 30], [3, 2, 8, 119]]);
