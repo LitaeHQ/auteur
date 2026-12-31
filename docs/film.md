@@ -204,7 +204,7 @@ until the last picture of the frame it wants and takes that game frame's own, so
 
 ## Ready to record
 
-Before every recording (`film.take`, `film.shoot`, `capture.clip`, `start`, `burst`, `sheet` and `sound`) one check reads what could
+Before every recording (`film.take`, `film.shoot`, `capture.clip`, `start`, `burst`, `sheet`, `sound`, `film.passBy` and `film.walk`) one check reads what could
 spoil it halfway. It takes up to half a second, and changes nothing in the game. Three things can come of it:
 
 | What it finds | What happens |

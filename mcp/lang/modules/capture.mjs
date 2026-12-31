@@ -494,6 +494,8 @@ export function install(ctx, cap = captureHelper) {
   };
   // The one check before every recording. Its warnings go with the answer.
   const ready = (call, job) => readyToRecord(ctx, cap, job, why => { throw new GtaError(`${call}: ${why}.`); });
+  // For a call that puts people and cars in their places before it records: asked first, so nobody is moved for nothing.
+  ctx.readyToFilm = (call, { seconds, fps = 30, maxWidth = 1280 }) => { needHelper(call); return ready(call, { kind: 'clip', seconds, fps, maxWidth, file: cap.outPath('clip.mp4') }); };
   const told = (r, { warnings }) => (warnings.length ? Object.assign(r, { warnings: [...new Set([...(r.warnings ?? []), ...warnings])] }) : r);
   const fromFile = async p => (await import('node:fs')).readFileSync(p).toString('base64');
 
