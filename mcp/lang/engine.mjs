@@ -350,7 +350,7 @@ export class Engine {
     let steady = 0, built = false;
     try {
       const { steps, plan } = buildCalls(this.natives, [{ name: 'GET_IS_LOADING_SCREEN_ACTIVE', args: [] }, { name: 'IS_SCREEN_FADED_IN', args: [] },
-        { name: 'PLAYER_PED_ID', args: [] }, { name: '_IS_ENTITY_FROZEN', args: ['$2'] }, { name: 'IS_CUTSCENE_PLAYING', args: [] }]);
+        { name: 'PLAYER_PED_ID', args: [] }, { name: '_IS_ENTITY_FROZEN', args: ['$3'] }, { name: 'IS_CUTSCENE_PLAYING', args: [] }]);
       built = true;
       const limit = Math.min(45000, Math.max(0, s.deadline - this.bridge.clock() - 5000));
       while (Date.now() - t0 < limit) {
