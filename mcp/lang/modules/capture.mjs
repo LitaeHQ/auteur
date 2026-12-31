@@ -1118,7 +1118,7 @@ export function install(ctx, cap = captureHelper) {
 }
 
 export const checks = [
-  { name: 'a recording says beforehand what would spoil it, and leaves nothing behind then', in: ['game'], changes: true, image: true,
+  { name: 'a recording says beforehand what would spoil it, and leaves nothing behind then', in: ['game'], changes: true,
     code: `const at = await me.pos(), dir = (await capture.status()).outDir, shot1 = { seconds: 1, camera: [{ at: 0, pos: [at[0], at[1] - 5, at[2] + 2], target: at }] }, out = dir + "/check-ready-" + Date.now();
 const why = async f => { try { await f(); return "nothing was refused"; } catch (e) { return e.message; } };
 try {
