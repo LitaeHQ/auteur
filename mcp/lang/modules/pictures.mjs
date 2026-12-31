@@ -14,6 +14,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { parseColour } from './materials.mjs';
 import { oneOrAll } from '../given.mjs';
+import { anglesOf, matrixOf, times } from '../attitude.mjs';
 
 const DIR = path.join(os.tmpdir(), 'auteur-pictures');
 // What a game has loaded is noted for that game alone. Two games run side by side, and with one folder for both a colour the
@@ -72,9 +73,9 @@ export const api = [
     tags: ['picture', 'image', 'photo', 'texture', 'custom texture', 'own texture', 'png', 'jpg', 'logo', 'poster', 'exact colour', 'any colour', 'rgb', 'hex colour', 'paint anything', 'wrap', 'decal', 'print', 'skin', 'recolour', 'text on', 'sign'],
     summary: 'Put a picture of your own on one entity\'s material, leaving every other instance of the model alone. picture: a file path (PNG, JPEG, BMP, GIF, TIFF), an exact colour ("#3FA7D6", "teal", [r, g, b]: any RGB; for a plain colour entity.setMaterial({ color }) does more: it also takes the layers, the dirt and the model\'s own tint with it, and says per material what took it), or { text, color, background, font } for words, { file, fit, background }, or { chart: [colours], columns } for equal fields of known colours (row by row, a reference to compare against). shader picks the material (index, name or role from entity.materials(); default: all that have a base texture). The picture follows the model\'s own texture layout: flat things show it whole, others in patches; a colour looks right on anything. The first use of a picture takes 2 to 5 s, the same one again is instant. Vehicle paint: use vehicle.paint. Needs vicerpf 0.8 or newer in tools/ext/vicerpf and the game\'s files.',
     example: 'const crate = await spawn.model("prop_am_con_crate_01a"); return await crate.setPicture("#3FA7D6")' },
-  { name: 'picture.hang', sig: 'picture.hang(picture, { at, heading, widthM = 2.3, shape, fit = "cover" } = {})', returns: '{ entity: Entity, at, headingDeg, widthM, heightM, wall?: { distanceM, behindAll, entity?, note? }, state, reason? }', changes: 'spawns one flat canvas prop', required: ['state', 'entity'],
+  { name: 'picture.hang', sig: 'picture.hang(picture, { at, heading, pitch, roll, rot, widthM = 2.3, shape: "wide" | "standard" | "tall", fit = "cover" } = {})', returns: '{ entity: Entity, at, headingDeg, widthM, heightM, wall?: { distanceM, behindAll, entity?, note? }, state, reason? }', changes: 'spawns one flat canvas prop', required: ['state', 'entity'],
     tags: ['poster', 'painting', 'billboard', 'sign', 'banner', 'screen', 'hang on the wall', 'photo frame', 'advert', 'image in the world', 'own picture', 'write text', 'words in the world', 'title card', 'logo'],
-    summary: 'Hang a picture, a colour or words in the world as a flat canvas. Without at it goes on the wall in front of the player (up to 15 m), facing them; with at: [x, y, z] (its centre) and heading (the way it faces) it stands anywhere, in the open too. widthM up to 4.5. The canvas nearest in shape to the picture is taken ("wide" 16:9, "standard" 3:2, "tall" 1:2) and the picture cut to fit (fit: "contain" keeps all of it). 14 different pictures at a time. Seen from the front only. entity.delete() takes it down.',
+    summary: 'Hang a picture, a colour or words in the world as a flat canvas. Without at it goes on the wall in front of the player (up to 15 m), facing them; with at: [x, y, z] (its centre) and heading (the way it faces; pitch + turns its face up, roll its right side down) it stands anywhere, in the open too. widthM up to 4.5. The canvas nearest in shape to the picture is taken ("wide" 16:9, "standard" 3:2, "tall" 1:2) and the picture cut to fit (fit: "contain" keeps all of it). 14 different pictures at a time. Seen from the front only. entity.delete() takes it down.',
     example: 'const p = await me.pos(); return await picture.hang({ text: "GRAND OPENING", color: "#FFFFFF", background: "#C2185B" }, { at: [p[0] + 3, p[1], p[2] + 1], heading: 90 })' },
   { name: 'picture.list', sig: 'picture.list()  |  picture.free(picture?)', returns: 'list: { pictures: [{ key, carrier, reads, ageS }], free: { "512x512", "1024x1024", canvases } }; free: { removed, left }',
     tags: ['picture', 'texture', 'loaded', 'free', 'clean up'],
@@ -323,7 +324,8 @@ export function install(ctx) {
     async hang(what, opts = {}) {
       const spec = readPicture(what, opts, GtaError);
       const width = Math.max(0.2, Math.min(4.5, Number(opts.widthM ?? 2.3)));
-      let at = opts.at, heading = opts.heading, wall = null;
+      const tilt = ctx.turning.read(Object.fromEntries(['heading', 'pitch', 'roll', 'rot'].filter(k => opts[k] !== undefined).map(k => [k, opts[k]])), 'picture.hang');
+      let at = opts.at, heading = tilt?.heading ?? opts.heading, wall = null;
       if (!at) {
         const p = await me.pos(), h = (await me.heading()) * Math.PI / 180, dir = [-Math.sin(h), Math.cos(h)];
         const eye = [p[0], p[1], p[2] + 0.6];
@@ -357,7 +359,7 @@ export function install(ctx) {
         // It shows its picture on the side its heading points away from.
         await canvas.setHeading(((heading + 180) % 360 + 360) % 360);
         if (Math.abs(by - 1) > 0.01) await canvas.scale(by);
-        if (c.roll) await call1('SET_ENTITY_ROTATION', canvas, [0, c.roll * Math.PI / 180, (heading + 180) * Math.PI / 180], 2, true);
+        if (c.roll || tilt) await call1('SET_ENTITY_ROTATION', canvas, anglesOf(times(matrixOf([tilt?.pitch ?? 0, tilt?.roll ?? 0, heading]), matrixOf([0, c.roll ?? 0, 180]))).map(v => v * Math.PI / 180), 2, true);
         // Its origin is not its middle: put the middle where it was asked.
         const box = await globals.spatial.box(canvas).catch(() => null), mid = box?.centre ?? box?.center;
         if (mid) { const o = await canvas.pos(); await canvas.setPos([o[0] + at[0] - mid[0], o[1] + at[1] - mid[1], o[2] + at[2] - mid[2]]); }

@@ -27,6 +27,7 @@ constexpr double kStartReadbackWaitMs = 2500.0;
 // A track "has its effect" while what it moved, read back on the next frame, is within this of where it put it.
 // Three bad readings in a row mark it off, three good ones in a row mark it back on.
 constexpr double kEffectTolM = 0.35;
+constexpr double kEffectTolDeg = 3.0;  // an entity's turn, as one angle: its three numbers can be written in several ways
 constexpr int kEffectRun = 3;
 // watchView: one line probe from the camera to its aim point every this many frames (only when asked).
 constexpr int kViewEvery = 6;
@@ -111,6 +112,9 @@ struct Effect {
     const char* why = "";
     bool havePrev = false;
     Vec3 prev{};
+    bool turns = false, havePrevRot = false;  // an entity track with rot: how it was turned, degrees
+    Vec3 prevRot{};
+    double worstDeg = 0;
     int samples = 0, badRun = 0, goodRun = 0, notRendering = 0;
     double worst = 0, worstAt = 0, last = 0, sum = 0, lastAt = 0, runStart = -1;
     bool off = false, offNotRendering = false;
@@ -278,9 +282,31 @@ bool anchor(Ent e, int bone, Vec3& p, FrameAliveCache* cache = nullptr) {
     return callVec3(tn::kGetEntityCoords, a, 3, &p);
 }
 
+// The angle of the one turn between two rotations in degrees, order 2.
+double degreesApart(const Vec3& a, const Vec3& b) {
+    const auto matrix = [](const Vec3& r, double m[3][3]) {
+        const double x = r.x * expr::kDegToRadD, y = r.y * expr::kDegToRadD, z = r.z * expr::kDegToRadD;
+        const double cx = std::cos(x), sx = std::sin(x), cy = std::cos(y), sy = std::sin(y), cz = std::cos(z), sz = std::sin(z);
+        const double v[3][3] = {{cz * cy - sz * sx * sy, -sz * cx, cz * sy + sz * sx * cy}, {sz * cy + cz * sx * sy, cz * cx, sz * sy - cz * sx * cy}, {-cx * sy, sx, cx * cy}};
+        std::copy_n(&v[0][0], 9, &m[0][0]);
+    };
+    double p[3][3], q[3][3], sum = 0;
+    matrix(a, p);
+    matrix(b, q);
+    for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) sum += (p[i][k] - q[i][k]) * (p[i][k] - q[i][k]);
+    return 2.0 * std::asin(std::min(1.0, std::sqrt(sum / 8.0))) * expr::kRadToDegD;
+}
+// The game answers in radians, the simulator in degrees.
+bool readTurnDeg(Ent e, Vec3& rot) {
+    const uint64_t a[3] = {e.a, e.b, 2};
+    if (!callVec3(kNatGetEntityRotation, a, 3, &rot)) return false;
+    if (!simAdapter()) rot = {float(rot.x * expr::kRadToDegD), float(rot.y * expr::kRadToDegD), float(rot.z * expr::kRadToDegD)};
+    return true;
+}
+
 // sentPos: the world position the write asked for (camera, or an entity track with pos), for the next frame's readback.
 bool send(const Sequence& s, Track& tr, const double* v, std::string& err, FrameAliveCache* cache = nullptr,
-          Vec3* sentPos = nullptr) {
+          Vec3* sentPos = nullptr, Vec3* sentRot = nullptr) {
     if (tr.kind == TK_Value) return true;
     auto alive = [&](Ent e) { return cache ? cache->check(e) : entityExists(e); };
     Vec3 pos = vectorAt(v, X), rot = vectorAt(v, Pitch);
@@ -355,6 +381,7 @@ bool send(const Sequence& s, Track& tr, const double* v, std::string& err, Frame
         uint64_t a[6] = {tr.entity.a, tr.entity.b, 0, 0, 2, 0};
         packVec3(rotRad, a[2], a[3]);
         if (!callVoid(kNatSetEntityRotation, a, 6)) { err = "SET_ENTITY_ROTATION faulted"; return false; }
+        if (sentRot) *sentRot = rot;
     }
     return true;
 }
@@ -518,24 +545,20 @@ bool parseTrack(Sequence& s, const Json& j, Track& tr, std::string& err) {
             rot = tr.attachment.rotDeg;
         } else {
             if (!tr.has(X) && !tr.has(Pitch) && !tr.has(Roll) && !tr.has(Yaw)) return fail("entity track needs pos or rot");
-            uint64_t a[3] = {tr.entity.a, tr.entity.b, 2};
             if (tr.has(X) && (!hasNative(tn::kSetEntityCoordsNoOffset) || !anchor(tr.entity, -1, pos))) return fail("position unavailable");
             if (tr.has(Pitch) || tr.has(Yaw) || tr.has(Roll)) {
                 if (!hasNative(kNatSetEntityRotation) || !hasNative(kNatGetEntityRotation) ||
-                    !callVec3(kNatGetEntityRotation, a, 3, &rot)) return fail("rotation unavailable");
-                // The game's GET_ENTITY_ROTATION returns radians; simulator's w8.inc returns degrees.
-                if (!simAdapter()) {
-                    rot = {float(rot.x * expr::kRadToDegD), float(rot.y * expr::kRadToDegD), float(rot.z * expr::kRadToDegD)};
-                }
+                    !readTurnDeg(tr.entity, rot)) return fail("rotation unavailable");
             }
         }
         tr.initial = {pos.x, pos.y, pos.z, rot.x, rot.y, rot.z};
-        if (tr.kind == TK_Entity && tr.has(X)) {
+        if (tr.kind == TK_Entity) {
             tr.effect.measurable = true;
-            tr.effect.method = "GET_ENTITY_COORDS one frame after each write (position only; rotation is not measured)";
+            tr.effect.turns = tr.has(Pitch) || tr.has(Roll) || tr.has(Yaw);
+            tr.effect.method = !tr.effect.turns ? "GET_ENTITY_COORDS one frame after each write" : tr.has(X) ? "GET_ENTITY_COORDS and GET_ENTITY_ROTATION one frame after each write"
+                                                                                                              : "GET_ENTITY_ROTATION one frame after each write";
         } else {
-            tr.effect.why = tr.kind == TK_Attachment ? "an attachment's offset is in its parent's space and is not read back"
-                                                     : "rotation-only entity tracks are not read back";
+            tr.effect.why = "an attachment's offset is in its parent's space and is not read back";
         }
     } else if (tr.kind == TK_Native) {
         const auto* steps = j.get("steps");
@@ -643,8 +666,9 @@ bool fire(Sequence& s, Cue& c) {
 // on the frame it was asked for, so one frame later the rendered camera / the entity shows whether it held).
 void measure(Sequence& s, Track& tr, FrameAliveCache& cache, int64_t frame) {
     Effect& e = tr.effect;
-    if (!e.measurable || !e.havePrev) return;
-    Vec3 got{};
+    if (!e.measurable || (!e.havePrev && !e.havePrevRot)) return;
+    Vec3 got{}, turn{};
+    double offDeg = 0;
     bool rendering = true;
     if (tr.kind == TK_Camera) {
         rendering = camDirectorIsRendering();
@@ -652,10 +676,15 @@ void measure(Sequence& s, Track& tr, FrameAliveCache& cache, int64_t frame) {
     } else {
         if (!cache.check(tr.entity)) return;
         uint64_t a[3] = {tr.entity.a, tr.entity.b, 0};
-        if (!callVec3(tn::kGetEntityCoords, a, 3, &got)) return;
+        if (e.havePrev && !callVec3(tn::kGetEntityCoords, a, 3, &got)) return;
+        if (e.havePrevRot) {
+            if (!readTurnDeg(tr.entity, turn)) return;
+            offDeg = degreesApart(turn, e.prevRot);
+            e.worstDeg = std::max(e.worstDeg, offDeg);
+        }
     }
-    const double err = dist3(got, e.prev);
-    if (!tr.cuts.empty() && !tr.cuts.back().closed) {
+    const double err = e.havePrev ? dist3(got, e.prev) : 0.0;
+    if (e.havePrev && !tr.cuts.empty() && !tr.cuts.back().closed) {
         CutSeen& c = tr.cuts.back();
         c.after = got;
         c.frameAfter = frame;
@@ -663,7 +692,7 @@ void measure(Sequence& s, Track& tr, FrameAliveCache& cache, int64_t frame) {
         c.closed = true;
     }
     for (const double at : tr.cutTimes) {
-        if (!(s.last < at && s.time >= at) || s.state != PS_Playing) continue;
+        if (!e.havePrev || !(s.last < at && s.time >= at) || s.state != PS_Playing) continue;
         if (tr.cuts.size() >= 16) tr.cuts.erase(tr.cuts.begin());
         CutSeen c;
         c.at = at;
@@ -674,7 +703,7 @@ void measure(Sequence& s, Track& tr, FrameAliveCache& cache, int64_t frame) {
         c.frameBefore = frame;
         tr.cuts.push_back(c);
     }
-    e.record(err, !rendering || err > kEffectTolM, rendering, s.time);
+    e.record(err, !rendering || err > kEffectTolM || offDeg > kEffectTolDeg, rendering, s.time);
 }
 
 // watchView: is the camera's line to its aim point clear? One probe every kViewEvery frames, never past the budget.
@@ -797,8 +826,8 @@ bool sample(Sequence& s, double deadline) {
         const bool live = s.state == PS_Playing || s.state == PS_Paused;
         if (live) measure(s, tr, aliveCache, frame);
         std::string trackErr;
-        Vec3 sent{NAN, NAN, NAN};
-        if (!send(s, tr, regBase, trackErr, &aliveCache, &sent)) {
+        Vec3 sent{NAN, NAN, NAN}, sentRot{NAN, NAN, NAN};
+        if (!send(s, tr, regBase, trackErr, &aliveCache, &sent, &sentRot)) {
             failTrack(s, tr, trackErr.empty() ? "entity or camera unavailable" : trackErr);
             continue;
         }
@@ -806,6 +835,8 @@ bool sample(Sequence& s, double deadline) {
         if (tr.effect.measurable) {
             tr.effect.havePrev = live && std::isfinite(sent.x);
             tr.effect.prev = sent;
+            tr.effect.havePrevRot = live && tr.effect.turns && std::isfinite(sentRot.x);
+            tr.effect.prevRot = sentRot;
         }
         if (tr.view.on && live && tr.haveAim && std::isfinite(sent.x)) watchView(s, tr, sent, deadline);
         std::copy_n(regBase, Count, tr.values.begin());
@@ -927,6 +958,7 @@ Json effectJson(const Sequence& s, const Track& t, std::vector<std::string>& pro
                  .set("offForS", r3(offFor))
                  .set("offSpans", spans);
     if (t.kind == TK_Camera) j.set("notRenderingSamples", e.notRendering);
+    if (e.turns) j.set("toleranceDeg", kEffectTolDeg).set("worstDeg", r3(e.worstDeg));
     const char* what = t.kind == TK_Camera ? "the rendered camera" : "the entity";
     if (e.off) {
         std::string why = what + std::string(" was not where this track put it from ") + secs(e.offSince) +

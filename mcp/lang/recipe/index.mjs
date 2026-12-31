@@ -12,7 +12,7 @@ import { filmOf } from './film.mjs';
 import { doesHarm, ordered } from './harm.mjs';
 import { READS } from './reads.mjs';
 import { missionOf, performanceOf } from './whole.mjs';
-import { SPEAKS, WRITERS } from './writers.mjs';
+import { SPEAKS, TURNED, WRITERS } from './writers.mjs';
 
 // Over the lists of tools/check a call without a writer that scores less than this is the wrong one every second time.
 const SURE = 45;
@@ -147,6 +147,7 @@ export function writeScript(goal, { steps, ranked, search, inside = false, cast 
     if (some.some(n => ['person', 'people'].includes(n.type)) && /\bsit(?:s|ting)?\b|\bstanding\b|\bdancing\b/.test(said) && /\b(?:round|around|circle)\b/.test(said)) first('Group.act');
     if (/\bsit(?:s|ting)?\b/.test(said) && !/\b(?:round|around|circle|ground|floor)\b/.test(said) && cast.all.some(m => m.type === 'thing' && /chair|stool|bench|sofa|couch/.test(m.word))) first('Ped.sitOn');
     if (/\b(?:street|road|highway)\b/.test(said) && /\b(?:block|barricade|close(?: off)?)\b/.test(said) && thingsIn(step).some(n => n.type === 'vehicle') || /\b(?:two|three|four|\d) \w*(?: \w+)? ?rac(?:e|ing) (?:each other|one another|down|along)/.test(said)) first('spawn.onStreet');
+    if (TURNED.test(said) && !/\b(?:camera|cam|head|picture|photo|page)\b/.test(said)) first('Entity.turn');
     let done = null;
     for (const x of near) {
       const keep = { all: [...cast.all], lines: cast.lines.length, names: new Set(cast.names), last: { ...cast.last }, unsure: cast.unsure.length, beside: cast.beside, quotes: [...memo.quotes], unsure2: unsure.length, sites: sites.length };

@@ -104,8 +104,9 @@ test('the tints of a road sign are read from the model of the game', { skip: !(G
   assert.ok(shares[0][1] > 0.35 && shares[0][1] < 0.45 && symbol[1] > 0.1 && symbol[1] < 0.17, 'the back of the plate and its post are larger than the dark symbol on it');
 });
 test('the corners of a model lie where the game says its box is', { skip: !(GAME && VICERPF_VERSION) && 'needs vicerpf and the game\'s own files' }, () => {
-  // One of each way the axes are packed. The boxes are those of the archetypes.
-  const boxes = { 'furniture/am_chairs.rpf/prop_am_chair_plastic_04a.zft': [-0.272, -0.26, 0, 0.272, 0.309, 0.83], 'electronics/am_electronics.rpf/prop_am_tv_02a.zft': [-0.394, -0.074, 0, 0.394, 0.111, 0.534] };
+  // One of each way the axes are packed, one with pictures before its meshes and one whose meshes carry marks in their counts. The boxes are those of the archetypes.
+  const boxes = { 'furniture/am_chairs.rpf/prop_am_chair_plastic_04a.zft': [-0.272, -0.26, 0, 0.272, 0.309, 0.83], 'electronics/am_electronics.rpf/prop_am_tv_02a.zft': [-0.394, -0.074, 0, 0.394, 0.111, 0.534],
+    'interiors/am_medical.rpf/prop_am_storage_medical_01a.zft': [-0.228, -0.165, 0, 0.266, 0.165, 0.274], 'vehicles_static/am_scrap.rpf/prop_am_wreck_pickup_ganado_01a.zft': [-0.999, -2.831, -0.127, 0.999, 2.459, 0.944] };
   for (const [file, box] of Object.entries(boxes)) {
     const body = execFileSync(VICERPF, ['cat', path.join(GAME, 'levels.rpf/levels/americas/props/' + file)], { maxBuffer: 1 << 28 }), lo = [9, 9, 9], hi = [-9, -9, -9];
     eachTriangle(body, secondPart(body), (_, T) => { for (const p of T) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); } });

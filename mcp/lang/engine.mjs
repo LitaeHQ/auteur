@@ -8,6 +8,8 @@
 // for a condition, repeating something every frame) is handed to the addon as one request.
 import { thingNamed } from '../knowledge/thing_names.mjs';
 import { strangers, numberFirst, lostPerson, textForOptions } from './options.mjs';
+import { accept } from './accepts.mjs';
+import { Besides, reads } from './besides.mjs';
 import { awaitable } from './awaitable.mjs';
 import { onOff, onlyNumbers } from './onoff.mjs';
 import { oneOrAll, noLostOptions, whose, aName, nameOrOptions } from './given.mjs';
@@ -32,13 +34,17 @@ import { Observed } from './observed.mjs';
 import { Learned } from './learned.mjs';
 import { Stays } from '../resident/client.mjs';
 import * as mistakes from './mistakes.mjs';
+import { TURNS } from './attitude.mjs';
 import { everyday } from './plain_models.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RAD = 180 / Math.PI;
+const AsyncFunction = (async () => {}).constructor;
 const round = (x, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(d)) : x);
 const lower = s => String(s).toLowerCase();
 const deg = rad => round(((rad * RAD) % 360 + 360) % 360, 1);
+// How a thing or a weapon is called in what is told besides (besides.mjs).
+const NAMES = { model: h => files.modelName(modelText(h)) || null, weapon: h => files.weaponList().find(w => w.hash === h)?.name ?? null };
 const modelText = m => (typeof m === 'number' ? '0x' + m.toString(16).toUpperCase() : m);
 
 // fix: what to do instead, as a line that runs, or a function that makes it of the line that failed (mistakes.mjs).
@@ -345,7 +351,7 @@ export class Engine {
     let steady = 0, built = false;
     try {
       const { steps, plan } = buildCalls(this.natives, [{ name: 'GET_IS_LOADING_SCREEN_ACTIVE', args: [] }, { name: 'IS_SCREEN_FADED_IN', args: [] },
-        { name: 'PLAYER_PED_ID', args: [] }, { name: '_IS_ENTITY_FROZEN', args: ['$2'] }, { name: 'IS_CUTSCENE_PLAYING', args: [] }]);
+        { name: 'PLAYER_PED_ID', args: [] }, { name: '_IS_ENTITY_FROZEN', args: ['$3'] }, { name: 'IS_CUTSCENE_PLAYING', args: [] }]);
       built = true;
       const limit = Math.min(45000, Math.max(0, s.deadline - this.bridge.clock() - 5000));
       while (Date.now() - t0 < limit) {
@@ -400,6 +406,7 @@ export class Engine {
       this.#saveLearned(!!error);
     }
     const said = s.h && !s.offline ? files.logSince(s.h, s.logFrom) : [];
+    const also = await s.besides.end();
     // A script that failed part-way may have left things in the world. What it created is in the ledger: said with
     // the error, so the next script can use it or clean it up instead of spawning everything again.
     let left;
@@ -415,7 +422,7 @@ export class Engine {
     const fresh = this.bridge.notices.slice(this.bridge.noticesTold);
     this.bridge.noticesTold = this.bridge.notices.length;
     const notices = fresh.map(n => { const ago = Math.round((Date.now() - n.at) / 1000); return `${ago <= 1 ? 'just now' : ago + ' s ago'}: ${n.text}`; });
-    return { ...(notices.length ? { notices } : {}), ...(left && left.length ? { left } : {}), methods: [...s.methods], invoked: [...s.invoked], ...(s.spent && { spent: Object.fromEntries(s.spent) }), ...(s.took && { took: Object.fromEntries(s.took) }), ok: !error, value: error || value === undefined ? undefined : s.texts?.has(value) ? value : ser(value, 0, whole), ...(!error && s.texts?.has(value) ? { text: true } : {}), error, logs: s.logs, said, images: s.images, checks: s.checks, ms: Date.now() - t0, calls: s.calls, natives: s.nativeCalls,
+    return { ...(notices.length ? { notices } : {}), ...(also.length ? { also } : {}), ...(left && left.length ? { left } : {}), methods: [...s.methods], invoked: [...s.invoked], ...(s.spent && { spent: Object.fromEntries(s.spent) }), ...(s.took && { took: Object.fromEntries(s.took) }), ok: !error, value: error || value === undefined ? undefined : s.texts?.has(value) ? value : ser(value, 0, whole), ...(!error && s.texts?.has(value) ? { text: true } : {}), error, logs: s.logs, said, images: s.images, checks: s.checks, ms: Date.now() - t0, calls: s.calls, natives: s.nativeCalls,
       ...(error ? { trail: trailText(s.trail) } : {}), unconfirmed: unconfirmedOf(s.trail) };
   }
 
@@ -575,6 +582,9 @@ export class Engine {
         throw e;
       } finally { spend(sess, op, sentAt); sess.flying--; }
     };
+
+    // What a call does besides what it was asked: said in one form, at the end of the answer (besides.mjs).
+    const also = (call, text) => s.besides.say(call, text);
 
     // An operation only newer addon builds have. Tried under each name it may be served as; the name that worked is
     // remembered. An addon without it answers "unknown op": said as what it is, with what to use meanwhile.
@@ -830,7 +840,8 @@ export class Engine {
       async inspect() { return await req('entity.inspect', { entity: await handleOf(this) }); }
       async exists() { return await call1('DOES_ENTITY_EXIST', this); }
       async pos() { return await call1('GET_ENTITY_COORDS', this, false); }
-      async heading() { return deg(await call1('GET_ENTITY_HEADING', this)); }
+      // Where its nose points, by its rotation: GET_ENTITY_HEADING says 53 for 60 on a tilted thing, and 315 for 45 upside down.
+      async heading() { return round((await ctx.turning.rotOf(this))[2], 1) % 360; }
       async speed() { return round((await call1('GET_ENTITY_SPEED', this)) * 3.6, 1); }
       async model() {
         const cached = s.models.get(this.handle);
@@ -842,17 +853,21 @@ export class Engine {
       async name() { const m = await this.model(); return (this.label = files.modelName(m) || `model ${m}`); }
       async health() { return await call1('GET_ENTITY_HEALTH', this); }
       async info() {
-        const [exists, pos, heading, speed, model, health, maxHealth, height, dead] = await calls([
-          { name: 'DOES_ENTITY_EXIST', args: [this] }, { name: 'GET_ENTITY_COORDS', args: [this, false] }, { name: 'GET_ENTITY_HEADING', args: [this] },
+        const [exists, pos, turned, speed, model, health, maxHealth, height, dead] = await calls([
+          { name: 'DOES_ENTITY_EXIST', args: [this] }, { name: 'GET_ENTITY_COORDS', args: [this, false] }, { name: 'GET_ENTITY_ROTATION', args: [this, 2] },
           { name: 'GET_ENTITY_SPEED', args: [this] }, { name: 'GET_ENTITY_MODEL', args: [this] }, { name: 'GET_ENTITY_HEALTH', args: [this] },
           { name: 'GET_ENTITY_MAX_HEALTH', args: [this, false] }, { name: 'GET_ENTITY_HEIGHT_ABOVE_GROUND', args: [this, false] }, { name: 'IS_ENTITY_DEAD', args: [this] }]);
         const key = modelText(model);
         if (key) s.models.set(this.handle, key);
         this.label = files.modelName(key) || undefined;
-        return { [this.kind]: this.handle, exists, name: this.label || `model ${key}`, model: key, pos, heading: deg(heading), speedKmh: round(speed * 3.6, 1), health, maxHealth, heightAboveGroundM: round(height, 1), dead };
+        const [pitch, roll, heading] = ctx.turning.degrees(turned).map(v => round(v, 1));
+        return { [this.kind]: this.handle, exists, name: this.label || `model ${key}`, model: key, pos, heading, pitch, roll, speedKmh: round(speed * 3.6, 1), health, maxHealth, heightAboveGroundM: round(height, 1), dead };
       }
       // [x, y] is the floor there; a person's or animal's height near the floor stands them on it, exact: true takes it as given.
-      async setPos(p, { heading, exact = false } = {}) {
+      // Tilted too (pitch, roll, rot, hold): that is entity.turn at another place.
+      async setPos(p, { heading, pitch, roll, rot, hold, exact = false } = {}) {
+        const tilt = ctx.turning.read({ heading, ...(pitch !== undefined ? { pitch } : {}), ...(roll !== undefined ? { roll } : {}), ...(rot !== undefined ? { rot } : {}), ...(hold !== undefined ? { hold } : {}) }, 'entity.setPos');
+        if (tilt) return await ctx.turning.turn(this, tilt, { to: Array.isArray(p) && p.length === 2 ? p.map(Number) : Array.isArray(p) ? vec(p) : await point(p), exact, call: 'entity.setPos' });
         if (heading !== undefined && !Number.isFinite(Number(heading))) throw new GtaError(`entity.setPos: heading is degrees, and it got ${JSON.stringify(heading)}.`);
         const pos = Array.isArray(p) && p.length === 2 ? p.map(Number) : Array.isArray(p) ? vec(p) : await point(p);
         if ((s.h.protocol || 3) < 4) { await call1('SET_ENTITY_COORDS_NO_OFFSET', this, vec(p), false, false, false, -1); return { state: 'dispatched' }; }
@@ -911,9 +926,10 @@ export class Engine {
         s.maxPass.delete(this.handle);
         if ((s.h.protocol || 3) >= 4) {
           // Where it stood, for whatever comes in its place: afterwards nobody can say.
-          const [pos, heading] = await calls([{ name: 'GET_ENTITY_COORDS', args: [this, false] }, { name: 'GET_ENTITY_HEADING', args: [this] }]).catch(() => []);
+          const [pos, raw] = await calls([{ name: 'GET_ENTITY_COORDS', args: [this, false] }, { name: 'GET_ENTITY_ROTATION', args: [this, 2] }]).catch(() => []);
+          const rot = Array.isArray(raw) ? ctx.turning.degrees(raw).map(v => round(v, 1)) : null, tilted = rot && (Math.abs(rot[0]) > 2 || Math.abs(rot[1]) > 2);
           const r = await req('entity.delete', { entity: await handleOf(this), force });
-          return { deleted: !!(r.value && r.value.deleted), ...(Array.isArray(pos) && Number.isFinite(heading) && pos.some(Boolean) ? { stood: { pos: pos.map(v => round(v, 2)), heading: round(heading, 1) } } : {}), state: r.state, ...(r.reason ? { reason: r.reason } : {}) };
+          return { deleted: !!(r.value && r.value.deleted), ...(Array.isArray(pos) && rot && pos.some(Boolean) ? { stood: { pos: pos.map(v => round(v, 2)), ...(tilted ? { rot } : { heading: rot[2] }) } } : {}), state: r.state, ...(r.reason ? { reason: r.reason } : {}) };
         }
         const kind = this.kind === 'entity' ? (await typed(this.handle)).kind : this.kind;
         const { wait: r } = await callsWithUntil(
@@ -1076,7 +1092,7 @@ export class Engine {
               { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [vehicle, [p[0], p[1], p[2] + 900], false, false, false, -1] },
               { name: 'SET_VEHICLE_FORWARD_SPEED', args: [vehicle, Math.max(speed, 80), false] },
             );
-            lifted = true;
+            lifted = true; also('ped.fly', 'the plane was put 900 m up, where it can fly');
           }
         }
         // The outcome, not the dispatch: apply tasks and wait for motion in one batch request.
@@ -1164,6 +1180,8 @@ export class Engine {
         const { wait: took } = await callsWithUntil(
           steps, [condOf(['GET_PED_IN_VEHICLE_SEAT', this, index], '==', 1, { as: 'same', cells: cellsOf(want) })], { timeout: 1500 });
         if (took.timed_out) throw new GtaError(`Seat ${index} didn't take the ped: the game lists it but nobody can sit there (true of the cabin seats of some aircraft and extra slots of cars). Seats that work show free: true in vehicle.seats() while empty.`);
+        if (moved) also('vehicle.put', `whoever sat in that seat (${moved.ped.handle}) was put ${moved.toSeat === null ? 'out of it: no other seat was free' : `in seat ${moved.toSeat}`}`);
+        if (strangers.length) also('vehicle.put', `${strangers.length > 1 ? `${strangers.length} people` : 'somebody'} in the vehicle became an ally of the player, or they would get out`);
         return { seat: index, ...(moved ? { moved } : {}), ...(strangers.length ? { allied: strangers.length } : {}), state: 'verified' };
       }
       async topSpeed() { return round((await call1('GET_VEHICLE_ESTIMATED_MAX_SPEED', this)) * 3.6, 0); }
@@ -1473,7 +1491,7 @@ export class Engine {
     const spawn = {
       vehicle: async (what, vopts) => {
         needModel('spawn.vehicle', what);
-        const { inside = true, keepPrevious, at, heading } = spawnOpts('spawn.vehicle', vopts, ['inside', 'keepPrevious', 'at', 'heading']);
+        const { inside = true, keepPrevious, at, heading, ...way } = spawnOpts('spawn.vehicle', vopts, ['inside', 'keepPrevious', 'at', ...TURNS]), tilt = ctx.turning.read({ heading, ...way }, 'spawn.vehicle');
         const version = versionNamed(what);  // "police car", "taxi": an ordinary model with those parts on
         const rec = await E.resolve('vehicle', version ? version.model : what).catch(() => null);
         if (rec && !version) picked('spawn.vehicle', what, rec);
@@ -1483,7 +1501,7 @@ export class Engine {
           kind: 'vehicle', model, inside: !!inside,
           // Asked for nothing: only the last car the player was put in makes room, and only for the next one like it.
           keepPrevious: keepPrevious !== false, ...(keepPrevious === undefined && inside ? { replaceSeated: true } : {}),
-          ...(pos ? { at: pos } : {}), ...(heading !== undefined ? { heading } : {}),
+          ...(pos ? { at: pos } : {}), ...((tilt?.heading ?? heading) !== undefined ? { heading: tilt?.heading ?? heading } : {}),
         }, { timeout: 30000 });
         if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.vehicle("${(rec && rec.name) || model}") failed: ${r.reason || 'unknown error'}`);
         const v = new Vehicle(r.value.handle);
@@ -1493,8 +1511,8 @@ export class Engine {
         if (r.value.onGround === false && !(r.warnings || []).some(w => /not loaded, so it hangs/.test(w))) await call1('SET_VEHICLE_FORWARD_SPEED', v, 1, false).catch(() => {});
         // Where it ended up when that is not simply "ahead", and what is wrong with the spot: said, since the
         // script gets an entity back and would not see it otherwise.
-        if (r.value.placed) { v.placed = r.value.placed; log(`spawn.vehicle: ${r.value.placed}.`); }
-        if (r.value.replaced) log(`spawn.vehicle: the car made for the player before (${r.value.replaced}) made room for this one; keepPrevious: true, or a name, keeps it.`);
+        if (r.value.placed) { v.placed = r.value.placed; also('spawn.vehicle', r.value.placed); }
+        if (r.value.replaced) also('spawn.vehicle', `the car made for the player before (${r.value.replaced}) was removed to make room; keepPrevious: true, or a name, keeps it`);
         if (Array.isArray(r.warnings) && r.warnings.length) { v.warnings = r.warnings; for (const w of r.warnings) log(`spawn.vehicle: ${w}.`); }
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
         if (version) {
@@ -1502,11 +1520,15 @@ export class Engine {
           v.label = v.version = version.name;
           if (fitted.state !== 'verified') { v.warnings = [...(v.warnings || []), `the ${version.name} parts: ${fitted.state}${fitted.reason ? ', ' + fitted.reason : ''}`]; log(`spawn.vehicle: ${v.warnings.at(-1)}.`); }
         }
+        if (tilt) await ctx.turning.made(v, tilt, 'spawn.vehicle', log);
         return v;
       },
       ped: async (what, popts) => {
         needModel('spawn.ped', what);
-        const { at, heading, facing, keepPrevious = true, hold = false, tags } = spawnOpts('spawn.ped', popts, ['at', 'heading', 'facing', 'hold', 'tags', 'keepPrevious']);
+        const { at, heading, facing, keepPrevious = true, hold = false, tags, ...way } = spawnOpts('spawn.ped', popts, ['at', 'facing', 'tags', 'keepPrevious', ...TURNS]);
+        // hold alone is what it always was here: put and calm.
+        const lean = way.pitch !== undefined || way.roll !== undefined || way.rot !== undefined, tilt = lean ? ctx.turning.read({ heading, ...way, hold }, 'spawn.ped') : null;
+        if (tilt) ctx.turning.possible(tilt, 'ped', 'spawn.ped');
         if (popts && typeof popts === 'object' && 'facing' in popts && (facing === undefined || facing === null)) throw new GtaError('spawn.ped({ facing }): it was given but empty. Leave it out, or give an entity or a place. Nothing was spawned.');
         const towards = facing === undefined ? null : typeof facing === 'number' ? facing : facing === 'me' ? me : facing;
         // A model's own name may be missing from the lists; words that describe somebody are no model's name.
@@ -1516,7 +1538,7 @@ export class Engine {
         const pos = at !== undefined ? await point(at) : undefined;
         const make = async () => await req('spawn.create', {
           kind: 'ped', model, keepPrevious: !!keepPrevious,
-          ...(pos ? { at: pos } : {}), ...(heading !== undefined ? { heading } : {}), ...(tags ? { tags } : {}),
+          ...(pos ? { at: pos } : {}), ...((tilt?.heading ?? heading) !== undefined ? { heading: tilt?.heading ?? heading } : {}), ...(tags ? { tags } : {}),
         }, { timeout: 30000 });
         let r = await make();
         // Just after a long teleport the game can turn down a model it takes a second later: a known one is asked again.
@@ -1525,16 +1547,19 @@ export class Engine {
         const p = new Ped(r.value.handle);
         p.label = (rec && rec.name) || String(model);
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
-        if (r.value.placed) { p.placed = r.value.placed; log(`spawn.ped: ${r.value.placed}.`); }
+        if (r.value.placed) { p.placed = r.value.placed; also('spawn.ped', r.value.placed); }
         if (Array.isArray(r.warnings) && r.warnings.length) { p.warnings = r.warnings; for (const w of r.warnings) log(`spawn.ped: ${w}.`); }
         if (hold && r.value.aboveFloorM) log(`spawn.ped: held ${r.value.aboveFloorM} m above the floor, in the air. at is where the feet go (a height within reach of the floor stands them on it).`);
         if (towards !== null) await p.setHeading(typeof towards === 'number' ? towards : await p.headingTo(towards));
         if (hold) await p.hold();
+        if (tilt) await ctx.turning.made(p, { ...tilt, ...(towards !== null ? { heading: undefined } : {}) }, 'spawn.ped', log);
         return p;
       },
       peds: async (whatOrList, countOrOpts = 1, maybeOpts = {}) => {
         let opts = typeof countOrOpts === 'object' && countOrOpts ? countOrOpts : { count: countOrOpts, ...maybeOpts };
-        opts = spawnOpts('spawn.peds', opts, ['count', 'formation', 'spacing', 'cols', 'at', 'heading', 'facing', 'hold', 'name', 'tags', 'positions']);
+        opts = spawnOpts('spawn.peds', opts, ['count', 'formation', 'spacing', 'cols', 'at', 'facing', 'name', 'tags', 'positions', ...TURNS]);
+        const lean = opts.pitch !== undefined || opts.roll !== undefined || opts.rot !== undefined, tilt = lean ? ctx.turning.read({ ...opts, hold: !!opts.hold }, 'spawn.peds') : null;
+        if (tilt) { ctx.turning.possible(tilt, 'ped', 'spawn.peds'); if (tilt.heading !== undefined) opts = { ...opts, heading: tilt.heading }; }
         const models = [];
         if (Array.isArray(whatOrList)) {
           for (const w of whatOrList) {
@@ -1583,6 +1608,8 @@ export class Engine {
           if (opts.facing !== undefined) await g.face(opts.facing === 'me' ? me : opts.facing);
           if (opts.hold) await g.hold();
         }
+        // Each about their own axes, the way they already face.
+        if (tilt) await Promise.all(made.map(p => ctx.turning.made(p, { ...tilt, heading: undefined }, 'spawn.peds', log)));
         // Fewer than asked for is said, never left for the caller to find out.
         if (made.length < models.length) log(`spawn.peds: ${made.length} of ${models.length} exist${problems.length ? ' (' + [...new Set(problems)].slice(0, 2).join('; ') + ')' : ''}. Check group.length; a model that is not streamed in yet can be retried.`);
         return g;
@@ -1644,8 +1671,10 @@ export class Engine {
       },
       model: async (model, mopts) => {
         needModel('spawn.model', model);
-        const { kind = 'object', at, heading = 0, facing } = spawnOpts('spawn.model', mopts, ['kind', 'at', 'heading', 'facing']);
+        const { kind = 'object', at, heading: way = 0, facing, ...lean } = spawnOpts('spawn.model', mopts, ['kind', 'at', 'facing', ...TURNS]);
+        const tilt = ctx.turning.read({ ...(mopts?.heading !== undefined ? { heading: way } : {}), ...lean }, 'spawn.model'), heading = tilt?.heading ?? way;
         if (!['object', 'vehicle', 'ped'].includes(kind)) throw new GtaError('spawn.model(name, { kind }): kind is "object", "vehicle" or "ped".');
+        if (tilt) ctx.turning.possible(tilt, kind, 'spawn.model');
         // "traffic cone": the prop that word means.
         const meant = kind === 'object' && typeof model === 'string' ? thingNamed(model) : null;
         if (meant) { log(`spawn.model: "${model}" is ${meant}.`); model = meant; }
@@ -1655,7 +1684,9 @@ export class Engine {
         const handle = r.cells.join(':');
         const x = kind === 'vehicle' ? new Vehicle(handle) : kind === 'ped' ? new Ped(handle) : new Entity(handle);
         x.label = String(model);
+        // The front first: turning it to somebody would stand a loose thing upright again.
         if (facing !== undefined) { const turned = await x.face(facing); if (typeof turned?.front === 'string') s.note(`spawn.model(${JSON.stringify(String(model))}, { facing }): ${turned.front}`); }
+        if (tilt) await ctx.turning.made(x, facing === undefined ? tilt : { ...tilt, heading: undefined }, 'spawn.model', log);
         return x;
       },
       list: async (opts = {}) => (await req('spawn.list', worded(opts, 'kind'))).value?.entities || [],
@@ -2836,15 +2867,17 @@ export class Engine {
       sess.logs.push(`NOTE: ${call} has no option "${name}" and did not use it: ${rest}.`);
     };
     const nobody = (key, name, got) => new GtaError(`${key}: ${name} was given and is ${got}, which is nobody. Left out it is the player; to mean the player, leave it out or say me.`);
+    E.live = new Map();  // every call a script can make, by its name: tools/check/check-options.mjs goes through them
     let renamedAt = null;  // where the script made a call that goes by another name here: read by the call it becomes, at once
     const wrap = (fn, key, fallback) => {
       const entry = operations.get(key) || operations.get(fallback);
       if (!entry || typeof fn !== 'function') return fn;
+      E.live.set(key, fn);
       const get = (target, k) => {
         if (k !== Symbol.toPrimitive && k !== Symbol.iterator && !(typeof k === 'string' && /^\d+$/.test(k))) return Reflect.get(target, k);
         throw new GtaError(`${key} is a call, and it was read without calling it.`, { fix: src => mistakes.calling(src, key), line: mistakes.scriptLine(get)?.line });
       };
-      const invoke = (target, self, args, sess) => {
+      const invoke = (target, self, args, sess, named) => {
         const finish = value => {
           if (key === entry.name) for (const field of entry.contract.verify.required) {
             if (value?.[field] === undefined) throw new GtaError(key + ' returned no ' + field + '. Check help for its result and status for build compatibility.');
@@ -2866,8 +2899,13 @@ export class Engine {
         const lost = lostPerson(target, args);
         if (lost) wrong ??= nobody(key, lost, args.some(a => a === null || a?.[lost] === null) ? 'null' : 'undefined');
         if (wrong) return Promise.reject(wrong);  // these calls are all async: a .catch() on one gets this like any other error
-        // An option the call does not take would be dropped without a word, and the script would go on as if it had worked.
-        for (const o of strangers(target, args)) unused(sess, key, o.name, `${o.meant ? `here it is "${o.meant}"; it` : 'it'} takes ${o.takes.join(', ') || 'no options'}`);
+        // What the reference says a call takes is held against what the script gives (accepts.mjs): a wrong value or an option
+        // nobody reads is refused before anything is done. Modules calling each other are only told of an option not used.
+        if (named) {
+          try { args = accept(target, named, args, { note: text => sess.note(text), shown: mistakes.shown, Err: GtaError }); }
+          catch (e) { if (target instanceof AsyncFunction) return Promise.reject(e); throw e; }
+        }
+        else for (const o of strangers(target, args)) unused(sess, key, o.name, `${o.meant ? `here it is "${o.meant}"; it` : 'it'} takes ${o.takes.join(', ') || 'no options'}`);
         const value = Reflect.apply(target, self, args);
         return value instanceof Promise ? value.then(finish) : finish(value);
       };
@@ -2879,11 +2917,13 @@ export class Engine {
         if (!at) return invoke(target, self, args, sess);
         const named = self === me && !key.startsWith('me.') ? key.replace(/^\w+/, 'me') : key;
         const mark = e => { if (e && typeof e === 'object' && !e.key) try { e.key = named; e.at = at; e.given = args; } catch { /* a frozen error stays as it is */ } return e; };
-        const go = given => invoke(target, self, mistakes.repairArgs(target, named, given, text => sess.note(text), GtaError), sess);
-        const done = meter(sess, named);
+        const go = given => invoke(target, self, mistakes.repairArgs(target, named, given, text => sess.note(text), GtaError), sess, named);
+        const done = meter(sess, named), acts = !reads(key), besides = sess.besides, sent = sess.calls;
+        if (acts) besides.begin();
+        const told = v => { if (acts && sess.calls > sent) besides.after(named, args, self === me || args.includes(me)); return v; };
         try {
           const value = mistakes.needsWaiting(key, args) ? mistakes.waitedFor(args).then(given => { sess.note(`${named} was given something that was not awaited yet, and waited for it.`); return go(given); }) : go(args);
-          if (value instanceof Promise) return mistakes.follow(value.then(v => { done?.(); mistakes.didNot(sess, named, at, v); return mistakes.withXyz(v); }, e => { done?.(); throw mark(e); }), { key: named, at, sess, GtaError });
+          if (value instanceof Promise) return mistakes.follow(value.then(v => { done?.(); told(v); mistakes.didNot(sess, named, at, v); return mistakes.withXyz(v); }, e => { done?.(); throw mark(e); }), { key: named, at, sess, GtaError });
           if (value && typeof value.then === 'function' && !(value instanceof Entity)) return mistakes.follow(value, { key: named, at, sess, GtaError, natively: false });
           return value;
         } catch (e) { throw mark(e); }
@@ -2895,7 +2935,7 @@ export class Engine {
     // those of the namespaces and entity classes above. Installed before the wrapping below, so their calls count
     // as evidence like any other.
     const classes = { Entity, Ped, Vehicle, Player, Group };
-    const ctx = { E, s, req, op: async (name, params, opts) => settled(name, await req(name, params, opts)), settled, engineOp, calls, call1, cond, until, awaitConds, holds, inOne, condOf, sleep, log, check, expect,
+    const ctx = { E, s, req, also, op: async (name, params, opts) => settled(name, await req(name, params, opts)), settled, engineOp, calls, call1, cond, until, awaitConds, holds, inOne, condOf, sleep, log, check, expect,
       Entity, Ped, Vehicle, Player, Group, me, entity, typed, handleOf, point, vec, GtaError, GameError, round, deg, files, know: () => E.know(), globals };
     const own = {};  // classes of the modules' own things (Door): their calls count and are checked like an entity's
     for (const m of MODULES) {
@@ -3007,6 +3047,7 @@ class Session {
     this.file = file;       // where the script came from, when it was a file
     this.folder = folder;   // what the names of its data files count from
     this.logs = [];
+    this.besides = new Besides(engine, this, NAMES);
     this.images = [];
     this.checks = [];
     this.calls = 0;         // requests to the game (each is served within a frame, or parked until its wait is over)
