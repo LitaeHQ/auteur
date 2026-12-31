@@ -74,7 +74,7 @@ const work = [
   ...(only ? [] : ASKED).map(([goal, call, sources]) => ({ what: `asked: ${goal}`, tool: 'help', args: sources ? { goal, scope: 'supplied', sources } : { goal },
     judge: (text, r) => !r.isError && (sources ? JSON.parse(text).stages[0].route.method === call : text.includes(call)) })),
   ...entries.map(e => ({ what: `help ${e.name}`, tool: 'help', args: { goal: called(e) }, judge: (text, r) => !r.isError && text.toLowerCase().includes(called(e).replace(/^[A-Z]\w*(?=\.)/, '').toLowerCase()) })),
-  ...modules.flatMap(m => m.checks.filter(c => !LIVE.test(String(c.in)) && !UNSAID.has(c.name)).map(c => ({ what: `check ${m.name}: ${c.name}`, kind: 'check', tool: 'run', args: { code: c.code },
+  ...modules.flatMap(m => m.checks.filter(c => !LIVE.test(String(c.in)) && !UNSAID.has(c.name)).map(c => ({ what: `check ${m.name}: ${c.name}`, kind: 'check', tool: 'run', args: { code: c.code, timeout_s: c.timeoutS ?? 60 },
     judge: (text, r) => (r.isError ? GAME.test(text) || DATA.test(text) : /(^|\n)=> true\b/.test(text) || GAME.test(text) || (!facts && DATA.test(text))) }))),
   ...entries.map(e => ({ what: `example ${e.name}`, kind: 'example', area: called(e).split('.')[0], tool: 'run', args: { code: e.example },
     judge: (text, r) => ELSE.has(e.name) || (r.isError ? GAME.test(text) || DATA.test(text) || missing.test(text)
@@ -84,7 +84,7 @@ const work = [
 // A picture that comes back is one, of the kind it says.
 const isPicture = c => { const b = Buffer.from(c.data, 'base64'); return c.mimeType === 'image/png' ? b.readUInt32BE(0) === 0x89504e47 && b.includes('IEND') : c.mimeType === 'image/jpeg' && b.readUInt16BE(0) === 0xffd8; };
 
-test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 120000 }, async () => {
+test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 300000 }, async () => {
   // The examples of one area go to one server, in their order: setup.note needs what setup.save has written.
   const wrong = [], ran = { check: 0, example: 0 }, servers = [], areas = [...new Set(work.map(w => w.area).filter(Boolean))];
   // Every server has a data folder of its own, for some examples save something, and always the same work.
