@@ -34,6 +34,8 @@ In this order (`mcp/knowledge/fronts.mjs`):
 3. **Shape.** Two small models learn from those rooms what a front looks like: where the surface is, which side has more
    detail, how high the thing is along each side, where its origin lies, how much the sides differ. They judge every other prop.
 
+`usesOf(model)` in the same file gives those points: where on the thing people sit, how high, and which way they look.
+
 No prop is marked by hand. `node tools/data/extract-assets.mjs uses` and `shapes` read the game's files, and
 `node mcp/knowledge/build.mjs --facts` works the answers out into `data/fronts.json`. A prop that is not in there is judged by the
 shape in its own model file when `entity.front()` is asked.

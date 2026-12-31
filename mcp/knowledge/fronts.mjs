@@ -178,7 +178,7 @@ export function buildFronts(problems) {
   const rows = shapes.models.map(([name, kind, sides, whole, bare]) => ({ name, kind, sides, whole, bare, walls: walls.get(name) ?? null })), learned = learn(rows), families = familiesOf(rows), models = {}, count = { front: 0, none: 0 };
   // Per model: the side (0..3, less 4 where it has no front), how sure in hundredths, where it comes from, the sides without a surface.
   for (const r of rows) { const a = judge(r, learned, families, uses[r.name]); if (!a) continue; models[r.name] = [a.best / 90 - (a.front === null ? 4 : 0), Math.round(a.sure * 100), FROM.indexOf(a.from), ...(r.bare.length ? [r.bare.map(d => d / 90)] : [])]; count[a.front === null ? 'none' : 'front']++; }
-  fs.writeFileSync(FILE, JSON.stringify({ learned, models }));
+  fs.writeFileSync(FILE, JSON.stringify({ learned, models, uses: Object.fromEntries(Object.entries(uses).filter(([, l]) => l.some(u => !/^(Animal|hash)_/i.test(u.what)))) }));
   return { fronts: rows.length, ...count, ...learned?.from };
 }
 let kept; const file = () => (kept ??= json(FILE) ?? {});
@@ -186,6 +186,9 @@ let kept; const file = () => (kept ??= json(FILE) ?? {});
 export function useFronts(data) { kept = data; }
 // What is known of a model's front: { front: degrees from its heading | null (none), best, sure, from, bare: [degrees] }, or null when nothing is.
 export function frontOf(name) { const m = file().models?.[String(name).toLowerCase()]; return m ? { front: m[0] < 0 ? null : SIDES[m[0]], best: SIDES[(m[0] + 4) % 4], sure: m[1] / 100, from: FROM[m[2]], bare: (m[3] || []).map(i => SIDES[i]) } : null; }
+// Where the game has people sit on a model, lie on it or stand at it: [{ what: the scenario, at: [x, y, z] in its own frame, deg: the way they
+// look, from its heading }], or null.
+export const usesOf = name => file().uses?.[String(name).toLowerCase()] ?? null;
 // What to take off a heading so that the front looks that way: 0 where nothing is known.
 export const turnOf = name => (typeof name === 'string' && frontOf(name)?.best) || 0;
 // The same for a model the file lacks, from its own model file.

@@ -1,7 +1,7 @@
 // Which way a thing faces: learned from rooms, judged for others, and used by the calls. Made-up models, no game and no local data.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { learn, judge, features, frontOfUses, familyOf, bareSides, useFronts, frontOf, turnOf, CELLS } from '../../mcp/knowledge/fronts.mjs';
+import { learn, judge, features, frontOfUses, familyOf, bareSides, useFronts, frontOf, turnOf, usesOf, CELLS } from '../../mcp/knowledge/fronts.mjs';
 import { install } from '../../mcp/lang/modules/fronts.mjs';
 import { install as placement } from '../../mcp/lang/modules/placement.mjs';
 
@@ -52,6 +52,8 @@ test('entity.front gives the way in the world, says "no front", and says when no
   assert.equal((await new Entity('other').front({ look: false })).front, 'unknown');
   assert.equal((await new Ped('screen', 40).front()).headingDeg, 40);
   assert.equal(frontOf('SCREEN').front, 180); assert.equal(turnOf('other'), 0);
+  useFronts({ ...data, uses: { screen: [{ what: 'DPS_sit_chair', at: [0, 0, 0.5], deg: 180 }] } });
+  assert.equal(usesOf('Screen')[0].at[2], 0.5); assert.equal(usesOf('crate'), null);
 });
 
 test('place.fit turns the front out of the face, and "front" is the parent\'s own', async () => {
