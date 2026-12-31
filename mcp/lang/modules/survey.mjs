@@ -9,7 +9,7 @@ export const api = [
     tags: ['situational awareness', 'scene graph', 'surroundings', 'survey', 'driver', 'relationships', 'nearby'],
     summary: 'What is around me or [x,y,z]? One read-only world.discover request. Shows reported identities, poses, vehicle links, and nearest neighbours. Radius 1–200 m, limit 1–12 besides me, kinds all/peds/vehicles/objects. Keeps one nearest representative per kind where space permits then fills by distance. coverage distinguishes engine cuts from this shortlist. localM = [right,forward,up] from the player, not the camera. A missing driver does NOT mean empty. No visibility, clearance or permission guarantees. Use world.select on this answer, then recheck with await entity(handle).inspect() before acting.',
     example: 'const s = await world.survey(); return { coverage:s.coverage, actors:world.select(s,{kind:"ped"}), links:s.links }' },
-  { name: 'world.select', sig: 'world.select(survey, { from, kind, withinM, side, role, owner, model } = {})',
+  { name: 'world.select', sig: 'world.select(survey, { from, kind, withinM, side: name, role: name, owner, model } = {})',
     returns: '{ from, matches, sampleOnly, note }',
     tags: ['neighbours', 'relative', 'ahead', 'left', 'driver', 'candidate', 'survey'],
     summary: 'Search a survey without another game call. from is any surveyed handle (default me); matches exclude that anchor. Optional kind ped/vehicle/object, exact model hash, ledger owner auteur/user/ambient, withinM (3D), side left/right/ahead/behind (half planes in the anchor heading), role driver/driven (both reports agree) or usingVehicle (ped report). Sorted by centre distance, not surface gap. Empty results apply only to the supplied sample. Handles and transforms can go stale.',

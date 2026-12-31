@@ -2,7 +2,7 @@
 // name, so both answer here with the tool's own text. assist.mjs reads the whole reference, this module's entries too, and
 // is loaded when first asked for that reason.
 export const api = [
-  { name: 'help', sig: 'help(goal = "")  |  help({ goal, scope: "supplied", sources })', returns: 'the text of the help tool',
+  { name: 'help', sig: 'help(goal: text = "")  |  help({ goal: text, scope: "supplied", sources: list })', returns: 'the text of the help tool',
     tags: ['help', 'reference', 'which call', 'how do I', 'documentation', 'manual', 'list of calls'],
     summary: 'The help tool, inside a script, with the same answer: a goal in plain words names the calls, records and limits that fit; a name ("prefab.build") prints that entry in full; an area or a namespace ("vehicles", "law") lists its calls; nothing asked lists every call by name. Return it as it is: a text inside an object is cut at 6,000 characters.',
     example: 'return await help("make it rain")' },

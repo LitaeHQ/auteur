@@ -18,7 +18,7 @@ export const api = [
     tags: ['test a mission', 'walk through a mission', 'validate a mission', 'mission branches', 'dry run', 'rehearse a mission'],
     summary: 'Walk through a mission of your own before anybody plays it, without touching the world: every answer of every choice, every way each stage can fail, and the retry after it, with the same rules the game is played by. problems names what is wrong and where. It does not see whether a place can be reached on foot or whether a model exists.',
     example: EXAMPLE },
-  { name: 'mission.status', sig: 'mission.status(name)  |  mission.list()  |  mission.wait(name, { for: "end" | stage id, seconds = 60 })', returns: '{ name, state: "playing" | "waiting" | "passed" | "failed" | "stopped" | "broken", stage, objective, tries, passed: [stage ids], failures: [{ stage, by, text }], choices, reward, cast: { name: Entity }, secondsLeft, seenNow: { name: whether they see the player } }',
+  { name: 'mission.status', sig: 'mission.status(name)  |  mission.list()  |  mission.wait(name, { for: name, seconds = 60 })', returns: '{ name, state: "playing" | "waiting" | "passed" | "failed" | "stopped" | "broken", stage, objective, tries, passed: [stage ids], failures: [{ stage, by, text }], choices, reward, cast: { name: Entity }, secondsLeft, seenNow: { name: whether they see the player } }',
     tags: ['how far is the mission', 'mission progress', 'mission state', 'did the player finish', 'current objective'],
     summary: 'How a mission of your own stands: its stage and objective, how many tries, what was passed, what failed and why, and the people and cars in it as entities. mission.wait waits for its end or for one stage. For the game\'s own story: story.running().',
     example: 'const all = await mission.list(); return all.map(m => [m.name, m.state, m.stage])' },
@@ -201,6 +201,9 @@ export function install(ctx) {
   const looked = async (data, call) => {
     const { plan, problems } = planMission(data);
     const walked = problems.length ? { paths: [], problems: [], loops: [] } : await rehearse(plan);
+    // A model nobody has would only show when the mission starts.
+    for (const [kind, list] of [['ped', data?.people], ['vehicle', data?.cars]]) for (const [who, x] of Object.entries(list && typeof list === 'object' ? list : {}))
+      if (typeof x?.model === 'string') await E.resolve?.(kind, x.model).catch(e => problems.push(`${who}: ${e.message}`));
     return { plan, problems: [...problems, ...walked.problems], paths: walked.paths, ...(walked.cut ? { cut: 'there are more ways through it than were walked' } : {}), call };
   };
   const mission = {
