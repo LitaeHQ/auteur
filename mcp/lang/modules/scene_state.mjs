@@ -41,7 +41,7 @@ export const api = [
       'back touches only what differs, so a small change is quick. asItself: changed and put right, the same handle. madeAnew: gone (deleted, or the game was restarted) and made again, an equal one with the same name but a new handle: use entity("name"). removed: made since then (added: "keep" leaves it; what another client made always stays). ' +
       'left: what is not as it was, and why; state is verified only when everything was read back as it was. cannot: what no call can put back (the dents a car had when it was kept, once it was repaired or made anew). Just before it changes anything, back keeps what stands then as "before the last back", so scene.back("before the last back") undoes it. ' +
       'It is a file: it works in a later session and after a restart of the game. Not put back: dents, blood and marks on the ground, how far they were in a task without a clip (they start it again), traffic and passers-by unless around was given.',
-    example: 'await scene.keep("before the crash"); const [car] = await world.find({ kind: "vehicle", limit: 1 }); if (car) await car.push({ forward: 20 }); await sleep(3000); const r = await scene.back("before the crash"); return [r.state, r.asItself, r.left]',
+    example: 'await scene.keep("before the crash"); const [car] = await world.find({ kind: "vehicle", limit: 1 }); if (car) await car.push({ kmh: 20 }); await sleep(3000); const r = await scene.back("before the crash"); return [r.state, r.asItself, r.left]',
   },
   {
     name: 'scene.changes',

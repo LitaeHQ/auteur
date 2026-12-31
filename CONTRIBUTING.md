@@ -120,6 +120,10 @@ and move a clock on instead of waiting.
 - **The language is the interface.** A new call is a reference entry (signature, summary, example), an
   implementation and a check: in a language module (see "Adding capability"), or in `mcp/lang/api.mjs`,
   `mcp/lang/engine.mjs` and `tools/check/verify.mjs` for the core. `help` and the coverage check are built from the entry.
+- **The signature is what is held against a script.** `mcp/lang/accepts.mjs` reads what every option takes from it, and refuses a
+  wrong value and an option that is not there before the call runs. So write every option, and its kind where the name does not say
+  it: `{ seconds = 5, way = "auto" | "live", grip: number, who: ped, then: calls }`. The words for kinds are at the top of that file.
+  Do not check kinds again in the call: check there what only the call can know. `options-refused.test.mjs` fails for an option without a kind.
 - **Outcomes, not dispatches.** A call verifies what it did where it can, and throws with the reason and what to
   use instead when the game did not go along. `unsupported` is an answer; a call that pretends is a bug.
 - **Engine internals are tied to a game build.** Addresses and first-byte signatures live in

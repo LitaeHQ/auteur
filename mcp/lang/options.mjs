@@ -31,7 +31,7 @@ function parts(text) {
   return out.map(p => p.replace(/\/\*[\s\S]*?\*\//g, '').trim()).filter(Boolean);
 }
 
-const known = new WeakMap(), leading = new WeakMap(), players = new WeakMap(), empty = new WeakSet(), alike = new WeakMap();
+const known = new WeakMap(), leading = new WeakMap(), players = new WeakMap(), empty = new WeakSet(), byDefault = new WeakMap(), alike = new WeakMap();
 // For a function whose own list does not tell: it only passes its arguments on to another (like), or gathers the rest of its
 // options under one name (these are all of them).
 export const optionsLike = (fn, like) => { if (Array.isArray(like)) known.set(fn, [like]); else alike.set(fn, like); return fn; };
@@ -51,6 +51,7 @@ export function optionKeys(fn) {
     if (params !== null && !all.length && !/\barguments\b/.test(text)) empty.add(fn);
     if (number) leading.set(fn, { name: number[1], more: all.length > 1 });
     players.set(fn, all.map(whoIsMe));
+    byDefault.set(fn, all.map(p => (p[0] === '{' ? Object.fromEntries(parts(inside(p, 0) ?? '').map(f => /^(\w+)(?:\s*:\s*\w+)?\s*=\s*([\s\S]+)$/.exec(f)).filter(Boolean).map(m => [m[1], m[2].trim()])) : null)));
     list = all.map(p => {
       if (p[0] !== '{') return null;
       const fields = parts(inside(p, 0) ?? '...');
@@ -68,6 +69,8 @@ export function paramsOf(fn) {
   return arrow >= 0 && (open < 0 || arrow < open) ? text.slice(0, arrow).replace(/^async\s+/, '').trim() : parts(inside(text, open) ?? '...').join(', ').replace(/\s+/g, ' ');
 }
 
+// What each option is when it is left out, as the source writes it: one record per parameter, or null.
+export const optionDefaults = fn => { optionKeys(fn); return byDefault.get(fn) ?? []; };
 // Whether argument i is the number a call starts with (numberFirst reads it).
 export const firstIsNumber = (fn, i) => { optionKeys(fn); return i === 0 && leading.has(fn); };
 // Whether a function takes no arguments at all.
