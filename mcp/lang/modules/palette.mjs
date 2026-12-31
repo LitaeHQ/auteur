@@ -7,7 +7,7 @@ import { colourPlan, describeSwatch, matchShaderLocal, parseColour } from './mat
 export const api = [
   {
     name: 'materials.palette',
-    sig: 'materials.palette([{ target, shader, color }], { controls = [], apply = false } = {})',
+    sig: 'materials.palette([{ target, shader: name | list | number, color }], { controls = [], apply = false } = {})',
     returns: '{ state, ok, edits, controls, isolationConfirmed, visualConfirmed: null, problems, undo, rollback? }',
     required: ['state', 'edits', 'controls', 'visualConfirmed', 'undo'],
     changes: 'only with apply:true: per-instance material overrides and temporary swatch props',

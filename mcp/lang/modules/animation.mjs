@@ -11,7 +11,7 @@ export const api = [{
   name: 'anim.pair',
     knows: [{ name: "handshakes: one height", when: 'handshake',
       say: 'The game\'s handshake is made for two men of one height (cs_cal and cs_brian_heder: verified). A man and a shorter woman do not grip, and the answer is "partial" with the gap: choose the two by height, or say so.' }],
-  sig: 'await anim.pair(a, b, what = "handshake", { spacingM, durationMs, place = true, hold = true, tries = 4, withinM = 0.3, bone = "SKEL_R_Hand", picture = false } = {})',
+    sig: 'await anim.pair(a, b, what: name | object = "handshake", { spacingM, durationMs, place = true, hold = true, tries = 4, withinM = 0.3, bone = "SKEL_R_Hand", picture = false } = {})',
   returns: '{ ok, state: "verified" | "partial" | "failed", reason?, value: { dict, clips: [forA, forB], spacingM, contact: { minM, atMs, heldMs, samples, longestGapMs, everyFrame, clipsApartMs, bodiesM: [atStart, atClosest], palmsM?, palmsOffM?: [along, across, up] }, bodyM, picture?: { handsM, subjects, warning?, error? }, actors, tried: [{ dict, clips, spacingM, state, contact?, reason? }] } }',
   required: ['state', 'value'],
   tags: ['handshake', 'shake hands', 'shaking hands', 'greet', 'greeting', 'hug', 'high five', 'fist bump', 'two peds', 'two people', 'pair', 'paired', 'together', 'duet', 'synced', 'contact', 'touch', 'animation', 'clip'],
@@ -41,7 +41,7 @@ export const api = [{
   example: 'return anim.rehearse({ actors: ["host", "guest"], duration: 3, cues: ["host", "guest"].map(actor => ({ at: 0, actor, dict: "welcome", clip: "wave", checkAt: [0.5, 1] })) })',
 }, {
   name: 'anim.sequence',
-  sig: 'await anim.sequence({ actors, cues: [{ at, actor, dict, clip, checkAt? } | { at, actor, scenario, checkAt? } | { at, checkCamera: true } | { at, run }], duration, timeline? })',
+  sig: 'await anim.sequence({ actors: object | list, cues: [{ at, actor: name, dict, clip, checkAt?: number | [number] } | { at, actor: name, scenario: name, options?: object, checkAt?: number | [number] } | { at, checkCamera: true } | { at, run }], duration, timeline?: object })',
   returns: '{ state, reason?, cues, skipped, cleanup }',
   tags: ['scene', 'animscene', 'direct', 'sequence', 'choreography', 'animation', 'actors', 'cutscene'],
   summary: 'Direct a cast by role. Preview with anim.rehearse. Preload clips, start an optional timeline (no sheet), then run simultaneous cues together. checkAt: one absolute second or an array of seconds checks the exact clip or scenario activity (not scenario identity). checkCamera reads timeline playback and rendering, not framing. JS timing is approximate; inspect kind, index, lateMs and result. A failed check or run(actors) returning false, {ok:false} or a direct negative or inconclusive verdict skips later batches. Report combined checks with a top-level ok. Finally stop the timeline and tasks. Use idle NPCs because stopping scenarios clears ped tasks. Callbacks own their side effects.',

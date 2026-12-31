@@ -112,7 +112,7 @@ export const api = [
     tags: ['face', 'facial', 'smirk', 'wink', 'kiss', 'laugh', 'yawn', 'gasp', 'surprised', 'grin', 'frown', 'tongue out', 'pull a face', 'grimace', 'bark', 'roar', 'face animation', 'react'],
     summary: 'A short expression over the mood: "smile", "smirk", "wink", "laugh", "kiss", "yawn", "surprised", "scream", "tongue out", "raise an eyebrow", ... (anim.faces(words) lists them), or a face clip\'s own name, or { dict, clip } (what anim.load gives for a face of your own). It plays once, and the small looks the game pulls by itself do not end it; { over: true } keeps it from giving way to their speech too. { seconds } repeats it that long. An animal can "bark", "howl", "growl", "roar", "sniff", as its kind has. people.expression(what) does a whole group.',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); return await p.expression("wink")' },
-  { name: 'anim.faces', sig: 'anim.faces(words?, { of } = {})', returns: '{ moods: [name], expressions: [name], clips? }', tags: ['face', 'facial', 'list expressions', 'moods', 'emotions', 'which faces'],
+  { name: 'anim.faces', sig: 'anim.faces(words?, { of: entity | name } = {})', returns: '{ moods: [name], expressions: [name], clips? }', tags: ['face', 'facial', 'list expressions', 'moods', 'emotions', 'which faces'],
     summary: 'Every mood (for ped.mood) and expression (for ped.expression) there is, or those with these words, then with the clips too. of: a ped, for what fits them (an animal\'s own).',
     example: 'return await anim.faces("smile")' },
 ];

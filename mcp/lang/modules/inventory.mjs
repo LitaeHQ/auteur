@@ -36,14 +36,14 @@ export const api = [
     tags: ['ped', 'hold', 'calm', 'freeze', 'task'], changes: 'tasks',
     summary: 'Make a ped stay exactly here and stay calm: blocks ambient reactions, keeps its task, stands still, resists knockdown and (freeze) freezes in place. Read back one frame or more later: eventsBlocked, frozen, still, keepTask and resistKnockdown are all read from the game; what does not read as asked is named in unconfirmed. ped.release() undoes it and reads back unfrozen and eventsUnblocked.',
     example: 'const ped = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); const r = await ped.hold(); log(r.state, r.verification.unconfirmed); return r.value.observed' },
-  { name: 'Ped.behavior', sig: 'ped.behavior({ ability?, movement?, range?, targetLoss? })', returns: '{ ok, state, value: { applied, asked: { range: { number, word } }, observed }, verification: { confirmed, unconfirmed } }',
+  { name: 'Ped.behavior', sig: 'ped.behavior({ ability?: number | name, movement?: number | name, range?: number | name, targetLoss?: number | name })', returns: '{ ok, state, value: { applied, asked: { range: { number, word } }, observed }, verification: { confirmed, unconfirmed } }',
     tags: ['ped', 'combat', 'ai', 'task'], changes: 'tasks',
     summary: 'Set a ped\'s combat style, with the game\'s own words or their numbers. ability: 0 "poor", 1 "average", 2 "professional". movement: 0 "stationary", 1 "defensive", 2 "will advance", 3 "will retreat". range: 0 "near", 1 "medium", 2 "far", 3 "very far". targetLoss: 0 "exit task", 1 "never lose target", 2 "search for target". Anything else is refused. All four are read back from the game; ped.settings() reads ability, range and targetLoss as numbers at any time.',
     example: 'const guard = await spawn.bodyguard(); return await guard.behavior({ movement: "will advance", range: "medium" })' },
   { name: 'Ped.calm',
     knows: [{ name: "shots scare", with: ['Ped.hold', 'world.explode', 'world.fire', 'Ped.shoot', 'Ped.fight'], when: "explode|shoot|burn|attack person|crowd 'keep|'stay|'calm|'ignore|'react|'flinch|'nothing; explode|shoot flee not",
       say: 'Shots, blasts, fire and fights startle everybody near: they run, cower or fight back and drop what they were doing. Who has to go on with it is told before it begins: ped.calm(), spawn.ped(..., { hold: true }) or group.hold().' }],
-    sig: 'ped.calm({ freeze = false, clearTasks? } = {})', returns: '{ ok, state, value: { applied, wasFleeing, tasksCleared, observed }, verification }',
+    sig: 'ped.calm({ freeze = false, clearTasks?: true } = {})', returns: '{ ok, state, value: { applied, wasFleeing, tasksCleared, observed }, verification }',
     tags: ['ped', 'calm', 'flee', 'panic', 'task'], changes: 'tasks',
     summary: 'Keep an AI ped from fleeing or panicking (not the player). Read back: eventsBlocked and notFleeing (and frozen with freeze); keepTask and the flee attributes too; what does not read as asked is named in unconfirmed. A ped already fleeing has its tasks cleared unless clearTasks: false.',
     example: 'const ped = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await ped.calm()' },
@@ -119,6 +119,7 @@ export function install(ctx) {
       ...(v.phases ? { phases: v.phases } : {}),
       ...(v.inventory && v.inventory.removed && v.inventory.removed.length ? { swappedOut: v.inventory.removed.map(h => nameOf(h)), swappedOutKept: (v.inventory.removedStillOwned || []).map(h => nameOf(h)) } : {}), ...(v.equipRequests ? { equipRequests: v.equipRequests } : {}),
     };
+    if (out.swappedOut) ctx.also?.(`${who}.give`, `${out.swappedOut.join(', ')} left the weapon wheel to make room${out.swappedOutKept?.length ? ', and is still owned' : ''}`);
     if (r.verification && r.verification.unconfirmed) out.unconfirmed = r.verification.unconfirmed;
     if (r.warnings && r.warnings.length) out.warnings = r.warnings;
     if (viaItem) out.givenBy = 'ViceHook\'s give, after the game\'s give task added nothing';
