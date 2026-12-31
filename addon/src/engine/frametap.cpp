@@ -214,7 +214,7 @@ void stopTap() {
 
 // The last second: how many frames the game worked out, how many it presented, and how evenly.
 Json paceOf() {
-    const int64_t now = clock100ns(), from = std::max(g_beatsFrom, now - 10000000);
+    const int64_t now = clock100ns(), from = std::max<int64_t>(g_beatsFrom, now - 10000000);
     const std::vector<int64_t> f = g_frameBeats.since(from), p = g_presentBeats.since(from);
     Json v = Json::object().set("seconds", double(now - from) / 1e7).set("frames", double(f.size())).set("presents", double(p.size()));
     if (f.size() < 2) return v;
