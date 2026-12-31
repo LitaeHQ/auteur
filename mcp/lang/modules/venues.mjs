@@ -31,8 +31,6 @@ export const api = [
     example: 'const v = await world.venue("NINE1NINE"); await v.goto(); const f = await v.fill({ count: 6, hour: 23 }); return f.placed.map(p => [p.model, p.doing])' },
 ];
 
-// Never started or filled in: a venue's adult entertainment is left to the game.
-const NOT_OURS = /pole|lap_?dance|strip|sex/i;
 const DEFAULT = ['a_f_x_aa_genpopbasic_mixed_mixed_low_00', 'a_m_x_aa_genpopbasic_mixed_mixed_low_00'];
 
 export function install({ calls, call1, point, me, sleep, GtaError, Entity, round, globals }) {
@@ -103,7 +101,7 @@ export function install({ calls, call1, point, me, sleep, GtaError, Entity, roun
     // One person fills one place, also when named twice; a model is a kind of person, and there can be more of those.
     const line = given?.filter((c, i) => !(c instanceof Entity) || given.findIndex(o => o instanceof Entity && String(o.handle) === String(c.handle)) === i), kinds = line?.filter(c => !(c instanceof Entity));
     let turn = 0;
-    const spots = all.filter(s => !NOT_OURS.test(s.doing)), placed = [], failed = [], taken = [];
+    const spots = all, placed = [], failed = [], taken = [];
     const there = (await globals.world.activity(venue.pos, { radius: venue.reach })).people, live = there.map(p => p.at).filter(Boolean);
     // The files name who may use a spot by ids of the game's population, which spawning does not take (0x321ED9A2 at a diner's
     // counter was refused). So: the kinds of people the game has put here itself, else passers-by.
