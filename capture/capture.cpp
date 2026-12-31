@@ -15,6 +15,7 @@
 // filmStart, filmStatus, filmStop, filmVideo, filmCompare, filmJumps, filmPops, filmTints, filmBlend (film.inl). Times are milliseconds
 // of QueryPerformanceCounter (clockMs), the clock Node's process.hrtime also reads.
 #include "common.h"
+#include "cut.h"
 #include "grab.h"
 #include "hudtext.h"
 #include "media.h"
@@ -1056,7 +1057,8 @@ static void handle(std::string line) {
     CoUninitialize();
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "cut")) return cutMain();  // a process of its own that makes one film (cut.cpp)
     // Above normal: a picture asked for while the machine is busy (the game itself) is still taken on time.
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // physical pixels everywhere
