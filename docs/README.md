@@ -198,6 +198,7 @@ Plan a set or a moving prop before building it.
 - [Find the rooms and usable openings in a fictional set](room-map.md)
 - [Fit a level fictional set to uneven supplied ground](ground-fit.md)
 - [Terrain Mesh: export a checked adaptive terrain OBJ](terrain-mesh.md)
+- [Which way a thing faces](fronts.md)
 - [Surface Board: lay out props on a checked irregular plane](surface-board.md)
 - [Carry a virtual finish across a folded set](surface-inlay.md)
 - [Build a draft set from matching sockets](socket-kits.md)
