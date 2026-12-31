@@ -170,6 +170,8 @@ function rankAll(goal, extra) {
   const list = byWords(goal, extra);
   return asksPlanning(goal) ? list : byIdeas(goal, list, extra);
 }
+// What looks at a thing changes nothing on it: the camera going round a statue does not make the statue spin.
+const SEES = /^(?:cam|film|capture|shot|controller)\b/;
 // What a step of a request says, beside every way of asking for a call: how alike the two are, 0 to 1 and a little over.
 function alike(step) {
   let v = ideas(step);
@@ -195,6 +197,8 @@ function alike(step) {
     if (p.on && !driven && about && !self && !v.has(p.on) && !p.v.has(v.type)) s *= 0.85;
     // "The dog" is there already, "a dog" has to be made; and who does a thing that nobody is named for is the player.
     if (p.fresh && p.spawns && v.types.length && !fresh && !spawns) s *= 0.85;
+    // "Make a table smaller" is about its size: a way of asking that only shares the table is not about that.
+    if (v.changes && (!v.changes.some(k => p.v.has(k)) || SEES.test(p.a.name))) s *= 0.7;
     if (p.ped && !rides && !person && !v.question && v.type) s *= 0.93;
     if (fresh && spawns && p.fresh && p.spawns) s *= 1.1;  // "a fast car" is wanted, not a car made faster
     if (v.question && p.makes) s *= 0.75;  // "does the game have a tank" makes none
@@ -204,7 +208,7 @@ function alike(step) {
     const had = best.get(p.a);
     if (!had) best.set(p.a, [s, 0, p]); else if (s > had[0]) { had[1] = had[0]; had[0] = s; had[2] = p; } else if (s > had[1]) had[1] = s;
   }
-  return new Map([...best].map(([a, [x, y, p]]) => [a, { near: (x + 0.12 * y) * index.calls.get(a), text: p.text }]));
+  return new Map([...best].map(([a, [x, y, p]]) => [a, { near: (x + 0.12 * y) * index.calls.get(a), text: p.text, beside: !!v.changes && !v.changes.some(k => p.v.has(k)) }]));
 }
 // What stands at the head of a step and is not there yet has to be made first: "a red car drives up", "two men get out".
 const MADE = { vehicle: () => 'spawn.vehicle', person: many => (many ? 'spawn.peds' : 'spawn.ped'), thing: () => 'spawn.model' };
@@ -215,8 +219,9 @@ const HEAD = /^(?:please |have |let |make |spawn |create |add |and |there is |th
 function scored(step, list) {
   const near = alike(step), words = new Map(list.map(x => [x.a, x])), all = new Set([...near.keys(), ...list.filter(x => x.core && !x.behind).map(x => x.a)]);
   return [...all].map(a => {
-    const n = near.get(a)?.near || 0, lex = Math.min(45, words.get(a)?.score || 0);
-    return { a, near: n, phrase: near.get(a)?.text, lex, s: 34 * n + 0.4 * lex };
+    const n = near.get(a)?.near || 0, lex = Math.min(45, words.get(a)?.score || 0) * (near.get(a)?.beside ? 0.7 : 1);
+    // To make one first is the way there, and what changes it the answer (the script makes it for that call).
+    return { a, near: n, phrase: near.get(a)?.text, lex, s: (34 * n + 0.4 * lex) * (near.get(a)?.beside && a.name.startsWith('spawn.') ? 0.85 : 1) };
   }).sort((x, y) => y.s - x.s || index.nth.get(x.a) - index.nth.get(y.a));
 }
 // Why a request gets the calls it gets: for whoever changes the phrases (tools/check/check-player-asks.mjs --why "...").

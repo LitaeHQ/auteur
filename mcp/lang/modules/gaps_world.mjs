@@ -14,7 +14,7 @@ export const api = [
     tags: ['when is sunset', 'when is sunrise', 'what time does the sun set', 'how long until dark', 'golden hour', 'when does it get dark'],
     summary: 'When the sun rises and sets today in the game\'s own time, and whether it is up now. For a sunset scene: game.setClock to a little before sunset, then game.daySpeed({ stopped: true }).',
     example: 'return await game.sun()' },
-  { name: 'world.wind', sig: 'world.wind({ atLeastKmh, toward } | "normal")  |  world.wind()', returns: '{ kmh, atLeastKmh, toward?, state, reason? }', changes: 'wind',
+  { name: 'world.wind', sig: 'world.wind({ atLeastKmh, toward: degrees } | "normal")  |  world.wind()', returns: '{ kmh, atLeastKmh, toward?, state, reason? }', changes: 'wind',
     tags: ['wind', 'windy', 'make it windy', 'stronger wind', 'no wind', 'storm wind', 'blow', 'breeze', 'gust'],
     summary: 'How hard the wind blows at the least, and where to. atLeastKmh: 1 to 43; the game takes the stronger of this and what the weather brings, so it can be made windier, never calmer: for still air choose a calm weather (game.weather("CLEAR")). toward: the heading in degrees it blows to. "normal" gives both back to the weather. kmh is the wind that blows now. What is set is read back at once, but the wind follows slowly: it went from 3.8 to 4.7 km/h in 15 seconds when it was tried, so set it well before a scene. For a gale right away: game.weather("HURRICANE").',
     example: 'const r = await world.wind({ atLeastKmh: 40, toward: 90 }); await sleep(1500); await world.wind("normal"); return r' },
@@ -32,7 +32,7 @@ export const api = [
     example: 'return await game.forecast({ hours: 12 })' },
   { name: 'game.save', sig: 'game.save()', returns: '{ asked, saving, state, reason? }', changes: 'the save file',
     tags: ['save the game', 'save my game', 'save my progress', 'autosave', 'autosave now', 'save now', 'quick save'],
-    summary: 'Asks the game for its own autosave, as it makes them after a mission, and says whether it was taken up. It goes to the autosave slot and replaces what is there: use it only when the user asks to save. No call picks one of the other slots: that is the pause menu. Where story.holdSaves holds, no save is made. For trying something out and going back: game.snapshot().',
+    summary: 'Asks the game for its own autosave, as it makes them after a mission, and says whether it was taken up. It goes to the autosave slot and replaces what is there: use it only when the user asks to save. No call picks one of the other slots: that is the pause menu. While story.holdSaves holds the saves it asks for nothing and says so. For trying something out and going back: game.snapshot().',
     example: 'const r = await game.save(); return r' },
 ];
 
@@ -67,10 +67,13 @@ export function install(ctx) {
       return { now: time(await minutes()), rainNow: round(now, 2), next: wet ? { inHours: wet.inHours, at: time(await minutes() + wet.inHours * 60) } : null, hours: list };
     },
     async save() {
+      // A save asked for while they are held is not made now: the answer says what has to go first.
+      const held = await op('saves.hold', {}).catch(() => null);
+      if (held?.savesHeld) return { asked: false, saving: false, state: 'failed', reason: held.storyChanged ? 'the saves are held for a changed story: story.holdSaves(0, { keepStory: true }) lets it into the save, when the user wants that' : held.heldForPhone && !held.savesHeldForS ? `the saves are held: ${held.heldForPhone}. phone.clear() and phone.hangUp() put the phone back and end that` : `the saves are held for another ${held.savesHeldForS} s: story.holdSaves(0, { everyone: true }) ends that` };
       const asked = !!await call1('_REQUEST_AUTO_SAVE');
       let saving = false;
       for (let i = 0; i < 15 && !saving; i++) { saving = !!await call1('_IS_AUTO_SAVE_PENDING'); if (!saving) await sleep(100); }
-      return { asked, saving, state: asked && saving ? 'verified' : asked ? 'dispatched' : 'failed', ...(asked ? {} : { reason: 'the game takes no save now (a mission, a cutscene, or saves are held: story.holdSaves)' }) };
+      return { asked, saving, state: asked && saving ? 'verified' : asked ? 'dispatched' : 'failed', ...(asked ? {} : { reason: 'the game takes no save now (a mission or a cutscene)' }) };
     },
   };
   const world = {

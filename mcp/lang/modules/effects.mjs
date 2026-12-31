@@ -4,13 +4,17 @@
 // (mcp/knowledge/effects.mjs). They are pictures in the air: nothing burns, breaks or is hurt. For what does, there is
 // world.fire and world.explode.
 import { effectOf, effects, findEffects, EFFECT_WORDS } from '../../knowledge/effects.mjs';
+import { nearestOf } from '../options.mjs';
 import { joaat } from '../../natives.mjs';
 import { oneOrAll, noLostOptions } from '../given.mjs';
 import { parseColour } from './materials.mjs';
 
 const WORDS = Object.keys(EFFECT_WORDS);
 export const api = [
-  { name: 'fx.play', sig: 'fx.play(effect, { at, on, bone, offset, scale = 1, seconds = 6, every, colour, alpha, rot } = {})', in: ['game'], required: ['state'], changes: 'the air, until the effect is over',
+  { name: 'fx.play',
+    knows: [{ name: "thin effects vanish at dusk",
+      say: 'Thin effects need light behind the eye of the camera: falling banknotes are small by day and not to be seen at dusk.' }],
+    sig: 'fx.play(effect, { at, on: entity, bone, offset, scale = 1, seconds = 6, every, colour, alpha, rot } = {})', in: ['game'], required: ['state'], changes: 'the air, until the effect is over',
     returns: '{ fx, effect, kind: "lasting" | "burst", at | entity, seconds, playing, state }',
     tags: ['effect', 'effects', 'particles', 'particle effect', 'ptfx', 'vfx', 'special effects', 'fx', 'smoke', 'sparks', 'steam', 'fog machine', 'fireworks', 'confetti', 'money rain', 'make it rain money', 'dust', 'splash', 'blood splatter', 'portal', 'magic', 'explosion without damage', 'embers', 'snow', 'leaves', 'butterflies', 'fireflies', 'smoking', 'flames'],
     summary: 'Play one of the game\'s 2,800 particle effects in the air: they are only pictures, nothing burns or is hurt (for that: world.fire, world.explode). effect: a word (' + WORDS.filter(w => !/ /.test(w)).join(', ') + ', "black smoke", "poison gas", "fog machine", "firework fountain", "cash burst", "big explosion"...), or a name from fx.list. at: a point or entity (4 m ahead of the player); or on: an entity it stays with, at a bone ("Head") or offset [right, forward, up]. It plays for seconds, then ends (seconds: 0 goes on until fx.stop). A "burst" is over by itself: it comes again every so often until seconds are over (every: 1; once with seconds: 0), and the game does not say whether it was made, so its state is "dispatched": look with shot(). colour tints some of them.',
@@ -29,9 +33,10 @@ export function install(ctx) {
     const e = effectOf(effect);
     if (!e) {
       const near = findEffects(effect, { max: 3 }).map(x => x.name);
-      throw new GtaError(`fx.play: no effect fits "${effect}". ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/data/extract-assets.mjs effects.'}`);
+      throw new GtaError(`fx.play: no effect fits "${effect}".${nearestOf(effect, WORDS)} ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/data/extract-assets.mjs effects.'}`);
     }
     noLostOptions(arguments[1], ['at', 'on'], 'fx.play', GtaError);
+    if (on === undefined && (bone !== undefined || offset !== undefined)) throw new GtaError(`fx.play: ${bone !== undefined ? 'bone' : 'offset'} goes with on: the entity it belongs to.`);
     if (at !== undefined && on !== undefined) throw new GtaError('fx.play: give at (it stays there) or on (it goes with the entity), not both.');
     if (seconds !== undefined && !(seconds >= 0 && seconds <= 3600)) throw new GtaError('fx.play: seconds is 0 to 3600 (0: until fx.stop).');
     if (!(scale > 0 && scale <= 50)) throw new GtaError('fx.play: scale is more than 0, at most 50.');

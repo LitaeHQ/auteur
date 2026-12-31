@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bc7, brightness, colourOf, half, levels, middleOf, readPng, recolour, toByte, toLight } from '../../mcp/lang/own_texture.mjs';
 import { masks, MOST_GAIN, shownOf, underTint, workOut } from '../../mcp/lang/shown_colour.mjs';
-import { pointsOn, readSurface, tintShares } from '../../mcp/lang/model_surface.mjs';
+import { eachTriangle, pointsOn, readSurface, secondPart, tintShares } from '../../mcp/lang/model_surface.mjs';
 import { GAME, VICERPF, VICERPF_VERSION } from '../vicerpf-client.mjs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -100,7 +100,18 @@ test('a sign made of tints keeps its symbol: the plate gets the colour, the symb
 test('the tints of a road sign are read from the model of the game', { skip: !(GAME && VICERPF_VERSION) && 'needs vicerpf and the game\'s own files' }, () => {
   const file = 'levels.rpf/levels/americas/props/signs/am_signs_roadside.rpf/prop_am_sign_leftturnfork_01a.zft', surface = readSurface(execFileSync(VICERPF, ['cat', path.join(GAME, file)], { maxBuffer: 1 << 28 }));
   const plate = surface.find(m => m.palette && tintShares(m).size > 3), shares = [...tintShares(plate)], hex = i => plate.palette.points[i].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
-  assert.equal(hex(shares[0][0]), 'ffcd00', 'most of it is the yellow plate'); assert.equal(hex(shares[1][0]), '373737', 'then its dark symbol'); assert.ok(shares[0][1] > 0.4 && shares[1][1] > 0.15);
+  assert.equal(hex(shares[0][0]), 'ffcd00', 'most of it is the yellow plate'); const symbol = shares.find(([t]) => hex(t) === '373737');
+  assert.ok(shares[0][1] > 0.35 && shares[0][1] < 0.45 && symbol[1] > 0.1 && symbol[1] < 0.17, 'the back of the plate and its post are larger than the dark symbol on it');
+});
+test('the corners of a model lie where the game says its box is', { skip: !(GAME && VICERPF_VERSION) && 'needs vicerpf and the game\'s own files' }, () => {
+  // One of each way the axes are packed, one with pictures before its meshes and one whose meshes carry marks in their counts. The boxes are those of the archetypes.
+  const boxes = { 'furniture/am_chairs.rpf/prop_am_chair_plastic_04a.zft': [-0.272, -0.26, 0, 0.272, 0.309, 0.83], 'electronics/am_electronics.rpf/prop_am_tv_02a.zft': [-0.394, -0.074, 0, 0.394, 0.111, 0.534],
+    'interiors/am_medical.rpf/prop_am_storage_medical_01a.zft': [-0.228, -0.165, 0, 0.266, 0.165, 0.274], 'vehicles_static/am_scrap.rpf/prop_am_wreck_pickup_ganado_01a.zft': [-0.999, -2.831, -0.127, 0.999, 2.459, 0.944] };
+  for (const [file, box] of Object.entries(boxes)) {
+    const body = execFileSync(VICERPF, ['cat', path.join(GAME, 'levels.rpf/levels/americas/props/' + file)], { maxBuffer: 1 << 28 }), lo = [9, 9, 9], hi = [-9, -9, -9];
+    eachTriangle(body, secondPart(body), (_, T) => { for (const p of T) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); } });
+    assert.ok([...lo, ...hi].every((v, k) => Math.abs(v - box[k]) < 0.01), `${file}: ${[...lo, ...hi].map(v => v.toFixed(3))}`);
+  }
 });
 test('only the part of a picture that is on the thing counts', () => {
   // The left half is brown and on the thing, the right half white and on another.

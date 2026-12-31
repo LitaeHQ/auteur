@@ -16,7 +16,8 @@ import { sceneRoutes, routeLines, commandEntry } from '../lang/scene-routes.mjs'
 import { asksPlanning, planningFor, rankApi, rankedSteps, stem as apiStem, stepsIn } from './api_search.mjs';
 import { typeOf } from '../lang/recipe/read.mjs';
 import { writeScript } from '../lang/recipe/index.mjs';
-import { ruleOf, useCatalogue } from './everyday.mjs';
+import { ruleOf, useCatalogue, isWish } from './everyday.mjs';
+import { factsFor, named as behaviorNames, told } from './behavior.mjs';
 import { cannot } from './cannot.mjs';
 import { keep, keptOf, prepare } from './kept.mjs';
 import { absent } from './absent.mjs';
@@ -108,6 +109,10 @@ export function get(kind, id) {
   const rows = groups[singular(kind)] ?? [];
   return rows.find(r => String(r.id).toLowerCase() === key) ?? rows.find(r => [r.key, r.hash, r.name, r.model, r.gameName].some(v => typeof v === 'string' && v.toLowerCase() === key)) ?? null;
 }
+
+// Every name the records of a kind go by: what a misspelt one is held against.
+export const isKind = k => KINDS.includes(singular(k));
+export const namesOf = kind => (groups[singular(kind)] ?? []).flatMap(r => [r.name, r.model, r.key, r.gameName, ...(r.aliases ?? []), /^0x/i.test(r.id) ? null : r.id].filter(v => typeof v === 'string' && !/^0x/i.test(v)));
 
 // ---- search ---------------------------------------------------------------------------------------------------
 const cache = new WeakMap();
@@ -265,6 +270,7 @@ function nativeHits(q, limit) {
 // With no explicit family, equally ranked related methods should not fill
 // every result slot. Diversify ties only: no weaker category outranks a
 // stronger result, and a named family keeps its normal method order.
+const CLEAR = 24;  // a call that fits a wish at least this well (rankApi) is an answer to it
 function rankApiTies(rows,q) {
   if(rows.some(h=>completeApiFamily(apiFamily(h.name),q)))return rows;
   const result=[];
@@ -346,6 +352,11 @@ export function search(query, { kinds: only, limit = 10, game = 'VI', relax = fa
     for (const h of by.values()) results.push({ ...h, partial: true, matched: h.words, score: Math.round(h.score * 0.5) + h.words.length * 30, words: undefined });
   }
   if (relax && selected.includes('ped')) results.push(...lookHits(query, only !== undefined, limit));
+  // A wish ("make a chair bigger") is no name of anything: the calls that do it stand before pages that have its words somewhere in their text.
+  if (relax && !only && pages && ws.length > 2 && isWish(query)) for (const x of rankApi(query, { limit: 3, min: CLEAR })) {
+    const r = x.core && !x.behind && groups.api.find(a => a.id === x.a.name), had = r && results.find(h => h.kind === 'api' && h.id === r.id), s = Math.round(100 + Math.min(14, x.score / 4));
+    if (had) { if (had.score < s) Object.assign(had, { score: s, partial: undefined }); } else if (r) results.push(hit(r, s));
+  }
   const ranked=results.sort((a,b)=>b.score-a.score);
   if(!apiOnly)return ranked.slice(0,limit);
   // Exact and whole-phrase matches first; a request in ordinary words is answered by the calls whose words fit it.
@@ -493,6 +504,7 @@ export function select(kind, { where = {}, near, within, sort, limit, source, gr
     rows = rows.filter(r => r[key] != null).sort((a, b) => (sort.startsWith('-') ? -1 : 1) * (typeof a[key] === 'number' ? a[key] - b[key] : String(a[key]).localeCompare(String(b[key]))));
   }
   if (group) {
+    if (rows.length && rows.every(r => r[group] == null)) throw new Error(`facts.count: no ${kind} has a field "${group}". They have ${[...new Set(rows.slice(0, 50).flatMap(r => Object.keys(r)))].slice(0, 30).join(', ')}.`);
     const counts = new Map();
     for (const r of rows) for (const v of [].concat(r[group] ?? '(none)')) {
       const key = String(v);
@@ -1188,6 +1200,13 @@ export function orient(asked, { limit = 6, now, near, scripts } = {}) {
   if (entries.length) { /* the calls speak for themselves: told that nothing matched, agents search on */ } else if (!found && !acts && !routed) put('none', 'No direct catalog or script match for those words.' + (/[^\x00-\u024f\u2000-\u2bff\ufe0f\u{1f000}-\u{1ffff}]/u.test(goal) ? ' help reads English: ask again with the request translated.' : '') + ' That means "not indexed under these words", not "not in the game": try other words with facts.find(), native.find() or wiki.search().');
   else if (!found) put('none', 'No catalog record matched the remaining words: the plan above is what the language offers for it; facts.find() / scripts.search() look further.');
 
+  // How the game behaves by itself, before the script and the calls: read after them it comes too late.
+  const behaves = question || asksPlanning(goal) || !entries.length ? null : factsFor(goal, script ? its : entries.slice(0, 2));
+  if (behaves?.length) {
+    const at = sections.findIndex(x => ['script', 'plan', 'calls'].includes(x.key));
+    sections.splice(at < 0 ? sections.length : at, 0, { key: 'behavior', text: told(behaves), whole: true });
+  }
+
   // Assemble within the limit: parts in order while they fit; a part that does not fit whole is cut at a word.
   const out = [];
   let used = now ? now.length + 1 : 0;
@@ -1205,5 +1224,6 @@ export function orient(asked, { limit = 6, now, near, scripts } = {}) {
   if (!sure) out.push(allNames(entries));
   // Agents sent two to four lookups side by side for what this leaves open: names to help, things to find.
   if (entries.length && !question && !(script && !script.open.length && !script.unsure.length)) out.push('If a call or a thing is still missing, one lookup answers all of it, names before the semicolon, words to search for after it: help("Name.one, Name.two; a thing; words for a native").');
+  if (behaves) out.push(behaviorNames(behaves));
   return { text: out.join('\n'), sure: !!sure };
 }

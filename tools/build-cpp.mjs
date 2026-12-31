@@ -51,6 +51,12 @@ export function objectKey(source, { folders, flags, compiler }) {
 
 // The compiler that a build would use: its file as it is now, and the version of the Windows SDK beside it.
 export function compilerId(cl, sdk) { const s = fs.statSync(cl); return `${cl.toLowerCase()} ${s.size} ${s.mtimeMs} ${sdk}`; }
+const inUse = f => { try { fs.closeSync(fs.openSync(f, 'r+')); return false; } catch (e) { return e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES'; } };
+export function aside(file) {
+  const dir = path.dirname(file), old = `${path.basename(file)}.old-`;
+  for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (n.startsWith(old)) try { fs.rmSync(path.join(dir, n)); } catch { /* that one runs still */ }
+  if (fs.existsSync(file) && inUse(file)) fs.renameSync(file, path.join(dir, old + Date.now()));
+}
 const findCl = () => (process.env.PATH ?? process.env.Path ?? '').split(';').map(d => path.join(d, 'cl.exe')).find(f => fs.existsSync(f));
 
 // The shared folder. A write goes under another name first, so nobody ever copies half an object.
@@ -97,7 +103,7 @@ export const PROJECTS = {
     return {
       dir, out, folders: [dir], also: ['build.bat'], flags,
       programs: [
-        { file: 'auteur-capture.exe', flags: ['/std:c++20', '/permissive-'], sources: ['capture', 'grab', 'tap', 'hudtext', 'soundtap', 'media', 'common'].map(n => n + '.cpp'),
+        { file: 'auteur-capture.exe', flags: ['/std:c++20', '/permissive-'], sources: ['capture', 'grab', 'tap', 'hudtext', 'soundtap', 'media', 'cut', 'common'].map(n => n + '.cpp'),
           link: ['/SUBSYSTEM:CONSOLE', ...'d3d11 dxgi d2d1 dwrite dwmapi user32 gdi32 ole32 oleaut32 windowscodecs runtimeobject mfplat mfreadwrite mfuuid mf mmdevapi propsys winmm'.split(' ').map(l => l + '.lib')] },
         { file: 'auteur-testwin.exe', flags: ['/std:c++17'], sources: ['testwin.cpp'], link: ['/SUBSYSTEM:CONSOLE', 'user32.lib', 'gdi32.lib', 'winmm.lib'] },
       ],
@@ -139,6 +145,8 @@ function build(p) {
     const mine = compile.filter(o => o.program === g.file); if (!mine.length) continue;
     const code = run(cl, ['/nologo', ...p.flags, ...(g.flags ?? []), ...(stamp ? [stamp] : []), `/Fo${p.out}\\`, ...mine.map(o => o.source.replaceAll('/', '\\'))]); if (code) return code;
   }
+  // A program that runs cannot be written over, but it can be moved: whoever uses it goes on with the old one.
+  for (const g of p.programs) aside(path.join(p.out, g.file));
   for (const g of p.programs) { const code = run(path.join(path.dirname(cl), 'link.exe'), ['/NOLOGO', `/OUT:${path.join(p.out, g.file)}`, ...objects.filter(o => o.program === g.file).map(o => o.obj), ...g.link]); if (code) return code; }
   // A source that was saved while the compiler ran is not what its hash says: such an object is not kept, and the next build looks again.
   const after = plan(p, compiler), steady = new Set(after.objects.filter((o, i) => o.key === objects[i]?.key).map(o => o.source));

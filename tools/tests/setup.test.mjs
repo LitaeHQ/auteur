@@ -63,7 +63,7 @@ test('saved: start, wishes and short notes in full, long ones by title', async (
   await S.saveNote({ title: 'Graphics presets', text: 'Low, Medium, High' });
   await S.saveNote({ title: 'All settings', text: 'long '.repeat(200) });
   const text = S.guide();
-  for (const part of ['Saved setup "Mine"', 'Press Play', 'The user wants: Windowed', 'Version: 1.0', 'Low, Medium, High', 'More notes: "All settings"', 'your own tools']) assert.ok(text.includes(part), part);
+  for (const part of ['saved setup "Mine"', 'Press Play', 'The user wants: Windowed', 'Version: 1.0', 'Low, Medium, High', 'More notes: "All settings"', 'your own tools']) assert.ok(text.includes(part), part);
   assert.ok(!text.includes('long long') && !text.includes('outdated'));
   assert.deepEqual(S.findNotes('graphics ultra').map(x => x.title), []);
   assert.deepEqual(S.findNotes('which graphics preset is there').map(x => x.title), ['Graphics presets']);
@@ -142,13 +142,13 @@ test('told in full once, then in a line; in full again when it changed, a game a
   assert.ok(full.includes('\n'));
   assert.doesNotMatch(S.closedText(2000), /\n/);
   await S.saveSetup({ name: 'A', location: dir, start: 'press Play' });
-  assert.match(S.closedText(3000), /Saved setup "A"/);
-  assert.match(S.closedText(4000), /^No game is running\. Start it as saved: press Play \(setup\.get\(\) has the rest\)\.$/);
+  assert.match(S.closedText(3000), /saved setup "A"/);
+  assert.match(S.closedText(4000), /^No game is running\. The user starts theirs like this \(ask before you do\): press Play \(setup\.get\(\) has the rest\)\.$/);
   assert.match(S.closedText(4500, true), /^Saved setup "A"/);
   for (const text of [S.guide(S.known(), true), S.closedText(4600, true)]) assert.doesNotMatch(text, /No game is running|Start the game/);
   S.gameAnswered();
-  assert.match(S.closedText(5000), /Saved setup "A"/);
-  assert.match(S.closedText(5000 + 600001), /Saved setup "A"/);
+  assert.match(S.closedText(5000), /saved setup "A"/);
+  assert.match(S.closedText(5000 + 600001), /saved setup "A"/);
 });
 
 test('the reason: a game that is still starting is not started twice, a missing addon is named', () => {
@@ -234,7 +234,7 @@ test('follow: a later session starts the game as saved, and wrong values are ref
   await session(async a => {
     await a.run(`await setup.save({ name: "A", location: ${JSON.stringify(dir)}, start: "press Play" }); await setup.prefer({ window: "windowed", sound: "silent", show: "video" })`);
     assert.match(await a.run('await setup.prefer({ sound: "loud" })'), /sound is "on" \| "silent"/);
-    assert.match(await a.run('await setup.prefer({ colour: 1 })'), /there is no "colour"/);
+    assert.match(await a.run('await setup.prefer({ colour: 1 })'), /no option "colour"/);
     assert.match(await a.run('await setup.save({ preferences: { sound: "silent" } })'), /setup\.prefer/);
   });
   await session(async (a, told) => {
@@ -291,7 +291,7 @@ test('the whole way, as a new agent goes it through the server', async () => {
   const ask = async (tool, args) => { const out = await a.call(tool, args); say(tool, JSON.stringify(args || {}) + '\n' + out); return out; };
   try {
     const told = (await a.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })).instructions;
-    assert.match(told, /With no game running, status says how this user starts it/);
+    assert.match(told, /With no game running, status says how to start one: Auteur's own, or the user's if they mean theirs/);
     const first = await run('return await me.pos()');
     assert.match(first, /game is not running.*no setup is saved.*await setup\.save\(/s);
     const second = await run('return await me.pos()');
@@ -303,9 +303,9 @@ test('the whole way, as a new agent goes it through the server', async () => {
   say('---', 'a new session');
   a = agent();
   try {
-    assert.match(await ask('status'), /not reachable.*Saved setup "Example launcher".*press Play.*Windowed, medium.*Low, Medium, High/s);
-    assert.match(await ask('help', { goal: 'graphics presets' }), /Noted earlier about it:\n"Graphics presets".*Start it as saved: Run start-game/s);
-    assert.match(await ask('help', { goal: 'start the game' }), /press Play.*Start the game with your own tools/s);
+    assert.match(await ask('status'), /not reachable.*saved setup "Example launcher".*press Play.*Windowed, medium.*Low, Medium, High/s);
+    assert.match(await ask('help', { goal: 'graphics presets' }), /Noted earlier about it:\n"Graphics presets".*The user starts theirs like this.*Run start-game/s);
+    assert.match(await ask('help', { goal: 'start the game' }), /Ask the user before you start theirs.*press Play.*Start the game with your own tools/s);
     fs.writeFileSync(path.join(dir, 'launcher', 'start-game.exe'), 'v2');
     assert.match(await ask('help', { goal: 'launcher settings' }), /may be outdated: check it again/);
     assert.match(await ask('capabilities'), /"reachable": false/);

@@ -120,6 +120,10 @@ and move a clock on instead of waiting.
 - **The language is the interface.** A new call is a reference entry (signature, summary, example), an
   implementation and a check: in a language module (see "Adding capability"), or in `mcp/lang/api.mjs`,
   `mcp/lang/engine.mjs` and `tools/check/verify.mjs` for the core. `help` and the coverage check are built from the entry.
+- **The signature is what is held against a script.** `mcp/lang/accepts.mjs` reads what every option takes from it, and refuses a
+  wrong value and an option that is not there before the call runs. So write every option, and its kind where the name does not say
+  it: `{ seconds = 5, way = "auto" | "live", grip: number, who: ped, then: calls }`. The words for kinds are at the top of that file.
+  Do not check kinds again in the call: check there what only the call can know. `options-refused.test.mjs` fails for an option without a kind.
 - **Outcomes, not dispatches.** A call verifies what it did where it can, and throws with the reason and what to
   use instead when the game did not go along. `unsupported` is an answer; a call that pretends is a bug.
 - **Engine internals are tied to a game build.** Addresses and first-byte signatures live in
@@ -145,6 +149,10 @@ New capability is added in new files. Three extension points keep it out of the 
 | A call of the language | a new `.mjs` in `mcp/lang/modules/` | Export `api` (reference entries; one with the name of an existing entry replaces it), `install(ctx)` (new globals, or members added to or replacing those of a namespace or entity class) and `checks` (scripts for `tools/check/verify.mjs`, with `in: ['sim']` or `in: ['game']` where they can only run there, and `changes: true` when they move or spawn things). `mcp/lang/modules.mjs` describes `ctx`. |
 | A native or behaviour of the simulator | a new `.inc` in `tools/sim/ext/` | `SIM_NATIVE(NAME) { ... }` and `SIM_FRAME(name) { ... }` (see `sim.cpp`). `gen.mjs` picks the names up. |
 
+`help` finds a new call, a shorter way of one and the methods of what it gives back by their names without anything written for it:
+`mcp/lang/callables.mjs` reads them from the program. It follows plain `return { stop, pause() {} }`, variables, helpers and classes, and
+not members put together under computed names. What a call does is found by its tags and the first sentence of its text.
+
 Rules that go with them:
 
 - A native id used by a module is declared in that module's file as
@@ -159,6 +167,10 @@ Rules that go with them:
 - An answer says what limited it: a radius or count that was clamped, a fallback that was taken, entities left out.
 - Angles are degrees and distances metres at every boundary an agent sees; the conversion to what a native wants
   happens once, beside the call. Say the unit, the axis order and the frame of reference in the reference entry.
+- **What the game does by itself is a fact of its own.** People swerve round each other, a driver's hands stay on the wheel: such a
+  thing goes into `knows` of the reference entry it touches most, once, with what to do about it, and only when it was seen in the
+  game. `help` tells it in full where its `when` fits a request and names it at the end of every other answer
+  (`mcp/knowledge/behavior.mjs`). `node tools/check/check-behavior.mjs --all` counts how often that works.
 - Set `AUTEUR_SLOT` to build and test beside other work: `addon\build.bat` then writes `addon\build-<slot>`,
   `tools\sim\build.bat` writes `build\sim-<slot>`, and the simulator session uses its own pipe.
 - A build compiles only what changed, by content, and shares objects between worktrees (`tools/build-cpp.mjs`, needs Node.js).

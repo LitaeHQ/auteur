@@ -1679,7 +1679,7 @@ Json opHookEvents(const Json& req, int connId, uint64_t connGen, std::string& er
     std::unordered_set<uint64_t> own;
     if (!name.empty()) {
         watch = findWatch(name);
-        if (!watch) { err = "hook.events: no watch is named \"" + name + "\" (hook.list has the names)"; return {}; }
+        if (!watch) { err = "hook.events: no watch is named \"" + name + "\" (" + runningWatches() + "; hook.list has those that ended too)"; return {}; }
         if (!watch->all) for (const auto& n : watch->natives) own.insert(n.id);
     }
 

@@ -12,7 +12,7 @@ import { filmOf } from './film.mjs';
 import { doesHarm, ordered } from './harm.mjs';
 import { READS } from './reads.mjs';
 import { missionOf, performanceOf } from './whole.mjs';
-import { SPEAKS, WRITERS } from './writers.mjs';
+import { SPEAKS, TURNED, WRITERS } from './writers.mjs';
 
 // Over the lists of tools/check a call without a writer that scores less than this is the wrong one every second time.
 const SURE = 45;
@@ -147,6 +147,7 @@ export function writeScript(goal, { steps, ranked, search, inside = false, cast 
     if (some.some(n => ['person', 'people'].includes(n.type)) && /\bsit(?:s|ting)?\b|\bstanding\b|\bdancing\b/.test(said) && /\b(?:round|around|circle)\b/.test(said)) first('Group.act');
     if (/\bsit(?:s|ting)?\b/.test(said) && !/\b(?:round|around|circle|ground|floor)\b/.test(said) && cast.all.some(m => m.type === 'thing' && /chair|stool|bench|sofa|couch/.test(m.word))) first('Ped.sitOn');
     if (/\b(?:street|road|highway)\b/.test(said) && /\b(?:block|barricade|close(?: off)?)\b/.test(said) && thingsIn(step).some(n => n.type === 'vehicle') || /\b(?:two|three|four|\d) \w*(?: \w+)? ?rac(?:e|ing) (?:each other|one another|down|along)/.test(said)) first('spawn.onStreet');
+    if (TURNED.test(said) && !/\b(?:camera|cam|head|picture|photo|page)\b/.test(said)) first('Entity.turn');
     let done = null;
     for (const x of near) {
       const keep = { all: [...cast.all], lines: cast.lines.length, names: new Set(cast.names), last: { ...cast.last }, unsure: cast.unsure.length, beside: cast.beside, quotes: [...memo.quotes], unsure2: unsure.length, sites: sites.length };
@@ -184,6 +185,8 @@ export function writeScript(goal, { steps, ranked, search, inside = false, cast 
     if (!inside && /. (?:in )?slow ?mo(?:tion)?\b/.test(low) && !/slowMotion/.test(expr) && !parts.some(p => p.name === 'world.slowMotion')) { const r = WRITERS['world.slowMotion'](view(step, i, steps, cast, memo)); if (r?.expr) parts.push({ step: 'slow motion', name: 'world.slowMotion', result: { ...r, last: 'await sleep(3000); await world.slowMotion(1);' } }); }
     const where = thingsIn(step).find(n => n.type === 'place' && n.prep && !['of', 'for'].includes(n.prep));
     if (where && !sites.some(x => x.word === where.word) && !/goto|roof/.test(expr)) unsure.push(`"${step.trim()}": the script does not go to "${where.text}"; me.goto(place) before it does, with a place, [x, y, z] or { arrive: "roof" }`);
+    // "Make a statue spin": a script that only makes the statue says what it leaves out.
+    if (done.result.made && !done.result.expr && !also.length) { const rest = leftOver(step, done.result.made); if (rest) unsure.push(`"${step.trim()}": the script only makes the ${done.result.made.word}; "${rest}" is not written. help("${rest} the ${done.result.made.word}") looks for its call`); }
     if (done.result.choice) unsure.push(`"${step.trim()}": ${done.result.choice}`);
     done.together = TOGETHER.test(step) || i > 0 && TOGETHER.test(between(goal, steps[i - 1], step));
     // It hangs there before they do what they do: who is made comes first, then the thing, then the step.
@@ -217,6 +220,12 @@ function halved(steps, ranked) {
     if (own) { out.steps.push(m[1], m[2]); out.ranked.push(a, b); } else { out.steps.push(step); out.ranked.push(ranked[i]); }
   }
   return out;
+}
+// What a step says of somebody or something behind their name, up to where a place or a further remark begins: "spin", "turn slowly".
+function leftOver(step, made) {
+  const n = thingsIn(step).find(x => x.word === made.word), w = step.toLowerCase().split(/[^a-z0-9'.-]+/).filter(Boolean), rest = n ? w.slice(n.end + 1) : [];
+  const stop = rest.findIndex(x => /^(?:on|onto|in|into|inside|at|above|over|under|below|behind|near|by|next|beside|between|against|outside|from|around|here|there|with|for|of|and|to|that|who|please|now|somewhere|right|up|down|out|ahead|before|across|along|close|beneath)$/.test(x));
+  return (stop < 0 ? rest : rest.slice(0, stop)).join(' ');
 }
 // The words of the request between two steps say whether they go together ("while").
 function between(goal, a, b) { const g = goal.toLowerCase(), i = g.indexOf(b.trim().split(' ').slice(0, 3).join(' ')); return i > 0 ? g.slice(Math.max(0, i - 18), i) : ''; }

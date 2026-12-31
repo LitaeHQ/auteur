@@ -123,6 +123,39 @@ Litter and leaves in the wind lie elsewhere in each take too, and the game has n
 made, and come back after it. `hud: true` in the shot keeps them. When they could not be hidden, `warnings` says so. A take of before this
 could have them in its pictures, so it is filmed whole the first time. For anything else, `hud.visible(false)` does the same until the script ends.
 
+## Several shots, one film
+
+A film of several shots is one description as well. What stands beside `shots` holds for each of them, and the options of
+[`film.cut`](cutting.md) (music, titles, a narrator, colours, `timeline`) stand there too.
+
+```js
+const film1 = await film.take({
+  actors: [{ who: clerk, name: "clerk", start: { pos: door, heading: 90 } }, { who: car, name: "car", start: { pos: far, heading: 90 } }],
+  time: 18, music: "song.mp3", timeline: true,
+  shots: [
+    { name: "arrival", seconds: 5, camera: wide, actors: [{ name: "car", do: [{ at: 0, drive: kerb, speedKmh: 30, rolling: true }] }] },
+    { name: "greeting", seconds: 4, camera: close, actors: [{ name: "clerk", do: [{ at: 0.5, say: "You are late." }] }], join: { crossfade: 0.4 } },
+    { color: "black", seconds: 2, title: "The end" },
+  ],
+});
+const next = await film.shotOf(film1);       // the whole description, also in a later script
+next.shots[1].camera.fov = 30;
+await film.take(next, { from: film1 });      // films "greeting" only
+await film.take(next, { from: film1, again: "arrival" });  // the same shot once more
+```
+
+On another day the people are gone: spawn them again and `film.shotOf(film1, { clerk, car })` puts them in the place of the old ones. They
+are who their name says: they get the clothes of the film, and the shots you do not change are kept.
+
+A shot names people of the film by `name`, and has what it needs of its own: `start`, an hour, a way they are filmed. A shot without
+`actors` has everybody of the film who has a `start` or something to do. Each shot is filmed live or exactly, as fits it. Everything
+is read before the first is filmed, so a mistake in the last shot is told at once. `film.rehearse` and `film.plan` take the same description.
+
+The answer is that of `film.cut` with `shots: [{ name, state, way, video, dir, problems, kept }]`. The takes lie in `shots/` beside
+`film.mp4`. They are 1920 wide unless `maxWidth` or `final: true` says otherwise, so live and exact
+shots fit together. When a script ends before the film is done, `film.take(film, { from: folder })` goes on with the shots that are there.
+A new version is `film-2.mp4` in the same folder, and the folder of the timeline stays the same: only the files of the new shot are other ones.
+
 ## Frame by frame
 
 `film.shoot` is the exact way by itself, for a shot given as data. For every frame of the film the
@@ -197,7 +230,26 @@ The game's exposure gets used to a view over time, so the camera stands at the f
 hour, before time stops. With `world: "runs"` it goes on getting used to the light by the time of the film; with `world: "held"` no time goes
 by, so it keeps that exposure for the whole take, and `warnings` says so when the hour changes.
 
-Frame generation shows pictures the game never worked out. The take ends with a message then: turn it off.
+Frame generation shows pictures the game never worked out between its own. The take counts how many come to a frame, waits
+until the last picture of the frame it wants and takes that game frame's own, so frame generation may stay on.
+
+## Ready to record
+
+Before every recording (`film.take`, `film.shoot`, `capture.clip`, `start`, `burst`, `sheet`, `sound`, `film.passBy` and `film.walk`) one check reads what could
+spoil it halfway. It takes up to half a second, and changes nothing in the game. Three things can come of it:
+
+| What it finds | What happens |
+| --- | --- |
+| Less than 1 GB of memory free, too little room on the disk for this recording, a folder that cannot be written to | It stops before anybody is moved, and says what to change |
+| Another take that is being filmed, a camera that is held, a screen faded to black, a game that shows no new picture | The same |
+| The window is covered, minimised or on another desktop | It takes the game's own frames instead of Windows' picture of the window |
+| The game works out fewer frames than the film has | `film.take` films frame by frame by itself; a clip, or a take with `way: "live"`, says in `warnings` that pictures come twice |
+| Frame generation | Frame by frame takes the game's own pictures; a clip or a live take says in `warnings` that some are made up |
+| A picture that is not 16:9, or is smaller than 1280 across | `warnings` says so, and the film gets that shape |
+
+HDR, ray reconstruction and motion blur need no change. HDR frames are tone-mapped. Ray reconstruction lets a colour change come
+a few frames later, and a take frame by frame waits until the picture stands still. Frame by frame has no motion blur
+with `world: "held"`, because nothing moves while the picture is taken; a live take has what the player set.
 
 ## What to know
 

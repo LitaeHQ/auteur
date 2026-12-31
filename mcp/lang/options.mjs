@@ -31,7 +31,7 @@ function parts(text) {
   return out.map(p => p.replace(/\/\*[\s\S]*?\*\//g, '').trim()).filter(Boolean);
 }
 
-const known = new WeakMap(), leading = new WeakMap(), players = new WeakMap(), empty = new WeakSet(), alike = new WeakMap();
+const known = new WeakMap(), leading = new WeakMap(), players = new WeakMap(), empty = new WeakSet(), byDefault = new WeakMap(), alike = new WeakMap();
 // For a function whose own list does not tell: it only passes its arguments on to another (like), or gathers the rest of its
 // options under one name (these are all of them).
 export const optionsLike = (fn, like) => { if (Array.isArray(like)) known.set(fn, [like]); else alike.set(fn, like); return fn; };
@@ -51,6 +51,7 @@ export function optionKeys(fn) {
     if (params !== null && !all.length && !/\barguments\b/.test(text)) empty.add(fn);
     if (number) leading.set(fn, { name: number[1], more: all.length > 1 });
     players.set(fn, all.map(whoIsMe));
+    byDefault.set(fn, all.map(p => (p[0] === '{' ? Object.fromEntries(parts(inside(p, 0) ?? '').map(f => /^(\w+)(?:\s*:\s*\w+)?\s*=\s*([\s\S]+)$/.exec(f)).filter(Boolean).map(m => [m[1], m[2].trim()])) : null)));
     list = all.map(p => {
       if (p[0] !== '{') return null;
       const fields = parts(inside(p, 0) ?? '...');
@@ -61,6 +62,15 @@ export function optionKeys(fn) {
   return list;
 }
 
+// The parameter list of a function as it is written, in one line.
+export function paramsOf(fn) {
+  const text = Function.prototype.toString.call(alike.get(fn) ?? fn), arrow = text.indexOf('=>'), open = text.indexOf('(');
+  if (/\{\s*\[native code\]\s*\}\s*$/.test(text)) return '...';
+  return arrow >= 0 && (open < 0 || arrow < open) ? text.slice(0, arrow).replace(/^async\s+/, '').trim() : parts(inside(text, open) ?? '...').join(', ').replace(/\s+/g, ' ');
+}
+
+// What each option is when it is left out, as the source writes it: one record per parameter, or null.
+export const optionDefaults = fn => { optionKeys(fn); return byDefault.get(fn) ?? []; };
 // Whether argument i is the number a call starts with (numberFirst reads it).
 export const firstIsNumber = (fn, i) => { optionKeys(fn); return i === 0 && leading.has(fn); };
 // Whether a function takes no arguments at all.
@@ -87,6 +97,19 @@ export function closest(word, list) {
   return list.find(k => k.toLowerCase() === w) ?? (same && list.find(k => same.includes(k))) ??
     ((w.length >= 3 && list.find(k => k.toLowerCase().startsWith(w) || (k.length >= 3 && w.startsWith(k.toLowerCase())))) ||
     list.map(k => [distance(w, k.toLowerCase()), k]).filter(([d, k]) => d <= Math.max(1, Math.floor(Math.min(w.length, k.length) / 3))).sort((a, b) => a[0] - b[0])[0]?.[1]) ?? null;
+}
+// The names a word that nobody has comes nearest to, as the end of an error: ' Nearest: "chassis".', or nothing at all.
+export function nearestOf(word, names, most = 3) {
+  const w = String(word).toLowerCase().trim(), plain = s => s.replace(/[\s_-]+/g, '');
+  if (w.length < 2 || /^0x/.test(w)) return '';
+  const best = new Map();
+  for (const n of names) {
+    const k = String(n ?? '').toLowerCase(); if (!k || Math.abs(k.length - w.length) > Math.max(2, w.length / 2) && !k.includes(w)) continue;
+    const d = plain(k) === plain(w) ? 0 : k.includes(w) && w.length >= 4 ? 1 : distance(w, k);
+    if (d <= Math.max(1, Math.floor(w.length / 3)) && !(best.get(String(n)) <= d)) best.set(String(n), d);
+  }
+  const near = [...best].sort((a, b) => a[1] - b[1]).slice(0, most).map(([n]) => `"${n}"`);
+  return near.length ? ` Nearest: ${near.join(', ')}.` : '';
 }
 // Somebody who is given but is undefined or null, where leaving them out means the player: the name of that argument or
 // option, or null. JavaScript takes `undefined` for "left out", so a person who was never made became the player.

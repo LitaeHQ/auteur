@@ -1,10 +1,38 @@
 # Release notes
 
-## Next release, as of December 29, 2026
+## Next release, as of December 31, 2026
 
 Not released yet. This is what is new since the [developer preview](#developer-preview-december-2026) below, for game build
 `1794606036` with ViceHook 0.35.0. "Once", "simulator", "offline" and "not shown yet" mean exactly that. The numbers
 behind these lines, and what does not work, are in [Status and limits](status.md).
+
+### New on December 31
+
+Each part was shown as [Status and limits](status.md) says. All of it together has passed the offline tests, the checks in the simulator and 14 of the new checks in the game, not yet the full run there.
+
+- **A game of Auteur's own.** Agents film in a game with its own settings, saves and mods, set for clean pictures. The settings and saves of your launcher
+  are only read. `status` says whose game answers, and the agent asks before it closes yours or starts a second one ([how](setup.md)). No film has been made in it yet.
+- **One description, one finished film.** `film.take` films several shots and cuts them. `film.cut` joins clips, crossfades, titles, subtitles, music, sounds and a
+  narrator into one MP4, with crop and color grading. It names pictures that stand still, are black, flicker or repeat, and words cut short ([how](cutting.md)).
+- **Go on in another editor:** `timeline: true` writes clean files and an OpenTimelineIO timeline. Editors that do not read that format are not covered.
+- **Light for film:** `lamp.on(driver)` stays with a face, a car or a place, by day too, without flicker ([how](lamp.md)). `game.lightStudy` puts several hours side by side.
+- **Hands on the beat:** say where a hand is and when, by second or by word, in `anim.compose`. The lips follow the words ([how](performances.md)).
+- **Any clip on any seat,** at the right height (`ped.sitOn(seat, { clip })`). Women no longer sink in composed performances.
+- **Turn anything any way:** pitch and roll in degrees for things, vehicles and people, read back (`entity.turn`). It replaces `Vehicle.flip`.
+- **Things face the right way.** `spawn.model(name, { facing: me })` turns the real front of a prop, and `entity.front()` says when it is unsure or there is none ([how](fronts.md)).
+- **The game's own sounds** in plain words: "the beep of a truck in reverse", at a place, on something that moves, and in a film ([how](sounds.md)).
+- **The phone is yours:** a message with answers to choose from, a call that speaks your lines, a photo or screen of your own. Nothing of it reaches a save ([how](phone.md)).
+- **Scripts and data from files:** `run` takes a script of any length, and `file.read` reads JSON, tables, text and numbers beside it.
+- **Help finds every call by its name,** also those that come with an answer, and says which part of a request its script leaves out.
+- **A wrong value or a misspelled option is refused** before anything happens. What a script did besides what you asked is in its answer.
+- **`help` says what the game does by itself,** such as people who step aside for each other, where it recognizes that a request touches it.
+- **Holds last.** Held saves stay held over new connections and a reload, for the time asked. A frozen weather that the game lets go is put back.
+- **One check before every recording** says what would spoil it, and filming works with frame generation (FSR) on.
+- **Repaired:** the world stayed empty after one of the game's own cutscenes; bodyguards never joined the player; the story had a way to save that no hold stopped;
+  the heading of things the map places one by one was mirrored; `me.goto` "behind" a building landed too near.
+
+**After this update, make the data for sounds and fronts once** from your own game files: `node tools/data/index-sounds.mjs`, `node tools/data/extract-assets.mjs uses`,
+`node tools/data/extract-assets.mjs shapes`, then `node mcp/knowledge/build.mjs --facts`. It takes about 20 minutes. Without it, sounds are not found by words and props go by their heading.
 
 ### People and clothes
 
@@ -101,7 +129,7 @@ behind these lines, and what does not work, are in [Status and limits](status.md
 - **Any exact color** on up to 256 cars at the same time (`car.color("mint")`), also ones the game has no paint for.
 - **The roof of a convertible, the fuel in the tank,** the song on the radio by title and artist, and its volume.
 - **Doors, windows, lights, indicators, dirt, plates and handling** of one car, without changing its twin.
-- **Another plate on a car that is there, flat tires, a car on its roof** (`vehicle.plate`, `popTyres`, `flip`).
+- **Another plate on a car that is there, flat tires, a car on its roof** (`vehicle.plate`, `popTyres`, `turn`).
 - **Towing and lifting** with a trailer, a tow truck, a rope or a helicopter.
 - **Pilots** fly to a place, round it, after something, or down onto a runway.
 - **A car made of buildings** that you can drive (`prefab.car`).

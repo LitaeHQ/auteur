@@ -16,18 +16,18 @@ export const ROOM = 150;  // of the first, kept free: clients count differently,
 
 export function essentials() {
   return [
-    `Auteur connects you to a running GTA VI. Write scripts for the run tool: the body of an async JavaScript function whose globals are the game. One script does a whole request: look up, act, wait, check, return what happened.`,
-    `Finding a call (there are hundreds more than this text names):
-- help("the whole request, in English") writes a script for all its steps or names the calls, and says what can't be done. Do this first; one answer is normally enough.
-- help("Ped.follow, radio.now; wedding cake") prints calls and searches at once, help("vehicles") lists an area, find("words") searches vehicles, weapons, places, animations, natives. Both work in scripts too.
+    `Auteur connects you to a running GTA VI. Write scripts for the run tool: the body of an async JavaScript function whose globals are the game. One script does a whole request: look up, act, wait, check, return what happened. ${when('file.read', 'Long script, much data: files (run\'s file, file.read).')}`,
+    `Finding a call (hundreds more than this text names):
+- help("the whole request, in English") writes a script for all its steps or names the calls, and says what can't be done. Do this first; once is mostly enough.
+- help("Ped.follow, radio.now; wedding cake") prints calls and searches, help("vehicles") lists an area, find("words") searches vehicles, weapons, places, animations, natives. Both work in scripts too.
 - No call for it? native.find(words), scripts.search(words), then native.call.`,
     `Areas (word in brackets: for help):
 [player] me.goto, me.give, me.spot; [people] spawn.ped, Ped.goTo, anim, wardrobe; [vehicles] spawn.vehicle, Vehicle, radio
 [making] spawn.model, prefab.build, place; [anything] entity(name), Entity.setPos, state; [world] world.scan, world.find, law (police), fx, Door
 [screen] shot, cam, timeline, capture.clip, hud, sound.play; [game] game.weather, game.clock, game.when, story, events, weapons, scripts, hooks
 [known] facts.query, wiki; [flow] until, check`,
-    `With no game running, status says how this user starts it, or what to ask them. ${when('setup.save', 'Save the answer with setup.save and what you learn about their launcher with setup.note, for the next session. ')}You start the game, with your own tools.`,
-    `Rules: await every game call. Metres, degrees, positions [x, y, z]. "verified" means the effect was read back; report partial, dispatched, unsupported and failed as what they are. Wait with until.*, repeat with game.every, never loop with sleep. Name what you want again: await car.name("getaway"), later await entity("getaway"). Look with shot() when the result is visual.`,
+    `With no game running, status says how to start one: Auteur's own, or the user's if they mean theirs. ${when('setup.save', 'Save the answer with setup.save, what you learn of the launcher with setup.note. ')}You start it yourself.`,
+    `Rules: await every game call. Metres, degrees, positions [x, y, z]. "verified" means the effect was read back; report partial, dispatched, unsupported and failed as what they are. Wait with until.*, repeat with game.every, never loop with sleep. Name what you want again: await car.name("getaway"), later await entity("getaway"). Look with shot() when it is visual.`,
   ].join('\n\n');
 }
 

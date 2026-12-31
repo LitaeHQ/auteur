@@ -5,6 +5,7 @@ import { parentPort } from 'node:worker_threads';
 import { instructions } from '../instructions.mjs';
 import { Engine } from './engine.mjs';
 import * as assist from './assist.mjs';
+import { callables } from './callables.mjs';
 import * as files from '../gamefiles.mjs';
 
 
@@ -18,6 +19,7 @@ async function warm(engine) {
     if (!engine.natives.list.length) engine.natives.load();
     for (const load of [() => files.modelName('0'), () => files.weaponList()]) { await breathe(); load(); }
     for (const step of K?.warming() ?? []) { void step; await breathe(); }
+    await callables(engine);  // the names of all methods
   } catch { /* the first request says what is wrong */ }
 }
 
@@ -28,7 +30,7 @@ async function answer(engine, port, msg) {
       case 'cancel': return engine.running.get(msg.requestId)?.stop('cancelled');
       case 'warm': return await warm(engine);
       case 'run': return reply(await engine.run(msg.code, msg.opts || {}));
-      case 'start': if (msg.opts?.stay) return reply(await engine.stays.keep({ kind: 'script', name: msg.name, spec: { code: msg.code }, forMs: msg.opts.timeoutMs ?? null, replace: !!msg.opts.replace, ...(/0x[0-9a-f]{4,16}:0x[0-9a-f]+/i.test(msg.code) ? { again: false, why: 'it names a car, person or thing of this game, so it cannot begin again in the next' } : {}) }));
+      case 'start': if (msg.opts?.stay) return reply(await engine.stays.keep({ kind: 'script', name: msg.name, spec: { code: msg.code, ...(msg.opts.file ? { file: msg.opts.file } : {}) }, forMs: msg.opts.timeoutMs ?? null, replace: !!msg.opts.replace, ...(/0x[0-9a-f]{4,16}:0x[0-9a-f]+/i.test(msg.code) ? { again: false, why: 'it names a car, person or thing of this game, so it cannot begin again in the next' } : {}) }));
       { const r = engine.start(msg.name, msg.code, msg.opts || {}); return reply({ name: r.name, state: r.state }); }
       case 'stop': return reply({ stopped: engine.stop(msg.name) });
       // With what stays in the game, whoever began it. Without a game only this server's own.

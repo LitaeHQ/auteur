@@ -30,8 +30,8 @@ return await r.play({ measure: true }); // plays it, and says how far the game w
 | `{ turn: "left" }` | Also `"right"`, `"around"` or degrees, left positive. |
 | `{ face: point }` | Turns to a point, a person or a heading. |
 | `{ stand: 2 }` | Seconds. After a `sit` they stay seated. |
-| `{ sit: point, heading, seconds }` | Walks to the seat, sits down and stays. `heading` is where they look when they sit. The point is the top of the seat, or the seat's own place on the floor. A free bench of `(await world.activity()).free` is taken as it is, with its heading. |
-| `{ clip: { dict, clip } }` | A clip of the game with the whole body, from `from` for `seconds`, at `rate`. `arrive: { at, heading }` is where it has to begin: they walk there first. |
+| `{ sit: point, heading, seconds }` | Walks to the seat, sits down and stays. `heading` is where they look when they sit. The point is the top of the seat, or the seat's own place on the floor. A free bench of `(await world.activity()).free` is taken as it is, with its heading. `on: true` as the first step: they sit there from the beginning. |
+| `{ clip: { dict, clip } }` | A clip of the game with the whole body, from `from` for `seconds`, at `rate`. `arrive: { at, heading }` is where it has to begin: they walk there first. After a `sit` it is played on that seat, see below. |
 
 - `pace` of a walk: `"very slow"`, `"slow"`, `"normal"`, `"fast"` or metres a second. Walks behind each other are one walk.
 - A point is `[x, y, z]` in the world, an entity, or `{ ahead: 3, left: 1 }` in metres from where the performance begins.
@@ -40,6 +40,47 @@ return await r.play({ measure: true }); // plays it, and says how far the game w
 
 `over` lies on top, at a time of the whole performance, or `at` seconds into step number `step`. A clip takes only its `part`
 (`rightArm`, `leftArm`, `arms`, `head`, `upper`, `body`); `bones` are degrees as in [anim.load](own-clips.md). `face` is for the whole time.
+
+## Hands on the beat
+
+```js
+const r = await anim.compose({
+  who: p,
+  say: "I gave you my word, and I kept it.",
+  hands: [
+    { hand: "right", on: "my", to: "heart", hold: 0.3 },
+    { hand: "right", on: "word", at: 0.4, toward: friend },          // points at a friend 0.4 s after the word
+    { hand: "both", on: "kept", to: { of: "belly", ahead: 0.12 }, palm: "up" },
+  ],
+});
+r.people[0].hands;                      // when each mark is, and how far the hand is from it
+```
+
+You say where a hand is and when. The way there, the elbow, the shoulder and the wrist follow, and between the marks the arm
+goes back to what the walk, the seat or the stance does. It works in every step, and in the steps' own clips.
+
+| Part of a mark | What it is |
+| --- | --- |
+| `hand` | `"right"`, `"left"` or `"both"`. |
+| `at`, `step` | Seconds of the performance, or of that step. |
+| `on`, `nth`, `at` | A word of `say`, which time it is said, and seconds after it (before it below 0). |
+| `to` | A place on their own body, `[x, y, z]`, a person, a thing, or `"rest"`: what the clip underneath does. |
+| `to: { of, part, right, left, ahead, up, out }` | Metres from any of these. `of: "other"` is the second person. `part` is a place on that person (`"shoulder"`: the nearer one) or a bone of the thing. `out` is away from the middle of the body. |
+| `toward` | The same, or `"ahead"`, `"up"`, `"left"` ...: it points there. |
+| `hold` | Seconds it stays, 0.15 unless said. 0 passes through without a halt. |
+| `move` | Seconds of the way there. Without it, what a person takes for that distance. |
+| `palm`, `tips` | Where the palm and the fingers look: `"up"`, `"down"`, `"ahead"`, `"back"`, `"left"`, `"right"`, `"in"`, `"out"`. |
+| `touch`, `shape` | What is on the mark: `"palm"`, `"fingertips"`, `"wrist"`. `"open"`, `"fist"` or `"point"`. |
+
+The places on a body are chest, heart, belly, hip, thigh, knee, shoulder, neck, chin, mouth, nose, cheek, ear, temple, forehead and head. `"left"`, `"right"` or
+`"other"` before one says which side.
+
+- Somebody of the performance is followed as they move. Anybody else, and a thing, is where it was when the performance was composed.
+- A mark out of reach is refused: how far it is, and what the arm reaches. So is one that would need more than 5 m/s, or an elbow or a wrist that
+  turns further than one does. A mark that is only just in reach as they walk by gives a line in `notes`.
+- `say` is a sentence, `{ text, at, step, voice, rate }`, a recording `{ file, words: { 0.4: "you" }, at }`, or a list of them. `r.play()` starts
+  the voice with the clip, and the lips follow it. A recording does not say when its words fall, so you give the ones you need.
+- With `hands` the clip has 60 frames a second. The game goes straight from one frame to the next, and with 30 that is a small jerk in every other picture.
 
 ## Two people
 
@@ -83,6 +124,12 @@ game's own word for a foot that comes down.
 The game keeps the middle of a person over the floor and out of furniture. So who sits is drawn on the seat, while `pos()` still says the
 place before it where they stood. `r.at(t)` is where the body is.
 
+**Any clip, on any seat.** The origin of a clip is not the same for all: the game's sitting scenarios have it on top of the seat, its gestures for
+people who sit 0.57 m or 1 m above something else. So after a `sit` a clip is placed by the body: the thighs rest where they rest in the
+game's own clip of somebody on a bench. Feet that end within 15 cm of the floor are put on it; on a bar stool they hang as in the clip.
+`ped.sitOn(seat, { clip })` does this on any prop. It feels how high the seat is, where its back and its front edge are, and measures on the body
+how far the thighs are over the surface (`offCm`).
+
 The game also cannot turn a person as fast as a body turns. When a clip asked for 170 degrees a second and one picture of the game came a few
 thousandths of a second late, the person stopped moving for the rest of the clip. So the person never turns faster than 75 degrees a second. They begin before the body
 and are done after it, and the bones hold the difference. During a quick turn `heading()` is therefore up to 80 degrees from where the body looks.
@@ -103,3 +150,26 @@ that stands, 5 cm in the distance of two people.
 | Walk to a bench of the game, sit down, get up, walk on | 2 | 1.7 cm | 1.7 cm |
 | A step up a kerb | 1 | 2.4 cm | 1.2 cm |
 | Two people, 12 s | 3 | 4.6 cm, their distance 4.9 cm | 1.2 cm |
+
+A clip belongs to a dictionary that was made for a man, and the game then puts a woman's hips 8.8 cm lower, with her knees bent. The clip is written with
+that much more, so she stands and walks as planned.
+
+### The hands
+
+Offline, read back from the clip that is made, at 60 frames a second (`tools/tests/hand-marks.test.mjs`): less than 0.1 mm from the mark at its
+time, at most 1.8 m/s, 12 m/s² and 125 m/s³ of jerk standing, walking and seated. A straight reach of half a metre in 0.6 s, as people make it, has 139 m/s³.
+A fixed point that they walk past takes up to 200, and one at the very end of the arm up to 450. Beyond 600 `notes` says so.
+
+In the game `measure` reads the wrist and a knuckle in every frame, and compares them with the clip at the moment the game was in it:
+
+| Performance | Takes | From the mark, at most | Later than the clip |
+| --- | --- | --- | --- |
+| Hand on the heart, then both before the belly, on words | 4 | 1.4 cm | 0 ms |
+| Touching a fixed point while walking past it, a woman and a man | 5 | 0.8 cm | 0 ms |
+| Seated: heart and thigh | 3 | 0.2 cm | 0 ms |
+| A hand on the shoulder of the second person | 2 | 0.4 cm | 0 ms |
+| Heart and chin, five people | 5 | 0.2 to 1.1 cm, two fuller ones 4.2 cm | 0 to 2 ms |
+
+The game keeps the upper arm out of a full body by itself, which moves a hand on the own chest or face up to 4 cm outwards. So 5 cm is the limit there,
+and 3 cm for a mark on anything else. The voice was between 14 ms early and 29 ms late against the clip (`voiceMs`, above 0: the voice comes later).
+

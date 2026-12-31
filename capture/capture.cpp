@@ -15,6 +15,7 @@
 // filmStart, filmStatus, filmStop, filmVideo, filmCompare, filmJumps, filmPops, filmTints, filmBlend (film.inl). Times are milliseconds
 // of QueryPerformanceCounter (clockMs), the clock Node's process.hrtime also reads.
 #include "common.h"
+#include "cut.h"
 #include "grab.h"
 #include "hudtext.h"
 #include "media.h"
@@ -344,7 +345,8 @@ static Prepared prepare(const JVal& q) {
         p.cap->hdrScreen = p.disp.hdr || q.str("hdr") == "force";
         // Left alone for a while no frames come: one of now is waited for, never an old one given.
         p.wasWarm = p.cap->lastFrameTime() > t0 - 500000;
-        if (!p.wasWarm && !p.cap->waitFrameAfter(t0 - 500000, 2500)) throw Fail{"no frame came from the game within 2.5 s: " + p.cap->tapWhy()};
+        // The first time a device on the game's card is made as well, which takes seconds on a busy computer.
+        if (!p.wasWarm && !p.cap->waitFrameAfter(t0 - 500000, p.cap->frames() ? 2500 : 8000)) throw Fail{"no frame came from the game within " + std::to_string((qpcNow100ns() - t0) / 10000000) + " s: " + p.cap->tapWhy()};
         p.warmupMs = ms100ns(qpcNow100ns() - t0);
         return p;
     }
@@ -707,7 +709,7 @@ static void recordLoop(Clip* c) {
             minimized = !c->t.tap && IsIconic(c->t.hwnd) != 0;
             if (c->maxBytes) {
                 WIN32_FILE_ATTRIBUTE_DATA fa{};
-                if (GetFileAttributesExW(c->path.c_str(), GetFileExInfoStandard, &fa) &&
+                if (GetFileAttributesExW(c->mp4.file().c_str(), GetFileExInfoStandard, &fa) &&
                     ((uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) >= c->maxBytes) { c->stopReason = "reached its size cap"; break; }
             }
             ovs = overlaysFor(c->t, c->overlay, false);  // ViceHook shows and hides its overlay as text comes and goes
@@ -972,6 +974,12 @@ static void cmdWindows(const JVal& q, JOut& o) {
     JOut h;
     h.add("hdr", d.hdr).add("sdrWhiteNits", round1(d.sdrWhite)).add("peakNits", round1(d.peak));
     o.raw("display", h.done());
+    MEMORYSTATUSEX m{sizeof m};
+    if (GlobalMemoryStatusEx(&m)) {  // commit: what programs can still ask for, with the page file. The game ends when that runs out, too
+        JOut f;
+        f.add("free", uint64_t(m.ullAvailPhys)).add("commit", uint64_t(m.ullAvailPageFile));
+        o.raw("memory", f.done());
+    }
 }
 
 static void cmdProbe(const JVal& q, JOut& o) {
@@ -1049,7 +1057,8 @@ static void handle(std::string line) {
     CoUninitialize();
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "cut")) return cutMain();  // a process of its own that makes one film (cut.cpp)
     // Above normal: a picture asked for while the machine is busy (the game itself) is still taken on time.
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // physical pixels everywhere
@@ -1088,5 +1097,6 @@ int main() {
     endFilms();
     closeAllCaps();
     timeEndPeriod(1);
+    if (encoderStands()) TerminateProcess(GetCurrentProcess(), 0);  // leaving in order would wait for it
     ExitProcess(0);
 }

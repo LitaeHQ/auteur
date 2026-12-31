@@ -113,6 +113,7 @@ function brief(raw,need){
 function roundRecord(raw,previous,need){
   const u=fields(plain(raw,need),['id','depth','pages','asOfMs'],['id'],need,'round');
   const explicitClock=Object.hasOwn(u,'asOfMs');
+  need(u.depth==null||typeof u.depth==='object','depth is a calibrated depth bundle; leave it out for none');
   u.depth??=null;u.pages??=[];u.asOfMs??=previous?.asOfMs??null;
   need(id(u.id)&&(!previous||!previous.ledger.some(e=>e.id===u.id))&&Array.isArray(u.pages)&&int(u.pages.length,0,12)&&
     (u.asOfMs===null||int(u.asOfMs,0,Number.MAX_SAFE_INTEGER-1_000_000)),'invalid round id, pages or stated clock');

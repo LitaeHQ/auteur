@@ -44,6 +44,18 @@ includes, the options and the compiler, not by dates, so a build with nothing ne
 objects are kept in `auteur-objects` in the temp folder for all checkouts on the computer (two weeks, at most 2 GB): a new
 worktree copies them. `AUTEUR_FULL=1` compiles everything, as `tools\pack-release.ps1` does; `AUTEUR_OBJECTS` names another folder, or `0` for none.
 
+## A film in another editor
+
+`tools/check/open-film.py` plays the timeline that `film.cut` writes with `timeline: true` and compares it with the film, picture by
+picture and with its sound. It shares no code with Auteur: the official OpenTimelineIO library reads the file and ffmpeg decodes the media.
+uv fetches the library for the one run and installs nothing.
+
+```powershell
+uv run --no-project --no-config --python 3.12 --with opentimelineio --with numpy python -I -X utf8 tools/check/open-film.py film-edit/film.otio film.mp4
+```
+
+`apart` is the mean difference of a picture in levels of 255, `sound.restDb` what is left when the sound of the timeline is taken from that of the film.
+
 ## Without the game
 
 The simulator (`tools/sim/`) is a stand-in `ViceHook.dll` that loads the real `Auteur.asi`. The knowledge checks
@@ -53,6 +65,10 @@ read `mcp/knowledge/data/facts.json`, a local file: run `node mcp\knowledge\buil
 cmd /c tools\sim\build.bat                 # after addon\build.bat: it takes the addon that was built last
 node tools\check\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
 node tools\check\check-errors.mjs                # about 120 typical wrong scripts, and every everyday call with wrong values: each works, or its error has a call that runs
+node tools\check\check-borrowed.mjs              # in the game, 3 minutes: the world loads as before after each kind of scene, returned, failed or dropped
+node tools\check\check-options.mjs               # every option of every everyday call with wrong values: refused before the game is asked (no game, 4 s)
+node tools\check\check-judged.mjs --tests         # the planning calls, each made again with every value wrong: refused or said (no game, 15 min; --only names: a minute)
+node tools\check\check-names.mjs --checks         # a wrong model, clip or weapon is refused and the nearest names are said (simulator, 5 min)
 node tools\check\check-errors.mjs --texts        # every error text in the source; --game: the few that only the game can show
 node tools\check\verify.mjs --sim               # the language checks (core and every module's), stress tests, coverage of the reference
 node tools\check\verify.mjs --sim --only garage,timeline   # only checks whose name holds one of these words
@@ -105,6 +121,7 @@ node tools\check\check-discovery.mjs             # does help name the right call
 node tools\check\check-plain-goals.mjs           # how often the expected call comes first, over every area; a third of the goals is held back
 node tools\check\check-player-asks.mjs          # 300 requests the way players type them, half held back, and 518 written later; --why "..." shows how one is read
 node tools\check\check-lookups.mjs --round 4 --first  # does help's first answer to a request name the calls; without --first it asks fresh agents (about 1 minute, costs tokens)
+node tools\check\check-callables.mjs --sim --part 1/4   # runs the examples and holds every method on what calls give back against the names help finds; without --sim the calls that need no game
 node tools\check\check-release.mjs <zip> --vicehook <ViceHook.dll>   # installs a packed release the way a newcomer does
 ```
 
@@ -171,14 +188,15 @@ including a temporary Git checkout with a fake host. It cannot certify the game.
 `pwsh tools\game.ps1 start -Wait` starts the game under Tequila's native engine and waits until the player is in the world.
 It starts in the background and stays behind your other windows; `-Front` starts it the ordinary way. Each test game runs in a
 **lane**: its own settings, saves, mods folder, caches, log and pipe in `.local\lanes\<n>`. Tequila's launcher settings and your
-saves are read, never written, and `stop` closes only what this script started.
+saves are read, never written, and `stop` closes only what this script started. Lane `own`, with the profile `film`, is
+[Auteur's own game](setup.md#a-game-of-auteurs-own), the one agents film in; the numbered lanes are for tests.
 
 | `-Profile` | For | Picture | Rest |
 |---|---|---|---|
 | `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
 | `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, ray tracing: coarse, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
 
-Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start.
+Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start. `AUTEUR_PICTURE="frame_generation=2x; motion_blur=on"` starts one with picture settings a player may have, and `AUTEUR_RESOLUTION=3440x1440` with another window. A key that begins with `LARP_` is given to the launcher as a switch of that start.
 A second checkout uses lanes that are prepared already with `AUTEUR_LANES=<that checkout>\.local\lanes`; never start one lane from two checkouts.
 
 ```powershell
@@ -281,10 +299,12 @@ Some things cannot be shown by one script, because they are about losing a clien
 |---|---|
 | `node tools\check\check-pause.mjs 5 menu` | Work of one client goes on after a pause of 5 seconds that another one made. `0` is the control, `dialog` puts a page up. |
 | `node tools\check\check-pause-shared.mjs` | One client cannot end another's hold on the saves or change its choice about dialogs. |
+| `node tools\check\check-save-hold.mjs <saves>` | The save files are the same before and after a job of many separate connections, the hold ends by itself, and then the game saves. `tools/tests/save-hold.test.mjs` runs it in the simulator. |
 | `node tools\check\check-camera-held.mjs` | A camera call names the client that has the camera, and works again once it is free. Also with `--sim`. |
 | `node tools\check\check-sim-truth.mjs` | How far [the simulator](simulator.md) answers like the game, against the game's recorded answers. Needs no game. |
 | `node tools\check\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |
 | `node tools\check\check-stopped-starts.mjs` | A script that ends while its shot is just starting leaves nothing behind. Also with `--sim`. |
+| `node tools\check\check-behavior.mjs --all` | Whether `help` tells how the game behaves for requests that run into it. No game needed. |
 | `node tools\check\check-unseen.mjs` | Somebody hidden for a picture is visible again when the client dies. Also with `--sim`. |
 | `node tools\check\check-scale-reload.mjs`, `node tools\check\check-paint-reload.mjs` | A grown prop and an exact paint across a reload of the plugins. |
 | `node tools\acceptance\materials-reload.mjs` | Coloured things are deleted while the addon is loaded again, and nothing new is drawn with their materials. |

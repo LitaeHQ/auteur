@@ -172,6 +172,7 @@ export async function wikiPage(title,{section,maxChars=6000}={}){
   page.sections=hs.map(m=>m[2])
   if(section){
     const i=hs.findIndex(m=>norm(m[2])===norm(section))
+    if(i<0)page.reason=`this page has no section "${section}"; it has: ${page.sections.join(', ')||'none'}`
     page.text=i<0?'':page.text.slice(hs[i].index,hs.slice(i+1).find(m=>m[1].length<=hs[i][1].length)?.index)
   }
   page.text=page.text.slice(0,maxChars)

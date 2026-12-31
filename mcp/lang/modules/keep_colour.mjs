@@ -85,7 +85,7 @@ export function wornParts(components, part) {
 }
 
 export const api = [
-  { name: 'Entity.color', sig: 'entity.color(colour, { part, from, keep = "texture" | "weave" | "nothing", shader } = {})',
+  { name: 'Entity.color', sig: 'entity.color(colour, { part: name, from, keep = "texture" | "weave" | "nothing", shader } = {})',
     returns: '{ entity, asked, state, perShader: [{ shader, name, piece?, result: "kept" | "solid" | "left alone" | "not possible" | "failed", via?, why? }], undo, reason? }', required: ['state', 'asked', 'perShader'],
     changes: 'this one entity\'s own copy of its materials; entity.restoreMaterials() puts them back (a vehicle: its paint)',
     tags: ['color', 'colour', 'recolour', 'recolor', 'dye', 'tint', 'paint', 'make it green', 'dark green', 'keep the texture', 'keep the wood grain', 'keep the weave', 'coloured glass', 'stained glass', 'neon colour', 'fence', 'dye clothes', 'shirt another colour', 'recolour a print', 'change one colour of a print', 'only the blue parts', 'keep the pattern', 'floral shirt in another colour', 'blue shirt', 'any colour', 'exact colour', 'rgb', 'hex'],

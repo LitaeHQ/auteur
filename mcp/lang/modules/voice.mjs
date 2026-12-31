@@ -7,12 +7,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { placed } from '../mouth.mjs';
+import { gameSound, isFile } from '../game-sound.mjs';
 
 const DIR = path.join(os.tmpdir(), 'auteur-voice');
 export const MOUTH = 'face@face_human@gen_male@moods@layering';
 const making = new Map();
 // The text goes in through stdin, never into the command: it is anyone's sentence.
-const SCRIPT = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $in=[Console]::In.ReadToEnd() | ConvertFrom-Json; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; if($in.list){ $s.GetInstalledVoices() | Where-Object Enabled | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Gender + '|' + $_.VoiceInfo.Culture }; exit }; if($in.voice){ $v=$s.GetInstalledVoices() | Where-Object { $_.Enabled -and ($_.VoiceInfo.Name -like ('*'+$in.voice+'*') -or [string]$_.VoiceInfo.Gender -eq $in.voice) } | Select-Object -First 1; if(-not $v){ throw ('no voice ' + $in.voice) }; $s.SelectVoice($v.VoiceInfo.Name) }; $s.Rate=[int]$in.rate; $l=New-Object System.Collections.ArrayList; $s.add_VisemeReached({ param($from,$e) [void]$l.Add([string][int]$e.Viseme + ',' + [string][int]$e.Duration.TotalMilliseconds) }); $s.SetOutputToWaveFile($in.out); $s.Speak([string]$in.text); $s.Dispose(); $l -join ';'`;
+const SCRIPT = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $in=[Console]::In.ReadToEnd() | ConvertFrom-Json; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; if($in.list){ $s.GetInstalledVoices() | Where-Object Enabled | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Gender + '|' + $_.VoiceInfo.Culture }; exit }; if($in.voice){ $v=$s.GetInstalledVoices() | Where-Object { $_.Enabled -and ($_.VoiceInfo.Name -like ('*'+$in.voice+'*') -or [string]$_.VoiceInfo.Gender -eq $in.voice) } | Select-Object -First 1; if(-not $v){ throw ('no voice ' + $in.voice) }; $s.SelectVoice($v.VoiceInfo.Name) }; $s.Rate=[int]$in.rate; $l=New-Object System.Collections.ArrayList; $s.add_VisemeReached({ param($from,$e) [void]$l.Add([string][int]$e.Viseme + ',' + [string][int]$e.Duration.TotalMilliseconds) }); $s.add_SpeakProgress({ param($from,$e) [void]$l.Add('w' + [string]$e.CharacterPosition + ',' + [string]$e.CharacterCount) }); $s.SetOutputToWaveFile($in.out); $s.Speak([string]$in.text); $s.Dispose(); $l -join ';'`;
 function speech(input) {
   return new Promise((resolve, reject) => {
     const p = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', SCRIPT], { windowsHide: true });
@@ -58,25 +59,30 @@ export async function sentence(text, { voice, fallback, rate = 0, GtaError = Err
     let named;
     try { named = await make(v); } catch (e) { if (voice !== undefined) throw new GtaError(`ped.say: ${e.message}. sound.voices() lists the voices of this PC.`); named = await make(); }
     // The mouth shapes the voice named, for lips that match the words (mouth.mjs).
-    const long = wavSeconds(part), shapes = placed(named.split(';').filter(Boolean).map(x => x.split(',').map(Number)), long);
-    fs.writeFileSync(file + '.lips.json', JSON.stringify({ seconds: long, shapes }));
+    const long = wavSeconds(part), said = named.split(';').filter(Boolean), shapes = placed(said.filter(x => x[0] !== 'w').map(x => x.split(',').map(Number)), long);
+    // The voice names a word right before the first shape of it, so a word begins where that shape does.
+    const words = []; let k = 0;
+    for (const x of said) if (x[0] === 'w') { const [at, n] = x.slice(1).split(',').map(Number); words.push({ word: text.slice(at, at + n), at: shapes[k]?.[0] ?? long, first: k }); } else k++;
+    words.forEach((w, i) => { let to = words[i + 1]?.first ?? shapes.length; while (to > w.first + 1 && !shapes[to - 1][1]) to--; const l = shapes[to - 1]; w.to = l ? l[0] + l[2] : long; delete w.first; });
+    fs.writeFileSync(file + '.lips.json', JSON.stringify({ seconds: long, shapes, words }));
     try { fs.renameSync(part, file); } catch (e) { fs.rmSync(part, { force: true }); if (!fs.existsSync(file)) throw e; }  // an older one that plays now is the same sound
   };
+  const wordsOf = () => { try { return JSON.parse(fs.readFileSync(file + '.lips.json', 'utf8')).words ?? null; } catch { return null; } };
   // Several people can say the same line at once: it is made one time.
   if (making.has(file)) await making.get(file);
-  else if (!fs.existsSync(file) || !fs.existsSync(file + '.lips.json')) { making.set(file, made()); try { await making.get(file); } finally { making.delete(file); } }
-  return { file, voice: v, seconds: wavSeconds(file) || text.length / 14, words: fs.existsSync(file + '.lips.json') };
+  else if (!fs.existsSync(file) || !wordsOf()) { making.set(file, made()); try { await making.get(file); } finally { making.delete(file); } }
+  return { file, voice: v, seconds: wavSeconds(file) || text.length / 14, words: fs.existsSync(file + '.lips.json'), when: wordsOf() ?? [] };
 }
 
 export const api = [
   { name: 'Ped.say', sig: 'ped.say(text, { voice, rate = 0, volume = 1, range = 30, wait = true, face = true, subtitle = false } = {})', returns: '{ sound, seconds, voice, file, volumeHere, silent?, mouth?, mouthSeconds?, state }', changes: 'sound', tags: ['speak', 'talk', 'voice', 'dialogue', 'say anything', 'text to speech', 'tts', 'own words', 'line', 'narrate'],
     summary: 'Speak any sentence out loud from where the ped is: a Windows voice, placed at the ped\'s head, following them and fading with distance. face moves their lips with the words, in step with the sound; where a face cannot be held, with the game\'s own talking animation (mouthSeconds: for how long their lips really moved, measured while it waits; much less than the sentence is state "partial", as the game leaves a face still now and then. With wait: false it is only started: mouth "started". mouthWhy: why not at all), subtitle shows the text too. voice is "male", "female" or part of a name (sound.voices() lists them); rate -10 to 10. file is the generated WAV: capture.hear(recording, { like: file }) proves it was heard. For the characters\' own recorded lines use ped.speak(cue).',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); return await p.say("Nice car. Is it yours?", { voice: "female", subtitle: true })' },
-  { name: 'sound.play', sig: 'sound.play(file, { at, on, volume = 1, range = 25, loop = false, stay = false } = {})', returns: '{ sound, volumeHere, silent?, state }', changes: 'sound', tags: ['music', 'play a file', 'mp3', 'wav', 'sound effect', 'song', 'audio', 'speaker', 'ambience'],
-    summary: 'Play a sound file of the user\'s (WAV, MP3, FLAC, M4A, WMA) in the game: everywhere, at a place, or on an entity it follows. It is heard from the game\'s camera and fades to nothing range metres away. "verified" means samples were played and the camera is in range; out of range the answer is partial with silent: true. It stops when the script\'s agent disconnects unless stay: true.',
-    example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan"); return await sound.play("C:/Windows/Media/tada.wav", { on: car, range: 40 })' },
-  { name: 'sound.stop', sig: 'sound.stop(sound)  |  sound.set(sound, { volume, at })  |  sound.voices()', returns: '{ sound, playing, state }  |  [{ name, gender, language }]', changes: 'sound', tags: ['stop music', 'volume', 'mute', 'quiet', 'voices'], summary: 'Stop a sound, change its volume or place, or list the voices ped.say can use.', example: 'return await sound.voices()' },
-  { name: 'sound.output', sig: 'sound.output({ own } = {})', returns: '{ from: "windows" | "auteur" | "none" | "unknown", why?, own, playing, silent?, older? }', changes: 'sound', tags: ['no sound', 'headset', 'speakers', 'silent', 'sound device', 'audio device', 'mute', 'output'],
+  { name: 'sound.play', sig: 'sound.play(fileOrWords, { at, on: entity, volume = 1, range = 25, loop = false, stay = false } = {})', returns: '{ sound, volumeHere, silent?, state, game?: { sound, seconds, file, without?, others? } }', changes: 'sound', tags: ['music', 'play a file', 'mp3', 'wav', 'sound effect', 'song', 'audio', 'speaker', 'ambience', 'game sound', 'beep', 'bark', 'alarm', 'siren', 'noise of'],
+    summary: 'Play a sound in the game: everywhere, at a place, or on an entity it follows. In plain words ("a dog barking") or by a name from sound.find it is one of the game\'s own 68,000 sound effects: game says which it took, without what was asked and is not in its name, others the next best. With a whole path it is a sound file of the user\'s (WAV, MP3, FLAC, M4A, WMA). It is heard from the game\'s camera and fades to nothing range metres away. "verified" means samples were played and the camera is in range; out of range the answer is partial with silent: true. It stops when the script\'s agent disconnects unless stay: true.',
+    example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan"); return await sound.play("the beep of a truck in reverse", { on: car, range: 40 })' },
+  { name: 'sound.stop', sig: 'sound.stop(sound)  |  sound.set(sound, { volume: number, at })  |  sound.voices()', returns: '{ sound, playing, state }  |  [{ name, gender, language }]', changes: 'sound', tags: ['stop music', 'volume', 'mute', 'quiet', 'voices'], summary: 'Stop a sound, change its volume or place, or list the voices ped.say can use.', example: 'return await sound.voices()' },
+  { name: 'sound.output', sig: 'sound.output({ own: true } = {})', returns: '{ from: "windows" | "auteur" | "none" | "unknown", why?, own, playing, silent?, older? }', changes: 'sound', tags: ['no sound', 'headset', 'speakers', 'silent', 'sound device', 'audio device', 'mute', 'output'],
     summary: 'Where the game\'s sound goes (silent true: a game started with AUTEUR_SILENT=on, which nobody hears and recordings do): "windows" is an output of this PC; "auteur" an output of the game\'s own that nobody hears, which it gets when the PC has none and something is recorded or played, so that recordings have sound; "none" is silence, "unknown" that it could not be found out (why says so). A real output is used as soon as Windows has one (sound files need a restart of the game for that). own: false takes the game\'s own away and gives no other, own: true gives it. That holds for everybody connected, so it lasts until the client that asked leaves, and another client\'s own is refused meanwhile. older: the sound part in this game is from before the addon was replaced; restart the game. Nothing in Windows changes.',
     example: 'return await sound.output()' },
   { name: 'radio.now', sig: 'radio.now()  |  radio.tune(station | music)  |  radio.tune(null)  |  radio.stations()', returns: '{ station, name, music?, before?, state }  |  [{ name, music }]', changes: 'radio', tags: ['radio', 'station', 'music', 'car radio', 'change station', 'genre', 'rap', 'hip hop', 'latin', 'rock', 'country', 'jazz', 'reggae', 'talk radio'], summary: 'radio.tune("rap") puts the car on a station that plays that; radio.stations() lists them all with their music. The station the player\'s car radio is on, or put it on another (a name or a hash; null gives the car its own choice back). facts.query("radio") lists the stations. The player must be in a vehicle with a radio.',
@@ -119,9 +125,11 @@ export function install({ op, E, handleOf, point, sleep, Entity, calls, call1, G
   };
   const sound = {
     async play(file, { at, on, volume = 1, range = 25, loop = false, stay = false, offset } = {}) {
-      const full = path.resolve(String(file));
+      if (typeof file !== 'string' || !file.trim()) throw new GtaError('sound.play(what, { on | at }): what is words ("a dog barking"), a name from sound.find, or the whole path of a sound file');
+      const own = isFile(file) ? null : await gameSound(file, why => { throw new GtaError(`sound.play: ${why}`); }), full = path.resolve(own?.file ?? file);
       if (!fs.existsSync(full)) throw new GtaError(`sound.play: there is no file ${JSON.stringify(String(file))}. It needs the whole path of a sound file on this computer.`);
-      return await audible(await op('sound.play', { path: full, volume, range, loop, stay, ...(on ? { entity: await handleOf(on), ...(offset ? { offset } : {}) } : at ? { at: await point(at) } : {}) }, { timeout: 10000 }));
+      const r = await audible(await op('sound.play', { path: full, volume, range, loop, stay, ...(on ? { entity: await handleOf(on), ...(offset ? { offset } : {}) } : at ? { at: await point(at) } : {}) }, { timeout: 10000 }));
+      return own ? { ...r, game: own } : r;
     },
     async stop(s) { return await op('sound.set', { sound: typeof s === 'object' ? s.sound : s, stop: true }); },
     async set(s, { volume, at } = {}) { onlyNumbers({ volume }, ['volume'], 'sound.set', GtaError); return await op('sound.set', { sound: typeof s === 'object' ? s.sound : s, ...(volume !== undefined ? { volume } : {}), ...(at ? { at: await point(at) } : {}) }); },

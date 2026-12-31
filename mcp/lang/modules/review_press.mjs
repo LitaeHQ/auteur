@@ -1,9 +1,11 @@
 // Connect authored camera/edit timing to a bounded offline media finishing plan.
+import { handoffKeyOf } from './camera_editorial.mjs';
 import { createHash } from 'node:crypto';
 import { isProxy } from 'node:util/types';
 import { install as makeEdit } from './edit_time.mjs';
 import { exportEditorialOtio } from './turnover.mjs';
 import { install as makeCaptions } from './caption_map.mjs';
+import { install as makeSubtitles } from './subtitle_layout.mjs';
 
 const tags=['editorial review','production handoff','finishing','OpenTimelineIO','media verification','offline review','native trims','retime','PCM','BagIt'];
 const example='const p=reviewPress.plan({format:"auteur.review-press/1",revision:"cut-1",rate:"24/1",transfer:"srgb",turnover:{format:"auteur.editorial-turnover/1",name:"Night delivery",placeholders:true,edit:{fps:24,sources:{wide:{fps:24,frames:25}},segments:[{id:"arrival",source:"wide",outputFrames:12,pins:[{at:0,frame:0},{at:12,frame:12}]}]}}}); ';
@@ -121,8 +123,8 @@ export function install({GtaError}) {
       fields(captions,['sourceCues','editCues','overlap','layout']);
       fields(captions.layout,['style','slots','protect','safe','jumpPenalty','quietGapMs']);
       need(captions.layout.style&&Array.isArray(captions.layout.slots),'caption styling and slots are required');
-      const p=captionMap.plan({edit,...(captions.sourceCues?{sourceCues:captions.sourceCues}:{}),
-        ...(captions.editCues?{editCues:captions.editCues}:{})});
+      const p=captionMap.plan({edit,...(captions.sourceCues!==undefined?{sourceCues:captions.sourceCues}:{}),
+        ...(captions.editCues!==undefined?{editCues:captions.editCues}:{})});
       need(p.state==='projected','source caption mapping is blocked');
       const q=captionMap.layoutInput(p,{overlap:captions.overlap??'block'});
       need(q.state==='ready','caption excerpt has no usable text or conflicting cues: '+(q.reason??q.state));
@@ -132,6 +134,8 @@ export function install({GtaError}) {
       const last=Math.floor(rows.length*den*1000/num),tail=q.inputs.cues.at(-1),delta=Math.max(0,tail.toMs-last);
       need(delta<=1&&tail.fromMs<tail.toMs-delta,'caption endpoint falls outside mastered picture time');
       tail.toMs-=delta;
+      // Whether they fit is seen on the real picture; that the layout says something that can be used is seen here.
+      makeSubtitles({GtaError}).globals.subtitleLayout.plan({...captions.layout,frame:camera?.binding.raster??[1920,1080],cues:q.inputs.cues});
       captionInput={input:q.inputs,provenance:q.provenance,roundingTrimMs:delta,suppressedHoldCount:q.suppressedHoldCount};
     }
     const metadata={format,revision,rate,transfer,fadeMs,turnover:{format:turnover.format,name:turnover.name,
@@ -181,6 +185,7 @@ export function install({GtaError}) {
       at=b;
     }
     need(at===c.clock.frames,'camera shot sequence does not cover the whole candidate');
+    need(c.handoffKey===handoffKeyOf(c),'the camera handoff was changed after cameraEditorial.handoff gave it: hand it over as it is');
     const {deliveryFormat,...config}=o;
     return compile({format:'auteur.review-press/1',...config,turnover:c.turnover},{
       binding:{upstreamPackageKey:c.packageKey,manifestSha256:hash(stableReviewJSON(c)),

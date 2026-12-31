@@ -16,7 +16,8 @@ export const api = [
     example: 'return await film.walk({ seconds: 8, from: "front" })' },
 ];
 
-export function install({ globals, calls, call1, sleep, point, me, GtaError, Entity, Ped, Vehicle, round }) {
+export function install(ctx) {
+  const { also = () => {}, globals, calls, call1, sleep, me, GtaError, Entity, Ped, Vehicle, round } = ctx;
   const along = h => { const a = h / RAD; return { f: [-Math.sin(a), Math.cos(a)], r: [Math.cos(a), Math.sin(a)] }; };
   const number = (v, lo, hi, what) => { if (!(typeof v === 'number' && v >= lo && v <= hi)) throw new GtaError(`film.passBy: ${what} is ${lo} to ${hi}.`); return v; };
   const at = (p, d, fwd, side, z) => [p[0] + d.f[0] * fwd + d.r[0] * side, p[1] + d.f[1] * fwd + d.r[1] * side, z];
@@ -47,6 +48,7 @@ export function install({ globals, calls, call1, sleep, point, me, GtaError, Ent
     if ('of' in o && !(o.of instanceof Entity)) throw new GtaError('film.passBy({ of }): who it drives past was given but empty or is no entity. Leave it out for the player.');
     const seconds = number(o.seconds ?? 5, 2, 30, 'seconds'), kmh = number(o.speedKmh ?? 50, 10, 200, 'speedKmh'), dist = o.distanceM === undefined ? null : number(o.distanceM, 3, 40, 'distanceM');
     const of = 'of' in o ? o.of : me, v = kmh / 3.6;
+    await ctx.readyToFilm('film.passBy', { ...o, seconds });
     // It is beside them a little before the middle of the video; it needs that much room before and after.
     const back = Math.min(60, v * seconds * 0.45), ahead = Math.min(80, v * seconds * 0.6);
     // The car of the film before this one, with its own driver still in it, would stand or drive through the picture.
@@ -81,6 +83,7 @@ export function install({ globals, calls, call1, sleep, point, me, GtaError, Ent
         clip = await film; if (hold) await globals.game.stopJob('passby').catch(() => {});
         if (o.keep !== false) await driver.drive(car, { speedKmh: Math.min(kmh, 60) }).catch(() => {});
       } finally { await cam.stop().catch(() => {}); }
+      if (replaced) also('film.passBy', 'the car and driver of the film before this one were removed');
       const want = Math.abs(line.side) + 3, came = nearest <= want && top > kmh * 0.7 && off < 4, saved = !!clip?.path;
       const out = { path: clip?.path ?? null, ...(clip?.sheet ? { sheet: clip.sheet } : {}), seconds, car, driver, nearestM: round(nearest, 1), topKmh: Math.round(top), offLineM: round(off, 1), side: o.otherSide ? 'across the line, looking back' : 'over their shoulder', on: line.on, headingDeg: Math.round(line.heading),
         state: came && saved ? 'verified' : 'partial', ...(came && saved ? {} : { reason: !saved ? 'the video was not saved' : `it came no nearer than ${round(nearest, 1)} m, at most ${Math.round(top)} km/h, and left its line by ${round(off, 1)} m` }), ...(replaced ? { replaced: 'the car and driver of the film before this one' } : {}) };
@@ -101,6 +104,7 @@ export function install({ globals, calls, call1, sleep, point, me, GtaError, Ent
     const of = 'of' in o ? o.of : me, mine = of.handle === me.handle, seconds = o.seconds ?? 8, pace = o.pace ?? 'walk', from = o.from ?? 'behind', far = o.distanceM ?? 4;
     if (!(seconds >= 2 && seconds <= 30)) throw say('seconds is 2 to 30.'); if (!(pace in { walk: 1, run: 1 })) throw say('pace is "walk" or "run".'); if (!Object.hasOwn(FROM, from)) throw say('from is "behind", "front" or "side".');
     if (!(far >= 1.5 && far <= 20)) throw say('distanceM is 1.5 to 20.'); if (o.heading !== undefined && !Number.isFinite(o.heading)) throw say('heading is degrees.');
+    await ctx.readyToFilm('film.walk', { ...o, seconds });
     if (await of.vehicle()) { await (mine ? me.leave() : of.getOut()); await sleep(600); }
     const p = await of.pos(), facing = await of.heading(), long = Math.min(60, seconds * (pace === 'run' ? 5.5 : 1.7) + 2), st = o.heading === undefined ? await globals.world.street(p).catch(() => null) : null, road = st?.node && st.node.distanceM < 40 ? st.node.headingDeg : null;
     const apart = h => Math.abs(((h - facing + 540) % 360 + 360) % 360 - 180);
@@ -134,6 +138,6 @@ const OPEN = 'await me.teleport([-3118.5, -3378.4, 5.4]); await me.setHeading(0)
 export const checks = [
   { name: 'a car and then a motorcycle drive past the player, filmed from both sides', in: ['game'], changes: true, timeoutS: 90, code: 'const home = await me.pos(); try { ' + OPEN + 'const a = await film.passBy({ vehicle: "banshee", keep: false }), b = await film.passBy({ vehicle: "motorcycle", otherSide: true, keep: false }); log(a, b); return a.state === "verified" && b.state === "verified" && a.path !== b.path && a.nearestM < 12; } finally { await me.teleport(home); }' },
   { name: 'the player walks away from the camera, then runs toward it', in: ['game'], changes: true, timeoutS: 80, code: 'const home = await me.pos(); try { ' + OPEN + 'const a = await film.walk({ seconds: 5 }), v = []; const run = film.walk({ seconds: 5, pace: "run", from: "front" }); for (let i = 0; i < 12; i++) { await sleep(500); const w = await spatial.view(), p = await me.pos(), ax = await spatial.axes(me), k = await me.speed(), d = w.pos.map((x, j) => x - p[j]); if (k > 8) v.push((d[0] * ax.forward[0] + d[1] * ax.forward[1]) / Math.hypot(...d)); } const b = await run; log(a, b, v.map(x => +x.toFixed(2))); return a.state === "verified" && b.state === "verified" && b.topKmh > a.topKmh + 4 && v.filter(x => x > 0.5).length > v.length / 2; } finally { await me.teleport(home); }' },
-  { name: 'a walk that cannot be filmed is refused', changes: false, code: 'const say = async f => { try { await f(); return ""; } catch (e) { return e.message; } }; const a = await say(() => film.walk({ of: undefined })), b = await say(() => film.walk({ from: "mars" })), c = await say(() => film.walk({ speed: 1 })); log(a, b, c); return /given but empty/.test(a) && /behind/.test(b) && /unknown option/.test(c)' },
-  { name: 'a pass that cannot be is refused before anything is made', changes: false, code: 'const say = async f => { try { await f(); return ""; } catch (e) { return e.message; } }; const a = await say(() => film.passBy({ seconds: 900 })), b = await say(() => film.passBy({ of: undefined })), c = await say(() => film.passBy({ camera: 1 })); log(a, b, c); return /2 to 30/.test(a) && /of/.test(b) && /unknown option/.test(c)' },
+  { name: 'a walk that cannot be filmed is refused', changes: false, code: 'const say = async f => { try { await f(); return ""; } catch (e) { return e.message; } }; const a = await say(() => film.walk({ of: undefined })), b = await say(() => film.walk({ from: "mars" })), c = await say(() => film.walk({ speed: 1 })); log(a, b, c); return /given but empty/.test(a) && /behind/.test(b) && /no option/.test(c)' },
+  { name: 'a pass that cannot be is refused before anything is made', changes: false, code: 'const say = async f => { try { await f(); return ""; } catch (e) { return e.message; } }; const a = await say(() => film.passBy({ seconds: 900 })), b = await say(() => film.passBy({ of: undefined })), c = await say(() => film.passBy({ camera: 1 })); log(a, b, c); return /2 to 30/.test(a) && /of/.test(b) && /no option/.test(c)' },
 ];

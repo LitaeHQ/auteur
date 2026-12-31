@@ -5,6 +5,8 @@
 // getHookFeature is asked whether it works in this game build: an operation that cannot work says so instead of failing
 // quietly. ViceHook undoes what a plugin changed when it is unloaded; what a client asked to hold (saves, pedals,
 // prompts, sounds that follow someone) is also let go when that client leaves.
+#include "engine/phone.h"
+#include "engine/save_routes.h"
 #include "engine/pause.h"
 #include "engine/pose.h"
 #include "ownoutput.h"
@@ -23,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 
 extern HMODULE ksModule();
 
@@ -194,7 +197,7 @@ Json opFeatures(const Json& req, int, uint64_t, std::string&) {
         "hudObjective", "hudHint", "hudSubtitle", "hudNotice", "hudPrompt", "textLabelSet", "timecycleSet", "timecycleVarGet",
         "moneyGet", "moneyAdd", "getFlowState", "setFlowRunning", "getFlowActiveNodes", "flowRun", "holdGameSaves",
         "autosaveRunning", "eventSubscribe", "phoneThreads", "phoneContacts", "phoneSims", "phoneFocusedApp",
-        "audioPlay", "audioPlayAt", "radioStationTune", "radioStationNow", "outfitSave", "outfitApply", "pedWorn",
+        "audioPlay", "radioStationTune", "radioStationNow", "outfitSave", "outfitApply", "pedWorn",
         "pedWornRemove", "pedWornEquip", "wardrobeItems", "itemCount", "giveItem", "itemAwardGrant", "catalogGet",
         "poolCapacity", "scriptSpawnCounts", "scriptList", "scriptNativeAs", "scriptFunctionCall", "mapMarkerInfo", "gameFn",
         "captureScreen", "textureSwapAdd"};
@@ -970,17 +973,41 @@ Json opView(const Json& req, int connId, uint64_t connGen, std::string& err) {
 }
 
 // ---- The story, money, saves -----------------------------------------------------------------
-double g_holdUntil = 0;
-std::map<std::pair<int, uint64_t>, double> g_holds;  // who asked for a hold and until when: one that leaves ends its own only
+// A hold belongs to the time it was asked for, not to the connection that asked: an agent's job is often many short
+// connections, and a hold that went with the first let the game save in the middle of it. The time (an hour at most) is what
+// ends it when no agent comes back. Whoever gave the game a name keeps its hold as its own over connections.
+struct SaveHold { std::string by; int conn; uint64_t gen; double until; };
+std::vector<SaveHold> g_holds;
+double g_holdUntil = 0;  // the longest of them, 0: none
+struct { double at = 0; std::string why; } g_holdEnded;  // how the last one ended, until there is another
+bool holdOf(const SaveHold& h, int conn, uint64_t gen) {
+    const std::string name = runtimeConnClient(conn, gen);
+    return name.empty() ? h.conn == conn && h.gen == gen : h.by == name;
+}
 void holdsLeft() {
     g_holdUntil = 0;
-    for (auto it = g_holds.begin(); it != g_holds.end();) {
-        if (it->second <= nowMs()) { it = g_holds.erase(it); continue; }
-        g_holdUntil = std::max(g_holdUntil, it->second);
-        ++it;
-    }
+    for (const SaveHold& h : g_holds) if (h.until > nowMs()) g_holdUntil = std::max(g_holdUntil, h.until);
+    g_holds.erase(std::remove_if(g_holds.begin(), g_holds.end(), [](const SaveHold& h) { return h.until <= nowMs(); }), g_holds.end());
+}
+Json holdsJson() {
+    Json list = Json::array();
+    for (const SaveHold& h : g_holds) list.push(Json::object().set("by", h.by.empty() ? Json() : Json(h.by)).set("leftS", std::ceil((h.until - nowMs()) / 1000)));
+    return list;
 }
 uint32_t g_held = 0;
+// How the saves stand, the same in every answer about them.
+Json savesInto(Json v) {
+    std::string by;
+    double changedMs = 0;
+    const bool timed = g_holdUntil > nowMs(), changed = storyUnsaved(&by, &changedMs);
+    std::string phone;
+    const bool onPhone = phoneUnsaved(&phone);
+    return v.set("savesHeld", timed || changed || onPhone)
+        .set("heldForPhone", onPhone ? Json(phone) : Json())
+        .set("savesHeldForS", timed ? std::ceil((g_holdUntil - nowMs()) / 1000.0) : 0.0)
+        .set("savesHoldEnded", timed || !g_holdEnded.at ? Json() : Json::object().set("agoS", std::floor((nowMs() - g_holdEnded.at) / 1000)).set("why", g_holdEnded.why))
+        .set("storyChanged", changed ? Json::object().set("by", by).set("agoS", std::floor(changedMs / 1000)) : Json());
+}
 constexpr DWORD kSaveHoldMs = 60000;  // what is said to ViceHook each time: see renewSaveHold
 Json moneyAll() {
     Json m = Json::object();
@@ -1021,13 +1048,8 @@ Json opStory(const Json& req, int, uint64_t, std::string& err) {
                  .set("activeNodes", n)
                  .set("nodes", std::move(nodes))
                  .set("money", moneyAll())
-                 .set("autosaving", saving < 0 ? Json() : Json(saving == 1))
-                 .set("savesHeld", g_holdUntil > nowMs() || storyUnsaved())
-                 .set("savesHeldForS", g_holdUntil > nowMs() ? std::ceil((g_holdUntil - nowMs()) / 1000.0) : 0.0);
-    std::string by;
-    double changedMs = 0;
-    v.set("storyChanged", storyUnsaved(&by, &changedMs) ? Json::object().set("by", by).set("agoS", std::floor(changedMs / 1000)) : Json());
-    return envelope(read ? "verified" : "partial", "engine.story", "flow", std::move(v), Json::object().set("method", "the story flow's own controller"), {},
+                 .set("autosaving", saving < 0 ? Json() : Json(saving == 1));
+    return envelope(read ? "verified" : "partial", "engine.story", "flow", savesInto(std::move(v)), Json::object().set("method", "the story flow's own controller"), {},
                     read ? "" : "the flow could not be read on this frame: ask again");
 }
 Json opFlow(const Json& req, int, uint64_t, std::string& err) {
@@ -1084,18 +1106,29 @@ Json opMoneyAdd(const Json& req, int connId, uint64_t connGen, std::string& err)
 }
 Json opSavesHold(const Json& req, int connId, uint64_t connGen, std::string& err) {
     NEED(holdGameSaves, "engine.story")
+    if (!req.has("ms")) return envelope("verified", "engine.story", "saves", savesInto(Json::object().set("waiting", g_holdUntil > nowMs() || storyUnsaved() || phoneUnsaved() ? g_held != 0 : false).set("holds", holdsJson())));
     const double ms = std::clamp(req.num("ms", 0), 0.0, 3600000.0);
     if (!ms && req.boolean("keepStory", false)) storyKept();
-    if (!ms) { if (req.boolean("everyone", false)) g_holds.clear(); else g_holds.erase({connId, connGen}); }
+    const bool all = !ms && req.boolean("everyone", false);
+    const size_t had = g_holds.size();
+    if (!ms) g_holds.erase(std::remove_if(g_holds.begin(), g_holds.end(), [&](const SaveHold& h) { return all || holdOf(h, connId, connGen); }), g_holds.end());
+    const bool ended = g_holds.size() < had;
     holdsLeft();  // held only once the game's own saving is hooked
     uint32_t bits = 0;
-    if (!guard([&] { bits = VH(holdGameSaves)(ms || g_holdUntil || storyUnsaved() ? kSaveHoldMs : 0); }, err)) return {};
-    if (bits != 0xFFFFFFFFu && ms) {
-        g_holds[{connId, connGen}] = nowMs() + ms;
-        holdsLeft();
-    }
+    if (!guard([&] { bits = VH(holdGameSaves)(phoneUnsaved() ? kHoldForGood : ms || g_holdUntil || storyUnsaved() ? kSaveHoldMs : 0); }, err)) return {};
+    autoSaveHold(phoneUnsaved() || ms || g_holdUntil || storyUnsaved());
+    if (bits != 0xFFFFFFFFu && autoSaveWaits()) bits |= 8;
     if (bits == 0xFFFFFFFFu) return envelope("unsupported", "engine.story", "saves", {}, {}, {}, "the save natives could not be hooked");
-    return envelope("verified", "engine.story", "saves", Json::object().set("held", g_holdUntil > 0 || storyUnsaved()).set("storyChanged", storyUnsaved()).set("ms", ms).set("waiting", bits != 0).set("clients", double(g_holds.size())));
+    if (ms) {
+        const SaveHold mine{runtimeConnClient(connId, connGen), connId, connGen, nowMs() + ms};
+        const auto old = std::find_if(g_holds.begin(), g_holds.end(), [&](const SaveHold& h) { return holdOf(h, connId, connGen); });
+        if (old != g_holds.end()) *old = mine; else g_holds.push_back(mine);
+        holdsLeft();
+    } else if (ended && !g_holdUntil) g_holdEnded = {nowMs(), all ? "ended by a call for every hold (everyone: true)" : "ended by the client that asked for it"};
+    Json v = Json::object().set("held", g_holdUntil > 0 || storyUnsaved() || phoneUnsaved()).set("storyChanged", storyUnsaved()).set("ms", ms).set("waiting", bits != 0).set("clients", double(g_holds.size()));
+    if (!ms && g_holdUntil) v.set("goesOn", holdsJson()).set("note", "holds of other connections go on until their time is up; everyone: true ends them too");
+    if (phoneUnsaved()) v.set("phone", "the saves wait for what a script has on the phone; phone.clear() and the end of its call end that");
+    return envelope("verified", "engine.story", "saves", std::move(v));
 }
 
 // ---- Events ----------------------------------------------------------------------------------
@@ -1202,8 +1235,10 @@ Json opPhone(const Json& req, int, uint64_t, std::string& err) {
 }
 
 // ---- Sound files and the radio --------------------------------------------------------------
-struct Following { int id; Ent who; Vec3 offset; };
-std::vector<Following> g_following;
+// A sound at a place or on a thing. How loud it is at the camera is worked out here, every frame, from the camera that is on
+// the screen: ViceHook's own audioPlayAt does not follow a camera of a script, so in a film it hears from somewhere else.
+struct Placed { int id; Ent who; Vec3 offset, pos; float range, volume; };
+std::vector<Placed> g_placed;
 std::map<int, std::pair<int, uint64_t>> g_sounds;  // sound -> the connection that asked for it, unless it was asked to stay
 std::wstring wide(const std::string& s) {
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
@@ -1215,11 +1250,28 @@ bool entityPos(Ent e, Vec3& p) {
     uint64_t a[3] = {e.a, e.b, 0};
     return callVec3(b1794606036::nat::kGetEntityCoords, a, 3, &p);
 }
+// Full at the sound, in a straight line to nothing at its range. False when the camera cannot be read: it stays as it was.
+bool loudnessHere(const Placed& s, float& out) {
+    Vec3 eye{};
+    if (!callVec3(b1794606036::nat::kGetFinalRenderedCamCoord, nullptr, 0, &eye)) return false;
+    const float x = s.pos.x - eye.x, y = s.pos.y - eye.y, z = s.pos.z - eye.z;
+    out = s.volume * std::max(0.0f, 1.0f - std::sqrt(x * x + y * y + z * z) / s.range);
+    return std::isfinite(out);
+}
+void placedFrame(const Placed& s) {
+    std::string ignore;
+    float now = 0;
+    if (loudnessHere(s, now)) guard([&] { VH(audioVolume)(s.id, now); }, ignore);
+}
+Placed* placedSound(int id) {
+    for (Placed& s : g_placed) if (s.id == id) return &s;
+    return nullptr;
+}
 void soundStop(int id) {
     std::string ignore;
     guard([&] { VH(audioStop)(id); }, ignore);
     g_sounds.erase(id);
-    g_following.erase(std::remove_if(g_following.begin(), g_following.end(), [&](const Following& f) { return f.id == id; }), g_following.end());
+    g_placed.erase(std::remove_if(g_placed.begin(), g_placed.end(), [&](const Placed& s) { return s.id == id; }), g_placed.end());
 }
 Json opSoundPlay(const Json& req, int connId, uint64_t connGen, std::string& err) {
     // ViceHook opens the sound output once, at the first question about it: without one in Windows it needs the game's own by
@@ -1240,14 +1292,17 @@ Json opSoundPlay(const Json& req, int connId, uint64_t connGen, std::string& err
     if (req.has("offset") && !parseReqVec3(req, "offset", off, err)) return {};
     if (!follow && placed && !parseReqVec3(req, "at", at, err)) return {};
     at.x += off.x; at.y += off.y; at.z += off.z;
+    Placed spot{0, who, off, at, range, volume};
+    float first = volume;
+    if (placed && !loudnessHere(spot, first)) { err = "sound.play: the place of the camera could not be read, so how loud it is there is not known"; return {}; }
     int id = 0;
     char why[256] = "";
     if (!guard([&] {
-            id = placed ? VH(audioPlayAt)(path.c_str(), vhVec(at), range, volume, loop) : VH(audioPlay)(path.c_str(), volume, loop);
+            id = VH(audioPlay)(path.c_str(), first, loop);
             if (!id) VH(audioError)(why, sizeof why);
         }, err)) return {};
     if (!id) return envelope("failed", "engine.sound", "", {}, {}, {}, why[0] ? why : "the sound did not start");
-    if (follow) g_following.push_back({id, who, off});
+    if (placed) { spot.id = id; g_placed.push_back(spot); }
     if (!req.boolean("stay", false)) g_sounds[id] = {connId, connGen};
     const double began = nowMs();
     AsyncOp a;
@@ -1279,12 +1334,19 @@ Json opSoundSet(const Json& req, int, uint64_t, std::string& err) {
     if (!guard([&] { playing = VH(audioPlaying)(id); }, err)) return {};
     if (playing < 0) return envelope("failed", "engine.sound", "", {}, {}, {}, "no such sound (stopped, or never started)");
     if (req.boolean("stop", false)) { soundStop(id); return envelope("verified", "engine.sound", "sound:" + std::to_string(id), Json::object().set("sound", id).set("playing", false)); }
+    Placed* spot = placedSound(id);
     Vec3 at{};
     if (req.has("at")) {
         if (!parseReqVec3(req, "at", at, err)) return {};
-        if (!guard([&] { VH(audioMove)(id, vhVec(at)); }, err)) return {};
+        if (!spot) { err = "sound.set: at moves a sound that was started at a place or on a thing; this one plays everywhere"; return {}; }
+        spot->pos = at;
     }
-    if (finiteNum(req.get("volume")) && !guard([&] { VH(audioVolume)(id, float(std::clamp(req.num("volume", 1), 0.0, 1.0))); }, err)) return {};
+    if (finiteNum(req.get("volume"))) {
+        const float volume = float(std::clamp(req.num("volume", 1), 0.0, 1.0));
+        if (spot) spot->volume = volume;
+        else if (!guard([&] { VH(audioVolume)(id, volume); }, err)) return {};
+    }
+    if (spot) placedFrame(*spot);
     uint64_t samples = 0;
     float vol = 0;
     if (!guard([&] { VH(audioState)(id, &samples, &vol); }, err)) return {};
@@ -1508,22 +1570,58 @@ void outfitDrop(uint32_t outfit) {
     std::string ignore;
     if (outfit && VH(outfitRelease)) guard([&] { VH(outfitRelease)(outfit); }, ignore);
 }
+// Loading the plugins again ends every connection and this addon, not the time that was asked for: what is left of it waits in
+// the environment of this process, as a changed story does (story.cpp). Meanwhile ViceHook holds for kSaveHoldMs by itself.
+constexpr const char* kHoldsVar = "AUTEUR_SAVES_HELD";
+static void holdsKeep() {
+    std::string s = std::to_string(GetCurrentProcessId());
+    for (const SaveHold& h : g_holds) s += " " + std::to_string(int64_t(h.until - nowMs())) + "/" + h.by;
+    SetEnvironmentVariableA(kHoldsVar, s.c_str());
+}
+static void holdsBack() {
+    static bool read = false;
+    if (read) return;
+    read = true;
+    std::string s(8192, '\0');
+    const DWORD n = GetEnvironmentVariableA(kHoldsVar, s.data(), DWORD(s.size()));
+    SetEnvironmentVariableA(kHoldsVar, nullptr);
+    if (!n || n >= s.size()) return;
+    std::istringstream in(s.substr(0, n));
+    unsigned long pid = 0;
+    // A game started from a game inherits the variable: the number of the process says whose it is.
+    if (!(in >> pid) || pid != GetCurrentProcessId()) return;
+    for (std::string one; in >> one;) {
+        const size_t cut = one.find('/');
+        const double left = std::clamp(std::atof(one.c_str()), 0.0, 3600000.0);
+        if (cut != std::string::npos && left > 0) g_holds.push_back({one.substr(cut + 1), -1, 0, nowMs() + left});
+    }
+    holdsLeft();
+}
 // ViceHook lets the saves go a while after the last word from here, in a pause too: so this is said in every frame.
+static bool g_heldForStory = false;  // or for the phone: ViceHook was told to hold, and has to hear when that is over
+bool savesHoldSay() {
+    const bool phone = phoneUnsaved(), held = phone || storyUnsaved() || g_holdUntil > 0;
+    std::string ignore;
+    uint32_t bits = ~0u;
+    if (!VH(holdGameSaves) || !guard([&] { bits = VH(holdGameSaves)(phone ? kHoldForGood : held ? kSaveHoldMs : 0); }, ignore) || bits == ~0u) return false;
+    // The save ViceHook does not know of. Something on the phone needs all of them held; a hold asked for by time holds what it can.
+    const bool all = autoSaveHold(held);
+    if (autoSaveWaits()) bits |= 8;
+    g_held = bits, g_heldForStory = phone || storyUnsaved();
+    return all || !phone;
+}
 void renewSaveHold() {
     // Longer than any frame takes: with half a second, a teleport's long frame was enough for ViceHook to make the waiting
     // save before the next word from here (December 24). An ending is said outright, so nothing waits for this to run out.
-    static bool heldForStory = false;
-    const bool changed = storyUnsaved();
-    if (!g_holdUntil && !changed) {
-        std::string none;
-        if (heldForStory) guard([&] { VH(holdGameSaves)(0); }, none);
-        heldForStory = false;
-        return;
+    holdsBack();
+    const bool changed = storyUnsaved(), timed = g_holdUntil > 0, phone = phoneUnsaved();
+    holdsLeft();
+    if (timed && !g_holdUntil) {
+        g_holdEnded = {nowMs(), "the time that was asked for is up"};
+        lateNotice(std::string("the hold on the game's saves has ended, the time that was asked for is up: ") +
+                   (changed ? "they still wait, for the changed story" : phone ? "they still wait, for what is on the phone" : g_held ? "the game makes the save that waited now" : "the game saves as usual") + ". story.holdSaves(seconds) holds them again");
     }
-    heldForStory = changed;
-    std::string ignore;
-    if (changed || g_holdUntil > nowMs()) guard([&] { g_held = VH(holdGameSaves)(kSaveHoldMs); }, ignore);
-    else { g_holdUntil = 0; guard([&] { VH(holdGameSaves)(0); }, ignore); }
+    if (g_holdUntil || changed || phone || g_heldForStory || timed || autoSaveWaits()) savesHoldSay();
 }
 namespace {
 
@@ -1537,23 +1635,33 @@ void tick(double) {
     }
     storyLockFrame();
     renewSaveHold();
+    // With no agent left nobody else can say why the game writes no save.
+    static double alone = 0;
+    if (!g_holdUntil || clientsNow()) alone = nowMs();
+    else if (nowMs() - alone >= 300000) {
+        alone = 1e18;
+        const std::string text = "The game does not autosave for another " + std::to_string(int(std::ceil((g_holdUntil - nowMs()) / 60000))) + " minutes: an agent asked for it. You can save in the pause menu.";
+        guard([&] { VH(showNotification)(text.c_str()); }, ignore);
+    }
     if (storyUnsaved() && nowMs() >= g_storyTellAt) {
         g_storyTellAt = nowMs() + 600000;
         guard([&] { VH(showNotification)("Auteur changed the story. The game does not autosave until you start it again. To keep the change, save in the pause menu."); }, ignore);
     }
-    for (size_t i = g_following.size(); i-- > 0;) {
-        Following& f = g_following[i];
+    for (size_t i = g_placed.size(); i-- > 0;) {
+        Placed& s = g_placed[i];
         Vec3 p{};
         int playing = 0;
-        guard([&] { playing = VH(audioPlaying)(f.id); }, ignore);
-        if (playing != 1 || !entityPos(f.who, p)) { g_following.erase(g_following.begin() + ptrdiff_t(i)); continue; }
-        p.x += f.offset.x; p.y += f.offset.y; p.z += f.offset.z;
-        guard([&] { VH(audioMove)(f.id, vhVec(p)); }, ignore);
+        guard([&] { playing = VH(audioPlaying)(s.id); }, ignore);
+        if (playing != 1) { g_placed.erase(g_placed.begin() + ptrdiff_t(i)); continue; }
+        if (s.who.valid()) {
+            if (entityPos(s.who, p)) s.pos = {p.x + s.offset.x, p.y + s.offset.y, p.z + s.offset.z};
+            else s.who = {};  // the thing is gone: the rest of the sound stays where it was
+        }
+        placedFrame(s);
     }
 }
 void left(int connId, uint64_t connGen) {
     std::string ignore;
-    if (g_holds.erase({connId, connGen})) { holdsLeft(); if (!g_holdUntil && !storyUnsaved()) guard([&] { VH(holdGameSaves)(0); }, ignore); }
     if (storyUnsaved()) g_storyTellAt = 0;  // whoever changed the story may be gone: the player is told
     std::vector<int> stop;
     for (const auto& s : g_sounds) if (s.second.first == connId && s.second.second == connGen) stop.push_back(s.first);
@@ -1561,9 +1669,12 @@ void left(int connId, uint64_t connGen) {
 }
 void unload() {
     std::string ignore;
+    phonePutBack();
     // A changed story outlives the addon: what waits is forgotten, and ViceHook goes on holding for the rest of the session.
-    if (storyUnsaved()) guard([&] { VH(dropHeldSaves)(0xFFFFFFFFu); VH(holdGameSaves)(0x7FFFFFFF); }, ignore);
-    else if (g_holdUntil) guard([&] { VH(holdGameSaves)(0); }, ignore);
+    // What is still on the phone does too, but the next addon can take it off: what waits is kept for that.
+    if (storyUnsaved()) guard([&] { VH(dropHeldSaves)(0xFFFFFFFFu); VH(holdGameSaves)(0x7FFFFFFF); }, ignore), savesShut(false);
+    else savesHoldSay();
+    if (g_holdUntil) holdsKeep();
     if (g_eventSub) guard([&] { VH(eventUnsubscribe)(g_eventSub); }, ignore);
     std::vector<int> stop;
     for (const auto& s : g_sounds) stop.push_back(s.first);
@@ -1599,7 +1710,7 @@ const OpModule kHost{"engine.host", hostAvailable, {
     {"story.status", opStory, "running?: bool; nodes?: how many ids to list", "the story flow's controller"},
     {"story.flow", opFlow, "line: ViceHook's flow command", "its output"},
     {"money.add", opMoneyAdd, "amount; to: wallet | stash | checking", "total read before and after", true},
-    {"saves.hold", opSavesHold, "ms: 0 lets them go", "the hold answered"},
+    {"saves.hold", opSavesHold, "ms?: how long (0 ends this client's own, none only reads); everyone?: with 0, every client's; keepStory?: with 0, a changed story may be saved", "the hold answered"},
     {"events.read", opEventsRead, "since?; names?; limit?", "the event bus"},
     {"events.wait", opEventsWait, "names?; ms; since?", "the event itself", true},
     {"phone.read", opPhone, "thread?; limit?", "the phone's own store"},

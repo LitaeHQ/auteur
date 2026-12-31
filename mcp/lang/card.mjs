@@ -52,7 +52,7 @@ const MOST_USED = {
   screen: 'shot cam.set cam.orbit cam.view cam.release timeline film.take film.rehearse capture.clip capture.sheet hud.objective hud.ask hud.label hud.mark sound.play',
   game: 'game.clock game.weather game.when game.every game.pause game.snapshot game.restore story.status story.missions events.next weapons.stats native.find native.call scripts.search scripts.callers hooks.watch',
   known: 'facts.query facts.find facts.get wiki.search',
-  flow: 'until cond sleep check log',
+  flow: 'until cond sleep check log file.read',
 };
 export const mostUsed = Object.values(MOST_USED).flatMap(l => l.split(' '));
 export function shortCard() {

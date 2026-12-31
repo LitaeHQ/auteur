@@ -10,6 +10,7 @@
 //   other value: truthy passes, falsy fails.
 
 import { randomUUID } from 'node:crypto';
+import { apart } from '../attitude.mjs';
 
 export const api = [
   {
@@ -22,7 +23,7 @@ export const api = [
   },
   {
     name: 'intent.correct',
-    sig: 'await intent.correct(spec, { budgetMs = 8000, maxAttempts = 3, picture = false, settleMs = 150, keepBest = false } = {})',
+    sig: 'await intent.correct(spec, { budgetMs = 8000, maxAttempts = 3, picture = false, settleMs = 150, keepBest = false, journal: object } = {})',
     returns: '{ ok, state, passed, failed, attempts, elapsedMs, pictures, undo: token | null, changes, wrong, log, rounds, bestAttempt? }',
     tags: ['intent', 'correct', 'fix', 'adjust', 'retry', 'until right', 'verify and fix', 'self correct', 'what looks wrong', 'compare with picture', 'keep best', 'regression', 'rollback'],
     summary: 'Read all expectations, call fix(actual, attempt, { journal, want, why }) on failing parts, settle, check all again. Pass keepBest: true to accept only rounds that improve a supplied check or reduce a near/range/angle error without worsening another check (read and look count separately). Record each change before making it, every round: await journal.entity(e), await journal.vehicle(v), or journal.add(name, restore) capturing the CURRENT value. Rejected rounds are rolled back newest first and checked again. rounds shows gains, losses and rollback problems; bestAttempt is the last accepted round (0 = original). Stop on missing baseline evidence or uncertain rollback. undo restores the original, not the last round. journal: j collects into your own journal. picture: true captures before/after. With keepBest, pictures require fresh timestamped helper frames; look requires one per pass including rollback. Only the supplied checks are judged, not visual correctness in general. With keepBest, budgetMs includes pictures and reserves a quarter (up to 1500 ms) for rollback; a timed out fix cannot be cancelled, so check the partial report and retry undo after it settles. Without keepBest, retry up to maxAttempts and budgetMs, pictures outside that budget.',
@@ -33,7 +34,7 @@ export const api = [
     sig: 'intent.journal(label?) -> { token, entity(e), vehicle(v), add(name, restore), entries() }  |  await intent.undo(token | "all")  |  intent.journals()',
     returns: 'journal: { token, entries() }; undo: { undone: [name], checked: [pose or vehicle look read back], failed: [name: why], token }',
     tags: ['undo', 'journal', 'rollback', 'put back', 'restore', 'revert a fix', 'intent'],
-    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and heading (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_HEADING, checked within 0.1 m and 1 degree), vehicle(v) its readable look (requires a complete verified Vehicle.snapshot; checks kit, slots and fitted parts again after all restores; dirt is not included), add(name, restore) any other undo as a function (throw or return false / { ok: false } on failure; if returning an envelope, only state "verified" confirms it). The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first in the same game and addon instance and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" and intent.journals() only see records for this game session. Offline records are script-local. A changed player blocks the recorded player pose until the original character returns. Custom callbacks must guard their own targets.',
+    summary: 'An undo journal for changes made while correcting a scene. entity(e) records its position and how it is turned, tilt and all (put back with SET_ENTITY_COORDS_NO_OFFSET and SET_ENTITY_ROTATION, checked within 0.1 m and 1 degree), vehicle(v) its readable look (requires a complete verified Vehicle.snapshot; checks kit, slots and fitted parts again after all restores; dirt is not included), add(name, restore) any other undo as a function (throw or return false / { ok: false } on failure; if returning an envelope, only state "verified" confirms it). The first record of the same thing wins, so repeated fixes still undo to the state before the first; a record whose state cannot be read throws and records nothing. intent.undo replays a journal newest first in the same game and addon instance and closes it (recording into it afterwards throws); entries whose undo fails stay, so undo can be called again. The token must be a journal token or the literal "all" (anything else throws); "all" and intent.journals() only see records for this game session. Offline records are script-local. A changed player blocks the recorded player pose until the original character returns. Custom callbacks must guard their own targets.',
     example: 'const j = intent.journal("move"); await j.entity(me); const [x, y, z] = await me.pos(); await intent.place(me, [x + 2, y, z]); const u = await intent.undo(j.token); return u;',
   },
   {
@@ -286,22 +287,23 @@ export function install({ globals, GtaError, handleOf, E, s, Entity, Vehicle, me
         if (seen(key)) return false;
         const target = Entity && e instanceof Entity ? new Entity(h) : e;
         const read = async () => {
-          const [pos, radians] = await g().native.batch([['GET_ENTITY_COORDS', target, false], ['GET_ENTITY_HEADING', target]]);
-          return [pos, degrees(radians)];
+          const [pos, raw] = await g().native.batch([['GET_ENTITY_COORDS', target, false], ['GET_ENTITY_ROTATION', target, 2]]);
+          return [pos, Array.isArray(raw) && raw.length === 3 && raw.every(finite) ? raw.map(v => (s?.h?.simulator ? v : v / RAD)) : null];
         };
-        const [pos, heading] = await read();
-        if (!Array.isArray(pos) || pos.length < 3 || !pos.slice(0, 3).every(finite) || !finite(heading))
-          throw new GtaError(`journal.entity: could not read where ${h} is (got ${fmt(pos)}, heading ${fmt(heading)}); nothing recorded`);
+        const [pos, rot] = await read();
+        if (!Array.isArray(pos) || pos.length < 3 || !pos.slice(0, 3).every(finite) || !rot)
+          throw new GtaError(`journal.entity: could not read where ${h} is (got ${fmt(pos)}, turned ${fmt(rot)}); nothing recorded`);
         const at = pos.slice(0, 3);
         return add(`place of ${h}`, async () => {
           if (await asHandle(e) !== h) throw new GtaError('target changed; switch back to the original character before retrying');
           if (target.exists && !await target.exists()) throw new GtaError('entity no longer exists');
           guard(st);
-          return place(target, at, heading);
+          await g().native.batch([['SET_ENTITY_COORDS_NO_OFFSET', target, at, false, false, false, -1], ['SET_ENTITY_ROTATION', target, rot.map(v => v * RAD), 2, true]]);
+          return { pos: at, rot };
         }, key, async () => {
           const [p, a] = await read();
-          if (!judge(p, { near: at, tol: 0.1 }).ok || !judge(a, { angle: heading, tol: 1 }).ok)
-            throw new GtaError(`restore not confirmed: expected ${fmt(at)} at ${fmt(heading)}°, read ${fmt(p)} at ${fmt(a)}°`);
+          if (!judge(p, { near: at, tol: 0.1 }).ok || !a || apart(a, rot) > 1)
+            throw new GtaError(`restore not confirmed: expected ${fmt(at)} turned ${fmt(rot)}, read ${fmt(p)} turned ${fmt(a)}`);
         });
       },
       async vehicle(v) {

@@ -12,7 +12,7 @@ import path from 'node:path';
 // Before the language is loaded: it reads what somebody saved on this computer, and some examples save.
 const pipe = 'auteur-modules-offline-' + process.pid, data = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-modules-offline-'));
 test.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-Object.assign(process.env, { AUTEUR_PIPE: process.platform === 'win32' ? '\\\\.\\pipe\\' + pipe : path.join(os.tmpdir(), pipe), AUTEUR_DATA: path.join(data, 'here'), AUTEUR_SETUP: data, AUTEUR_BENCH: '1', AUTEUR_OFFLINE: '1' });
+Object.assign(process.env, { AUTEUR_PIPE: process.platform === 'win32' ? '\\\\.\\pipe\\' + pipe : path.join(os.tmpdir(), pipe), AUTEUR_DATA: path.join(data, 'here'), AUTEUR_SETUP: data, AUTEUR_CAPTURES: path.join(data, 'captures'), AUTEUR_BENCH: '1', AUTEUR_OFFLINE: '1' });
 const { MODULES } = await import('../../mcp/lang/modules.mjs'), { API } = await import('../../mcp/lang/api.mjs');
 
 // What may stand in the way of a check or an example here, and nothing else may: the game, a program that is not built or
@@ -74,23 +74,28 @@ const work = [
   ...(only ? [] : ASKED).map(([goal, call, sources]) => ({ what: `asked: ${goal}`, tool: 'help', args: sources ? { goal, scope: 'supplied', sources } : { goal },
     judge: (text, r) => !r.isError && (sources ? JSON.parse(text).stages[0].route.method === call : text.includes(call)) })),
   ...entries.map(e => ({ what: `help ${e.name}`, tool: 'help', args: { goal: called(e) }, judge: (text, r) => !r.isError && text.toLowerCase().includes(called(e).replace(/^[A-Z]\w*(?=\.)/, '').toLowerCase()) })),
-  ...modules.flatMap(m => m.checks.filter(c => !LIVE.test(String(c.in)) && !UNSAID.has(c.name)).map(c => ({ what: `check ${m.name}: ${c.name}`, kind: 'check', tool: 'run', args: { code: c.code },
+  ...modules.flatMap(m => m.checks.filter(c => !LIVE.test(String(c.in)) && !UNSAID.has(c.name)).map(c => ({ what: `check ${m.name}: ${c.name}`, kind: 'check', tool: 'run', args: { code: c.code, timeout_s: c.timeoutS ?? 60 },
     judge: (text, r) => (r.isError ? GAME.test(text) || DATA.test(text) : /(^|\n)=> true\b/.test(text) || GAME.test(text) || (!facts && DATA.test(text))) }))),
-  ...entries.map(e => ({ what: `example ${e.name}`, kind: 'example', tool: 'run', args: { code: e.example },
+  ...entries.map(e => ({ what: `example ${e.name}`, kind: 'example', of: called(e).split('.')[0], tool: 'run', args: { code: e.example },
     judge: (text, r) => ELSE.has(e.name) || (r.isError ? GAME.test(text) || DATA.test(text) || missing.test(text)
       : REFUSES.has(e.name) || (!facts && DATA.test(text)) || !/^=> \{\s*(?:"[^"]+": ?[^{["]*,\s*)*"state": ?"(blocked|failed|violated|refused[\w-]*|contradicted|invalid)"/m.test(text)) })),
 ];
 
+// An example may need what the one before it saved (setup.note after setup.save), so those of one namespace go to one server, in order.
+const roots = [...Map.groupBy(work.filter(w => w.of), w => w.of).values()].sort((a, b) => b.length - a.length), loads = [0, 0];
+for (const jobs of roots) { const i = loads[0] <= loads[1] ? 0 : 1; loads[i] += jobs.length; for (const w of jobs) w.server = i; }
+work.filter(w => !w.of).forEach((w, n) => { w.server = n; });
+
 // A picture that comes back is one, of the kind it says.
 const isPicture = c => { const b = Buffer.from(c.data, 'base64'); return c.mimeType === 'image/png' ? b.readUInt32BE(0) === 0x89504e47 && b.includes('IEND') : c.mimeType === 'image/jpeg' && b.readUInt16BE(0) === 0xffd8; };
 
-test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 120000 }, async () => {
+test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 240000 }, async () => {
   const wrong = [], ran = { check: 0, example: 0 }, servers = [];
   // Every server has a data folder of its own, for some examples save something, and always the same work.
   for (let i = 0; i < (only ? 1 : 2); i++) { process.env.AUTEUR_DATA = path.join(data, String(i)); servers.push(await import('../mcp-call.mjs?modules-offline-' + i)); }
   await Promise.all(servers.map(async ({ call, close }, i) => {
     try {
-      for (const job of work.filter((_, n) => n % servers.length === i)) {
+      for (const job of work.filter(w => w.server % servers.length === i)) {
         const r = await call(job.tool, job.args), text = (r.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('\n');
         const pictures = (r.content ?? []).filter(c => c.type === 'image');
         if (!job.judge(text, r) || !pictures.every(isPicture) || r._meta?.requests > 0) wrong.push(`${job.what} (${r._meta?.requests ?? 0} requests): ${text.slice(0, 300)}`);

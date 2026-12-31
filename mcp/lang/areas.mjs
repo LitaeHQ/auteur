@@ -8,10 +8,10 @@ export const AREAS = [
   ['vehicles', 'Vehicles', /^(Vehicle|garage|journey|radio)(\.|$)/],
   ['making', 'Making and placing things', /^(spawn|prefab|Assembly|Group|scene|place|kit|mesh)(\.|$)/],
   ['world', 'The world around', /^(world|Door|Rope|law|spatial|materials|practical|observations|cue|picture|fx)(\.|$)/],
-  ['screen', 'Screen, camera, pictures, video, sound', /^(shot|cam|film|capture|vision|focus|timeline|controller|hud|sound)(\.|$)/],
+  ['screen', 'Screen, camera, pictures, video, sound', /^(shot|cam|film|lamp|capture|vision|focus|timeline|controller|hud|sound)(\.|$)/],
   ['game', 'The game itself', /^(game|routines|setup|story|mission|events|weapons|native|scripts|hooks|mem|trace)(\.|$)/],
   ['known', 'What is known', /^(help|find|facts|wiki)(\.|$)/],
-  ['flow', 'A script\'s own flow', /^(sleep|until|cond|log|check|intent|recovery|ext)(\.|$)/],
+  ['flow', 'A script\'s own flow', /^(sleep|until|cond|log|check|file|intent|recovery|ext)(\.|$)/],
 ];
 export const areaOf = name => AREAS.find(a => a[2].test(name))?.[0] || 'production';
 // Planning tools that carry a game namespace's name but do not touch the game.
@@ -21,7 +21,7 @@ export const isCore = name => areaOf(name) !== 'production' && !PLANNING.test(na
 // Which calls answer with the game closed, so an agent knows what it can do before there is a game: what is looked up in
 // the knowledge base and the game's files, and the planning tools but for the few that look at the running game.
 // tools/tests/help-in-scripts.test.mjs runs examples of them without a game.
-const KNOWN_WITHOUT = /^(sleep|log|check|help|find|facts\.(query|find|get|schema)|wiki\.search|native\.find|scripts\.source|controls\.find|wardrobe\.find|anim\.(faces|scene\.planCast|scene\.recipe)|fx\.list|prefab\.parts|game\.routes|journey\.plan|practical\.plan|looks\.find|setup(\.\w+)?|recovery\.(assess|verify)|ext\.(list|seconds))$/;
+const KNOWN_WITHOUT = /^(sleep|log|check|file\.read|help|find|facts\.(query|find|get|schema)|wiki\.search|native\.find|scripts\.source|controls\.find|wardrobe\.find|anim\.(faces|scene\.planCast|scene\.recipe)|fx\.list|prefab\.parts|game\.routes|journey\.plan|practical\.plan|looks\.find|setup(\.\w+)?|recovery\.(assess|verify)|ext\.(list|seconds))$/;
 const PLANS_WITH = /^(Venue|castMatch|scout\.scan|observations\.preview|continuity\.watch|blocking\.(copy|check|take)|stage\.motionTake|sightlines|game\.(lightStudy|castRecipe))(\.|$)/;
 export const worksWithoutGame = name => KNOWN_WITHOUT.test(name) || (!isCore(name) && !PLANS_WITH.test(name));
 export const NO_GAME = '[no game needed]';
@@ -33,6 +33,7 @@ export function callsOf(a) {
     if (m.startsWith(root + '.')) out.add(m);
     else if (CLASSES.has(root) && m.startsWith(root.toLowerCase() + '.')) out.add(root + m.slice(root.length));
   }
-  if (CLASSES.has(a.name)) for (const [, m] of a.sig.matchAll(/(?:^|\s)\.(\w+)\(/g)) out.add(a.name + '.' + m);
+  // "Entity: .pos() .heading()", and the shorter ways an entry gives beside its own: "entity.appearance({ ... })  |  .scale(n) .alpha(n?)".
+  if (CLASSES.has(root)) for (const [, m] of a.sig.matchAll(/(?:^|\s)\.(\w+)\(/g)) out.add(root + '.' + m);
   return [...out];
 }

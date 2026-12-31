@@ -4,7 +4,10 @@ import { endFlight } from './flying.mjs';
 import { tidy } from '../check_tidy.mjs';
 
 export const api = [
-  { name: 'Ped.goTo', sig: 'ped.goTo(where, { pace = "walk" | "jog" | "run", withinM = 1.5, wait = true, seconds = 60 } = {})', returns: '{ arrived, distanceM, seconds, to, state, reason? }', changes: 'the ped\'s task', required: ['state'],
+  { name: 'Ped.goTo',
+    knows: [{ name: "people swerve", with: ['Ped.follow', 'spawn.peds', 'Group'], when: "crowd follow|'chase|'march|'parade -'police -'cop; crowd|person walk 'line|'row|'column|'formation|'gather|'spot|'side -vehicle",
+      say: 'People keep clear of each other and of what is in their way: sent to one spot, or all after one person, a group swerves, spreads out and ends up beside it. For a march or a chase give each a goal of their own, equally far straight ahead of where they stand. They still do not keep step: ten joggers in a row over 40 m were 2.3 to 4.2 m out of line, whether they could run through each other or not. Say so, or give an exact row frame by frame.' }],
+    sig: 'ped.goTo(where, { pace = "walk" | "jog" | "run", withinM = 1.5, wait = true, seconds = 60 } = {})', returns: '{ arrived, distanceM, seconds, to, state, reason? }', changes: 'the ped\'s task', required: ['state'],
     tags: ['walk to', 'run to', 'go over to', 'go to', 'send him to', 'walk over', 'come here', 'come to me', 'move to', 'path', 'step'],
     summary: 'A person walks (or runs) to a point, an entity or a named place on their own feet, around obstacles, by the game\'s navigation. Waits for the arrival inside the game and says how near they came; wait: false only sends them. "partial" when time ran out, with the distance left. A held ped is let go first. For the player use me.goto / me.teleport; for driving ped.drive or journey.drive.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.goTo(me, { withinM: 2 })' },
@@ -12,7 +15,10 @@ export const api = [
     tags: ['walk away', 'leave me', 'go away', 'walk off', 'send him away', 'back off', 'step away', 'run away from me'],
     summary: 'A person turns their back on somebody and walks (or runs) off, distanceM metres further away, along a way that can be walked: straight away from them when that is free, else more to a side. wait: false only sends them. "verified": they stand at least two thirds of that further off.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.goAway({ distanceM: 8, seconds: 12 })' },
-  { name: 'Ped.follow', sig: 'ped.follow(target = me, { distanceM = 2, pace = "jog", seconds = 0, keepUp = false } = {})', returns: '{ following, distanceM, state, reason? }', changes: 'the ped\'s task', required: ['state'],
+  { name: 'Ped.follow',
+    knows: [{ name: "followers walk", when: "follow|'along self person vehicle|building|door|'wherever -'police",
+      say: 'Who follows goes on foot: they open no doors and get into no vehicle. A companion who comes along in the car too is spawn.bodyguard(), who is in the player\'s group; anybody else has to be sent in with ped.getIn(car, { seat }).' }],
+    sig: 'ped.follow(target = me, { distanceM = 2, pace = "jog", seconds = 0, keepUp = false } = {})', returns: '{ following, distanceM, state, reason? }', changes: 'the ped\'s task', required: ['state'],
     tags: ['follow me', 'follow someone', 'come with me', 'stay with me', 'escort', 'tag along', 'companion', 'walk behind'],
     summary: 'A person keeps going after someone (or something) until ped.stop(): asked again inside the game every two seconds, for seconds (0: ten minutes). keepUp: true, for a dog or a companion that must never be lost: more than 40 m behind (the player drove off or was teleported) it is put beside them, once they are on foot. Checks that they came nearer or were already near.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.follow(me)' },
@@ -41,7 +47,7 @@ export function install(ctx) {
   const ready = async ped => {
     if (await ped.isPlayer?.()) throw new GtaError('That is the player: me.goto / me.teleport move the player.');
     if (!await ped.exists()) throw new GtaError('this person does not exist (any more). world.find() lists what is there.');  // else the whole wait passes
-    await ped.freeze(false);
+    const wasHeld = await call1('_IS_ENTITY_FROZEN', ped).catch(() => false); await ped.freeze(false); if (wasHeld) ctx.also?.('ped.goTo', 'they were held in place, and were let go');
     // Who had their hands up and is sent somewhere takes them down: the raised arms are a layer that a new order leaves up.
     if (await call1('_IS_PED_INTIMIDATED', ped).catch(() => false)) { await call1('CLEAR_PED_TASKS', ped, true, true); await globals.anim.stop(ped, 'gameplay@locomotion@male_type@arrest@handsup@unarmed@normal', 'loop').catch(() => {}); }
     await call1('SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', ped, true);

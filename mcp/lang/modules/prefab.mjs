@@ -6,29 +6,32 @@
 // +Y forward, +Z up; a rotation is [pitch about X, roll about Y, yaw about Z]). The addon turns degrees into the
 // radians ATTACH_ENTITY_TO_ENTITY wants, once, beside the native call (addon/src/engine/tasks_blips_cam.cpp).
 
+import { nearestOf } from '../options.mjs';
 import { onOff } from '../onoff.mjs';
+import { TURNS, attitude } from '../attitude.mjs';
+import { turnOf } from '../../knowledge/fronts.mjs';
 const UNITS = 'offset: metres; rot: DEGREES [pitch about X, roll about Y, yaw about Z], applied in the game\'s rotation order 2; both in the parent\'s own frame (the bone\'s when a bone is given): +X right, +Y forward, +Z up';
 
 export const api = [
-  { name: 'prefab.build', sig: 'prefab.build({ root, parts, at, heading = 0, name, shows })', returns: 'Assembly (.id .name .root .parts{name: entity} .report)', tags: ['on the back of', 'out of props', 'turn it into', 'vehicle with something on it', 'prefab', 'assembly', 'build', 'contraption', 'parts', 'attach', 'scale', 'vehicle out of', 'made of', 'construct', 'combine', 'stack', 'ring', 'tint', 'colour', 'color', 'transparent'],
+  { name: 'prefab.build', sig: 'prefab.build({ root: any, parts: list, at, heading = 0, pitch, roll, rot, hold, name, shows: text })', returns: 'Assembly (.id .name .root .parts{name: entity} .report)', tags: ['on the back of', 'out of props', 'turn it into', 'vehicle with something on it', 'prefab', 'assembly', 'build', 'contraption', 'parts', 'attach', 'scale', 'vehicle out of', 'made of', 'construct', 'combine', 'stack', 'ring', 'tint', 'colour', 'color', 'transparent'],
     required: ['id', 'parts'],
-    summary: `One call builds a whole thing out of parts and gives it back as one Assembly. root: an existing entity, or { vehicle | ped | object: model } to spawn, or { anchor: true } (default: an invisible, frozen point to hang parts on); root options: hidden (make the root invisible), inside (a vehicle root: you drive it; report.driver is who the game says sits at the wheel), and every part setting. parts: a tree, each { model, name, kind = "object" | "vehicle" | "ped", offset, rot, bone (a name such as "chassis", or an index), against ("top" | "bottom" | "front" | "back" | "left" | "right": touch that face of the parent's box; offset is added on the other axes), gap (metres), scale (objects only: 1 = own size, up to 20; the collision scales too), sizeM (instead of scale: the longest side in metres, or [right, forward, up] to fit inside), centre ([x, y, z]: where the middle of the part's box comes, instead of offset; a map piece has its origin anywhere, so place it by centre), alpha (0..255), hidden, collision (true / false), tint (the model's own palette index 0..7: a wall's colour; glass ignores it), lights ([r, g, b] or "pink": a lamp's light colour, nothing else), glow ("pink" or [r, g, b]: hangs a lamp lit that colour in front of the part, every copy of a ring or stack: the colour that shows at night on glass or a facade), material ([{ slot, variable, value }]: no visible effect found), children: [parts], ring: { count, radius, startDeg, faceOut = true } (count copies on a circle round the parent, each turned so its own +Y points away from the centre: a wall panel, wide along X, then stands TANGENT to the circle, a polygon; add rot [0, 0, 90] for spokes), stack: { count, gap } (count copies, each on top of the last), walls: true | { faces: ["front", "back", "left", "right"], gap } (a copy against each side face of the parent, turned so its broad side lies along that face and its front faces out: a closed box round the parent; give the panels a scale to fit) }. A model's front is its +Y axis, its right +X, its top +Z; a wall panel (td_resi_wall_windows_*) is wide along X and thin along Y, so with rot [0, 0, 0] it faces the parent's front. against touches the face with the part's box as turned by its rot. ${UNITS}. Everything is checked before anything is spawned (a part inside itself, a bad bone on an existing root, a misspelt field). Models: any object, any building record (a map piece) and any name the knowledge base does not have are passed to the game; report.problems says which were not known or are map pieces. A map piece spawns as an object only while its own part of the map is loaded around the player; prefab.pieces() lists those (live: lo_int1_* pieces spawned at the lowlands, the same piece did not downtown, and 10 of 11 other pieces from all over did not); a refused part costs about 7 s and is reported per part. td_resi_wall_windows_* and the props in facts.query("object") spawn anywhere. The answer reads every part back a few frames later: report.state is "verified" only when every part exists, hangs where it was asked and every setting read back; a part that does not hang as asked has attach.reason (not attached: its parent model takes no children; attached elsewhere; or how far it is from the offset), and report.reason names those parts; a setting that cannot be read back (scale when the probe cannot reach the part; lights on a model without a lamp) is "sent", never "confirmed": look at it. against needs the parent's box (GET_MODEL_DIMENSIONS; an anchor root is a 0.13 m box). A player inside a hidden root stays visible. Parts are spawned one per frame. The ledger tags every part "assembly:<id>", "part:<name>", "root:<root id>", "parent:<part>" (world.find({ tag: "assembly:asm3" }) lists them), and those tags outlive a reload of the plugins: deleting the root in any way (assembly.delete({ includeRoot }), entity.delete, the game removing it) deletes its parts within about half a second, also after a reload, and after a reload prefab.list() / prefab.get() still find the assembly (restored: true; such an assembly can be changed and deleted but not cloned). A restart of the game removes everything.`,
+    summary: `One call builds a whole thing out of parts and gives it back as one Assembly. pitch, roll or rot tilt the whole of it, hold: true keeps it so (entity.turn). root: an existing entity, or { vehicle | ped | object: model } to spawn, or { anchor: true } (default: an invisible, frozen point to hang parts on); root options: hidden (make the root invisible), inside (a vehicle root: you drive it; report.driver is who the game says sits at the wheel), and every part setting. parts: a tree, each { model, name, kind = "object" | "vehicle" | "ped", offset, rot, bone (a name such as "chassis", or an index), against ("top" | "bottom" | "front" | "back" | "left" | "right": touch that face of the parent's box; offset is added on the other axes), gap (metres), scale (objects only: 1 = own size, up to 20; the collision scales too), sizeM (instead of scale: the longest side in metres, or [right, forward, up] to fit inside), centre ([x, y, z]: where the middle of the part's box comes, instead of offset; a map piece has its origin anywhere, so place it by centre), alpha (0..255), hidden, collision (true / false), tint (the model's own palette index 0..7: a wall's colour; glass ignores it), lights ([r, g, b] or "pink": a lamp's light colour, nothing else), glow ("pink" or [r, g, b]: hangs a lamp lit that colour in front of the part, every copy of a ring or stack: the colour that shows at night on glass or a facade), material ([{ slot, variable, value }]: no visible effect found), children: [parts], ring: { count, radius, startDeg, faceOut = true } (count copies on a circle round the parent, each turned so its own +Y points away from the centre: a wall panel, wide along X, then stands TANGENT to the circle, a polygon; add rot [0, 0, 90] for spokes), stack: { count, gap } (count copies, each on top of the last), walls: true | { faces: ["front", "back", "left", "right"], gap } (a copy against each side face of the parent, turned so its broad side lies along that face and its front faces out: a closed box round the parent; give the panels a scale to fit) }. A model's front is its +Y axis, its right +X, its top +Z; a wall panel (td_resi_wall_windows_*) is wide along X and thin along Y, so with rot [0, 0, 0] it faces the parent's front. against touches the face with the part's box as turned by its rot. ${UNITS}. Everything is checked before anything is spawned (a part inside itself, a bad bone on an existing root, a misspelt field). Models: any object, any building record (a map piece) and any name the knowledge base does not have are passed to the game; report.problems says which were not known or are map pieces. A map piece spawns as an object only while its own part of the map is loaded around the player; prefab.pieces() lists those (live: lo_int1_* pieces spawned at the lowlands, the same piece did not downtown, and 10 of 11 other pieces from all over did not); a refused part costs about 7 s and is reported per part. td_resi_wall_windows_* and the props in facts.query("object") spawn anywhere. The answer reads every part back a few frames later: report.state is "verified" only when every part exists, hangs where it was asked and every setting read back; a part that does not hang as asked has attach.reason (not attached: its parent model takes no children; attached elsewhere; or how far it is from the offset), and report.reason names those parts; a setting that cannot be read back (scale when the probe cannot reach the part; lights on a model without a lamp) is "sent", never "confirmed": look at it. against needs the parent's box (GET_MODEL_DIMENSIONS; an anchor root is a 0.13 m box). A player inside a hidden root stays visible. Parts are spawned one per frame. The ledger tags every part "assembly:<id>", "part:<name>", "root:<root id>", "parent:<part>" (world.find({ tag: "assembly:asm3" }) lists them), and those tags outlive a reload of the plugins: deleting the root in any way (assembly.delete({ includeRoot = false }), entity.delete, the game removing it) deletes its parts within about half a second, also after a reload, and after a reload prefab.list() / prefab.get() still find the assembly (restored: true; such an assembly can be changed and deleted but not cloned). A restart of the game removes everything.`,
     example: 'const car = await prefab.build({ root: { vehicle: "emerus", hidden: true, inside: true }, parts: [{ name: "tower", model: "td_resi_wall_windows_a_3", scale: 0.3, against: "top", glow: "pink", tint: 4 }, { name: "pods", model: "mint_am_junction_box", ring: { count: 4, radius: 1.2 }, scale: 1.9 }] }); log(car.report); await car.set("tower", { tint: 2 }); return car' },
-  { name: 'prefab.car', sig: 'prefab.car({ body, cabin, base = "emerus", at, heading, lengthM = 5, windows, inside = false, wheel, name } = {})', returns: 'Assembly (.root is the hidden vehicle, .parts the buildings and the wheels; .report.windows by part, .report.driver)',
+  { name: 'prefab.car', sig: 'prefab.car({ body: any, cabin: any, base = "emerus", at, heading, pitch, roll, rot, hold, lengthM = 5, windows: colour, inside = false, wheel: any, name } = {})', returns: 'Assembly (.root is the hidden vehicle, .parts the buildings and the wheels; .report.windows by part, .report.driver)',
     tags: ['car made of', 'car out of', 'car out of buildings', 'made of buildings', 'building car', 'drivable', 'scaled-down', 'miniature', 'pink windows', 'house on wheels', 'vehicle out of'], changes: 'spawns a car made of other things', required: ['id', 'parts'],
     summary: 'A car you can drive that is made of buildings: a hidden vehicle carries them and drives. Without body and cabin, near [-2548, -3213] (Lowlands), it has the shape of a car: seven copies of a yellow shop are hood, middle and boot with their doors and windows along both sides and the tail, the tiled roof of an apartment block is the lid of hood and boot, a glass skylight is the cabin with a sloping windscreen, and vents, wall lamps and red lamps make nose and tail (parts hood_left, hood_right, body_*, boot_*, tail, lids, cabin, headlamp_*, taillamp_*, grille_1..3, mirror_*, wheel_*). Elsewhere, or with your own body and cabin (any two models, prefab.pieces lists buildings), it is simpler: a long low piece with a shorter one on top, set by the middle of their boxes; the cabin is let down onto the roof where the shape of that roof is known (else report.problems says it stands on the box). lengthM: metres, 5 fits the default vehicle. wheel: a wheel model with its outer face on its left side (-X), which is how the wheel props of the game are made. windows: a colour for all glass (this copy only): a name is taken a little lighter, as tinted glass, [r, g, b] exactly; on a building not pictured before report.reason says that the colour may not show and where buildings are that do show it. inside: true puts the player at the wheel. report says what was read back; look at it with shot({ focus: car.root }).',
     example: 'const car = await prefab.car({ windows: "pink", inside: true }); await shot({ focus: car.root, distance: 7, height: 1.6, angleDeg: 35 }); return car.report' },
-  { name: 'prefab.pieces', sig: 'prefab.pieces({ glass, words, minM = 0, maxM, minWidthM = 0, longness: [lo, hi], tallness: [lo, hi], limit = 40 } = {})', returns: '{ here, asked, pieces: [{ model, area, longM, wideM, heightM, longness, tallness, glass, longAxis }] }',
+  { name: 'prefab.pieces', sig: 'prefab.pieces({ glass: true, words, minM = 0, maxM, minWidthM = 0, longness: [lo, hi], tallness: [lo, hi], limit = 40 } = {})', returns: '{ here, asked, pieces: [{ model, area, longM, wideM, heightM, longness, tallness, glass, longAxis }] }',
     tags: ['buildings around me', 'building models', 'which buildings', 'map pieces', 'spawn a building', 'house', 'miniature', 'small buildings', 'nearby buildings'], required: ['pieces'],
     summary: 'Which pieces of the map (whole buildings, walls, roofs) the game can make as an object where the player is now. A map piece can only be made while its part of the map is loaded; this asks the game about all of them at once (about 3 s), where one refused spawn costs 7 s. longness is length over width, tallness height over width: a car body is about 3 long and 0.5 tall, a cabin 1.7 long. glass: the number of glass materials (windows that take a colour); longAxis: which of the model\'s own axes is the long one. Then prefab.build with sizeM and centre.',
     example: 'const { pieces } = await prefab.pieces({ glass: true, minWidthM: 6, maxM: 60 }); return pieces.slice(0, 10)' },
-  { name: 'Assembly', sig: 'Assembly: .id .name .root .parts .part(name) .report  .move(pos, headingDeg?) .show() .hide() .set(partName, { scale, alpha, hidden, collision, tint, lights, material, offset, rot, bone, against, gap }) .clone(at, { heading, name }) .inspect() .delete({ includeRoot }) | prefab.list() | prefab.get(idOrName)', returns: 'class', tags: ['assembly', 'prefab', 'move', 'clone', 'copy', 'delete', 'hide', 'part', 'change one part'],
-    summary: `What prefab.build gives back: one thing. move() moves its root, and the parts follow; show() / hide() every part (an anchor stays hidden); set(part, changes) changes one named part and reads it back (a placement change re-attaches it; ${UNITS}); clone(at) builds the same again somewhere else, with the parts' settings as they are now; inspect() reads every part again (.parts: the same list as report.parts, as it is now); delete() removes the parts the assembly made (an existing root stays unless includeRoot; deleting the root any other way takes the parts along too). prefab.list() shows every assembly of this game session, also from a later script; prefab.get("name") gives one back as an Assembly.`,
+  { name: 'Assembly', sig: 'Assembly: .id .name .root .parts .part(name) .report  .move(pos, headingDeg? | { heading, pitch, roll, rot, hold }) .show() .hide() .set(partName: name, { scale, alpha, hidden: true, collision, tint: number, lights: colour | null, material: list, offset, rot, bone, against: name | null, gap: number }) .clone(at, { heading, pitch, roll, rot, hold, name }) .inspect() .delete({ includeRoot }) | prefab.list() | prefab.get(idOrName)', returns: 'class', tags: ['assembly', 'prefab', 'move', 'clone', 'copy', 'delete', 'hide', 'part', 'change one part'],
+    summary: `What prefab.build gives back: one thing. move() moves its root, and the parts follow, tilted too (move(pos, { pitch: 10, hold: true })); root.turn() tilts it where it is; show() / hide() every part (an anchor stays hidden); set(part, changes) changes one named part and reads it back (a placement change re-attaches it; ${UNITS}); clone(at) builds the same again somewhere else, with the parts' settings as they are now; inspect() reads every part again (.parts: the same list as report.parts, as it is now); delete() removes the parts the assembly made (an existing root stays unless includeRoot; deleting the root any other way takes the parts along too). prefab.list() shows every assembly of this game session, also from a later script; prefab.get("name") gives one back as an Assembly.`,
     example: 'const p = await me.pos(), a = await prefab.build({ name: "float", at: [p[0] + 5, p[1], p[2]], parts: [{ name: "crate", model: "prop_am_con_crate_01a" }] }); await a.move([p[0] + 8, p[1], p[2]], 90); const copy = await a.clone([p[0] + 11, p[1], p[2]]); await copy.hide(); return (await prefab.list()).map(x => x.name)' },
   { name: 'Entity.attachTo', sig: 'entity.attachTo(parent, { offset = [0, 0, 0], rot = [0, 0, 0], bone = 0, collision = false, softPinning = false, fixedRot = false, rotRad })', returns: '{ attached, toParent, parent, bone, offset, rotDeg, worldRotDeg, posErrorM, posOk, state }', tags: ['attach', 'attachTo', 'mount', 'stick', 'carry', 'rotation', 'degrees', 'bone', 'offset'],
     summary: `Hangs this entity on another. ${UNITS}. bone: an index (0 or -1 = the root) or a name the parent has ("chassis", "wheel_lf", "skel_head": entity.bones() lists what it has). collision / softPinning / fixedRot are the attach native's flags, named from how the game's scripts set them (the scripts leave all four off in 291 of 319 calls, the default here). Measured in all 16 combinations of the native's four flags, a cone on a frozen crate: none of them changes a thing. The rotation you give always counts, the child turns and tilts with the parent, and it stays solid, whether collision is given or not. For the parent's own direction leave rot at [0, 0, 0]; to let things pass through it, entity.appearance({ collision: false }). On a parent with an object scale the game MULTIPLIES the offset by that scale (offset [0, 1, 1] on a crate at scale 0.5 hangs it at [0, 0.5, 0.5]): divide by the parent's scale, or use prefab.build, which does. The child keeps its own scale. Some models take no children (a lamp would not hang on td_resi_wall_windows_a_3; attached is then false); prefab.build hangs such a part on the grandparent at the same place. The answer is read a frame later: attached, toParent, and, on the root bone, how far the entity is from where the offset says (posErrorM). The degrees are converted once, in the addon; the raw native entity.$.ATTACH_ENTITY_TO_ENTITY takes RADIANS. rotRad instead of rot passes radians you already have (from a native) without converting them yourself.`,
     example: 'const car = await spawn.vehicle("emerus", { inside: false }); const sign = await spawn.model("mint_am_junction_box"); return await sign.attachTo(car, { bone: "chassis", offset: [0, -1.5, 1.2], rot: [0, 0, 90] })' },
-  { name: 'Entity.appearance', sig: 'entity.appearance({ scale, alpha, resetAlpha, visible, collision, frozen, tint, lights, material, color })  |  .scale(n) .alpha(n?) .resetAlpha() .visible(on) .collision(on) .tint(i?) .lights([r, g, b] | "pink") .material(slot, variable, [x, y, z])', returns: '{ settings: { name: { asked, read, confirmed } }, state }', tags: ['scale', 'size', 'bigger', 'smaller', 'alpha', 'transparent', 'see-through', 'ghost', 'invisible', 'visible', 'hide', 'collision', 'solid', 'tint', 'colour', 'color', 'recolour', 'material', 'lights', 'pink'],
+  { name: 'Entity.appearance', sig: 'entity.appearance({ scale, alpha, resetAlpha, visible, collision, frozen, tint: number, lights: colour | null, material: list, color })  |  .scale(n) .alpha(n?) .resetAlpha() .visible(on) .collision(on) .tint(i?) .lights([r, g, b] | "pink") .material(slot, variable, [x, y, z])', returns: '{ settings: { name: { asked, read, confirmed } }, state }', tags: ['scale', 'size', 'bigger', 'smaller', 'alpha', 'transparent', 'see-through', 'ghost', 'invisible', 'visible', 'hide', 'collision', 'solid', 'tint', 'colour', 'color', 'recolour', 'material', 'lights', 'pink'],
     summary: 'Every visual and physical control of one entity, applied together and read back a frame later. What each does in the live game (Dec 2026): ' +
       'scale: an OBJECT\'s size factor, above 0, up to 20 (measured at 2, 3 and 5; a crate and a chair at 10 and 20); the collision, the box it is left out of the picture by and the distance it is drawn at grow with it (another prop of the model stays as it is; 1 puts it back), it survives an attachment, and it is read back by a probe from above (an upright object with collision on: read = measured scale; otherwise confirmed: null). Vehicles and peds keep their size (entity.appearance refuses it there). ' +
       'alpha: 0 (invisible) .. 255, read back. visible, collision: read back. ' +
@@ -283,7 +286,7 @@ export function install(ctx) {
       const kids = async suffix => (await expand(p.children, `${where}.children`, seen, count)).map(k => rename(k, suffix));
       if (p.walls) {
         // A wall round the parent: a copy against each side face, turned so its broad face is parallel to that side and
-        // its front (+Y) faces out. A model is taken to be flat across its Y axis (a wall panel: wide along X, thin along
+        // its front (its +Y side where none is known) faces out. A model is taken to be flat across its Y axis (a wall panel: wide along X, thin along
         // Y, as td_resi_wall_windows_* are); one that is thinner along X (facts: widthM < lengthM) is turned 90 more.
         const w = p.walls === true ? {} : p.walls;
         const faces = w.faces || ['front', 'back', 'left', 'right'];
@@ -291,7 +294,9 @@ export function install(ctx) {
         if (bad.length) throw new GtaError(`${where}: walls.faces are "front", "back", "left", "right"; not ${bad.join(', ')}.`);
         const K = await E.know();
         const rec = K && (K.get('object', base.model.toLowerCase()) || K.get('building', base.model.toLowerCase()));
-        const extra = rec && rec.widthM && rec.lengthM && rec.widthM < rec.lengthM ? 90 : 0;
+        const thin = rec && rec.widthM && rec.lengthM && rec.widthM < rec.lengthM ? 90 : 0, front = base.rotDeg ? 0 : turnOf(base.model);
+        // The side that is its front looks out, where that is known and is one of its two broad sides.
+        const extra = front && (front % 180 !== 0) === (thin === 90) ? -front : thin;
         const turn = { front: 0, back: 180, left: 90, right: -90 };
         const r = base.rotDeg || [0, 0, 0];
         for (const f of faces)
@@ -306,7 +311,7 @@ export function install(ctx) {
           const o = base.offset || [0, 0, 0];
           const r = base.rotDeg || [0, 0, 0];
           out.push({ ...base, name: `${name || 'ring'}_${k + 1}`, offset: [round(o[0] - Math.sin(a) * radius, 4), round(o[1] + Math.cos(a) * radius, 4), o[2]],
-            rotDeg: [r[0], r[1], round(r[2] + (faceOut ? startDeg + 360 * k / n : 0), 3)], children: await kids(`_${k + 1}`) });
+            rotDeg: [r[0], r[1], round(r[2] + (faceOut ? startDeg + 360 * k / n - (base.rotDeg ? 0 : turnOf(base.model)) : 0), 3)], children: await kids(`_${k + 1}`) });
         }
       } else if (p.stack) {
         const { count: n, gap = 0 } = p.stack;
@@ -363,8 +368,8 @@ export function install(ctx) {
   };
 
   class Assembly {
-    constructor(v) { this.load(v); }
-    load(v) {
+    constructor(v) { this._load(v); }
+    _load(v) {
       this.id = v.assembly;
       this.name = v.name;
       const parts = Array.isArray(v.partsRead) ? v.partsRead : Array.isArray(v.parts) ? v.parts : [];
@@ -384,7 +389,7 @@ export function install(ctx) {
       if (!e) throw new GtaError(`Assembly ${this.name} has no part "${name}". Its parts: ${Object.keys(this.parts).join(', ')}.`);
       return e;
     }
-    async move(pos, headingDeg) { return await this.root.move(await point(pos), headingDeg); }
+    async move(pos, way) { return await this.root.setPos(await point(pos), way && typeof way === 'object' ? way : way !== undefined ? { heading: way } : {}); }
     async show() { return await ask('assembly.show', { assembly: this.id, visible: true }); }
     async hide() { return await ask('assembly.show', { assembly: this.id, visible: false }); }
     async set(partName, changes = {}) {
@@ -402,10 +407,13 @@ export function install(ctx) {
         ...(changes.against !== undefined ? { against: changes.against ?? '' } : {}), ...(changes.gap !== undefined ? { gap: Number(changes.gap) } : {}) };
       return await ask('assembly.part', body);
     }
-    async clone(at, { heading, name } = {}) {
+    async clone(at, { heading, name, ...way } = {}) {
+      const odd = Object.keys(way).filter(k => !TURNS.includes(k)); if (odd.length) throw new GtaError(`${this.name}.clone: unknown option ${odd.join(', ')}. It takes name, ${TURNS.join(', ')}.`);
+      const tilt = attitude({ ...(heading !== undefined ? { heading } : {}), ...way }, 'Assembly.clone', GtaError); heading = tilt?.heading ?? heading;
       const v = await ask('assembly.clone', { assembly: this.id, ...(at !== undefined ? { at: await point(at) } : {}), ...(heading !== undefined ? { heading } : {}), ...(name ? { name } : {}) },
         { timeout: 20000 + 1500 * Object.keys(this.parts).length });
-      return new Assembly(v);
+      const a = new Assembly(v); if (tilt) await ctx.turning.made(a.root, tilt, 'Assembly.clone', log);
+      return a;
     }
     // The addon answers parts as a number and the list beside it; a caller who asks for parts wants the list.
     async inspect() {
@@ -452,9 +460,10 @@ export function install(ctx) {
   const prefab = {
     async build(spec = {}) {
       if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new GtaError('prefab.build({ root, parts, at, heading, name }).');
-      const known = ['root', 'parts', 'at', 'heading', 'name', 'shows'];
+      const known = ['root', 'parts', 'at', 'name', 'shows', ...TURNS];
       const unknown = Object.keys(spec).filter(k => !known.includes(k));
       if (unknown.length) throw new GtaError(`prefab.build has no field ${unknown.map(k => `"${k}"`).join(', ')}. It takes: ${known.join(', ')}.`);
+      const tilt = attitude(spec, 'prefab.build', GtaError); if (tilt?.heading !== undefined) spec = { ...spec, heading: tilt.heading };
       // Everything is resolved and checked here, before the addon spawns anything.
       const count = { n: 0, notes: [] };
       const parts = await expand(spec.parts, 'parts', new Set(), count);
@@ -462,6 +471,8 @@ export function install(ctx) {
       const body = { root, parts, ...(spec.at !== undefined ? { at: await point(spec.at) } : {}), ...(spec.heading !== undefined ? { heading: Number(spec.heading) } : {}), ...(spec.name ? { name: String(spec.name) } : {}) };
       const v = await ask('assembly.build', body, { timeout: 20000 + 1500 * (count.n + 1) });
       const a = new Assembly(v);
+      // The parts hang on the root: they turn with it.
+      if (tilt) { const r = await ctx.turning.made(a.root, tilt, 'prefab.build', log); if (a.report) { a.report.turned = r; if (r.state !== 'verified' && a.report.state === 'verified') Object.assign(a.report, { state: 'partial', reason: r.reason }); } }
       if (a.report && count.notes.length) a.report.problems = [...count.notes, ...(a.report.problems || [])];
       if (root.inside && a.report) {
         // Asking for a seat is not sitting in it: the game is asked who has the wheel once everything hangs. A ped that
@@ -481,7 +492,7 @@ export function install(ctx) {
     // A car whose body is made of other things. The vehicle underneath is hidden and drives, and wheel props hang on its wheel
     // bones, outside the body. By itself it is the car of CAR; with a body or cabin of the caller's own, or where the game has
     // not all of those pieces, a long low piece is hood, sides and boot in one and a shorter one on top is the cabin.
-    async car({ body, cabin, base = 'emerus', at, heading, lengthM = 5, windows, inside = false, name, wheel = 'prop_am_coupe_cypher_wheel_01a' } = {}) {
+    async car({ body, cabin, base = 'emerus', at, heading, pitch, roll, rot, hold, lengthM = 5, windows, inside = false, name, wheel = 'prop_am_coupe_cypher_wheel_01a' } = {}) {
       const where = 'prefab.car';
       let list = null;
       const choose = async (given, longness, tallness, ideal, what, good, not) => {
@@ -521,7 +532,7 @@ export function install(ctx) {
         ...['wheel_lf', 'wheel_rf', 'wheel_lr', 'wheel_rr'].map(bone => ({ name: bone, model: wheel, bone, collision })),
         ...['wheel_rf', 'wheel_rr'].map(bone => ({ name: `${bone}_back`, model: wheel, bone, rot: [0, 0, 180], scale: 0.99, collision })),
       ];
-      const a = await prefab.build({ root: { vehicle: base, hidden: true, ...(inside ? { inside: true } : {}) }, parts, ...(at !== undefined ? { at } : {}), ...(heading !== undefined ? { heading } : {}), ...(name ? { name } : {}) });
+      const a = await prefab.build({ root: { vehicle: base, hidden: true, ...(inside ? { inside: true } : {}) }, parts, ...(at !== undefined ? { at } : {}), ...Object.fromEntries(Object.entries({ heading, pitch, roll, rot, hold }).filter(([, v]) => v !== undefined)), ...(name ? { name } : {}) });
       // A vehicle nobody has touched yet hangs where it was made until something wakes it: set it on its wheels.
       if (!(await call1('SET_VEHICLE_ON_GROUND_PROPERLY', a.root, true, false, false))) a.report.problems = [...(a.report.problems || []), 'the game found no ground under it to stand on'];
       if (!whole && !GOOD_BODY[low]?.roof) a.report.problems = [...(a.report.problems || []), `the shape of the roof of ${low} is not known, so the cabin stands on the top of its box: where the roof slopes, lower it with car.set("cabin", { offset })`];
@@ -576,7 +587,10 @@ export function install(ctx) {
     // For tests of the ledger route: the addon forgets the assembly (as a reload of the plugins does), its parts stay tagged.
     async forget(idOrName) { return await ask('assembly.forget', { assembly: String(idOrName && idOrName.id ? idOrName.id : idOrName) }); },
     async get(idOrName) {
-      const v = await ask('assembly.get', { assembly: String(idOrName) });
+      const v = await ask('assembly.get', { assembly: String(idOrName) }).catch(async e => {
+        const all = /no assembly/.test(e.message) ? await this.list().catch(() => []) : [];
+        e.message += nearestOf(idOrName, all.flatMap(a => [a.name, a.id]).filter(Boolean)); throw e;
+      });
       return new Assembly(v);
     },
   };
@@ -584,7 +598,7 @@ export function install(ctx) {
   const appearance = async (self, changes, what) => ask('entity.appearance', { entity: await handleOf(self), ...settingsOf(changes, what) });
 
   return {
-    globals: { prefab },
+    globals: { prefab }, classes: { Assembly },
     into: {
       Entity: {
         async attachTo(other, opts = {}) {
@@ -600,7 +614,7 @@ export function install(ctx) {
             offset: v3(opts.offset ?? [0, 0, 0], 'attachTo', 'offset'), ...turn,
             bone: opts.bone ?? 0, ...Object.fromEntries(['collision', 'softPinning', 'fixedRot'].map(k => [k, onOff(opts[k] ?? false, `attachTo: ${k}`, GtaError)])),
             ...(opts.rotOrder !== undefined ? { rotOrder: opts.rotOrder } : {}),
-          });
+          }).catch(async e => { if (/has no bone named/.test(e.message)) await other.bone(opts.bone); throw e; });
         },
         async appearance(changes = {}) {
           const { color, colour = color, ...rest } = changes ?? {};
@@ -644,7 +658,7 @@ export function install(ctx) {
           const v = await ask('entity.bones', body);
           await placeBones(this, v, [...(v.bones || []), ...(v.byIndex ? [v.byIndex] : [])]);
           if (typeof x === 'number') return { index: x, ...(v.byIndex || {}) };
-          if (!v.bones.length) throw new GtaError(`This ${v.kind} has no bone named "${x}". entity.bones() tries the names the game uses for a ${v.kind}.`);
+          if (!v.bones.length) throw new GtaError(`This ${v.kind} has no bone named "${x}".${nearestOf(x, (await ask('entity.bones', { entity: body.entity }).catch(() => ({}))).bones?.map(b => b.name) ?? [])} entity.bones() tries the names the game uses for a ${v.kind}.`);
           return v.bones[0];
         },
       },
@@ -676,8 +690,9 @@ export const checks = [
     code: 'const p = await me.pos(); let refused = ""; try { await prefab.build({ parts: [{ model: "prop_am_flag_cone_castle_01a", scale: 21 }] }) } catch (e) { refused = e.message } const a = await prefab.build({ name: "verify-glow", at: [p[0] + 6, p[1], p[2]], parts: [{ name: "pole", model: "prop_am_flag_cone_castle_01a", ring: { count: 2, radius: 1 }, glow: "pink" }] }); const names = Object.keys(a.parts); const lamp = a.report.parts.find(x => x.name === "pole_1_glow"); await a.delete(); log(refused, names, JSON.stringify(lamp.settings.lights)); return /at most 20/.test(refused) && names.includes("pole_1_glow") && names.includes("pole_2_glow") && lamp.settings.lights.asked.join() === "255,105,180"' },
   { name: 'deleting an assembly\'s root takes its parts along by their ledger tags, also when the addon forgot it', changes: true, in: ['sim', 'game'],
     code: 'const p = await me.pos(); const a = await prefab.build({ name: "verify-tags", at: [p[0] + 8, p[1], p[2]], root: { vehicle: "emerus" }, parts: [{ name: "box", model: "prop_am_con_crate_01a", against: "top", children: [{ name: "cone", model: "prop_am_flag_cone_castle_01a", against: "top", scale: 0.5 }] }, { name: "lamp", model: "mint_light_hangingbulb_01b", against: "front", lights: "red", collision: false }] }); const rootId = a.report.parts[0].id; const tagged = await world.find({ tag: "root:" + rootId }); const f = await prefab.forget(a.id); const listed = (await prefab.list()).some(x => x.assembly === a.id); await a.root.delete(); let left = -1; for (let i = 0; i < 20; i++) { await sleep(250); left = (await world.find({ tag: "assembly:" + a.id })).length; if (left === 0) break; } log("tagged", tagged.length, tagged.map(e => e.tags.filter(t => /^(part|parent|root):/.test(t)).join(" ")), "forgotten", f.forgotten, "listed after forget", listed, "left after root deleted", left); return tagged.length === 3 && f.forgotten && !listed && left === 0' },
+  // Which of its broad sides looks out is known from the files of the game or not, so the four are held against each other.
   { name: 'walls make a closed box, unknown models go to the game, and a refused part says why', changes: true, in: ['sim'],
-    code: 'const p = await me.pos(); const a = await prefab.build({ name: "verify-walls", at: [p[0] + 8, p[1], p[2]], root: { vehicle: "emerus" }, parts: [{ name: "w", model: "td_resi_wall_windows_a_3", scale: 0.2, walls: true }, { name: "odd", model: "no_such_model_xyz_w8" }] }); const r = a.report; const walls = r.parts.filter(x => /^w_/.test(x.name)); const odd = r.parts.find(x => x.name === "odd"); const turns = Object.fromEntries(walls.map(x => [x.name, x.attach && x.attach.rotDeg && x.attach.rotDeg[2]])); await a.delete({ includeRoot: true }); log(JSON.stringify(turns), (r.problems || []).join(" | "), odd && (odd.error || odd.made)); return walls.length === 4 && turns.w_front === 0 && turns.w_back === 180 && turns.w_left === 90 && turns.w_right === -90 && (r.problems || []).some(x => /not in the knowledge base/.test(x))' },
+    code: 'const p = await me.pos(); const a = await prefab.build({ name: "verify-walls", at: [p[0] + 8, p[1], p[2]], root: { vehicle: "emerus" }, parts: [{ name: "w", model: "td_resi_wall_windows_a_3", scale: 0.2, walls: true }, { name: "odd", model: "no_such_model_xyz_w8" }] }); const r = a.report; const walls = r.parts.filter(x => /^w_/.test(x.name)); const odd = r.parts.find(x => x.name === "odd"); const turns = Object.fromEntries(walls.map(x => [x.name, x.attach && x.attach.rotDeg && x.attach.rotDeg[2]])); await a.delete({ includeRoot: true }); log(JSON.stringify(turns), (r.problems || []).join(" | "), odd && (odd.error || odd.made)); const from = n => ((turns[n] - turns.w_front) % 360 + 360) % 360; return walls.length === 4 && turns.w_front % 180 === 0 && from("w_back") === 180 && from("w_left") === 90 && from("w_right") === 270 && (r.problems || []).some(x => /not in the knowledge base/.test(x))' },
   // Each is put in a clear direction from the player (rays 20 m out at 1 m and 3 m), and pictured from the player's side:
   // shot's angleDeg counts from the target's own heading (0 = in front of it), so 180 is between it and the player.
   { name: 'game: which controls work on a prop, a glass facade, a vehicle and a lamp', changes: true, in: ['game'],

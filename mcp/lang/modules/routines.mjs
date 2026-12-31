@@ -3,12 +3,12 @@
 import { aName, oneOrAll } from '../given.mjs';
 
 export const api = [
-  { name: 'routines.start', sig: 'routines.start(name, code, { stay = false, with, for, undo, replace = false } = {})', returns: '{ name, kind, state, stays, value? }', changes: 'what the script does',
+  { name: 'routines.start', sig: 'routines.start(name, code: text | function, { stay = false, with: object, for: ms, undo: text | function, replace = false } = {})', returns: '{ name, kind, state, stays, value? }', changes: 'what the script does',
     tags: ['keep running after the chat closes', 'stay in the game', 'make it stay', 'permanent', 'mod', 'make a mod', 'goes on without you', 'keep it going when i close this', 'background script', 'forever', 'always', 'every night', 'from now on', 'run in the background', 'resident', 'persist'],
     summary: 'Start a script of its own that goes on when this one has ended. stay: true: it goes on as long as the game runs, also when the agent, its chat and this server are closed. code: a function, or the text of a script. It begins without the variables of this script: hand over what it needs as with: { car }, and read given.car in it. '
       + 'for: at most so many ms. undo: a function or text run when it is stopped, for what is not a thing in the world (the weather, a setting). It waits in a loop of its own: while (true) { await until(condition, { timeout: 600000, soft: true }); ... }. '
       + 'One that fails is started again twice, and what it had made is taken away first; at the third failure within ten minutes it is switched off, and routines.list() says why. The same goes for too much memory or processor time. Also with stay: true: mission.play, game.every, game.when; for a rule that only calls natives those cost nothing. Six scripts and missions can stay at once. The player ends everything that stays by holding Backspace for three seconds.',
-    example: 'const r = await routines.start("night lights", async () => { while (true) { const { hours } = await game.clock(); const car = await me.vehicle(); if (car && (hours >= 21 || hours < 6)) await car.lights("on"); await sleep(5000); } }, { stay: true }); const all = await routines.list(); await routines.stop("night lights"); return [r, all.length]' },
+    example: 'const r = await routines.start("night lights", async () => { while (true) { const { hours } = await game.clock(); const car = await me.vehicle(); if (car && (hours >= 21 || hours < 6)) await car.lights({ on: true }); await sleep(5000); } }, { stay: true }); const all = await routines.list(); await routines.stop("night lights"); return [r, all.length]' },
   { name: 'routines.list', sig: 'routines.list(name?)', returns: '[{ name, kind: "script" | "mission" | "rule", stays, state: "running" | "finished" | "stopped" | "off" | "lost" | "saved", by, since, seconds, error?, owns: { ped: 2, jobs, entities }, uses: { processorPct, memoryMB, requestsPerS }, mission?, fires?, logs }]',
     tags: ['what is still running', 'what stays', 'who made this', 'running mods', 'background scripts', 'active rules', 'what did the last agent leave', 'list mods'],
     summary: 'Everything that goes on by itself, also what other agents and earlier chats left: who began it and when, its state, its last error, and what it owns in the world. off: it was switched off, error says why. lost: the program that kept it was ended from outside while the game went on. saved: it stayed in the last game; routines.again(name) starts it in this one. '
@@ -28,7 +28,7 @@ export const api = [
 const HANDLE = /0x[0-9a-f]{4,16}:0x[0-9a-f]+/i;
 
 export function install(ctx) {
-  const { E, GtaError, Entity, handleOf } = ctx;
+  const { E, s, GtaError, Entity, handleOf } = ctx;
   const only = (opts, keys, call) => { const no = Object.keys(opts).filter(k => !keys.includes(k)); if (no.length) throw new GtaError(`${call} has no option ${no.join(', ')}. It takes ${keys.join(', ')}.`); };
   const plain = async v => (v instanceof Entity ? { $entity: String(await handleOf(v)) } : Array.isArray(v) ? await Promise.all(v.map(plain)) : typeof v === 'function' ? Promise.reject(new GtaError('routines.start: with holds data and entities, no functions.')) : v && typeof v === 'object' ? Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await plain(x)]))) : v);
   const REVIVE = 'const revive = async v => v && typeof v === "object" ? typeof v.$entity === "string" ? await entity(v.$entity) : Array.isArray(v) ? await Promise.all(v.map(revive)) : Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await revive(x)]))) : v;';
@@ -51,11 +51,11 @@ export function install(ctx) {
       if (!stay) {
         if (E.routines.get(name)?.state === 'running' && !replace) throw new GtaError(`"${name}" runs already. routines.stop("${name}") ends it; replace: true puts this one in its place.`);
         if (undo !== undefined) throw new GtaError('routines.start: undo goes with stay: true.');
-        E.start(String(name), body, forMs ? { timeoutMs: forMs } : {});
+        E.start(String(name), body, { folder: s.folder, ...(forMs ? { timeoutMs: forMs } : {}) });
         return { name, kind: 'script', state: 'running', stays: `until this server ends${forMs ? '' : ', 30 minutes at most'}; stay: true goes on without it` };
       }
       const handles = HANDLE.test(body) || HANDLE.test(back ?? '');
-      try { return await E.stays.keep({ kind: 'script', name: String(name), spec: { code: body }, undo: back, forMs: forMs ?? null, replace, ...(handles ? { again: false, why: 'it names a car, person or thing of this game, so it cannot begin again in the next' } : {}) }); }
+      try { return await E.stays.keep({ kind: 'script', name: String(name), spec: { code: body, ...(s.folder ? { folder: s.folder } : {}) }, undo: back, forMs: forMs ?? null, replace, ...(handles ? { again: false, why: 'it names a car, person or thing of this game, so it cannot begin again in the next' } : {}) }); }
       catch (e) { throw lostVariable(e, code); }
     },
     async list(name) {

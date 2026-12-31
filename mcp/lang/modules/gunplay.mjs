@@ -10,7 +10,7 @@ export const api = [
     tags: ['aim', 'point a gun', 'threaten', 'hold up', 'gun', 'target', 'cover someone'], required: ['state'],
     summary: 'Make someone aim the gun they have out at a thing or a place, without firing, for that long; read back. me.aim(at) turns the player and the camera to it and holds the aim button.',
     example: 'const guard = await spawn.bodyguard(); await guard.give("rifle"); return await guard.aim(await me.vehicle() ?? me, { seconds: 3 })' },
-  { name: 'world.bullet', sig: 'world.bullet(from, to, { damage = 50, weapon = "pistol", by } = {})', returns: '{ from, to, hit?, state }', changes: 'world', subject: ['world'],
+  { name: 'world.bullet', sig: 'world.bullet(from, to, { damage = 50, weapon = "pistol", by: entity } = {})', returns: '{ from, to, hit?, state }', changes: 'world', subject: ['world'],
     tags: ['bullet', 'sniper', 'shot from nowhere', 'shoot', 'invisible gunman'], required: ['state'],
     summary: 'One bullet from a point to a point or an entity, with nobody firing it. by: whom the game holds responsible.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { hold: true }); const [x, y, z] = await p.pos(); return await world.bullet([x + 4, y, z + 0.4], p)' },
@@ -132,7 +132,7 @@ export function install({ E, op, call1, handleOf, point, me, sleep, until, cond,
       async bullet(from, to, { damage = 50, weapon = 'pistol', by } = {}) {
         const a = await point(from), t = await target(to), b = t.pos ?? (await call1('GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', t.entity, [0, 0, 0.35]));
         const rec = /^0x/i.test(String(weapon)) ? { hash: weapon } : await E.resolve('weapon', weapon).catch(() => null), key = Number(rec && (rec.hash || rec.id));
-        if (!key) throw new GtaError(`No weapon called "${weapon}". facts.weapons() lists them.`);
+        if (!key) throw new GtaError(`No weapon called "${weapon}".${await E.nearest('weapon', weapon)} facts.weapons() lists them.`);
         const health = t.entity ? await t.entity.health().catch(() => null) : null;
         await globals.native.batch([['SHOOT_SINGLE_BULLET_BETWEEN_COORDS', a, b, damage, true, key, by ?? null, true, -1, true]]);
         await sleep(250);

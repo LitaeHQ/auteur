@@ -9,7 +9,7 @@ await game.every(0, [["SET_ENTITY_INVINCIBLE", car, true]], { stay: true, name: 
 await routines.start("night lights", async given => {
   while (true) {
     const { hours } = await game.clock();
-    if (hours >= 21 || hours < 6) await given.car.lights("on");
+    if (hours >= 21 || hours < 6) await given.car.lights({ on: true });
     await sleep(5000);
   }
 }, { stay: true, with: { car } });

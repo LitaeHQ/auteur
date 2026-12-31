@@ -41,39 +41,81 @@ function paletteOf(body, p, shader, palettes) {
   return null;
 }
 
-// Where the second part begins: the first thing in it is the table of a mesh, whose places end in 4.0.
-function secondPart(b) {
-  const u32 = o => b.readUInt32LE(o), small = o => { const v = b.readFloatLE(o); return v > 0 && v < 0.01; };
-  for (let q = 0x70; q + 32 <= b.length; q += 4) if (u32(q + 28) === 0x40800000 && (u32(q - 0x60) & 255) === 0x42 && small(q + 16) && small(q + 20) && small(q + 24)) return q - 0x60;
+// Where the second part begins. In it lie the tables of the meshes, whose places end in 4.0, and pictures may come before them: it begins
+// where the model's own pointers to those tables all hit one.
+export function secondPart(b) {
+  const u32 = o => b.readUInt32LE(o), small = o => { const v = b.readFloatLE(o); return v > 0 && v < 0.01; }, p = pointers(b, 0);
+  const table = o => o >= 0x10 && o + 0x80 <= b.length && u32(o + 0x7c) === 0x40800000 && (u32(o) & 255) === 0x42 && small(o + 0x70) && small(o + 0x74) && small(o + 0x78);
+  let offs = null; const wanted = () => {
+    if (offs) return offs; offs = [];
+    try { const lod = p.at(drawableOf(b, p) + 0x50), models = p.at(lod); for (let m = 0; m < p.u16(lod + 8); m++) { const M = p.at(models + m * 8), list = p.at(M + 8); for (let i = 0; i < p.u16(M + 0x10); i++) { const q = p.at(p.at(list + i * 8) + 8, -1); if (q >= 0 && u32(q + 0x18) >>> 28 === 6) offs.push(u32(q + 0x18) & 0xfffffff); } } } catch { /* no drawable: the first table has to do */ }
+    return offs;
+  };
+  let first = -1;
+  for (let q = 0x10; q + 0x80 <= b.length; q += 4) if (table(q)) {
+    if (first < 0) first = q; const l = wanted(); if (!l.length) return first;
+    const low = Math.min(...l), hits = v => v >= 0 && l.every(o => table(v + o)); if (first === q && hits(q)) return q; if (hits(q - low)) return q - low;
+  }
+  if (first >= 0) return first;
   throw Error('the model holds no points that can be read');
 }
 
-// [{ index, hash, palette: { width, points: [[r, g, b, a]] } | null, parts: [[tint, area, u, v, u, v, u, v]] a triangle }] by material. hash: of its name.
-export function readSurface(body, virt = secondPart(body)) {
-  const p = pointers(body, virt), { u16, u32, at } = p, D = drawableOf(body, p), group = at(D + 0x10), list = at(group + 0x10), palettes = palettesOf(body, virt, p), out = [];
-  for (let i = 0; i < u16(group + 0x18); i++) out.push({ index: i, hash: u32(at(list + i * 8)), palette: paletteOf(body, p, at(list + i * 8), palettes), parts: [] });
-  const lod = at(D + 0x50), models = at(lod);
+// The named parts of a model where they stand at rest: { name, parent, pos, turn: [x, y, z, w] } in the model's own frame. Empty when it has none.
+export function partsOf(body, virt) {
+  const p = pointers(body, virt), skeleton = p.at(drawableOf(body, p) + 0x18, -1), list = skeleton < 0 ? -1 : p.at(skeleton + 0x28, -1), out = [];
+  if (list < 0) return out;
+  const spin = ([x, y, z, w], [a, b, c]) => { const t = [2 * (y * c - z * b), 2 * (z * a - x * c), 2 * (x * b - y * a)]; return [a + w * t[0] + y * t[2] - z * t[1], b + w * t[1] + z * t[0] - x * t[2], c + w * t[2] + x * t[1] - y * t[0]]; };
+  const join = ([x, y, z, w], [a, b, c, d]) => [w * a + x * d + y * c - z * b, w * b - x * c + y * d + z * a, w * c + x * b - y * a + z * d, w * d - x * a - y * b - z * c];
+  for (let i = 0; i < p.u16(skeleton + 0x6c); i++) {
+    const o = list + i * 0x50, n = p.at(o + 0x30, -1); if (o + 0x50 > body.length || n < 0) break;
+    const f = k => body.readFloatLE(o + k), parent = body.readInt16LE(o + 0x46), up = out[parent], turn = [f(0), f(4), f(8), f(12)], pos = [f(16), f(20), f(24)];
+    out.push({ name: body.toString('latin1', n, body.indexOf(0, n)), parent, pos: up ? spin(up.turn, pos).map((v, k) => v + up.pos[k]) : pos, turn: up ? join(up.turn, turn) : turn });
+  }
+  return out;
+}
+
+// Every triangle of the most detailed level: each(material, [A, B, C] in metres, corner numbers, reader of the corner's other slots).
+// Used for what a surface shows (readSurface) and for which way a thing faces (knowledge/fronts.mjs).
+export function eachTriangle(body, virt, each, materials = Infinity) {
+  const p = pointers(body, virt), { u16, u32, at } = p, D = drawableOf(body, p), lod = at(D + 0x50), models = at(lod);
   for (let m = 0; m < u16(lod + 8); m++) {
     const M = at(models + m * 8), geometries = at(M + 8), of = at(M + 0x20, -1);
     for (let i = 0; i < u16(M + 0x10); i++) try {
-      const G = at(geometries + i * 8), vb = at(G + 8), mo = at(G + 0x40), decl = at(vb + 0x40), data = at(vb + 0x18), mesh = at(at(mo) + 0x18), into = out[of < 0 ? 0 : u16(of + i * 2)];
-      if (!into || !body[decl + 0x104] || body[decl + 0x104] !== 0x10) continue;
-      const slot = s => body[decl + 0x104 + s] ? { at: data + u32(decl + s * 4), size: body[decl + 0xd0 + s] } : null, pos = slot(0), col = slot(COLOUR), pic = slot(PICTURE), ax = AXES[u32(data + 0x6c)]; if (!ax) continue;
-      const step = [0, 1, 2].map(k => body.readFloatLE(data + 0x70 + k * 4));
-      const place = v => { const o = pos.at + v * 8, a = body.readUIntLE(o, 3), b = body.readUIntLE(o + 3, 3), r = [0, 0, 0]; r[ax[0]] = a * step[0]; r[ax[1]] = b * step[1]; r[ax[2]] = body.readUInt16LE(o + 6) * step[2]; return r; };
-      const uv = v => !pic ? [0, 0] : pic.size === 8 ? [body.readFloatLE(pic.at + v * 8), body.readFloatLE(pic.at + v * 8 + 4)] : [body.readInt16LE(pic.at + v * pic.size) / 8192, body.readInt16LE(pic.at + v * pic.size + 2) / 8192];
+      const G = at(geometries + i * 8), vb = at(G + 8), mo = at(G + 0x40), decl = at(vb + 0x40), data = at(vb + 0x18), mesh = at(at(mo) + 0x18), into = of < 0 ? 0 : u16(of + i * 2);
+      if (into >= materials || !body[decl + 0x104] || body[decl + 0x104] !== 0x10) continue;
+      const slot = s => body[decl + 0x104 + s] ? { at: data + u32(decl + s * 4), size: body[decl + 0xd0 + s] } : null, pos = slot(0), ax = AXES[u32(data + 0x6c)]; if (!ax) continue;
+      const from = [0, 1, 2].map(k => body.readFloatLE(data + 0x60 + k * 4)), step = [0, 1, 2].map(k => body.readFloatLE(data + 0x70 + k * 4));
+      // Two numbers of 24 bits and one of 16: the second one's lowest byte comes first, as mesh-pack.mjs writes them.
+      const place = v => { const o = pos.at + v * 8, r = [0, 0, 0]; r[ax[0]] = from[0] + body.readUIntLE(o + 1, 3) * step[0]; r[ax[1]] = from[1] + (body[o] | u16(o + 4) << 8) * step[1]; r[ax[2]] = from[2] + body.readUInt16LE(o + 6) * step[2]; return r; };
       // Groups of triangles: their number, then for each what it holds, the triangles (three 7-bit numbers and their group), and the corners those number.
-      const n = u32(mesh) & 0x7fffffff, tris = u32(mesh + 4), heads = mesh + 12, faces = heads + n * 16, refs = faces + tris * 4, first = new Uint32Array(n);
+      const n = u32(mesh) & 0xffff, tris = u32(mesh + 4), heads = mesh + 12, faces = heads + n * 16, refs = faces + tris * 4, first = new Uint32Array(n);
       for (let g = 1; g < n; g++) first[g] = first[g - 1] + (u16(heads + (g - 1) * 16) & 127) + 1;
       if (refs + 2 > body.length) continue;
       for (let t = 0; t < tris; t++) {
         const w = u32(faces + t * 4), g = w >>> 21; if (g >= n) continue;
-        const [a, b, c] = [w & 127, w >>> 7 & 127, w >>> 14 & 127].map(k => u16(refs + (first[g] + k) * 2)), A = place(a), B = place(b), C = place(c), x = B.map((v, k) => v - A[k]), y = C.map((v, k) => v - A[k]);
-        const area = Math.hypot(x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]) / 2; if (!(area > 0)) continue;
-        const T = [a, b, c].map(uv); into.parts.push([col ? body[col.at + a * col.size + 2] : 0, area, ...T[0], ...T[1], ...T[2]]);
+        const corners = [w & 127, w >>> 7 & 127, w >>> 14 & 127].map(k => u16(refs + (first[g] + k) * 2));
+        each(into, corners.map(place), corners, slot);
       }
     } catch (e) { if (!(e instanceof RangeError) && !/leads nowhere/.test(e.message)) throw e; }  // a part of another make (wrecks have some): the rest still counts
   }
+}
+
+// Which place of its material's picture each corner shows: [[u, v], ..].
+export function pictureAt(body, slot, corners) {
+  const pic = slot(PICTURE); if (!pic) return corners.map(() => [0, 0]);
+  return corners.map(v => pic.size === 8 ? [body.readFloatLE(pic.at + v * 8), body.readFloatLE(pic.at + v * 8 + 4)] : [body.readInt16LE(pic.at + v * pic.size) / 8192, body.readInt16LE(pic.at + v * pic.size + 2) / 8192]);
+}
+
+// [{ index, hash, palette: { width, points: [[r, g, b, a]] } | null, parts: [[tint, area, u, v, u, v, u, v]] a triangle }] by material. hash: of its name.
+export function readSurface(body, virt = secondPart(body)) {
+  const p = pointers(body, virt), { u16, u32, at } = p, group = at(drawableOf(body, p) + 0x10), list = at(group + 0x10), palettes = palettesOf(body, virt, p), out = [];
+  for (let i = 0; i < u16(group + 0x18); i++) out.push({ index: i, hash: u32(at(list + i * 8)), palette: paletteOf(body, p, at(list + i * 8), palettes), parts: [] });
+  eachTriangle(body, virt, (material, [A, B, C], corners, slot) => {
+    const x = B.map((v, k) => v - A[k]), y = C.map((v, k) => v - A[k]);
+    const area = Math.hypot(x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]) / 2; if (!(area > 0)) return;
+    const col = slot(COLOUR);
+    const T = pictureAt(body, slot, corners); out[material].parts.push([col ? body[col.at + corners[0] * col.size + 2] : 0, area, ...T[0], ...T[1], ...T[2]]);
+  }, out.length);
   return out;
 }
 // The share of the surface each tint has: Map tint -> 0..1.

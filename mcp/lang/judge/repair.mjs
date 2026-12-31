@@ -87,7 +87,7 @@ export function repairOf(r, c, { take, m, claims }) {
       const start = m => first.c[m].p, go = m => { const f = start(m), e_ = ahead(f, w.h, pace === 'run' ? 18 : 9); return `${e(m)}.goTo([${e_.map(r2).join(', ')}], { wait: false, withinM: 1${pace === 'run' ? ', pace: "run"' : ''} })`; };
       return fix(2, `let ${all.join(' and ')} ${pace === 'run' ? 'run' : 'walk'} together, and record it again`, all.map(m => `${free(m)}; await ${e(m)}.stop({ immediate: true }); await intent.place(${e(m)}, [${start(m).map(r3).join(', ')}], ${w.h})`).join('; '), `await Promise.all([${all.map(go).join(', ')}])`); }
     const from = w.from || first.c[n].p; return fix(2, `let ${n} ${pace === 'run' ? 'run' : 'walk'} there on their own feet, and record it again`, `${free(n)}; await ${e(n)}.stop({ immediate: true }); await intent.place(${e(n)}, [${from.slice(0, 2).map(r3).join(', ')}, ${r3(first.c[n].p[2])}], ${w.h})`, `await ${e(n)}.goTo(${w.where}, { wait: false, withinM: ${w.within}${pace === 'run' ? ', pace: "run"' : ''} })`); };
-  const drive = n => { const w = walk(), p = w.from || first.c[n].p, h = (first.c[n].r[2] + 360) % 360, goal = ahead(p, w.from ? w.h : Math.abs(((w.h - h + 540) % 360) - 180) < 50 ? h : w.h, 45); return fix(2, `let somebody drive ${n}, and record it again`, `${free(n)}; await intent.place(${e(n)}, [${p.map(r3).join(', ')}], ${w.h}); { const c = ${e(n)}; if (!await c.driver()) { const d = await spawn.ped("s_m_x_aa_officeworkermid_00", { at: [${r2(p[0])}, ${r2(p[1] + 4)}, ${r2(p[2])}] }); await d.$.SET_PED_INTO_VEHICLE(c, -1); await sleep(300); } }`, `{ const c = ${e(n)}; await (await c.driver()).drive(c, { to: [${goal.map(r2).join(', ')}], speedKmh: 25, wait: false }); }`); };
+  const drive = n => { const w = walk(), p = w.from || first.c[n].p, h = (first.c[n].r[2] + 360) % 360, goal = ahead(p, w.from ? w.h : Math.abs(((w.h - h + 540) % 360) - 180) < 50 ? h : w.h, 45); return fix(2, `let somebody drive ${n}, and record it again`, `${free(n)}; await intent.place(${e(n)}, [${p.map(r3).join(', ')}], ${w.h}); { const c = ${e(n)}; if (!await c.driver()) { const d = await spawn.ped("s_m_x_aa_officeworkermid_00", { at: [${r2(p[0])}, ${r2(p[1] + 4)}, ${r2(p[2])}] }); await d.$.SET_PED_INTO_VEHICLE(c, -1); await sleep(300); } }`, `{ const c = ${e(n)}; await (await c.driver()).drive(c, { to: [${goal.map(r2).join(', ')}], speedKmh: 25 }); }`); };
 
   const kind = r.kind;
   if (c.negate) {
@@ -184,7 +184,7 @@ export function repairOf(r, c, { take, m, claims }) {
     if (d === 'falls' && ped) return fix(2, `let ${k} fall, and record it again`, `${back(k)}; ${free(k)}`, `await ${me}.ragdoll({ seconds: 5 })`);
     if (d === 'enter' && c.with) return fix(2, `let ${k} get in while it records`, back(k), `await ${me}.getIn(${e(c.with)})`);
     if (d === 'stands' && ped) return fix(2, `let ${k} stand`, `await ${me}.unpose(); await ${me}.freeze(false); await ${me}.stop({ immediate: true })`); if (CLIPS[d] && ped) return clip(d, `let ${k} do that`);
-    if (d === 'crouches' && ped) return fix(2, `let ${k} crouch`, `await ${me}.crouch(true)`); if (d === 'burns' && me) return fix(2, `set ${k} on fire`, `await ${me}.$.START_ENTITY_FIRE()`);
+    if (d === 'crouches' && ped) return fix(2, `let ${k} crouch`, `await ${me}.crouch(true)`); if (d === 'burns' && me) return fix(2, `set ${k} on fire`, `await ${me}.$.START_ENTITY_FIRE(1000, -1, 0)`);
     return null;
   }
   if (c.kind === 'side') return clip('lies', `lay ${k} on the back`);
@@ -194,7 +194,7 @@ export function repairOf(r, c, { take, m, claims }) {
     if (c.rel === 'near' || c.rel === 'at') return fix(3, `move ${k} next to ${o}`, put(k, beside(k, o, 0.35), onGround(k)));
     if (c.rel === 'on') { const top = q[2] + cast[o].max[2]; return fix(3, `set ${k} on ${o}`, put(k, q, top - cast[k].min[2])); }
     if (c.rel === 'left' || c.rel === 'right') { const s = c.rel === 'left' ? -1 : 1, d = flat(cam.right).map(v => v * s); return fix(3, `move ${k} to the ${c.rel} of ${o}`, put(k, beside(k, o, 0.6, d), onGround(k))); }
-    if (c.rel === 'front' || c.rel === 'behind') { const s = c.rel === 'front' ? 1 : -1, own = cast[o].kind === 'vehicle' ? flat(axesFromRotation(at(o).r).forward) : flat([row.cam.pos[0] - q[0], row.cam.pos[1] - q[1]]); return fix(3, `move ${k} ${c.rel === 'front' ? 'in front of' : 'behind'} ${o}`, put(k, beside(k, o, 0.6, own.map(v => v * s)), onGround(k))); }
+    if (c.rel === 'front' || c.rel === 'behind') { const s = c.rel === 'front' ? 1 : -1, own = cast[o].kind === 'vehicle' || Number.isFinite(cast[o].faces) ? (f => { const t = (cast[o].faces || 0) * Math.PI / 180; return [f[0] * Math.cos(t) - f[1] * Math.sin(t), f[0] * Math.sin(t) + f[1] * Math.cos(t)]; })(flat(axesFromRotation(at(o).r).forward)) : flat([row.cam.pos[0] - q[0], row.cam.pos[1] - q[1]]); return fix(3, `move ${k} ${c.rel === 'front' ? 'in front of' : 'behind'} ${o}`, put(k, beside(k, o, 0.6, own.map(v => v * s)), onGround(k))); }
     if (c.rel === 'in' && cast[o].kind === 'vehicle' && ped) return fix(3, `put ${k} in ${o}`, `await ${me}.$.SET_PED_INTO_VEHICLE(${e(o)}, -1)`); void p; return null;
   }
   if (c.kind === 'among' && at(k)) {

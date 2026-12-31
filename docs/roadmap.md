@@ -38,6 +38,33 @@ In December an agent made a 54 second film with Auteur, start to finish. It got 
 light and script runner on the way. These are the gaps it showed, in the order in which they are worked on. Each is repaired
 [at its cause](../CONTRIBUTING.md#fix-the-cause-not-the-case), not for that one film.
 
+### Where it stands on December 31
+
+"Done" is what the last column of the item asks for. All of it together passed the offline tests and 14 of the new checks in the game;
+the full run there has not been done on it. In the simulator one line is open: no check calls `phone.screen` yet. [Status and limits](status.md) has the evidence.
+
+| | Item | Stands | Missing |
+|---|---|---|---|
+| 1 | A game of Auteur's own | Nearly | It starts, and no file of the launcher changed. No film was made in it yet. |
+| 2 | Ready to film on any settings | In part | At 30 frames a second a car that drives by itself is 3 to 4 m further on live than frame by frame. Frame generation by DLSS never ran. |
+| 3 | Held saves stay held | Done | |
+| 4 | Help knows everything there is | Done | About 35 calls have no text yet. |
+| 5 | Nothing goes wrong in silence | Nearly | The planning calls have to be measured again. What happens to other people and cars is told only when switched on: the game has not shown it. |
+| 6 | The agent knows how the game behaves | In part | `help` brought the right fact for 5 of 17 requests in new words. New agents have not tried it. |
+| 7 | Scripts and data from files | Done | |
+| 8 | Turn anything any way | Done | |
+| 9 | What is borrowed is given back | Nearly | All seven endings gave the street back. After several cutscenes in a row it was once less sharp; the cause is not known. |
+| 10 | Editing, built in and open | Nearly | Three shots from one description became one film in the game. A shot filmed again was put in its place offline only, and no real editor has opened the timeline. |
+| 11 | Light for film | Done | Shown with one car. The lamp's check, a face in a car in the shade through a moving take, passed in the game. |
+| 12 | Acting while seated | In part | Any clip on any seat works. A driver who waves does not work every time and is left out. |
+| 13 | Gestures on the beat | Done | |
+| 14 | Which way a thing faces | Nearly | 78 of 80 answers were right, but for 59 of 139 new props the answer was "unsure". |
+| 15 | The game's own sounds | Done | |
+| 16 | The phone is yours | Done | Leaving by the game's own menu with a message on the phone is untried. |
+
+Begun and not in yet, each with work to go on from: undo of whatever it was, clothes that go through each other, joins in a film, the
+judge's repairs, missions that wait for the player.
+
 ### Your game stays yours
 
 | | What | Done when |
