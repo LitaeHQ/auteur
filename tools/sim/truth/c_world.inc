@@ -91,7 +91,7 @@ SIM_NATIVE(GET_CLOSEST_VEHICLE_NODE_WITH_HEADING) {
 SIM_NATIVE(IS_POINT_ON_ROAD) { float x, y, z; getVec(a, x, y, z); r[0] = onRoad(x, y); }
 
 // ---- clock and picture ----
-bool g_weatherHeld = false;
+bool g_weatherHeld = false, g_weatherForced = false;
 // Of rain the game shows the variant AM_RAIN, and that name is what it reads back.
 uint32_t shownAs(uint32_t weather) { return weather == simJoaat("rain") ? simJoaat("am_rain") : weather; }
 // The game goes on naming the old weather while the new one comes, and names the new one when it is there (scene_state.mjs).
@@ -99,7 +99,18 @@ double g_weatherAt = 0;
 SIM_NATIVE(SET_WEATHER_TYPE) {
     const bool slow = a[3] != 0 && asFloat(a[4]) > 0;
     tlWeatherNext = uint32_t(a[0]);
+    g_weatherForced = true;
     if (slow) g_weatherAt = now() + asFloat(a[4]) * 1000; else { g_weatherAt = 0; tlWeatherPrev = tlWeatherNext; }
+}
+SIM_NATIVE(CLEAR_WEATHER_TYPE_PERSIST) { g_weatherForced = g_weatherHeld = false; }
+// The engine lets go of a weather that is held, without a native (weather_hold.cpp): here every AUTEUR_SIM_WEATHER_DROP milliseconds.
+SIM_FRAME(weatherDrop) {
+    static const double every = [] { char s[16] = ""; GetEnvironmentVariableA("AUTEUR_SIM_WEATHER_DROP", s, sizeof s); return std::atof(s); }();
+    static double next = now() + every;
+    if (!every || now() < next) return;
+    next = now() + every;
+    g_weatherForced = g_weatherHeld = false;
+    tlWeatherPrev = tlWeatherNext = simJoaat("clouds");
 }
 SIM_FRAME(weather) { if (g_weatherAt && now() >= g_weatherAt) { g_weatherAt = 0; tlWeatherPrev = tlWeatherNext; } }
 SIM_NATIVE(GET_PREV_WEATHER_TYPE_HASH_NAME) { (void)a; r[0] = shownAs(tlWeatherPrev); }

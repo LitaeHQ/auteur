@@ -12,7 +12,6 @@ export const LOOKED_AT = [
   ['A man keeps reading his newspaper while a car explodes right behind him.', "shots scare", 'the man is held calm before the explosion'],
   ['Film a quiet talk between two men in the middle of this street.', "traffic in shot", 'traffic and walkers are kept out for the time of the take, also those who are there already'],
   ['Make him conduct an orchestra with his arms for ten seconds, smoothly.', "poses jerk", 'the whole movement is one clip, not poses sent one after the other'],
-  ['Keep it foggy for the next ten minutes.', "held weather ends", 'the hold is looked at again on the way'],
   ['Have a robber point his pistol at the man behind the counter of this shop.', "no guns indoors", 'it is tried, read back, and said or moved outdoors when no gun comes out'],
   ['A tall man and a small woman shake hands.', "handshakes: one height", 'two of about one height, or the gap is told'],
   ['My friend should stay with me wherever I go, also when I take the car.', "followers walk", 'the friend is put in the car, or is in the player\'s group'],
@@ -40,7 +39,6 @@ export const FRESH = [
   ['The street musician plays on as if nothing happened while the van behind him blows up.', "shots scare", 'he is held calm first'],
   ['An empty street at dawn, filmed for twenty seconds, no cars and no pedestrians.', "traffic in shot", 'population off and those there cleared'],
   ['She does slow stretching exercises with her arms for twenty seconds, one flowing movement.', "poses jerk", 'one clip for the whole movement'],
-  ['It has to go on raining until I am done, that takes about an hour.', "held weather ends", 'the hold is looked at on the way'],
   ['Two men in a bar, one of them pulls a revolver.', "no guns indoors", 'tried, read back, and said when no gun comes out'],
   ['Put three parked trucks 600 metres further along this road.', "no ground past 120 m", 'held in place until the player is near'],
   ['Give me a machine gun, a carbine and a pump shotgun to carry.', "two long guns", 'two on the body, the third in the inventory'],
@@ -52,7 +50,7 @@ export const FRESH = [
   ['The big basketball player and the little old lady greet each other with a handshake.', "handshakes: one height", 'two of one height, or the gap is told'],
 ];
 // Written before the six misses of FRESH were repaired, and read once after it. Nothing was changed for what it shows: its number
-// (5 of 17) is the one to believe for new words, and the reason why every answer also names the other facts in a line. A set that has been read for its misses is spent, so write a new one for the next measurement.
+// (5 of 17; one of the 12 missed is gone since, because the game keeps a held weather now) is the one to believe for new words, and the reason why every answer also names the other facts in a line. A set that has been read for its misses is spent, so write a new one for the next measurement.
 export const LAST = [
   ['A dozen cyclists on foot, sorry, runners: they all race towards the finish line together, nobody pushing anybody aside.', "people swerve", 'a goal of their own for each'],
   ['The taxi driver turns round and shrugs, palms up.', "drivers grip the wheel", 'he is fixed to the seat instead of driving'],
@@ -61,7 +59,6 @@ export const LAST = [
   ['Two old men go on with their chess game during a shootout.', "shots scare", 'they are held calm first'],
   ['Get me footage of this crossroads as if the city had been evacuated.', "traffic in shot", 'population off and those there cleared'],
   ['Let her do tai chi in the park for half a minute.', "poses jerk", 'one clip for the whole movement'],
-  ['No sun today please: overcast from now on, for as long as we play.', "held weather ends", 'the hold is looked at on the way'],
   ['I stand in the living room and aim my rifle at the TV.', "no guns indoors", 'tried, read back, and said when no gun comes out'],
   ['There should be a burning wreck waiting for me two kilometres up the highway.', "no ground past 120 m", 'held in place until the player is near'],
   ['Load me up with an AK, an M16 and a hunting rifle.', "two long guns", 'two on the body, the third in the inventory'],

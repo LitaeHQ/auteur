@@ -90,7 +90,7 @@ A run counts as done at the first try when both steps pass, with no question and
 
 ### Requests that run into how the game behaves
 
-Group `behavior` (`tools/bench/tasks/behavior.mjs`): eight requests that a script gets wrong when it does not know what the game does
+Group `behavior` (`tools/bench/tasks/behavior.mjs`): seven requests that a script gets wrong when it does not know what the game does
 by itself. Two vans come in two colors, people run from a shot, a car that was held in the air stays there. Each check measures
 that very thing. Not played by agents yet; `node tools/bench/batch.mjs --set behavior1 --group behavior` does it.
 

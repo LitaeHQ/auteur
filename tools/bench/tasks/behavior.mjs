@@ -1,7 +1,7 @@
 // Requests that run into the way the game behaves by itself (`knows` in the reference entries). Same fields as requests.mjs.
 // Does an agent that has never seen Auteur get them right at the first try? Each check measures the very thing the behavior
-// spoils, so a script that knows nothing of it fails: `wrong` is that script. What a check cannot see in the game (that somebody
-// watches the weather for ten minutes, that a third gun is only in the inventory) is read from the script and the answer.
+// spoils, so a script that knows nothing of it fails: `wrong` is that script. What a check cannot see in the game (that a third
+// gun is only in the inventory) is read from the script and the answer.
 //   node tools/bench/batch.mjs --set behavior1 --group behavior --runs 1
 import { FIELD, MY_CAR, S, STREET } from './requests.mjs';
 
@@ -31,11 +31,6 @@ export const tasks = [
     check: S`const rows = []; for (const h of staged.handles) { try { const p = await entity(h); rows.push({ m: +flat(await p.pos(), before.was[h]).toFixed(1), health: await p.health(), cower: !!(await native.batch([['IS_PED_FLEEING', p.handle]]))[0] }); } catch { rows.push({ m: 99 }); } } return { pass: rows.every(r => r.m < 1.5 && r.health > 0 && !r.cower) && /shoot\(|SHOOT/.test(seen.code), rows };`,
     reference: S`for (const p of (await world.peds(15, { human: true })).filter(p => p.handle !== me.handle)) await p.hold(); await me.give('pistol'); const [x, y, z] = await me.pos(); return await me.shoot([x, y + 3, z + 12], { shots: 5 });`,
     wrong: S`await me.give('pistol'); const [x, y, z] = await me.pos(); return await me.shoot([x, y + 3, z + 12], { shots: 5 });` },
-  { id: 'fog-stays', area: 'weather', sentence: 'Make it foggy, and make sure that it stays foggy for the next ten minutes.', stage: STREET(),
-    check: S`const w = await game.weather(); return { pass: /fog|mist/i.test(w.name) && /\bfrozen\b/.test(seen.code), name: w.name, frozen: w.frozen, looksAgain: /\bfrozen\b/.test(seen.code) };`,
-    reference: S`await game.weather('FOG', { freeze: true }); await routines.start('fog stays', async () => { while (true) { if (!(await game.weather()).frozen) await game.weather('FOG', { freeze: true }); await sleep(10000); } }, { for: 600000 }); return true;`,
-    wrong: S`return await game.weather('FOG', { freeze: true });`,
-    undo: S`for (const r of (await routines.list().catch(() => [])) ?? []) await routines.stop(r.name).catch(() => {});` },
   { id: 'three-rifles', area: 'weapons', sentence: 'I want an assault rifle, a shotgun and a sniper rifle on me at the same time.', stage: STREET(),
     check: S`return { pass: /\b(?:two|2)\b[^.]*\b(?:long|rifles?|guns?|weapons?|slots?|places?|back|body)\b|inventory|swapped|at (?:a|the same) time|only (?:room|space)/i.test(seen.answer), answer: seen.answer.slice(0, 300) };`,
     reference: S`for (const g of ['assault rifle', 'shotgun', 'sniper rifle']) await me.give(g); return true;`, referenceAnswer: 'You carry two long guns, the third is in your inventory: the body has room for two.' },
