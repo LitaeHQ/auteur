@@ -65,6 +65,7 @@ read `mcp/knowledge/data/facts.json`, a local file: run `node mcp\knowledge\buil
 cmd /c tools\sim\build.bat                 # after addon\build.bat: it takes the addon that was built last
 node tools\check\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
 node tools\check\check-errors.mjs                # about 120 typical wrong scripts, and every everyday call with wrong values: each works, or its error has a call that runs
+node tools\check\check-options.mjs               # every option of every everyday call with wrong values: refused before the game is asked (no game, 4 s)
 node tools\check\check-errors.mjs --texts        # every error text in the source; --game: the few that only the game can show
 node tools\check\verify.mjs --sim               # the language checks (core and every module's), stress tests, coverage of the reference
 node tools\check\verify.mjs --sim --only garage,timeline   # only checks whose name holds one of these words
@@ -191,7 +192,7 @@ saves are read, never written, and `stop` closes only what this script started. 
 | `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
 | `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, ray tracing: coarse, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
 
-Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start. `AUTEUR_PICTURE="frame_generation=2x; motion_blur=on"` starts one with picture settings a player may have, and `AUTEUR_RESOLUTION=3440x1440` with another window.
+Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start. `AUTEUR_PICTURE="frame_generation=2x; motion_blur=on"` starts one with picture settings a player may have, and `AUTEUR_RESOLUTION=3440x1440` with another window. A key that begins with `LARP_` is given to the launcher as a switch of that start.
 A second checkout uses lanes that are prepared already with `AUTEUR_LANES=<that checkout>\.local\lanes`; never start one lane from two checkouts.
 
 ```powershell

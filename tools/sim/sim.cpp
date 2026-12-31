@@ -1041,7 +1041,7 @@ void runNative() {
             if (e->kind == 1 && e->inVeh) { e->inVeh = 0; e->seat = -2; }
         }
         break;
-    case N_SET_ENTITY_HEADING: if (e) e->heading = asFloat(a[2]); break;
+    case N_SET_ENTITY_HEADING: if (e) { e->heading = asFloat(a[2]); e->ext.erase("pitch"); e->ext.erase("roll"); } break;  // it stands a thing upright (live, 2026-12-31)
     case N_SET_VEHICLE_FORWARD_SPEED: if (e) e->speed = asFloat(a[2]); break;
     case N_GET_CLOCK_HOURS: r[0] = uint64_t(g_hours); break;
     case N_GET_CLOCK_MINUTES: r[0] = uint64_t(g_minutes); break;

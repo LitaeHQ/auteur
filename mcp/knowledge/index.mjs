@@ -493,6 +493,7 @@ export function select(kind, { where = {}, near, within, sort, limit, source, gr
     rows = rows.filter(r => r[key] != null).sort((a, b) => (sort.startsWith('-') ? -1 : 1) * (typeof a[key] === 'number' ? a[key] - b[key] : String(a[key]).localeCompare(String(b[key]))));
   }
   if (group) {
+    if (rows.length && rows.every(r => r[group] == null)) throw new Error(`facts.count: no ${kind} has a field "${group}". They have ${[...new Set(rows.slice(0, 50).flatMap(r => Object.keys(r)))].slice(0, 30).join(', ')}.`);
     const counts = new Map();
     for (const r of rows) for (const v of [].concat(r[group] ?? '(none)')) {
       const key = String(v);

@@ -147,7 +147,7 @@ public static class AuteurBg {
 function Get-SeenFile([string]$n) { Join-Path (Get-LaneDir $n) 'processes.txt' }
 function Add-Seen([string]$n, $processes) {
     $file = Get-SeenFile $n; $have = @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)
-    $new = @($processes | Where-Object { $_ } | ForEach-Object { try { "$($_.Id) $($_.StartTime.Ticks)" } catch { } } | Where-Object { $have -notcontains $_ })
+    $new = @($processes | Where-Object { $_ } | ForEach-Object { try { $began = "$($_.StartTime.Ticks)"; if ($began) { "$($_.Id) $began" } } catch { } } | Where-Object { $have -notcontains $_ })
     if ($new) { Set-Content -LiteralPath $file -Encoding ascii -Value @(@($have) + $new | Select-Object -Last 40) }
 }
 # With -Closing also those that have ended and still give their memory back: Windows lists them for up to a minute, and some no longer tell when they began.
@@ -156,7 +156,9 @@ function Get-Seen([string]$n, [switch]$Closing) {
         $id, $ticks = $line -split ' '
         $p = Get-Process -Id $id -ErrorAction SilentlyContinue
         if (-not $p) { continue }
-        try { if ("$($p.StartTime.Ticks)" -eq $ticks -and ($Closing -or -not $p.HasExited)) { $p } } catch { if ($Closing) { $p } }
+        # PowerShell gives nothing, and no error, for a start time it may not read.
+        $began = try { "$($p.StartTime.Ticks)" } catch { '' }
+        if (-not $began) { if ($Closing) { $p } } elseif ($began -eq $ticks -and ($Closing -or -not $p.HasExited)) { $p }
     }
 }
 
@@ -380,6 +382,8 @@ switch ($Action) {
         if (-not $Sound) { $envs.AUTEUR_SILENT = 'on' }
         if (-not $Front) { $envs.LARP_MNK = '0'; $envs.LARP_DISPLAY_MODE = 'windowed'; [void][AuteurBg]::Back(0) }
         elseif ($Window) { $envs.LARP_DISPLAY_MODE = $Window }
+        # LARP_... in -Set is a switch of the launcher's own, not a picture setting.
+        foreach ($m in [regex]::Matches($Set, '(LARP_\w+)\s*=\s*([^;]+)')) { $envs[$m.Groups[1].Value] = $m.Groups[2].Value.Trim() }
         foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
         $began = Get-Date
         $gameArgs = "run `"$(Join-Path $Paths.gameDir 'game_scarlett_master.exe')`" --execute"

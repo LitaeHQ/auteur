@@ -41,7 +41,7 @@ export const api = [
       'back touches only what differs, so a small change is quick. asItself: changed and put right, the same handle. madeAnew: gone (deleted, or the game was restarted) and made again, an equal one with the same name but a new handle: use entity("name"). removed: made since then (added: "keep" leaves it; what another client made always stays). ' +
       'left: what is not as it was, and why; state is verified only when everything was read back as it was. cannot: what no call can put back (the dents a car had when it was kept, once it was repaired or made anew). Just before it changes anything, back keeps what stands then as "before the last back", so scene.back("before the last back") undoes it. ' +
       'It is a file: it works in a later session and after a restart of the game. Not put back: dents, blood and marks on the ground, how far they were in a task without a clip (they start it again), traffic and passers-by unless around was given.',
-    example: 'await scene.keep("before the crash"); const [car] = await world.find({ kind: "vehicle", limit: 1 }); if (car) await car.push({ forward: 20 }); await sleep(3000); const r = await scene.back("before the crash"); return [r.state, r.asItself, r.left]',
+    example: 'await scene.keep("before the crash"); const [car] = await world.find({ kind: "vehicle", limit: 1 }); if (car) await car.push({ kmh: 20 }); await sleep(3000); const r = await scene.back("before the crash"); return [r.state, r.asItself, r.left]',
   },
   {
     name: 'scene.changes',
@@ -55,13 +55,13 @@ export const api = [
   {
     name: 'game.weather',
     sig: 'await game.weather() | await game.weather(name, { transitionS = 0, freeze? })',
-    returns: '{ name, hash, next, nextHash, transitioning, frozen?, state } (reading) | { name, hash, asked, transitionS, shown, next, frozen, state: "verified" | "dispatched" | "partial", holds?, note? } (setting)',
+    returns: '{ name, hash, next, nextHash, transitioning, frozen?, state } (reading) | { name, hash, asked, transitionS, shown, next, frozen, state: "verified" | "dispatched" | "partial", note? } (setting)',
     tags: ['weather', 'set weather', 'storm', 'thunder', 'rain', 'fog', 'sunny', 'clear sky', 'hurricane', 'sandstorm', 'change the weather', 'what weather'],
     summary:
       'Reads the weather the game shows (GET_PREV_WEATHER_TYPE_HASH_NAME) and the one it is moving to (GET_NEXT_...), by name; or sets it by name: one of the 168 weather types in facts ("weather" kind; base ones: ' + BASE.join(', ') + ', and "am_*" variants), case-insensitive. ' +
       'The game shows its own seasonal variant of a base weather (THUNDER shows as AM_THUNDER_STORM, SUNNY as AM_SUNNY or AM_SUNNY_W): the answer names what is shown and counts the variant as done; reading gives the variant\'s name, which can be set back exactly. ' +
       'transitionS: 0 changes it at once, more blends over that many seconds ("dispatched": the game names the new weather only when the blend is over; ask game.weather() then). The change is read back a few frames later: "verified" when the game shows it (or moves to it), "partial" with a note when not. ' +
-      'The game\'s own weather cycle and missions may change it again later; freeze: true holds it, but not for certain: in the game the hold sometimes ended by itself 30 seconds later, and the weather changed (seen December 29, cause unknown). For longer than that, read game.weather().frozen on the way and set it again when it is false. game.snapshot() / game.restore() put the weather back.',
+      'The game\'s own weather cycle and missions may change it again later; freeze: true holds it for two hours, also when the script ends, until freeze: false; a weather that a mission sets itself still comes. game.snapshot() / game.restore() put the weather back.',
     example: 'const was = await game.weather(); const now = await game.weather("THUNDER"); await sleep(3000); await game.weather(was.name); return { was: was.name, set: now.state, shown: now.shown };',
   },
   {
@@ -86,7 +86,7 @@ export const api = [
 ];
 
 export function install(ctx) {
-  const { call1, calls, me, sleep, globals, GtaError } = ctx;
+  const { call1, calls, op, me, sleep, globals, GtaError } = ctx;
   let names = null;  // hash -> NAME
   const weatherNames = async () => {
     if (names) return names;
@@ -119,6 +119,12 @@ export function install(ctx) {
     ]);
   };
 
+  // The engine often takes the freeze off again after 30 seconds; the addon puts it back on (addon/src/engine/weather_hold.cpp).
+  const holdWeather = async (hash, on) => {
+    await call1('_SET_WEATHER_TYPE_FROZEN', on);
+    await op('weather.hold', on ? { on, weather: hash } : { on }).catch(() => null);
+  };
+
   const weather = async (name, { transitionS = 0, freeze } = {}) => {
     if (name === undefined) { const [now, frozen] = await Promise.all([readWeather(), weatherHeld()]); return { ...now, ...(frozen === undefined ? {} : { frozen }), state: 'verified' }; }
     if (typeof transitionS !== 'number' || !(transitionS >= 0 && transitionS <= 600)) throw new GtaError('transitionS: seconds from 0 to 600.');
@@ -128,7 +134,7 @@ export function install(ctx) {
     const stood = asked === undefined && globals.world?.field ? await globals.world.field('weather.frozen').then(r => !!r.value, () => false) : false;
     const hold = asked ?? (stood || undefined);
     await setWeather(w.hash, transitionS);
-    if (hold !== undefined) await call1('_SET_WEATHER_TYPE_FROZEN', hold);
+    if (hold !== undefined) await holdWeather(w.hash, hold); else await op('weather.hold', { on: false }).catch(() => null);
     // Read until the game names it twice in a row; for 150 ms at least before it is said not to.
     let now, frozen, kept, shownName, ok;
     for (let t0 = Date.now(), good = 0; good < 2 && (good || Date.now() - t0 < 200);) {
@@ -144,7 +150,6 @@ export function install(ctx) {
     return {
       name: w.name, hash: w.hash, asked: name, transitionS, shown: now.name, shownHash: now.hash, next: now.next, frozen: frozen ?? !!hold,
       state: ok && kept ? 'verified' : blending && kept ? 'dispatched' : 'partial', ...(kept ? {} : { reason: `the weather reads ${frozen ? 'still held' : 'not held'}` }),
-      ...(asked && kept && frozen ? { holds: 'now; it can end by itself after 30 s: game.weather().frozen says whether it still does' } : {}),
       ...(ok && shownName !== w.name ? { note: `the game shows its own variant ${shownName} of ${w.name} (game.weather() reads that name back)` } : {}),
       ...(ok ? {} : blending ? { note: `blending over ${transitionS} s: the game names the new weather when that is over, so ask game.weather() then` } : { note: `the game shows ${now.name}${now.transitioning ? ' moving to ' + now.next : ''}, not ${w.name}: a mission or the weather cycle may hold it` }),
     };
@@ -207,10 +212,10 @@ export function install(ctx) {
       return { ok: off <= 1, now: c, said: `clock ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`, why: `reads ${c.hours}:${c.minutes} after setting ${hours}:${minutes}` };
     });
     if (want('weather') && snap.weather) await step('weather', async () => {
-      await call1('_SET_WEATHER_TYPE_FROZEN', false).catch(() => {});
+      await holdWeather(null, false).catch(() => {});
       await setWeather(snap.weather.hash, 0);
       // One that was held is held again: let go, the game's own cycle had another weather up within the minute.
-      if (snap.weather.held) await call1('_SET_WEATHER_TYPE_FROZEN', true);
+      if (snap.weather.held) await holdWeather(snap.weather.hash, true);
       await sleep(150);
       const now = await readWeather(), held = await weatherHeld();
       if (snap.weather.held && held === false) return { ok: false, now: now.name, why: 'it was held, and the game let it go again' };
@@ -255,7 +260,7 @@ export function install(ctx) {
     return { restored, failed, cannot, checks, state: failed.length ? 'partial' : 'verified' };
   };
 
-  const { keep, back, changes, kept, forget } = sceneBook(ctx, { read: readWeather, set: setWeather });
+  const { keep, back, changes, kept, forget } = sceneBook(ctx, { read: readWeather, set: setWeather, hold: holdWeather });
   return { into: { game: { weather, snapshot, restore }, scene: { keep, back, changes, kept, forget } } };
 }
 

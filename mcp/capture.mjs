@@ -14,7 +14,8 @@ import { preferences } from './setup.mjs';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HELPER = path.join(ROOT, 'capture', 'build', 'auteur-capture.exe');
 // Where clips, bursts and contact sheets are written unless a script names a file: under build/, which git ignores.
-export const OUT_DIR = path.join(ROOT, 'build', 'captures');
+// AUTEUR_CAPTURES: another folder, so a test does not meet what was filmed here before.
+export const OUT_DIR = process.env.AUTEUR_CAPTURES || path.join(ROOT, 'build', 'captures');
 
 export const clockMs = () => Number(process.hrtime.bigint()) / 1e6;
 export const built = () => fs.existsSync(HELPER);

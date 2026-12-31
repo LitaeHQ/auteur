@@ -28,7 +28,7 @@ test('the language: hooks.stop, hooks.clear and trace.stop act on their own clie
     await other.ask('trace.start', { duration: 60000 });
     await run(`await hooks.watch(['GET_ENTITY_COORDS'], { name: 'ours', for: 60000 })`);
     const said = await run(`const t = f => f().then(() => 'taken', e => e.message);
-      return [await t(() => hooks.stop('theirs')), await t(() => hooks.clear('theirs')), await t(() => trace.stop()), await t(() => hooks.stop('theirs', { force: 'yes' })), await t(() => hooks.clear(undefined))]`);
+      return [await t(() => hooks.stop('theirs')), await t(() => hooks.clear('theirs')), await t(() => trace.stop()), await t(() => hooks.stop('theirs', { force: 'perhaps' })), await t(() => hooks.clear(undefined))]`);
     for (const s of said.slice(0, 3)) assert.match(s, /"the-other".*force: true/);
     assert.match(said[3], /force is true or false/);
     assert.match(said[4], /names nothing/);

@@ -10,10 +10,11 @@ import { claimsOf, expected } from '../judge/sentence.mjs';
 import { measure, decide, conclude, bonePoints, viewOf, project, LIMITS } from '../judge/decide.mjs';
 import { stateOf } from '../judge/state.mjs';
 import { joaat } from '../../natives.mjs';
+import { frontOf } from '../../knowledge/fronts.mjs';
 import { sheet, sharpness, tonesIn, flickers } from '../judge/pixels.mjs';
 
 export const api = [{
-  name: 'vision.judge', sig: 'await vision.judge(take | picture | clip, sentence, { cast, look = true, claims, sheet = true } = {})',
+  name: 'vision.judge', sig: 'await vision.judge(take | picture | clip, sentence, { cast: object, look = true, claims: list, sheet = true } = {})',
   returns: '{ verdict: "yes" | "no" | "cannot tell", claims: [{ kind, claim, verdict, why, basis: ["picture", "game"], frame?, atS?, span?, numbers?, assumed?, fromStateOnly? }], wrong: [text], unsure: [text], notJudged: [words], limits: [text], sheet?: { path, frames } }',
   tags: ['vision', 'judge', 'does it look right', 'check the picture', 'check the clip', 'is it visible', 'verify the scene', 'covered', 'cut off', 'blurred', 'too dark', 'floating', 'facing', 'in order', 'flicker', 'what looks wrong', 'review'],
   summary: 'Does it show what the sentence says? For the view as it is now use vision.check: it builds the take itself. This one judges a take, picture or clip that is there. Takes the sentence apart into claims and decides each: who and what is there and drawn, how many, colours, left, right, middle, near, on, in front of and behind, standing, sitting, lying, walking, running, getting in and out, driving off, stopping, facing, holding hands, hugging, touching, holding a thing, burning, in what order, night or day, nobody else. With look: true it also decides for everybody named what a request takes for granted: not covered, not cut off, sharp, lit, on the ground, not stuck in something, no flicker, no game interface over it. ' +
@@ -74,6 +75,7 @@ export function install(ctx) {
       const id = files?.modelName?.(typeof model === 'number' ? '0x' + (model >>> 0).toString(16).toUpperCase() : model) || '', c = { kind, handle: key(await handleOf(e)), model: id, words: [], called: [...(own.words || []), ...(own.colour ? [own.colour] : [])].map(w => String(w).toLowerCase()), min: dim?.bufs?.[0]?.floats?.slice(0, 3), max: dim?.bufs?.[1]?.floats?.slice(0, 3) };
       Object.defineProperty(c, 'entity', { value: e, enumerable: false });
       if (v?.aside) c.aside = true;
+      if (kind === 'object') { const f = frontOf(id.match(/\(([^)]+)\)$/)?.[1] ?? id); if (Number.isFinite(f?.front)) c.faces = f.front; }  // which way a prop faces; not there: it has no front, or nobody is sure
       const parts = String(id).toLowerCase().split('_');
       if (kind === 'ped') {
         if (/^cr/.test(parts[0])) { c.animal = parts[1] || 'animal'; c.words.push(...parts.slice(1).filter(w => w.length > 2)); }
