@@ -4,7 +4,7 @@
 // grown about the prop's origin and must hit at the grown places, and the pixels that change when the prop is hidden
 // must fill the box its grown corners project to, not the box of the model's own size.
 export const api = [
-  { name: 'Entity.viewBox', sig: 'entity.viewBox()  |  entity.viewBox({ min, max })  |  entity.viewBox("model" | "bare")',
+  { name: 'Entity.viewBox', sig: 'entity.viewBox()  |  entity.viewBox({ min: [x, y, z], max: [x, y, z] })  |  entity.viewBox("model" | "bare")',
     returns: '{ scale: [xy, z], solidScale, own, model: { min, max }, box?: { min, max }, world: { min, max }, drawRadiusM, state }', changes: 'the box the game leaves this one entity out of the picture by',
     tags: ['vanishes', 'disappears', 'pops out', 'culling', 'bounds', 'bounding box', 'scale', 'too big', 'out of the picture', 'flicker'],
     summary: 'The box by which the game decides whether a thing is in the picture at all. It is the model\'s own: something drawn larger than its model went out of the picture while part of it was still in view. entity.appearance({ scale }) and mesh.spawn set it themselves, so this is for reading, and for something else that draws outside its model. { min, max }: metres in its own axes at scale 1 (its scale is multiplied in); "model": the model\'s box times its scale; "bare": the model\'s box whatever the scale, as the game has it by itself. solidScale: the factor its collision has (null when the game keeps none for this prop: ask rays then). own: it has a box of its own; other entities of the model never change.',
@@ -85,14 +85,14 @@ export const checks = [
 const p = await me.pos(), said = async f => { try { const r = await f(); return r?.state === 'failed' ? 'failed: ' + r.reason : ''; } catch (e) { return e.message; } };
 const e = await spawn.model('prop_am_con_crate_01a', { at: [p[0] + 4, p[1], p[2]] }), h = await spawn.ped('a_m_x_aa_activewear_casual_mixed_mid_00', { at: [p[0] + 7, p[1], p[2]] }), c = await spawn.vehicle('emerus', { inside: false }), gone = await spawn.model('prop_am_con_crate_01a', { at: [p[0] + 9, p[1], p[2]] }); await gone.delete();
 try { const s = v => () => e.appearance({ scale: v }), rows = [];
-  for (const [n, f, want] of [['0', s(0), /above 0/], ['-1', s(-1), /above 0/], ['word', s('big'), /above 0/], ['21', s(21), /at most 20/], ['20', s(20), null], ['0.5', s(0.5), null], ['1', s(1), null], ['person', () => h.appearance({ scale: 2 }), /objects only/], ['person at 1', () => h.appearance({ scale: 1, alpha: 200 }), null], ['car', () => c.appearance({ scale: 2 }), /objects only/], ['gone', () => gone.appearance({ scale: 2 }), /not exist|gone|deleted/]]) { const m = await said(f); rows.push([n, m.slice(0, 90), want ? want.test(m) : !m]); }
+  for (const [n, f, want] of [['0', s(0), /above 0/], ['-1', s(-1), /above 0/], ['word', s('big'), /is a number/], ['21', s(21), /at most 20/], ['20', s(20), null], ['0.5', s(0.5), null], ['1', s(1), null], ['person', () => h.appearance({ scale: 2 }), /objects only/], ['person at 1', () => h.appearance({ scale: 1, alpha: 200 }), null], ['car', () => c.appearance({ scale: 2 }), /objects only/], ['gone', () => gone.appearance({ scale: 2 }), /not exist|gone|deleted/]]) { const m = await said(f); rows.push([n, m.slice(0, 90), want ? want.test(m) : !m]); }
   log(JSON.stringify(rows.filter(r => !r[2])), rows.length); return rows.every(r => r[2]);
 } finally { await e.delete(); await h.delete(); await c.delete(); }` },
   { name: 'a view box that is half, upside down, too large or a wrong word is refused before anything is sent', in: ['sim', 'game'], changes: true, code: `
 const p = await me.pos(), e = await spawn.model('prop_am_con_crate_01a', { at: [p[0] + 4, p[1], p[2]] }), said = async b => { try { await e.viewBox(b); return ''; } catch (x) { return x.message; } };
 try { const bad = [{ min: [0, 0, 0] }, 'small', { min: [1, 1, 1], max: [0, 0, 0] }, { min: [0, 0, 0], max: [5000, 1, 1] }, { min: [0, 0], max: [1, 1] }], all = []; for (const b of bad) all.push(await said(b));
   // A right one gets past these: in the game it is done, in the simulator the answer is that it draws nothing.
-  const good = await said({ min: [-1, -1, 0], max: [1, 1, 2] }); log(JSON.stringify([all, good])); return all.every(m => /^entity\\.viewBox: /.test(m)) && !/^entity\\.viewBox: /.test(good);
+  const good = await said({ min: [-1, -1, 0], max: [1, 1, 2] }); log(JSON.stringify([all, good])); return all.every(m => /^entity\\.viewBox: /i.test(m)) && !/^entity\\.viewBox: /i.test(good);
 } finally { await e.delete(); }` },
   sized([['prop_am_con_crate_01a', 3], ['prop_am_bench_15a', 2], ['prop_am_vase_18b', 5]], 'crate, bench, vase'),
   sized([['prop_am_chair_deck_01a', 3], ['prop_am_bin_06c', 2], ['mint_public_toilet_01d', 5]], 'deck chair, bin, toilet'),

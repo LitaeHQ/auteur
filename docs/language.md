@@ -5,7 +5,7 @@
 | Tool | |
 |---|---|
 | `help` | An entry's name (`"prefab.build"`, `"until"`) prints that entry in full: options, units, what the answer holds, an example. A goal in the user's words answers with where the player is, the records and figures that fit, one script for all its steps where it can write it, the calls, the game's own scripts about it and known limits. An area (`"vehicles"`, `"people"`, `"world"`, `"screen"`, `"game"`...) or a namespace (`"law"`) lists its calls with a line each; `"production"` the offline planning tools; `"all"` the whole reference. With nothing: every call by name. `[no game needed]` marks what answers with the game closed. |
-| `run` | Run a GTA-language script: look up, act, wait for the outcome, check, in one call. `background` keeps one running, `stay` also without the agent ([how](resident.md)). |
+| `run` | Run a GTA-language script: look up, act, wait for the outcome, check, in one call. `file` takes a script of any length from a file ([how](#scripts-and-data-from-files)). `background` keeps one running, `stay` also without the agent ([how](resident.md)). |
 | `find` | One search over everything by words (`vehicle`, `weapon`, `ped`, `place`, `interior`, `clothing`, `animation`, `object`, `native`, `api`, `example`, `script`, `clip`, `wiki`...). |
 | `status` | Whether the game answers, the player, what is nearby, jobs, routines, the knowledge base. When the game is gone or not answering: see [When the game goes away](#when-the-game-goes-away). |
 | `capabilities` | What the running addon provides on this game build (`available`, `level`, build compatibility, reasons). |
@@ -100,6 +100,44 @@ A name that does not exist is answered with the few calls closest to it and how 
 Rules that hold in every call: angles are degrees and distances metres; positions are `[x, y, z]` in the world;
 headings count counter-clockwise from north. The game's raw natives are not so uniform: `native.info(name)` gives
 each parameter's unit.
+
+Nothing goes wrong in silence. What every option of every call takes is read from its signature in the reference, and a script
+that gives a wrong value, or an option the call does not have, is refused before the game is asked anything
+(`mcp/lang/accepts.mjs`). And what a script did besides what it was asked stands in its answer under "Also done, without being
+asked for": the player put into a new car, the car from before removed, somebody moved to another seat. A call says so with
+`ctx.also(call, text)`; what no call says of itself is found by looking at the player and at the things made before and after
+(`mcp/lang/besides.mjs`).
+
+## Scripts and data from files
+
+A long script, or thousands of numbers, is handed over as a file instead of being typed into the request:
+
+```js
+run({ file: "C:/work/film.js" })                      // the tool: the whole path of a script, in place of code
+
+const walk = await file.read("walk.json");            // in the script: a file beside film.js
+const marks = await file.read("marks.csv");           // [{ name: "bench", x: -812.4, y: 1190, z: 5.2 }, ...]
+const pose = await file.read("pose.f32", { columns: 3 });   // [[x, y, z], ...]
+```
+
+| File | What `file.read` gives |
+|---|---|
+| `.json`, `.jsonl` | What it holds; for `.jsonl` a list with one value for each line. |
+| `.csv`, `.tsv` | Rows: `{ column: value }` when the first line names the columns, lists when it does not (`header: true` or `false` says it). Comma, semicolon and tab are told apart; with semicolons `1,5` is a number. Numbers come as numbers; `007`, numbers over 9,007,199,254,740,991 and cells in quotes stay text; an empty cell is `null`. |
+| `.npy` | What `numpy.save` wrote, as nested lists. |
+| `.f32`, `.f64` | Numbers in binary, lowest byte first. `as` takes `f32 f64 i8 u8 i16 u16 i32 u32` for any name, `columns` makes rows. |
+| anything else | Its text. `as: "lines"` gives a list of lines. |
+
+- **Which path.** A name counts from the folder of the script. A script that came as text (`code`) has no folder and gives whole paths.
+- **Which files.** Any file of this computer that the user can read, like the calls that take a picture, a sound or a model. Files are only
+  read. Nothing is read from a network path. This is no protection against a harmful script: run only scripts you trust.
+- **How large.** 64 MB for a file. The script itself is under the same limit. One request to the game holds 8 MB, whatever it is made of; a larger one is refused before
+  it is sent.
+- **Mistakes** name the line: `[line 6156 of film.js: ...]` for the script, `walk.json line 12, column 8: a comma is missing before this` for data.
+- `background` and `stay` work with `file`. What stays in the game keeps the text of the script, and reads its data files anew each time it
+  starts, so those have to stay where they are.
+
+`tools/gta-run.mjs` and `tools/sim-run.mjs` run a `.js` file in the same way.
 
 ## The language by area
 

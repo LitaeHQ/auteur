@@ -49,7 +49,7 @@ export const calling = (src, key) => { const what = key.split('.').at(-1); retur
 // Calls under the name another game, another language or common sense gives them. A path with a dot is another namespace.
 const OTHER = {
   Entity: { teleport: 'setPos', moveTo: 'setPos', setPosition: 'setPos', setCoords: 'setPos', setLocation: 'setPos', position: 'pos', getPosition: 'pos', coords: 'pos', getCoords: 'pos', location: 'pos', getLocation: 'pos',
-    distanceTo: 'distance', distanceFrom: 'distance', remove: 'delete', destroy: 'delete', despawn: 'delete', rotate: 'setHeading', setRotation: 'setHeading', rotation: 'heading', lookAt: 'face', turnTo: 'face', attach: 'attachTo' },
+    distanceTo: 'distance', distanceFrom: 'distance', remove: 'delete', destroy: 'delete', despawn: 'delete', rotate: 'setHeading', setRotation: 'turn', tilt: 'turn', flip: 'turn', rotation: 'rot', getRotation: 'rot', lookAt: 'face', turnTo: 'face', attach: 'attachTo' },
   Ped: { moveTo: 'goTo', walkTo: 'goTo', runTo: 'goTo', goto: 'goTo', enter: 'getIn', enterVehicle: 'getIn', exitVehicle: 'getOut', leaveVehicle: 'getOut', attack: 'fight', giveWeapon: 'give', talk: 'say', stopTasks: 'stop', clearTasks: 'stop' },
   Vehicle: { fix: 'repair', setColor: 'paint', color: 'paint', colour: 'paint', setPaint: 'paint', wash: 'dirt', maxSpeed: 'topSpeed', passengers: 'occupants', setPed: 'put', seat: 'put' },
   Player: { moveTo: 'teleport', setPos: 'teleport', setPosition: 'teleport', setCoords: 'teleport', enterVehicle: 'enter', getIn: 'enter', exitVehicle: 'leave', getOut: 'leave', giveWeapon: 'give', location: 'where', wanted: 'law.setWanted', setWanted: 'law.setWanted', setWantedLevel: 'law.setWanted' },
@@ -74,8 +74,9 @@ const REWRITE = [
   [/\b(?:createPed|spawnPed|createNpc|spawnNpc|CreatePed|SpawnPed)\(/g, 'spawn.ped('], [/\b(?:createObject|spawnObject|spawnProp|createProp|CreateObject)\(/g, 'spawn.model('], [/\b(?:setWeather|SetWeather)\(/g, 'game.weather('],
   [/\b(?:setTime|SetClockTime|NetworkOverrideClockTime)\(/g, 'game.clock('], [/\b(?:screenshot|takeScreenshot|takePhoto)\(/g, 'shot('], [/\bnotify\(/g, 'game.notify('], [/\bteleport\(/g, 'me.teleport('], [/\bgoto\(/g, 'me.goto('], [/\bgetPlayer\(\)/g, 'me'],
 ];
-const FOREIGN = { require: 'there are no modules here, only the globals', import: 'there are no modules here, only the globals', fetch: 'a script has no network; wiki.search reads the wiki', process: 'a script sees the game, not the computer', fs: 'a script has no files; state.set keeps values', window: 'this is no browser', document: 'this is no browser', setInterval: 'the game repeats calls itself' };
-const FOREIGN_LINE = { require: 'return await help("the goal in plain words")', import: 'return await help("the goal in plain words")', fetch: 'return await wiki.search("sports cars")', process: 'return await game.status()', fs: 'await state.set("note", 1); return await state.get("note")', window: 'return await help("show something on the screen")', document: 'return await help("show something on the screen")',
+const NO_MODULES = 'there are no modules here, only the globals; file.read(path) reads a data file';
+const FOREIGN = { require: NO_MODULES, import: NO_MODULES, fetch: 'a script has no network; wiki.search reads the wiki', process: 'a script sees the game, not the computer', fs: 'file.read(path) reads a data file, and state.set keeps values', window: 'this is no browser', document: 'this is no browser', setInterval: 'the game repeats calls itself' };
+const FOREIGN_LINE = { require: 'return await help("file.read")', import: 'return await help("file.read")', fetch: 'return await wiki.search("sports cars")', process: 'return await game.status()', fs: 'return await help("file.read")', window: 'return await help("show something on the screen")', document: 'return await help("show something on the screen")',
   setInterval: 'await game.every(1000, [["GET_CLOCK_HOURS"]], { for: 5000 })' };
 
 // The name a call has here: in other capitals, as get/set/is + name, or another word for it. has(name) says what there is.
@@ -104,7 +105,10 @@ export function optionMeant(word, value, takes) {
   }
   // Nobody films for 200 seconds in one call, or for less than 200 ms.
   if (word === 'duration' && value > 0) { const name = takes.includes('seconds') ? 'seconds' : null, ms = value >= 200; if (name) return { name, value: ms ? value / 1000 : value, how: `${ms ? value / 1000 : value} s` }; }
-  const group = WORDS.find(g => g.includes(word)), fits = group ? takes.filter(k => group.includes(k)) : [];
+  // Three angles are a rot, one is a heading, whatever the word for it.
+  const group = WORDS.find(g => g.includes(word)), three = Array.isArray(value) && value.length === 3 && group?.includes('rot') && takes.includes('rot');
+  if (three) return { name: 'rot', value };
+  const fits = group ? takes.filter(k => group.includes(k) && !(k === 'rot' && takes.includes('heading'))) : [];
   if (fits.length !== 1) return null;
   if (fits[0] === 'heading' && !numeric(value)) return null;  // a rotation about three axes is no heading
   return { name: fits[0], value };
@@ -234,7 +238,7 @@ export function withXyz(v) {
 // the end, unless the script gave the answer back itself.
 const NOT_DONE = new Set(['failed', 'refused', 'unsupported', 'timed_out']);
 export function didNot(sess, key, at, v) {
-  if (v && typeof v === 'object' && !Array.isArray(v) && NOT_DONE.has(v.state) && sess.failed.length < 50) sess.failed.push({ key, line: at.line, state: v.state, reason: String(v.reason ?? '') });
+  if (v && typeof v === 'object' && !Array.isArray(v) && NOT_DONE.has(v.state) && key !== 'file.read' && sess.failed.length < 50) sess.failed.push({ key, line: at.line, state: v.state, reason: String(v.reason ?? '') });
 }
 export function unsaid(sess, value) {
   if (!sess.failed.length) return;
@@ -420,9 +424,11 @@ const shortList = (text, key) => (text.length <= 300 || !key ? text : text.repla
 // Whether a message names what was given: the value itself, or that it is wrong or missing.
 export const saysWhat = (text, given) => /\bgot\b|\bgiven\b|does(?: not|n't) exist|no longer|not in the world|is needed|\bneeds\b/.test(text) || given.some(a => (typeof a === 'string' ? a.length > 1 && text.includes(a) : typeof a === 'number' ? text.includes(String(a)) : plain(a) && Object.keys(a).some(k => new RegExp(`\\b${k.replace(/\W/g, '.')}\\b`).test(text))));
 const sentence = s => (/[.!?:]$/.test(s) ? s : s + '.');
-// ours: an error of the language or the game, which already says what is wrong. ctx: { code, sess, natives, globals }.
-export function describe(e, ours, { code, sess, natives, globals }) {
-  const message = String(e?.message ?? e), name = e?.name ?? 'Error', stack = typeof e?.stack === 'string' ? /script:(\d+)(?::(\d+))?/.exec(e.stack) : null;
+// ours: an error of the language or the game, which already says what is wrong. ctx: { code, file, sess, natives, globals }.
+export function describe(e, ours, { code, file, sess, natives, globals }) {
+  // A message can repeat what a call was given, and that can be a file of numbers: nobody reads all of it, and the searches
+  // below would take minutes over it.
+  const said = String(e?.message ?? e), message = said.length > 4000 ? `${said.slice(0, 1500)} ... (${said.length - 2000} characters left out) ... ${said.slice(-500)}` : said, name = e?.name ?? 'Error', stack = typeof e?.stack === 'string' ? /script:(\d+)(?::(\d+))?/.exec(e.stack) : null;
   // V8 puts the sign it stumbled over under a caret on a line of its own.
   const caret = name === 'SyntaxError' ? /\n( *)\^/.exec(e.stack ?? '')?.[1].length : null;
   let line = e?.at?.line ?? e?.line ?? (stack ? Number(stack[1]) : null);
@@ -443,6 +449,7 @@ export function describe(e, ours, { code, sess, natives, globals }) {
     fix = next;
     if (words && !say.includes(words.split(' lists ')[0] + ' lists')) say = `${sentence(say)} ${words}`;
   }
-  const where = line ? `  [line ${line}${srcOf(line) ? `: ${srcOf(line).slice(0, 100)}` : ''}]` : '';
+  if (fix?.length > 400) fix = null;  // a line of thousands of numbers is not said again
+  const where = line ? `  [line ${line}${file ? ` of ${file.split(/[\\/]/).at(-1)}` : ''}${srcOf(line) ? `: ${srcOf(line).slice(0, 100)}` : ''}]` : '';
   return `${fix ? `${sentence(say)} Try: ${fix.replace(/\s*\n\s*/g, ' ')}` : say}${where}`;
 }

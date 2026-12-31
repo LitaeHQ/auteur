@@ -9,9 +9,10 @@
 // This file is only the tools' faces. The language, the game connection and the knowledge base live in the
 // language's own thread (lang/worker.mjs), so nothing a script does can hang the server.
 import { tooOld } from './node_version.mjs';
-import fs from 'node:fs';
 import { cut } from './cut.mjs';
 import { LanguageHost } from './lang/host.mjs';
+import { gameIsUp } from './pipes.mjs';
+import { readScript } from './lang/data_files.mjs';
 import { suppliedReview, suppliedSourceKinds } from './lang/supplied-review.mjs';
 
 const VERSION = '1.0.0';
@@ -59,11 +60,12 @@ const TOOLS = [
       type: 'object',
       properties: {
         code: { type: 'string', description: 'The script. Use await on every call that touches the game; return or log() what you want back.' },
+        file: { type: 'string', description: 'In place of code: the whole path of a file with the script ("C:/work/film.js"), of any length. For a long script, one you will run again with changes, or one with much data: put thousands of numbers in a JSON, CSV or binary file beside it and read them in the script with await file.read("walk.json"), which counts from the script\'s folder. Errors give the line in your file.' },
         timeout_s: { type: 'integer', minimum: 1, maximum: 3600, default: 60, description: 'Stop the script after this long.' },
         background: { description: 'true (or a name) to keep the script running after this call returns: a long drive, a watch, a timer. See routines.', type: ['boolean', 'string'] },
         stay: { type: 'string', description: 'A name: the script goes on as long as the game runs, also when this chat and the agent are closed, for what the user wants to keep ("from now on", "always", a mod). timeout_s does not count. See routines; in a script: routines.start(..., { stay: true }).' },
       },
-      required: ['code'], additionalProperties: false,
+      additionalProperties: false,
     },
   },
   {
@@ -160,6 +162,7 @@ const TOOLS = [
   },
 ];
 
+const LONG = 5000;  // characters of a script from which on a file is the easier way
 function runResult(r) {
   const parts = [];
   if (r.logs && r.logs.length) parts.push(r.logs.join('\n'));
@@ -171,6 +174,7 @@ function runResult(r) {
     parts.push(`Checks (${r.checks.length - failed} passed, ${failed} FAILED):\n` + r.checks.map(c => `  ${c.ok ? 'passed' : 'FAILED'}: ${c.label}${c.got !== undefined ? `  (got ${JSON.stringify(c.got)})` : ''}`).join('\n'));
   }
   if (r.notices && r.notices.length) parts.push('The game, by itself (not this script\'s doing; check what you rely on):\n' + r.notices.map(l => '  ' + l).join('\n'));
+  if (r.also && r.also.length) parts.push('Also done, without being asked for:\n' + r.also.map(l => '  ' + l).join('\n'));
   if (r.left && r.left.length) parts.push('Created by this script before it failed, and still in the world (use them with entity("id"), or delete them):\n' + r.left.map(l => '  ' + l).join('\n'));
   if (r.unconfirmed && r.unconfirmed.length) parts.push('Not fully read back from the game (each says what was left open; the rest of it was confirmed):\n' + r.unconfirmed.map(l => '  ' + l).join('\n'));
   if (r.said && r.said.length) parts.push('The game log said:\n' + r.said.map(l => '  ' + l).join('\n'));
@@ -192,20 +196,27 @@ const handlers = {
     return await lang.ask('orient', { goal });
   },
 
-  async run({ code, timeout_s = 60, background, stay }, requestId) {
-    if (typeof code !== 'string' || !code.trim()) throw new ToolError('"code" is the script: the body of an async function in the GTA language (help lists what it can use).');
+  async run({ code, file, timeout_s = 60, background, stay }, requestId) {
+    const typed = typeof code === 'string' && code.trim() ? code : null;
+    if (file !== undefined) {
+      if (typed) throw new ToolError('Give the script once: as "code" (its text) or as "file" (the path of a file that has it).');
+      try { ({ code, file } = readScript(file)); } catch (e) { throw new ToolError(e.message); }
+    } else if (!typed) throw new ToolError('"code" is the script: the body of an async function in the GTA language (help lists what it can use). Or "file": the path of a file that has it.');
+    else if (/^\s*["']?(?:[A-Za-z]:)?[\\/.][^\n;(){}*]*\.m?js["']?\s*$/.test(code)) throw new ToolError(`"code" is the text of a script, and this is the path of one. Give it as "file": ${JSON.stringify(code.trim().replace(/^["']|["']$/g, ''))}.`);
     if (stay) {
       if (typeof stay !== 'string') throw new ToolError('"stay" is the name the script goes on under.');
-      const r = await lang.start(stay, code, { stay: true });
+      const r = await lang.start(stay, code, { stay: true, file });
       return `"${r.name}" ${r.state === 'finished' ? `has run to its end already, and returned ${compact(r.value)}` : `stays in the game ${r.stays}, also without this chat`}. routines shows how it stands, routines with stop: "${r.name}" ends it and takes back what it made.`;
     }
     if (background) {
       const name = typeof background === 'string' ? background : 'routine';
-      await lang.start(name, code, { timeoutMs: Math.min(Math.max(timeout_s, 60), 3600) * 1000 });
+      await lang.start(name, code, { timeoutMs: Math.min(Math.max(timeout_s, 60), 3600) * 1000, file });
       return `Started "${name}" in the background. It keeps running after this call; routines shows its log and result, routines with stop: "${name}" ends it.`;
     }
-    const r = await lang.run(code, { requestId, timeoutMs: Math.min(Math.max(timeout_s, 1), 600) * 1000 });
+    const r = await lang.run(code, { requestId, file, timeoutMs: Math.min(Math.max(timeout_s, 1), 600) * 1000 });
     const content = runResult(r);
+    // Now it would be typed a second time, all of it, for one line.
+    if (!r.ok && typed?.length > LONG) content[content.length - 1].text += `\nThis script has ${typed.length} characters. Rather than sending all of it again: write it to a file, correct it there and run that with file: "C:/.../script.js". Long lists of numbers go in a data file beside it: await file.read("data.json").`;
     if (!r.ok) { const e = new ToolError(content[content.length - 1].text); e.content = content; throw e; }
     return content;
   },
@@ -251,6 +262,7 @@ const handlers = {
       let line = `${r.name}: ${r.state}, ${r.seconds} s`;
       if (r.result) line += r.result.ok ? `, returned ${compact(r.result.value)}` : `, error: ${r.result.error}`;
       if (r.checks && r.checks.length) line += '\n' + r.checks.map(c => `    ${c.ok ? 'passed' : 'FAILED'}: ${c.label}`).join('\n');
+      if (r.result?.also?.length) line += '\n' + r.result.also.map(l => '    also done: ' + l).join('\n');
       return line + (r.logs.length ? '\n' + r.logs.map(l => '    ' + l).join('\n') : '');
     }).join('\n');
   },
@@ -262,11 +274,6 @@ const handlers = {
 // Where the answers go. The offline tests put a socket here (tools/lib/test-server.mjs).
 export const out = { write: line => process.stdout.write(line) };
 function send(msg) { out.write(JSON.stringify(msg) + '\n'); }
-// Whether an Auteur listens, read from the list of pipes: looking there opens none. A session without a game stays small.
-function gameIsUp() {
-  try { return fs.readdirSync('//./pipe/').includes((process.env.AUTEUR_PIPE || 'auteur').replace(/^.*[\\/]/, '')); } catch { return false; }
-}
-
 async function onMessage(msg) {
   const { id, method, params } = msg;
   const reply = result => { if (id !== undefined && id !== null) send({ jsonrpc: '2.0', id, result }); };

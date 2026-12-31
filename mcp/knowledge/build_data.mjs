@@ -11,6 +11,7 @@ export const HOME_BUILD = '1794606036';
 // kind -> its file or folder, and what makes it again
 export const KINDS = {
   clips: { file: 'clips-*.json', what: 'animation clips', make: 'node tools/data/index-clips.mjs' },
+  sounds: { file: 'sounds-*.json', what: 'the game\'s sound effects', make: 'node tools/data/index-sounds.mjs' },
   scripts: { file: 'scripts-*', what: 'the decompiled scripts', make: 'export them with OpenRage' },
   'native-meta': { file: 'native-meta-*.json', what: 'what the scripts tell about natives', make: 'node tools/data/mine-natives.mjs', strict: true },
   'venues-seen': { file: 'venues-seen-*.json', what: 'who was seen at which place', make: 'a survey of the running game' },

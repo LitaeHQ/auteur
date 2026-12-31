@@ -12,6 +12,7 @@ on your machine by `node mcp\knowledge\build.mjs` and the tools, into folders gi
 | Interiors (rooms, portals, doors), where each interior stands, the archetype of every model (box, extensions, lights), the shaders of 42,000 models | Your own copy of the game, read with vicerpf by `node mcp\knowledge\build.mjs --assets` (`tools/data/extract-assets.mjs`) | `mcp/knowledge/raw/game` |
 | The game's scripts, decompiled; the outfits of every ped kit (`node tools/data/ped-kits.mjs`) | Your own copy of the game, with OpenRage and vicerpf (downloaded to `tools/ext/`) | `mcp/knowledge/data/scripts-<build>/`, `peds-catalogue-<build>.tsv` |
 | Every animation clip dictionary with its clips (`anim.clips`) | Your own copy of the game, read with vicerpf by `node tools/data/index-clips.mjs` | `mcp/knowledge/data/clips-<build>.json` |
+| Every sound effect, with its length, loudness, pitch and beat (`sound.find`) | Your own copy of the game, read with vicerpf by `node tools/data/index-sounds.mjs` ([sounds.md](sounds.md)) | `mcp/knowledge/data/sounds-<build>.json` |
 | Venues (`world.venue`): their activities with hours, their people and crowds | Your own copy of the game, read with vicerpf by `node tools\data\extract-venues.mjs` | `mcp/knowledge/data/venues.json` |
 | Parameter names, units, common values, call sites and struct layouts of natives | The decompiled scripts above, the natives databases and, when there is a local clone, the argument names in [Kerosene](https://github.com/ACDevkit/Kerosene)'s source; `node tools\data\mine-natives.mjs` | `mcp/knowledge/data/native-meta-<build>.json` |
 | Names of vehicle mod slots, parts, kits and presets | A local clone of Kerosene (MIT) in `build/kerosene`, copied by `node mcp\knowledge\garage_names.mjs` (also on the garage's first use) | `mcp/knowledge/data/garage-names.txt` |
@@ -114,6 +115,8 @@ and a second run only reads what is missing (about 1 minute when nothing is):
 | `materials` | the model entries of 359 archives: the texture slots of each shader, part and bone names | `materials.json` | 3 min |
 | `instances` | every map archive (74 that place named models, a whole archive converted at a time): 4.6 million placements | `cache/instances/` | 15 min |
 | `bones` | the glTF of every vehicle and every fragment prop at least 2 m across: its skeleton | `bones.json` | 40 min |
+| `uses` | the scenario points of the models people sit on or use | `uses.json` | 3 min |
+| `shapes` | the drawable of every prop, seen from its four sides, as a few numbers each ([fronts](fronts.md)) | `shapes.json` | 12 min |
 
 Ped names are read from their parts (`mcp/knowledge/ped_names.mjs`): sex, group, clothes and trade stand in the name of the
 model, so "nurse" or "lifeguard" finds the models. 2,562 of the 2,715 peds have a name; 153 are known by their key only.

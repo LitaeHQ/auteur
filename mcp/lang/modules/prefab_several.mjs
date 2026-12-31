@@ -1,5 +1,6 @@
 // Several of the same thing laid out round, along or in rows, and a ramp a car can jump: what people ask for in one
 // sentence and what otherwise takes sines, ground heights and a tilt worked out by hand.
+import { turnOf } from '../../knowledge/fronts.mjs';
 import { thingNamed } from '../../knowledge/thing_names.mjs';
 const RAD = 180 / Math.PI, SHEET = { model: 'prop_am_steel_sheet_01a', wide: 2.74, long: 6.7 };
 // A big solid one, so a wall takes few.
@@ -7,11 +8,11 @@ const CRATE = 'prop_am_crate_wood_18a';
 const SHAPES = ['circle', 'line', 'grid'];
 
 export const api = [
-  { name: 'spawn.models', sig: 'spawn.models(thing, { count, shape = "circle" | "line" | "grid", around, radiusM, spacing, at, heading, freeze = false, change } = {})', returns: '{ things: Entity[], count, model, shape, radiusM?, spacing?, missing, replaced?, state }', required: ['things', 'state'], changes: 'objects',
+  { name: 'spawn.models', sig: 'spawn.models(thing, { count, shape = "circle" | "line" | "grid", around, radiusM, spacing, at, heading, pitch, roll, freeze = false, change: number | true } = {})', returns: '{ things: Entity[], count, model, shape, radiusM?, spacing?, missing, replaced?, state }', required: ['things', 'state'], changes: 'objects',
     tags: ['circle of', 'ring of', 'row of', 'line of', 'around my car', 'around me', 'surround', 'cones', 'traffic cones', 'barriers', 'fence off', 'cordon', 'several props', 'many objects', 'copies', 'grid of'],
-    summary: 'Several of one thing, each on the ground: a circle round someone or something, a line or a grid. thing: a plain word ("traffic cone", "hay bale"), a model name, or a list to take turns with. circle: around (default the car the player sits in, else the player) and radiusM (default: just clear of it), facing outward. line and grid: at is the middle (default 8 m ahead), heading the way they face, spacing in metres. count: up to 100, by default as many as fit well. To change it later, from any script: change: true takes the last ones of that thing away and makes them anew where they stood, and what is not given stays as it was; change: 2 does so twice as wide. "verified": as many exist as were asked, at their places.',
+    summary: 'Several of one thing, each on the ground: a circle round someone or something, a line or a grid. thing: a plain word ("traffic cone", "hay bale"), a model name, or a list to take turns with. circle: around (default the car the player sits in, else the player) and radiusM (default: just clear of it), their fronts outward. line and grid: at is the middle (default 8 m ahead), heading the way they face, spacing in metres. pitch and roll tilt each of them, in degrees; freeze: true holds them so, else they fall as they would. count: up to 100, by default as many as fit well. To change it later, from any script: change: true takes the last ones of that thing away and makes them anew where they stood, and what is not given stays as it was; change: 2 does so twice as wide. "verified": as many exist as were asked, at their places.',
     example: 'const car = (await me.vehicle()) ?? await spawn.vehicle("bogan", { inside: false }); return await spawn.models("traffic cone", { around: car, count: 12 })' },
-  { name: 'prefab.ramp', sig: 'prefab.ramp({ heightM = 1.5, widthM = 2.7, at, heading, aheadM = 18, of, change } = {})', returns: '{ ramp: Entity[], runUpM, landingM, heightM, lengthM, widthM, angleDeg, at, heading, state }', changes: 'objects',
+  { name: 'prefab.ramp', sig: 'prefab.ramp({ heightM = 1.5, widthM = 2.7, at, heading, aheadM = 18, of: entity, change: number | true } = {})', returns: '{ ramp: Entity[], runUpM, landingM, heightM, lengthM, widthM, angleDeg, at, heading, state }', changes: 'objects',
     tags: ['ramp', 'jump', 'stunt', 'stunt ramp', 'jump ramp', 'ski jump', 'drive off', 'launch ramp', 'schans'],
     summary: 'A ramp to drive up and jump off, from solid steel sheets: heightM (0.3 to 12) is its far edge above the ground, and a higher ramp gets longer, so that it stays drivable. runUpM and landingM are how far it is clear before it (at most 40) and behind it (at most 60). By default it begins aheadM in front of the player\'s car (or the player, or `of`) and points the way that faces; at: its low edge, heading: the way one drives up. To change it later, from any script: change: true takes the last ramp away and builds it anew at the same place, and what is not given stays as it was; change: 2 makes it twice as high.',
     example: 'const r = await prefab.ramp({ heightM: 2 }); return r' },
@@ -21,7 +22,8 @@ export const api = [
     example: 'const car = (await world.vehicles(60))[0]; return await prefab.wall({ of: "crate", toward: car })' },
 ];
 
-export function install({ globals, call1, sleep, handleOf, point, me, GtaError, Entity, know }) {
+export function install(ctx) {
+  const { globals, call1, sleep, handleOf, point, me, GtaError, Entity, know } = ctx;
   const known = (o, list, what) => { const bad = Object.keys(o).filter(k => !list.includes(k)); if (bad.length) throw new GtaError(`${what}: unknown option ${bad.join(', ')}. It takes ${list.join(', ')}.`); };
   const number = (v, lo, hi, what) => { if (!(typeof v === 'number' && v >= lo && v <= hi)) throw new GtaError(`${what}: ${lo} to ${hi}.`); return v; };
   const ahead = (p, h, m, side = 0) => { const a = h / RAD; return [p[0] - Math.sin(a) * m + Math.cos(a) * side, p[1] + Math.cos(a) * m + Math.sin(a) * side, p[2]]; };
@@ -35,12 +37,13 @@ export function install({ globals, call1, sleep, handleOf, point, me, GtaError, 
     if (!r) throw new GtaError(`spawn.models: no prop is called "${what}".`, { fix: 'return await facts.query("object", { query: "crate", limit: 10 })' });
     return r.model ?? r.name;
   };
-  const make = async (model, p, heading, freeze) => {
+  const make = async (model, p, heading, freeze, tilt) => {
     const e = await globals.spawn.model(model, { at: p, heading });
     try {
       const z = await floor(p), box = await globals.spatial.box(e).catch(() => null), low = box?.min?.[2] ?? 0;
       if (freeze) await e.freeze(true);
       if (z !== null) await e.setPos([p[0], p[1], z - low + 0.01], { exact: true });
+      if (tilt) await ctx.turning.made(e, { ...tilt, hold: freeze }, 'spawn.models', ctx.log);
       return e;
     } catch (err) { await e.delete().catch(() => {}); throw err; }
   };
@@ -65,7 +68,8 @@ export function install({ globals, call1, sleep, handleOf, point, me, GtaError, 
     spawn: {
       async models(thing, o = {}) {
         if (!o || typeof o !== 'object') throw new GtaError('spawn.models(thing, options): options is an object.', { fix: 'return await spawn.models("traffic cone", { count: 10 })' });
-        known(o, ['count', 'shape', 'around', 'radiusM', 'spacing', 'at', 'heading', 'freeze', 'change'], 'spawn.models'); named(o, ['around', 'at', 'heading'], 'spawn.models');
+        known(o, ['count', 'shape', 'around', 'radiusM', 'spacing', 'at', 'heading', 'pitch', 'roll', 'freeze', 'change'], 'spawn.models'); named(o, ['around', 'at', 'heading'], 'spawn.models');
+        const tilted = () => ctx.turning.read(Object.fromEntries(['pitch', 'roll'].filter(k => o[k] !== undefined).map(k => [k, o[k]])), 'spawn.models'); tilted();
         const models = []; for (const t of Array.isArray(thing) ? thing : [thing]) models.push(await modelOf(t));
         if (!models.length) throw new GtaError('spawn.models(thing): give at least one.');
         const key = `made:models:${models[0]}`, last = await lastOf(o, key, `spawn.models(${JSON.stringify(thing)})`, 'radiusM'); if (last) o = last.opts;
@@ -87,11 +91,11 @@ export function install({ globals, call1, sleep, handleOf, point, me, GtaError, 
         }
         const things = [], problems = [], replaced = await clear(last);
         for (let i = 0; i < spots.length; i += 8) {
-          const some = await Promise.allSettled(spots.slice(i, i + 8).map((s, k) => make(models[(i + k) % models.length], s.p, s.h, o.freeze === true)));
+          const some = await Promise.allSettled(spots.slice(i, i + 8).map((s, k) => make(models[(i + k) % models.length], s.p, (s.h - turnOf(models[(i + k) % models.length]) + 360) % 360, o.freeze === true, tilted())));
           for (const x of some) x.status === 'fulfilled' ? things.push(x.value) : problems.push(x.reason?.message ?? String(x.reason));
         }
         if (!things.length) throw new GtaError(`spawn.models: nothing was made: ${problems[0]}`);
-        await globals.state.set(key, { at: centre, size: out.radiusM ?? out.spacing, opts: { shape, count, ...(o.freeze ? { freeze: true } : {}), ...(about ? { around: about } : {}), ...(way !== undefined ? { heading: way, spacing: out.spacing } : { radiusM: out.radiusM }) }, things });
+        await globals.state.set(key, { at: centre, size: out.radiusM ?? out.spacing, opts: { shape, count, ...(o.freeze ? { freeze: true } : {}), ...(o.pitch ? { pitch: o.pitch } : {}), ...(o.roll ? { roll: o.roll } : {}), ...(about ? { around: about } : {}), ...(way !== undefined ? { heading: way, spacing: out.spacing } : { radiusM: out.radiusM }) }, things });
         await sleep(300);
         let there = 0; for (const e of things) { const p = await e.pos().catch(() => null); if (p && spots.some(s => Math.hypot(p[0] - s.p[0], p[1] - s.p[1]) < 0.6)) there++; }
         return { things, count: things.length, model: models.length === 1 ? models[0] : models, ...out, missing: spots.length - things.length, ...(last ? { replaced } : {}), ...(problems.length ? { reason: problems[0] } : {}), state: there === spots.length ? 'verified' : 'partial' };
@@ -153,5 +157,5 @@ export const checks = [
   { name: 'a ramp is as high as asked, and twice as high when asked again', in: ['game'], changes: true, code: 'const p = await me.pos(), at = [p[0] + 25, p[1] + 5, p[2]], hits = []; for (const heightM of [1.5, 3]) { const r = await prefab.ramp({ heightM, at, heading: 0 }); try { const last = await spatial.axes(r.ramp.at(-1)), top = last.toWorld([0, 3.2, 0]); await sleep(500); const hit = await world.raycast([top[0], top[1], top[2] + 4], [top[0], top[1], top[2] - 1.5], { ignore: me }); hits.push({ asked: heightM, heightM: r.heightM, state: r.state, solid: hit.hit && Math.abs(hit.pos[2] - top[2]) < 0.4 }); } finally { for (const e of r.ramp) await e.delete(); } } log(hits); return hits.every(h => h.state === "verified" && h.solid)' },
   { name: 'a circle and a ramp are changed in place: twice as big, the old one gone', in: ['game'], changes: true, timeoutS: 60, code: 'const at = await me.spot({ ahead: 14 }), all = []; try { const a = await spawn.models("traffic cone", { at, radiusM: 3, count: 8 }); all.push(...a.things); const b = await spawn.models("traffic cone", { change: 2, count: 12 }); all.push(...b.things); const gone = (await Promise.all(a.things.map(e => e.exists()))).every(x => !x), mid = await Promise.all(b.things.map(e => e.pos())), c = [0, 1].map(i => mid.reduce((n, p) => n + p[i], 0) / mid.length); const r = await prefab.ramp({ heightM: 1.2, at, heading: 0 }); all.push(...r.ramp); const s = await prefab.ramp({ change: 2 }); all.push(...s.ramp); log(a.radiusM, b.radiusM, b.count, b.replaced, gone, c, at, r, s); return b.state === "verified" && b.radiusM === 6 && b.count === 12 && b.replaced === 8 && gone && Math.hypot(c[0] - at[0], c[1] - at[1]) < 0.7 && s.state === "verified" && Math.abs(s.heightM - 2.4) < 0.2 && !(await r.ramp[0].exists()) && Math.hypot(r.at[0] - s.at[0], r.at[1] - s.at[1]) < 0.3; } finally { for (const e of all) if (await e.exists()) await e.delete(); } ' },
   { name: 'a wall of crates stands between the player and a car', in: ['game'], changes: true, timeoutS: 40, code: 'const car = await spawn.vehicle("bogan", { inside: false, at: await me.spot({ ahead: 20 }) }); let r; try { r = await prefab.wall({ of: "crate", toward: car }); const a = await me.pos(), b = await car.pos(), z = (await world.ground(me)).z + 0.7, rays = []; for (const right of [-1.8, -1.2, -0.7, 0.4, 0.9, 1.5, 2]) { const p = await world.spot([a[0], a[1], z], { toward: b, right }), q = await world.spot([a[0], a[1], z], { toward: b, right, ahead: 12 }), h = await world.raycast([p.pos[0], p.pos[1], z], [q.pos[0], q.pos[1], z], { ignore: me, solid: true }); rays.push(h.hit ? +h.distanceM.toFixed(1) : null); } log(r.widthM, r.heightM, r.pieces, r.state, rays, (await Promise.all(r.wall.map(e => e.pos()))).map(v => +(v[2] - z).toFixed(2))); return r.state === "verified" && r.heightM >= 1.9 && rays.every(m => m !== null && m < 5); } finally { for (const e of r?.wall ?? []) await e.delete().catch(() => {}); await car.delete().catch(() => {}); }' },
-  { name: 'wrong shapes, counts and heights are refused before anything is made', changes: false, code: 'const say = async f => { try { await f(); return ""; } catch (e) { return e.message; } }; const a = await say(() => spawn.models("traffic cone", { shape: "heart" })), b = await say(() => spawn.models("traffic cone", { count: 1000 })), c = await say(() => prefab.ramp({ heightM: 90 })), d = await say(() => prefab.ramp({ tall: 2 })); log(a, b, c, d); return /circle/.test(a) && /1 to 100/.test(b) && /heightM/.test(c) && /unknown option/.test(d) && /around was given/.test(await say(() => spawn.models("traffic cone", { around: undefined })))' },
+  { name: 'wrong shapes, counts and heights are refused before anything is made', changes: false, code: 'const say = async f => { try { await f(); return ""; } catch (e) { return e.message; } }; const a = await say(() => spawn.models("traffic cone", { shape: "heart" })), b = await say(() => spawn.models("traffic cone", { count: 1000 })), c = await say(() => prefab.ramp({ heightM: 90 })), d = await say(() => prefab.ramp({ tall: 2 })); log(a, b, c, d); return /circle/.test(a) && /1 to 100/.test(b) && /heightM/.test(c) && /no option/.test(d) && /around was given/.test(await say(() => spawn.models("traffic cone", { around: undefined })))' },
 ];

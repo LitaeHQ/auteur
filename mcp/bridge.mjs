@@ -2,8 +2,9 @@
 import net from 'node:net';
 import { configuredModsDir, setAside } from './gamefiles.mjs';
 import { gameAnswered } from './setup.mjs';
+import { OWN, USERS, given, isUp, whose } from './pipes.mjs';
 
-export const PIPE = process.env.AUTEUR_PIPE || '\\\\.\\pipe\\auteur';
+export const PIPE = given() || USERS;
 
 // A person can leave the pause menu open all evening: a wait ends then, and says why.
 const MAX_PAUSE_MS = Number(process.env.AUTEUR_MAX_PAUSE_MS) || 10 * 60000;  // longer for what stays in the game (mcp/resident/)
@@ -27,9 +28,19 @@ export class GameLostError extends GameError {
   constructor(message, op) { super(message); this.op = op; this.outcome = 'unknown'; }
 }
 
+// The addon drops a client whose line is longer than 8 MB (kMaxLine in auteur.cpp), which looks here like a game that went away.
+const MAX_LINE = (8 << 20) - 1024;
+const lineOf = (op, msg) => {
+  const line = JSON.stringify(msg), bytes = line.length * 3 < MAX_LINE ? line.length * 3 : Buffer.byteLength(line);
+  if (bytes > MAX_LINE) throw new GameError(`"${op}" would carry ${(bytes / 1048576).toFixed(1)} MB, and the game takes 8 MB in one request. Nothing was sent: do it in several calls, each with a part.`);
+  return line;
+};
+
 export class Bridge {
   constructor() {
     this.sock = null;
+    this.pipe = PIPE;   // the one that answers, or answered last (pipes.mjs: whose game that is)
+    this.only = null;   // the one this session stays with: what it began in Auteur's own game never goes on in the user's
     this.connecting = null;
     this.buf = '';
     this.nextId = 1;
@@ -80,6 +91,22 @@ export class Bridge {
 
   connected() { return !!this.sock; }
 
+  // Where to look for a game, first one first. The user's comes first, and while its process lives (its plugins are loading
+  // again) nowhere else is looked.
+  #places() {
+    if (given()) return [PIPE];
+    if (this.only) return [this.only];
+    return this.last && this.pipe === USERS && processAlive(this.last.pid) ? [USERS] : [USERS, OWN];
+  }
+  // Speaks to that game from now on: "own" or "user".
+  use(which) {
+    const pipe = which === 'own' ? OWN : USERS;
+    if (this.sock && this.pipe === pipe) { this.only = pipe; return; }
+    if (!isUp(pipe)) throw new GameError(`${which === 'own' ? "Auteur's own game" : "The user's own game"} does not run, or is not ready yet, so nothing changed.`);
+    this.#drop();
+    Object.assign(this, { only: pipe, pipe, last: null, absent: false });
+  }
+
   async connect() {
     if (this.sock) return;
     if (!this.connecting) {
@@ -97,8 +124,9 @@ export class Bridge {
     const tries = !this.last && (this.absent || process.env.AUTEUR_OFFLINE === '1') ? 1 : 6;
     for (let attempt = 0; attempt < tries && silent < 2; attempt++) {
       try {
+        const places = this.#places(), pipe = places.length > 1 ? places.find(p => isUp(p)) ?? places[0] : places[0];
         const sock = await new Promise((resolve, reject) => {
-          const s = net.connect(PIPE);
+          const s = net.connect(pipe);
           // A game whose scripts are not being run (paused, on a dialog) takes no new connection either: once its
           // waiting pipe instances are used up Windows makes a client wait half a minute. Three seconds says as much.
           const timer = setTimeout(() => { s.destroy(); reject(new GameError(`the game didn't answer "connect" within 3 s`)); }, 3000);
@@ -106,6 +134,8 @@ export class Bridge {
           s.once('error', e => { clearTimeout(timer); reject(e); });
         });
         this.#attach(sock);
+        this.pipe = pipe;
+        if (pipe === OWN) this.only = OWN;
         this.absent = false;
         // AUTEUR_CLIENT names this process to the game: what it creates is recorded under that name (spawn.recent({ client })).
         this.hello = await this.request('hello', process.env.AUTEUR_CLIENT ? { client: String(process.env.AUTEUR_CLIENT), ...(process.env.AUTEUR_STAYS !== undefined && { stays: process.env.AUTEUR_STAYS }) } : {}, { timeout: 5000, noConnect: true });
@@ -132,12 +162,13 @@ export class Bridge {
     // A game that answered earlier in this session and is gone now quit or crashed: saying "not installed" would send
     // the reader after the wrong problem.
     if (this.last) {
+      const other = whose(this.pipe) === 'own' && this.only && isUp(USERS) ? ' That was Auteur\'s own game. The user\'s own runs too, and nothing was done in it: start Auteur\'s again, or, when the user means theirs, setup.use("user").' : '';
       const since = new Date(this.last.at).toISOString().slice(11, 19);
       // The process can outlive its pipe: the addon was taken out or is being reloaded, and the game plays on.
       if (processAlive(this.last.pid)) {
         throw new GameError(`The game still runs (process ${this.last.pid}), but Auteur is not in it any more: it answered until ${since} UTC and its pipe is closed now. The addon was taken out or is being loaded again, or the game is just closing. If it does not come back within a few seconds, tools\\sync.ps1 installs it again.`);
       }
-      throw new GameClosedError(`The game is gone: process ${this.last.pid} answered until ${since} UTC and its pipe is closed now (it quit or crashed, or it is restarting). Nothing can be asked of it until it runs again; status tells what its journal says it was doing.`);
+      throw new GameClosedError(`The game is gone: process ${this.last.pid} answered until ${since} UTC and its pipe is closed now (it quit or crashed, or it is restarting). Nothing can be asked of it until it runs again; status tells what its journal says it was doing.${other}`);
     }
     const aside = setAside(configuredModsDir() || {});
     if (aside && last?.code === 'ENOENT') {
@@ -198,6 +229,15 @@ export class Bridge {
     this.pending.clear();
   }
 
+  // The request as it goes out, or null when it is too long: whoever asked is told, and the others go on.
+  #lineOf({ id, op, params }) {
+    try { return lineOf(op, { id, op, ...params }); } catch (e) {
+      const p = this.pending.get(id);
+      this.pending.delete(id); p.disarm(); p.reject(e);
+      return null;
+    }
+  }
+
   #flush() {
     this.flushing = false;
     if (!this.sock || !this.queue.length) { this.queue.length = 0; return; }
@@ -206,21 +246,29 @@ export class Bridge {
     if (!live.length) return;
     if (live.length === 1) {
       const it = live[0];
+      const line = this.#lineOf(it);
+      if (line === null) return;
       this.sent++;
       it.onSend(null);
-      this.sock.write(JSON.stringify({ id: it.id, op: it.op, ...it.params }) + '\n');
+      this.sock.write(line + '\n');
       return;
     }
-    for (let i = 0; i < live.length; i += 128) {
-      const chunk = live.slice(i, i + 128);
+    let items = [], size = 0, seen = new Set();
+    const send = () => {
+      if (!items.length) return;
       this.sent++;
-      const seen = new Set();
-      const items = chunk.map(it => {
-        it.onSend(seen);
-        return { id: it.id, op: it.op, ...it.params };
-      });
-      this.sock.write(JSON.stringify({ op: 'multi', items }) + '\n');
+      this.sock.write(`{"op":"multi","items":[${items.join(',')}]}\n`);
+      items = []; size = 0; seen = new Set();
+    };
+    for (const it of live) {
+      const line = this.#lineOf(it);
+      if (line === null) continue;
+      const bytes = Buffer.byteLength(line) + 1;
+      if (items.length === 128 || size + bytes > MAX_LINE) send();
+      it.onSend(seen);
+      items.push(line); size += bytes;
     }
+    send();
   }
 
   async request(op, params = {}, { timeout = 20000, noConnect = false, signal, onSend } = {}) {
@@ -254,10 +302,12 @@ export class Bridge {
       });
       this.pending.set(id, { resolve, reject, disarm, op });
       if (noConnect || NO_COALESCE.has(op) || !this.hello?.multi) {
+        const line = this.#lineOf({ id, op, params });
+        if (line === null) return;
         sentToWire = true;
         this.sent++;
         onSend?.(null);
-        this.sock.write(JSON.stringify({ id, op, ...params }) + '\n');
+        this.sock.write(line + '\n');
       } else {
         this.queue.push({ id, op, params, onSend: seen => { sentToWire = true; onSend?.(seen); } });
         if (!this.flushing) {

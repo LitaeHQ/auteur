@@ -8,19 +8,20 @@ import { reuse, worth } from './film_reuse.mjs';
 import { GESTURES, WAYS, apart, chooseWay, compileShot, judge, pickGesture, readShot, SHOT } from './shot_plan.mjs';
 import { optionsLike } from './options.mjs';
 import { MOUTH, sentence } from './modules/voice.mjs';
+import { gameSound, isFile, pick } from './game-sound.mjs';
 
-const SHAPE = '{ seconds, fps = 30, camera: [{ at, pos, from, target | rot, fov, roll, ease, cut }], actors: [{ who, name, start: { pos, heading }, do: [{ at, walk | turn | gesture | say | drive | lights | getIn | getOut | stop }] }], time, weather, sound, cues }';
+const SHAPE = '{ seconds, fps = 30, camera: [{ at, pos, from, target: any, rot, fov, roll, ease: name, cut }], actors: [{ who, name, start: { pos, heading }, do: [{ at, walk: point, turn: number | point, gesture: text | { dict, clip }, say: text, drive: point, lights: "on" | "off" | "auto", getIn: vehicle, getOut: true, stop: true, ... }] }], time: hour | [{ at, value: hour }], weather: name, sound: any, cues }';
 const EXAMPLE = 'const [x, y, z] = await me.pos(); const p = await spawn.ped("s_m_x_aa_officeworkermid_00", { at: [x + 4, y, z], hold: true }); const a = await p.pos(); const shot = { seconds: 5, camera: [{ at: 0, pos: [a[0] - 3, a[1] - 3, a[2] + 0.6], target: { entity: p, bone: "head" }, fov: 45 }, { at: 4.5, pos: [a[0] - 2, a[1] - 4, a[2] + 0.4], target: { entity: p, bone: "head" }, fov: 35, ease: "smooth" }], actors: [{ who: p, name: "clerk", start: { pos: a, heading: 90 }, do: [{ at: 0.5, walk: [a[0] - 2, a[1], a[2]] }, { at: 2.5, gesture: "wave hello" }, { at: 3, say: "Over here!" }] }], time: [{ at: 0, value: 17 }, { at: 4.5, value: 18.5 }] }; return await film.rehearse(shot)';
 
 export const api = [
-  { name: 'film.take', sig: `film.take(${SHAPE}, { from, way = "auto" | "live" | "exact" | "rehearse", final = false, sound, out, maxWidth, sheet = true, shows })`,
+  { name: 'film.take', sig: `film.take(${SHAPE}, { from, way = "auto" | "live" | "exact" | "rehearse", final = false, sound: any, out, maxWidth, sheet = true, shows: text })`,
     returns: '{ state, way, why, video, sheet, problems: [text], events: [{ at, name, happenedAt }], inPicture: [{ name, inPictureS, out, hidden }], arrivals, sound, frames, confirmed, gameFps, soundFrom?, apart?, again?: { filmed, of, stretches, changed, joins, tookS, wholeTakeS, why?, twice?, note? }, verdict?, dir, report, next }',
     changes: 'camera, actors, time, weather', required: ['state', 'way'],
     tags: ['film a scene', 'film a scene where', 'make a scene', 'make a movie scene', 'shoot a scene', 'record a scene', 'cutscene', 'short film', 'one description', 'direct a scene', 'scene with dialogue', 'walks and talks', 'car drives in', 'camera move', 'live or exact', 'take', 'cinematic', 'film only the changed frames', 'film part of it again', 'retake', 'reshoot', 'fix one moment of a film', 'change a shot without filming it all again'],
     summary: 'Film a scene from one description: the camera, who does what and when, light, weather and sound. The same object is tried in seconds with film.rehearse, recorded live with the game\'s sound, or filmed exactly, every frame confirmed. Without way Auteur chooses, and why says for what reason; final: true asks for the exact one, with the sound of a live take laid under it. '
       + 'After a small change, from: the exact take before films only the frames that change, joins them to the old ones and says which those were (again); a join that could be seen is not delivered: more is filmed then, or all of it. film.shotOf(take) gives the description back to change it. '
       + 'at is seconds from the first frame and means the same in all three. do takes one thing at a time: { at, walk: [x, y, z] | entity, pace: "walk" | "jog" | "run", by }, { at, turn: heading | point | entity }, { at, gesture: "wave hello" | { dict, clip }, seconds, part: "upper" | "arms" | "full" }, { at, say: "...", voice }, { at, drive: [x, y, z], speedKmh, by, rolling: true } (who is the car or its driver; somebody has to be in the driver\'s seat; straight there when the point lies ahead, else by the road: route: "straight" | "road" decides), { at, lights: "on" }, { at, getIn: vehicle, seat }, { at, getOut: true }, { at, stop: true }. by is the second they should be there: late is told. '
-      + 'camera: target can be an entity or { entity, bone, offset } and is followed; from: entity makes pos how far from it (metres, world axes). Instead of do, keys: [{ at, pos, heading, bones }] places somebody frame by frame. time: hour or [{ at, value }]; weather: "RAIN" or [{ at, value, over }]; sound: [{ at, file, on | pos, volume }]; cues: [{ at, call: ["NATIVE", ...] }]. The game\'s own signs (stars, texts, the small map) are not in the pictures; hud: true keeps them. start is where they begin in every take; afterwards everybody is put back there. problems names what goes wrong and when: somebody out of the picture, behind something, late, a camera in a wall. shows: a sentence the film should show: verdict says what of it is right, what is wrong, where in the picture and what repairs it.',
+      + 'camera: target can be an entity or { entity, bone, offset } and is followed; from: entity makes pos how far from it (metres, world axes). Instead of do, keys: [{ at, pos, heading, bones }] places somebody frame by frame. time: hour or [{ at, value }]; weather: "RAIN" or [{ at, value, over }]; sound: [{ at, file (a path, or a sound of the game in words: "a dog barking"), on | pos, volume, loop }]; cues: [{ at, call: ["NATIVE", ...] }]. The game\'s own signs (stars, texts, the small map) are not in the pictures; hud: true keeps them. start is where they begin in every take; afterwards everybody is put back there. problems names what goes wrong and when: somebody out of the picture, behind something, late, a camera in a wall. shows: a sentence the film should show: verdict says what of it is right, what is wrong, where in the picture and what repairs it.',
     example: EXAMPLE.replace('film.rehearse(shot)', 'film.take(shot)') },
   { name: 'film.rehearse', sig: 'film.rehearse(shot)', returns: 'as film.take, with a small video, a contact sheet and fits: { way, why }', changes: 'camera, actors, time, weather', required: ['state', 'way'],
     tags: ['rehearse', 'try a scene', 'preview a shot', 'quick look', 'dry run', 'before filming', 'test a shot'],
@@ -92,6 +93,9 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
       if (!hit) fail('film.take', `weather: there is no ${JSON.stringify(w.value)}: ${rows.map(r => r.name ?? r.id).slice(0, 20).join(', ')}`);
       found.weather.set(w, { joaat: want });
     }
+    // Words are a sound of the game's own (sound.find). A rehearsal without a game only has to know that it is there.
+    const no = why => fail('film.take', `sound: ${why}`);
+    shot.sound = await Promise.all(shot.sound.map(async s => (isFile(s.file) ? s : make ? { ...s, file: (await gameSound(s.file, no)).file, name: s.file } : (pick(s.file, no), s))));
     return found;
   }
 
@@ -178,7 +182,7 @@ export function shotTakes(ctx, { cap, shoot, live, json, fail }) {
     };
     for (const w of c.hold) await w.freeze(false);
     // The car holds who sits in it. Frozen themselves, they would keep it from driving and could not walk once they are out.
-    for (const p of people) if (await call1('IS_PED_IN_ANY_VEHICLE', p, false).catch(() => false)) await p.freeze(false);
+    for (const p of people) if (await call1('IS_PED_IN_ANY_VEHICLE', p, false, false, false).catch(() => false)) await p.freeze(false);
     for (const a of marks) await put(a);
     if (c.hour != null) await calls([{ name: 'SET_CLOCK_TIME', args: [Math.floor(c.hour / 3600), Math.floor(c.hour / 60) % 60, c.hour % 60, false] }]);
     for (const w of c.shot.weather) if (w.at === 0) await calls([{ name: 'CLEAR_OVERRIDE_WEATHER', args: [] }, { name: 'CLEAR_WEATHER_TYPE_PERSIST', args: [] }, { name: 'SET_WEATHER_TYPE', args: [c.found.weather.get(w), true, true, false, 0, false, true] }]);
@@ -409,9 +413,9 @@ export const checks = [
           actors: [{ who: p, name: "clerk", start: { pos: a, heading: 90 }, do: [{ at: 0.5, turn: 180 }, { at: 1.5, stop: true }] }, { who: q, name: "other", do: [{ at: 1, stop: true }] }], time: [{ at: 0, value: 9 }, { at: 2.9, value: 10 }] });
         log(r.state, r.events, r.problems, r.inPicture, r.confirmed, r.gameFps);
         const other = r.problems.join(" ");
-        // How many frames have a moment of their own is the computer's: those that have none are said, and every event has its second.
+        // How many frames have a moment of their own is the computer's: those that have none are said when they are more than 3 in 100, and every event has its second.
         const without = Number(/(\\d+) of 90 frames have no moment/.exec(other)?.[1] ?? 0);
-        return r.way === "rehearse" && r.confirmed + without === 90 && r.confirmed >= 45 && r.events.length === 3 && r.events.every(e => Math.abs(e.happenedAt - e.at) < 0.1) && /other is never in the picture/.test(other) && !/clerk is/.test(other);
+        return r.way === "rehearse" && (without ? r.confirmed + without === 90 : r.confirmed >= 87) && r.confirmed >= 45 && r.events.length === 3 && r.events.every(e => Math.abs(e.happenedAt - e.at) < 0.1) && /other is never in the picture/.test(other) && !/clerk is/.test(other);
       } finally { await p.delete(); await q.delete(); }` },
   // The same object, filmed twice: what happens when, and where everybody and the camera are, is read back in both and compared.
   { name: 'game: one description is filmed live and exact, with every event at its time and everybody at the same place in both', in: ['game'], changes: true, timeoutS: 200, code: `

@@ -1,20 +1,16 @@
 // Cars placed as people say it, where each agent used to work out headings and lanes by itself: side by side for a race, in a
-// queue, or right across the street so that nobody passes; and a car on its roof or back on its wheels.
+// queue, or right across the street so that nobody passes.
 import { tidy } from '../check_tidy.mjs';
-const WAYS = ['beside', 'queue', 'across'], ONTO = { roof: 180, wheels: 0 }, RAD = 57.29578;
+const WAYS = ['beside', 'queue', 'across'], RAD = 57.29578;
 
 export const api = [
   { name: 'spawn.onStreet', sig: 'spawn.onStreet(what, { count, way = "beside" | "queue" | "across", aheadM = 15, of = me, gapM } = {})', returns: '{ vehicles: Vehicle[], way, at, heading, streetM: { left, right }, openM?, state, reason? }', required: ['vehicles', 'state'], changes: 'vehicles',
     tags: ['road block', 'roadblock', 'block the street', 'block the road', 'close the road', 'police barricade', 'start of a race', 'starting grid', 'side by side', 'next to each other on the road', 'street race', 'convoy', 'traffic jam', 'cars in a row on the street', 'parked across the road'],
     summary: 'Vehicles on the street the player is on (or the nearest one), aheadM metres further the way the player faces, set by the street\'s own direction. way: "beside" side by side, all facing down the street away from the player (a race start); "queue" one behind another; "across" turned broadside from kerb to kerb, as a road block. what: a model or an everyday word ("police car"), or a list to take turns with; count: by default 2, across as many as close the street. heading is the way down the street, for driving off: world.spot(at, { heading, ahead: 200 }).pos. openM: the widest gap a car could still use, across only. They stand empty: car.put(ped, "driver"), then ped.drive(car).',
     example: 'const r = await spawn.onStreet("police car", { way: "across", aheadM: 25 }); return r' },
-  { name: 'Vehicle.flip', sig: 'vehicle.flip(onto = "roof" | "wheels")', returns: '{ onto, lies, state, reason? }', changes: 'vehicle position', required: ['state'],
-    tags: ['upside down', 'turn the car over', 'on its roof', 'flip the car', 'flip it back', 'back on its wheels', 'overturned', 'rolled over', 'turn it the right way up', 'crashed car'],
-    summary: 'Lay a vehicle on its roof, or set one that lies on its roof or side back on its wheels, in its own place and without a jump: it is let down from a hand above the ground and read again once it has come to rest. lies: how it lies then. For a stunt in the air: entity.push({ up, spin }).',
-    example: 'const car = await spawn.vehicle("bogan", { inside: false }); const a = await car.flip("roof"); return [a, await car.flip("wheels")]' },
 ];
 
-export function install({ globals, call1, calls, sleep, GtaError, Vehicle, Entity, round, point, me }) {
+export function install({ globals, sleep, GtaError, Entity, round, point, me }) {
   const known = (o, list, what) => { const bad = Object.keys(o ?? {}).filter(k => !list.includes(k)); if (bad.length) throw new GtaError(`${what}: unknown option ${bad.join(', ')}. It takes ${list.join(', ')}.`); };
   const num = (v, lo, hi, what) => { if (!(Number.isFinite(v) && v >= lo && v <= hi)) throw new GtaError(`${what} is ${lo} to ${hi}.`); return v; };
   const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), fwd = h => [-Math.sin(h / RAD), Math.cos(h / RAD)];
@@ -79,34 +75,12 @@ export function install({ globals, call1, calls, sleep, GtaError, Vehicle, Entit
     } catch (e) { for (const v of vehicles) await v.delete({ force: true }).catch(() => {}); throw e; }
   }
 
-  const lying = async car => { const up = (await globals.spatial.axes(car)).up[2]; return { up, lies: up > 0.7 ? 'wheels' : up < -0.6 ? 'roof' : 'side' }; };
-  const rest = async (car, ms) => { let still = 0, was = 9; for (const end = Date.now() + ms; Date.now() < end && still < 5; await sleep(100)) { const v = await car.speed(), u = (await globals.spatial.axes(car)).up[2]; still = v < 0.3 && Math.abs(u - was) < 0.004 ? still + 1 : 0; was = u; } };
-  async function flip(car, onto = 'roof') {
-    if (!(onto in ONTO)) throw new GtaError(`vehicle.flip(onto): ${Object.keys(ONTO).join(', ')}, not ${JSON.stringify(onto)}.`);
-    const head = await car.heading() / RAD, start = await car.pos(), box = await globals.spatial.box(car), [lo, hi] = [box.min, box.max];
-    // How far its middle is above the ground when it lies so.
-    const high = onto === 'roof' ? hi[2] : -lo[2];
-    const h = await globals.world.raycast([start[0], start[1], start[2] + 1], [start[0], start[1], start[2] - 10], { ignore: car, solid: true }).catch(() => null), ground = h?.hit ? h.pos[2] : start[2] - (-lo[2]);
-    let now;
-    for (const lift of [0.08, 0.02, 0.15]) {
-      await calls([{ name: 'FREEZE_ENTITY_POSITION', args: [car, false] }, { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [car, [start[0], start[1], ground + high + lift], false, false, false, -1] }, { name: 'SET_ENTITY_ROTATION', args: [car, [0, ONTO[onto] / RAD, head], 2, true] }, { name: 'SET_ENTITY_VELOCITY', args: [car, [0, 0, -0.3]] }, { name: 'SET_ENTITY_ANGULAR_VELOCITY', args: [car, [0, 0, 0]] }]);
-      if (onto === 'wheels') await call1('SET_VEHICLE_ON_GROUND_PROPERLY', car, true, false, false).catch(() => {});
-      // What would roll it over again is taken out while it settles.
-      if (onto === 'roof') for (const end = Date.now() + 1500; Date.now() < end; await sleep(60)) await call1('SET_ENTITY_ANGULAR_VELOCITY', car, [0, 0, 0]);
-      await sleep(150); await rest(car, 4000); now = await lying(car);
-      if (now.lies === onto) break;
-    }
-    const p = await car.pos(), moved = Math.hypot(...p.map((v, i) => v - start[i])), ok = now.lies === onto && moved < 4;
-    if (!ok && (await globals.game.status().catch(() => null))?.simulator) return { onto, lies: now.lies, state: 'unsupported', reason: 'the simulator has no falling cars; in the game this same call does it, and checks it. Nothing else is needed.' };
-    return { onto, lies: now.lies, state: ok ? 'verified' : now.lies === onto ? 'partial' : 'failed', ...(ok ? {} : { reason: now.lies === onto ? `it lies as asked, ${round(moved, 1)} m from where it stood` : `it came to rest on its ${now.lies}: something may stand beside it, or the ground is steep` }) };
-  }
-  return { into: { spawn: { async onStreet(what, o) { return await onStreet(what, o); } }, Vehicle: { async flip(onto) { return await flip(this, onto); } } } };
+  return { into: { spawn: { async onStreet(what, o) { return await onStreet(what, o); } } } };
 }
 
 const ROAD = 'const road = await world.roadSpot({ minM: 5, maxM: 150 }); await me.teleport(road.pos); await me.setHeading(road.headingDeg);';
 export const checks = [
   { name: 'a road block closes the street from kerb to kerb', in: ['game'], changes: true, timeoutS: 50, code: tidy(`${ROAD} const r = await spawn.onStreet("police car", { way: "across", aheadM: 25 }), off = []; for (const c of r.vehicles) off.push(Math.round(Math.abs((await c.heading() - r.heading + 360) % 180 - 90))); await shot(); log(r, off); return r.state === "verified" && r.openM < 2.2 && off.every(d => d < 15);`) },
   { name: 'two cars stand side by side down the street', in: ['game'], changes: true, timeoutS: 50, code: tidy(`${ROAD} const r = await spawn.onStreet(["bogan", "lowline"], { aheadM: 12 }), [a, b] = r.vehicles, d = await a.distance(b), turned = Math.abs((await a.heading() - await b.heading() + 540) % 360 - 180); await shot(); log(r, d, turned); return r.state === "verified" && d > 2 && d < 5 && turned < 5;`) },
-  { name: 'a car is laid on its roof and back on its wheels, twice', in: ['game'], changes: true, timeoutS: 60, code: tidy('const car = await spawn.vehicle("bogan", { inside: false }), a = await car.flip("roof"); await shot(); const b = await car.flip("wheels"), c = await car.flip("roof"), d = await car.flip("wheels"); log(a, b, c, d); return [a, b, c, d].every(r => r.state === "verified");') },
   { name: 'a way or a side nobody knows is refused', changes: false, in: ['sim', 'game'], code: 'const said = []; for (const f of [() => spawn.onStreet("bogan", { way: "up" }), () => spawn.onStreet("bogan", { count: 40 }), () => spawn.onStreet()]) { try { await f(); } catch (e) { said.push(e.message); } } log(said); return said.length === 3 && /way is/.test(said[0]) && /count is/.test(said[1]);' },
 ];
