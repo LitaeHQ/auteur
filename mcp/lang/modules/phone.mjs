@@ -133,6 +133,6 @@ export const checks = [
       let on, held; try { on = (await phone.messages()).messages.find(x => x.key === m.key); held = (await phone.messages()).savesWait; } finally { await phone.clear(); }
       const z = (await phone.messages({ inside: true })).inside; log(m, on, held, a.sum, z.sum);
       return m.sender === "Auteur" && on.onPhone && !on.read && on.answered === null && held && z.sum === a.sum && z.used === a.used` },
-  { name: 'game: a call of one\'s own rings, is answered, stays open and is hung up', in: ['game'], changes: true, code: `const c = await phone.call({ name: "Auteur", lines: [], answer: true, hangUp: false }); await sleep(3000); const open = await phone.call(), over = await phone.hangUp(); log(c, open, over);
+  { name: 'game: a call of one\'s own rings, is answered, stays open and is hung up', in: ['game'], changes: true, waits: 'a call that would end by itself has had the time to', code: `const c = await phone.call({ name: "Auteur", lines: [], answer: true, hangUp: false }); await sleep(3000); const open = await phone.call(), over = await phone.hangUp(); log(c, open, over);
       return c.answered && open.call === "talking" && over.call === "ended" && over.ended === "hung up"` },
 ];
