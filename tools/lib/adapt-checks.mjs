@@ -33,6 +33,7 @@ export const PART_CHECKS = {
   pause: ['work under way stands still in a pause'],
   dialogs: ['a dialog is read', 'a dialog that offers to retry'],
   autosave: ['with saves held'],
+  save_routes: ['with saves held'],
   drawn_store: ['me.teleport turns back when the store'],
   sound_again: ['without a sound output a recording still holds the game'],
   pose_early: ['a turned chest and neck stand in the animation itself'],
