@@ -301,7 +301,7 @@ export const api = [
   },
   {
     name: 'Entity.setMaterial',
-    sig: 'entity.setMaterial({ shader, param, value, color, texture, replace, tint, scope = "auto", path = "auto" })',
+    sig: 'entity.setMaterial({ shader, param, value: any, color, texture: name | entity | object, replace: name | entity | object, tint: number, scope = "auto", path = "auto" })',
     returns: '{ entity, asked?, colour?, route, perShader?: [{ shader, name, result: "exact" | "nearest" | "multiplied" | "left alone" | "not possible" | "failed", via?, slots?, why? }], path, scope, scopeNote, clonedInstance, changedCount, confirmed, changes, swatchModel?, state, reason? }',
     tags: ['material', 'shader', 'glass', 'window', 'pink', 'colour', 'color', 'recolour', 'texture', 'swap', 'instance', 'tint', 'glow', 'emissive', 'setMaterial', 'any colour', 'exact colour', 'rgb', 'hex', 'paint a prop', 'dye clothes', 'colour of a shirt', 'skin colour'],
     required: ['path', 'scope'],

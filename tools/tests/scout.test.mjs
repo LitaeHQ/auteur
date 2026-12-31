@@ -155,7 +155,7 @@ test('validation runs before probes; changing a caller-owned vector during the f
     '{ radiusM:0 }','{ maxStepM:Infinity }','{ to:[4,2], rayBudget:9000 }','{ visit:true }']) {
     const r = await engine.run('return await scout.scan([0,0,0], ' + opts + ')');
     assert.equal(r.ok, false, opts);
-    assert.match(r.error, /scout:/);
+    assert.match(r.error, /scout[:.]/);
   }
   assert.equal(ops.length, 0);
   const a = await run('const center=[0,0,0], to=[2,1]; const p=scout.scan(center,{ side:3, to }); center[2]=80; to[0]=0; return await p');

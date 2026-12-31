@@ -101,6 +101,13 @@ Rules that hold in every call: angles are degrees and distances metres; position
 headings count counter-clockwise from north. The game's raw natives are not so uniform: `native.info(name)` gives
 each parameter's unit.
 
+Nothing goes wrong in silence. What every option of every call takes is read from its signature in the reference, and a script
+that gives a wrong value, or an option the call does not have, is refused before the game is asked anything
+(`mcp/lang/accepts.mjs`). And what a script did besides what it was asked stands in its answer under "Also done, without being
+asked for": the player put into a new car, the car from before removed, somebody moved to another seat. A call says so with
+`ctx.also(call, text)`; what no call says of itself is found by looking at the player and at the things made before and after
+(`mcp/lang/besides.mjs`).
+
 ## Scripts and data from files
 
 A long script, or thousands of numbers, is handed over as a file instead of being typed into the request:

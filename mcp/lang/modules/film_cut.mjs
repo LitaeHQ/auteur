@@ -10,11 +10,12 @@ import { judgePictures, judgeSound, midWord, readWatched } from '../cut_check.mj
 import { lattice, readCube } from '../cut_grade.mjs';
 import { nameClips, openPlan, writeOpen } from '../cut_open.mjs';
 import { ask, table } from '../cut_run.mjs';
+import { gameSound, isFile } from '../game-sound.mjs';
 import { sentence } from './voice.mjs';
 
 const LATE_MS = 25;
 export const api = [
-  { name: 'film.cut', sig: 'film.cut([clip | { clip, from, to, seconds, frames, speed, volume, join, title, subtitle, fit, crop, zoom, focus, grade, speech, intended, name } | { color, seconds, title }], { music, titles, subtitles, voice, sounds, join = "cut", size, fps, fit = "bars", fadeIn, fadeOut, grade, loudness = -16, intended, timeline, out, sheet = true, dryRun })  |  film.cut(film or plan, { what changes })',
+  { name: 'film.cut', sig: 'film.cut([clip | { clip, from, to, seconds, frames, speed, volume, join, title, subtitle, fit, crop: [left, top, width, height], zoom, focus, grade: object, speech: true | list, intended: list, name } | { color, seconds, title }], { music: file | object | list, titles: text | object | list, subtitles: text | object | list, voice: text | object | list, sounds: file | object | list, join: name | object, size: name | [w, h] | object, fps, fit = "bars", bars: any, fadeIn: seconds | object | false, fadeOut: seconds | object | false, grade: object, megabits, name, attach, loudness: number | false = -16, intended: list, timeline: folder | true | false, out, sheet = true, dryRun })  |  film.cut(film or plan, { clips: object, titles: object | text | list, ... })',
     returns: '{ state, path, seconds, width, height, fps, cuts: [{ at, into, how, pictureRight, soundLateMs }], sound: { present, lufs, peakDb, clipsLufs, parts }, file: { decodes, frames, seconds, hasAudio }, problems: [text], notes: [text], plan, timeline: { state, file, folder, tracks, made, kept }, sheet, clips, tookS, memoryMB, encoder, next }',
     changes: 'files', required: ['state', 'path', 'seconds', 'cuts'],
     tags: ['one video of these clips', 'join clips', 'join videos', 'edit a video', 'video editor', 'montage', 'trailer', 'cut together', 'merge clips', 'combine videos', 'put music under a video', 'add music', 'title on a video', 'subtitles', 'voice over', 'narration', 'crossfade', 'fade to black', 'slideshow', 'trim', 'end credits', 'slow motion', 'compilation', 'highlight reel', 'mp4', 'crop a video', 'color grade', 'LUT', 'black and white film', 'timeline for another editor', 'open the edit in another editor', 'OpenTimelineIO', 'refilm one shot'],
@@ -68,6 +69,8 @@ export function install(ctx, { cap = captureHelper, run = table, look = ask } = 
     let plan = told(() => (had ? changeCut(had.plan, options) : readCut(clips, options)));
     const { out: asked, sheet = true, attach, dryRun = false } = options, only = !!had?.from && isFile(had.from) && Object.keys(options).every(k => ['timeline', 'attach', 'sheet'].includes(k)) && plan.timeline;
     for (const c of plan.clips) if (/\.tar$/i.test(c.clip ?? '')) fail(`${c.clip} is an archive and no clip a player opens. The order and lengths of the plan stand; give each chapter its film: film.cut(plan, { clips: { ${plan.clips.map(x => `${x.name}: "${x.name}.mp4"`).join(', ')} } })`);
+    // Words are a sound of the game's own (sound.find).
+    for (const k of ['sounds', 'music']) if (plan[k]) plan[k] = await Promise.all(plan[k].map(async v => (isFile(v.file) ? v : { ...v, file: (await gameSound(v.file, fail)).file })));
     plan = absolute(plan, find);
     // A take says when somebody speaks in it, also when only its path was given.
     for (const c of plan.clips) if (c.clip && c.speech === undefined) { const r = json(path.join(path.dirname(c.clip), 'report.json')); if (r?.video && path.resolve(r.video).toLowerCase() === c.clip.toLowerCase()) { const said = spoken(r); if (said.length) c.speech = said; } }

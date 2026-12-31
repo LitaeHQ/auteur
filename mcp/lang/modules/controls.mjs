@@ -15,7 +15,7 @@ export const api = [
   { name: 'game.paused', sig: 'game.paused()', returns: '{ paused, why?, forS?, dialogs: [{ heading, text, buttons, safe }], answered: [{ heading, text, chose, by, upForMs }], policy, saving, serving, state }', tags: ['game', 'pause', 'pause menu', 'paused', 'dialog', 'modal', 'message box', 'not answering', 'frozen'], required: ['paused', 'state'],
     summary: 'Whether the game is paused right now and by what (the pause menu, a dialog of the game, game.pause), the dialogs on the screen with their text and buttons, and the ones answered lately. It answers during the pause, and so does everything that only reads; a picture too (shot). What waits for the world (someone driving, a job, a timeline, until.*, sleep) stands still and goes on from the same place afterwards, and its time limits stand still with it. "safe" is the button that changes nothing, null when a person has to choose. saving: the game\'s own save writer: { writing, written, failed, savedByWaiting, last }.',
     example: 'const p = await game.paused(); return p.paused ? p.why : "running"' },
-  { name: 'game.resume', sig: 'game.resume({ choose, seconds = 8 } = {})', returns: '{ was, paused, tookMs, answered, state, reason? }', changes: 'game', tags: ['game', 'resume', 'unpause', 'close menu', 'dismiss', 'dialog', 'continue'], required: ['state'],
+  { name: 'game.resume', sig: 'game.resume({ choose: name, seconds = 8 } = {})', returns: '{ was, paused, tookMs, answered, state, reason? }', changes: 'game', tags: ['game', 'resume', 'unpause', 'close menu', 'dismiss', 'dialog', 'continue'], required: ['state'],
     summary: 'End the pause: the pause menu is backed out of, and a dialog is answered with its safe button (Got It, OK, Back, Cancel, No, Not Now...; never by itself one that retries, quits, loads, deletes or buys, nor one it does not know). It goes by what the game calls the button, in any language; the answer says what it said and what was chosen. A dialog without a clearly safe button is refused: { choose: "text of the button" } names it. seconds is how long it keeps trying (1 to 60); when the pause still stands then, the answer is "failed" with the reason.',
     example: 'const r = await game.resume(); return [r.was, r.answered?.at(-1)]' },
   { name: 'game.dialogs', sig: 'game.dialogs({ auto: "dismiss" | "off", afterMs = 800, closeMenuAfter = 0, saveWait = 60 } = {})  |  game.dialogs({ show: { heading, text, buttons = ["Back"], seconds = 10 } })', returns: '{ policy, dialogs, answered, state }', changes: 'game', tags: ['game', 'dialog', 'modal', 'policy', 'autosave', 'dismiss', 'automatic'], required: ['policy', 'state'],
@@ -26,7 +26,7 @@ export const api = [
     example: 'await game.pause({ seconds: 20, freeze: true }); try { await shot() } finally { await game.resume() }' },
 ];
 
-export function install({ E, req, op, s, me, sleep, GtaError, cond, globals, round }) {
+export function install({ also = () => {}, E, req, op, s, me, sleep, GtaError, cond, globals, round }) {
   const hash = name => joaatExact(name.toLowerCase()) >>> 0;
   const resolve = (what, amount) => {
     const list = Array.isArray(what) ? what.map(w => [w, amount]) : what && typeof what === 'object' ? Object.entries(what) : [[what, amount]];
@@ -92,6 +92,7 @@ export function install({ E, req, op, s, me, sleep, GtaError, cond, globals, rou
       const lock = await endLoadingScene().catch(e => ({ ended: false, why: String(e.message || e).slice(0, 160) }));
       // The game's script takes the lock off at a moment of its own, and a press before that is lost: pressed again until the phone comes.
       if (lock.ended) for (let i = 0; i < 3; i++) { await sleep(1000); r = { ...(await pressed(control, options)), unlocked: 'the scene with which the game had loaded the player in was still running and kept the phone locked: it was ended' }; if (await phoneIs(true, 4000)) break; }
+      if (r.unlocked) also('me.press', r.unlocked);
       // Just unlocked, the phone can take more than 3 s to come (seen on 2026-12-24, on a busy computer).
       if (!lock.ended || !(await phoneIs(true, 8000))) return { ...r, phone: 'away', state: 'dispatched', reason: `the game read the button, but the phone did not come out${lock.ended ? '' : ` (${lock.why})`}` };
     } else if (was) await phoneIs(false, 1500);
