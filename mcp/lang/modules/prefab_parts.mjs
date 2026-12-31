@@ -1,7 +1,7 @@
 // Plan a part without streaming a model. Installed after prefab.mjs, before wrapping the globals.
 export const api = [{
   name: 'prefab.parts',
-  sig: 'await prefab.parts({ size, query?, min?, max?, material?, kind = "object", near?, within = 250, orient = "upright", scale = [0.001,1.99], tolerance = 0.1, exclude = [], limit = 5 })',
+  sig: 'await prefab.parts({ size: list, query?, min?: list, max?: list, material?: name, kind = "object", near?, within = 250, orient = "upright", scale = [0.001,1.99], tolerance = 0.1, exclude = [], limit = 5 })',
   returns: '{ state: "estimated" | "no-match" | "unavailable", matches: [{ part: { model, rot, scale }, originalM, sizeM, deltaM, errorPct, evidence, placement? }], closest?, scanned, matched, rejected, gaps, visualConfirmed: null }',
   tags: ['find parts', 'fit', 'scale', 'size', 'box', 'assembly', 'model', 'glass', 'building', 'windows', 'wall', 'shell', 'material', 'offline', 'prop'],
   required: ['state', 'matches', 'rejected', 'gaps'],

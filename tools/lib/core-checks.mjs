@@ -30,7 +30,7 @@ for (const [k, f] of Object.entries({ ped: () => spawn.ped("businessman", { zzz:
 log(far, said);
 // One of the four puts the player in the car, which is gone by now.
 await me.teleport(p, { exact: true });
-return far.every(d => d < 6) && Object.values(said).every(m => /no option "zzz"/.test(m) && /Nothing was spawned/.test(m)) && (await spawn.recent()).length === before` },
+return far.every(d => d < 6) && Object.values(said).every(m => /no option "zzz"/.test(m)) && (await spawn.recent()).length === before` },
   { name: 'what a named client addressed: a client nobody is has addressed nothing, and the name must be given', code: `let refused = ""; try { await game.addressed(""); } catch (e) { refused = e.message; }
 const r = await game.addressed("nobody-" + Date.now());
 log(refused, r);

@@ -25,7 +25,7 @@ export const FACE_NAMES = [...MIDDLE, ...SIDES.flatMap(n => ['l_' + n, 'r_' + n]
 const MOVES = new Set(['pelvis', 'SKEL_PELVIS']);
 
 export const api = [
-  { name: 'anim.load', sig: 'await anim.load("file.zcd" | { seconds, fps = 30, bones, face, move, path, base }, { as, clip, instead: { dict, clip }, save } = {})',
+  { name: 'anim.load', sig: 'await anim.load(file | { seconds, fps = 30, bones: object, face: object, move: object, path: any, base: name }, { as: name, clip, instead: { dict, clip }, save } = {})',
     returns: '{ dict, clip, seconds, frames, moves: "body" | "face", bones, faceChannels, version, replaced?, clips?, saved?, state }', changes: 'adds a clip to a loaded animation dictionary, in memory only', required: ['state', 'dict', 'clip'],
     tags: ['custom animation', 'own animation', 'own clip', 'import animation', 'load zcd', 'zcd', 'load an animation file', 'lip sync', 'face capture', 'motion capture', 'mocap', 'make an animation', 'create animation', 'keyframes', 'animate bones', 'animate a face', 'facial performance', 'clip dictionary', 'mod animation', 'replace an animation'],
     summary: 'Load an animation of your own into the running game and play it like any other: anim.play(ped, r.dict, r.clip) and anim.layer for a body, ped.expression(r) for a face. From a clip dictionary file (.zcd, RSC8), or from data. The file is checked first, and what is wrong with it is said, as a bad one would end the game. ' +
@@ -205,7 +205,7 @@ export const checks = [
       const why = async (...a) => await anim.load(...a).then(() => 'accepted', e => e.message);
       const none = await why('no-such-file.zcd'), option = await why({ seconds: 1, bones: {} }, { nmae: 'x' }), both = await why({ seconds: 1, face: { jaw: 1 }, bones: { head: [0, 0, 9] } });
       log(none, option, both);
-      return none.includes('there is no file') && option.includes('unknown option nmae') && both.includes('two clips');` },
+      return none.includes('there is no file') && /no option "nmae"/.test(option) && both.includes('two clips');` },
   { name: 'game: a body clip of its own moves an arm, a second version moves the other, and it goes', in: ['game'], changes: true, code: `
       const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true });
       const hands = async () => { const b = (await p.bones(["SKEL_R_HAND", "SKEL_L_HAND", "SKEL_PELVIS"])).bones; return [b[0].pos[2] - b[2].pos[2], b[1].pos[2] - b[2].pos[2]]; };

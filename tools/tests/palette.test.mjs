@@ -112,7 +112,7 @@ test('all inputs checked before writes, including merged selectors and control a
   for (const bad of ['color: "constructor"', 'color: "#FF888870"', 'color: [-1,0,1]', 'color: "blue", scope: "shared"']) {
     assert.equal((await execute(apply(pink + ', { target: n, shader: 0, ' + bad + ' }'))).ok, false);
   }
-  assert.equal((await execute('return await materials.palette([' + pink + '], {apply:"false"})')).ok, false);
+  assert.equal((await execute('return await materials.palette([' + pink + '], {apply:"perhaps"})')).ok, false);
   for (const code of [
     apply(pink + ', ' + pink), apply(pink + ', {target:n, shader:["emissive", "glass"], color:"red"}'),
     apply(pink, '[a]'), apply(pink, '[n]'), apply(pink, '[b,b]'),

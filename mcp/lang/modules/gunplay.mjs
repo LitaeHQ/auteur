@@ -10,7 +10,7 @@ export const api = [
     tags: ['aim', 'point a gun', 'threaten', 'hold up', 'gun', 'target', 'cover someone'], required: ['state'],
     summary: 'Make someone aim the gun they have out at a thing or a place, without firing, for that long; read back. me.aim(at) turns the player and the camera to it and holds the aim button.',
     example: 'const guard = await spawn.bodyguard(); await guard.give("rifle"); return await guard.aim(await me.vehicle() ?? me, { seconds: 3 })' },
-  { name: 'world.bullet', sig: 'world.bullet(from, to, { damage = 50, weapon = "pistol", by } = {})', returns: '{ from, to, hit?, state }', changes: 'world', subject: ['world'],
+  { name: 'world.bullet', sig: 'world.bullet(from, to, { damage = 50, weapon = "pistol", by: entity } = {})', returns: '{ from, to, hit?, state }', changes: 'world', subject: ['world'],
     tags: ['bullet', 'sniper', 'shot from nowhere', 'shoot', 'invisible gunman'], required: ['state'],
     summary: 'One bullet from a point to a point or an entity, with nobody firing it. by: whom the game holds responsible.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { hold: true }); const [x, y, z] = await p.pos(); return await world.bullet([x + 4, y, z + 0.4], p)' },
