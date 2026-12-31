@@ -12,7 +12,7 @@ import path from 'node:path';
 // Before the language is loaded: it reads what somebody saved on this computer, and some examples save.
 const pipe = 'auteur-modules-offline-' + process.pid, data = fs.mkdtempSync(path.join(os.tmpdir(), 'auteur-modules-offline-'));
 test.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-Object.assign(process.env, { AUTEUR_PIPE: process.platform === 'win32' ? '\\\\.\\pipe\\' + pipe : path.join(os.tmpdir(), pipe), AUTEUR_DATA: path.join(data, 'here'), AUTEUR_SETUP: data, AUTEUR_BENCH: '1', AUTEUR_OFFLINE: '1' });
+Object.assign(process.env, { AUTEUR_PIPE: process.platform === 'win32' ? '\\\\.\\pipe\\' + pipe : path.join(os.tmpdir(), pipe), AUTEUR_DATA: path.join(data, 'here'), AUTEUR_SETUP: data, AUTEUR_CAPTURES: path.join(data, 'captures'), AUTEUR_BENCH: '1', AUTEUR_OFFLINE: '1' });
 const { MODULES } = await import('../../mcp/lang/modules.mjs'), { API } = await import('../../mcp/lang/api.mjs');
 
 // What may stand in the way of a check or an example here, and nothing else may: the game, a program that is not built or
