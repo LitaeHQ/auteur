@@ -59,6 +59,8 @@ $Root = Split-Path -Parent $PSScriptRoot
 # A second checkout can use lanes that are prepared already (3.4 GB each) in place of its own.
 $Lanes = if ($env:AUTEUR_LANES) { $env:AUTEUR_LANES } else { Join-Path $Root '.local\lanes' }
 $TitleId = '7952987A'
+# A test asks through whoever starts the game for it, so its settings come in the environment.
+if (-not $Set -and $env:AUTEUR_PICTURE) { $Set = $env:AUTEUR_PICTURE }
 if (-not $Profile) { $Profile = if ($Lane -eq 'own') { 'film' } else { 'look' } }
 # No ray reconstruction: it carries the light of earlier frames along, and a new colour on a thing that stands still shows for
 # more than three seconds as a mix with the old one. Without it the first picture is right.
@@ -296,6 +298,7 @@ function Initialize-Lane([string]$n) {
     if ($Profile -eq 'film') { $p.console = $launcher.launch.console; $p.rays = $launcher.launch.rt }
     if ($Resolution) { $p.resolution = $Resolution }
     if ($FrameRate) { $p.fps = $FrameRate }
+    if ($env:AUTEUR_RESOLUTION) { $p.resolution = $env:AUTEUR_RESOLUTION }      # the shape of the window, for the same checks
     if ($RayTracing) { $p.rays = if ($RayTracing -eq 'on') { 'hardware' } else { 'off' } }
     New-Item -ItemType Directory -Force (Get-LaneDir $n) | Out-Null
     $p.cache = Copy-Cache $n
