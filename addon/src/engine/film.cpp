@@ -34,6 +34,7 @@ bool ksTimelineCalls(const Json&, Json&, std::string&);
 namespace ks {
 FilmDesk* tapFilmDesk();
 int64_t tapPresents();
+int tapPicturesPerFrame();
 namespace {
 
 namespace nat = b1794606036::nat;
@@ -200,12 +201,15 @@ struct Take {
     // the loop
     double since = 0;           // nowMs() at which this state began
     int64_t tick = 0, last = 0, ordered = 0, stood = 0, cutAt = 0;
+    int64_t stoodAt = 0;     // stood, as the helper counts (mark)
     int cut = 0, blind = 0, rounds = 0, badRun = 0, holds = 0;
     int64_t seq = 0, startSeq = 0;
     std::map<int64_t, int> out;       // offered and not answered yet: seq -> frame
     std::map<int64_t, double> outAt;
     int64_t gapLow = 0, gapHigh = 0;  // presents less game frames, while it was measured
     int gapOff = 0;
+    int per = 1;             // pictures the game shows to a frame it works out: more than one with frame generation
+    int64_t countsFrame = -1, countNow = 0, countBefore = 0;  // the presents there had been in this game frame, and in the one before
     double gameStart = -1, frameMs = 16, lastTickAt = 0, startedAt = 0, endedAt = 0, scaleWas = 1;
     bool scaled = false;
     int retakes = 0;
@@ -587,8 +591,8 @@ void offer(Take& t, Frame& f, FilmDesk& d, int settle) {
     s.seq = 0;
     MemoryBarrier();
     s.frame = f.n;
-    s.settle = settle;
-    s.since = t.stood;
+    s.settle = settle >= 0 && settle == t.settle ? (settle + (t.per > 1)) * t.per : settle;
+    s.since = t.stoodAt;
     s.until = kFilmStands;
     s.flags = f.confirmed ? 1u : 0u;
     s.offM = f.offM, s.offDeg = f.offDeg, s.ticks = f.ticks;
@@ -598,6 +602,9 @@ void offer(Take& t, Frame& f, FilmDesk& d, int settle) {
     t.out[t.seq] = t.cur;
     t.outAt[t.seq] = nowMs();
 }
+// A game frame as the helper counts: by itself, or with frame generation by the presents there had been in it.
+int64_t mark(const Take& t, int64_t frame) { return t.per == 1 ? frame : frame >= t.countsFrame ? t.countNow : t.countBefore; }
+
 // What the helper has said since. A frame it has no picture of goes to the end of the list, if the game can stand so again.
 void answers(Take& t, FilmDesk& d) {
     for (auto it = t.out.begin(); it != t.out.end();) {
@@ -652,6 +659,7 @@ void startCuts(Take& t, FilmDesk& d) {
     t.cutAt = 0;
     t.gapOff = 0;
     d.flip = 0;
+    d.per = t.per = tapPicturesPerFrame();
     d.round = t.rounds;
     d.phase = kFilmMeasures;
     t.go(kCutting);
@@ -737,7 +745,8 @@ void play(Take& t) {
     const int last = int(t.frames.size()) - 1, at = std::min(n, last);
     for (int k = t.cur + 1; k <= at; ++k) {
         for (int c : t.frames[k].cues) fireCue(t, c, k, s);
-        if (k < at) { t.frames[k].why = "the game was slower than the film here"; ++t.missed; finishFrame(t, k); }
+        // Also the last one, when the film was over before the game came to it.
+        if (k < at || n > last) { t.frames[k].why = "the game was slower than the film here"; ++t.missed; finishFrame(t, k); }
     }
     if (n > last) return finish(t, "finished");
     const bool fresh = at != t.cur;
@@ -759,6 +768,7 @@ void step(Take& t) {
     if (t.lastTickAt > 0 && now - t.lastTickAt < 250) t.frameMs += (now - t.lastTickAt - t.frameMs) * 0.1;
     t.lastTickAt = now;
     const int64_t frame = gameFrame(t.tick);
+    if (frame != t.countsFrame) { t.countsFrame = frame; t.countBefore = t.countNow; t.countNow = tapPresents(); }
     if (t.st == kLoading) return;
     hearCues(t);
     if (t.st == kOver) return;
@@ -768,9 +778,9 @@ void step(Take& t) {
         answers(t, *d);
         // Presents and game frames run side by side. When they no longer do (a load, a pause), it is measured again.
         const int64_t gap = tapPresents() - frame;
-        t.gapOff = gap < t.gapLow - 1 || gap > t.gapHigh + 1 ? t.gapOff + 1 : 0;
+        t.gapOff = t.per == 1 && (gap < t.gapLow - 1 || gap > t.gapHigh + 1) ? t.gapOff + 1 : 0;
         if (t.gapOff > 12) {
-            if (t.rounds >= 6) return finish(t, "failed", "the game shows more or fewer pictures than it works out frames, so which one shows what cannot be told (is frame generation on? turn it off)");
+            if (t.rounds >= 6) return finish(t, "failed", "the game's pictures and the frames it works out keep running apart, so which picture shows what cannot be told: is frame generation switching on and off?");
             for (const auto& o : t.out) if (!t.frames[o.second].done && o.second != t.cur) t.todo.push_back(o.second);
             if (t.cur >= 0) t.todo.push_front(t.cur);
             t.out.clear();
@@ -833,13 +843,14 @@ void step(Take& t) {
             const Frame& f = t.frames[t.todo.front()];
             camDirectorApplyPose(f.cam, false, Vec3{}, f.camRot, t.cut % 2 ? std::max(12.0f, f.fov * 0.45f) : f.fov, f.camRot.y);
             t.cutAt = frame;
-            d->flipAt = frame;
+            d->flipAt = mark(t, frame);
             MemoryBarrier();
             d->flip = t.cut;
         }
         t.gapLow = std::min(t.gapLow, gap);
         t.gapHigh = std::max(t.gapHigh, gap);
-        if (t.gapHigh - t.gapLow > 40) finish(t, "failed", "the game shows more pictures than it works out frames (frame generation is on): turn it off to film frame by frame");
+        // Frame generation that began only now: from the start, counted the other way.
+        if (t.per == 1 && t.gapHigh - t.gapLow > 40 && t.rounds < 6) startCuts(t, *d);
         return;
     }
     case kMeasured:
@@ -900,6 +911,7 @@ void step(Take& t) {
         t.badRun = s.ok ? 0 : t.badRun + 1;
         if (s.ok) t.shown = t.cur;
         if (f.atS < 0) witness(t, f, f, double(f.n) / t.fps);
+        t.stoodAt = mark(t, frame - 1);
         t.stood = frame - 1;  // what was read now, the game had worked out in the frame before
         if (!d || f.skip) { finishFrame(t, t.cur); return nextFrame(t); }
         if (int(t.out.size()) >= kFilmSlots - 1) { --f.ticks; return; }  // no room to say so yet
@@ -913,14 +925,14 @@ void step(Take& t) {
         FilmSlot& mine = d->slot[t.seq % kFilmSlots];
         const bool answered = !t.out.count(t.seq);
         // Fixed: it has stood long enough. Else, and where the world goes on after it, the helper says when.
-        const bool enough = answered || (t.holds >= 0 && !t.runs && !d->busy && frame - t.stood >= t.holds + d->slack + std::clamp(int(std::ceil(kSpareMs / std::max(1.0, t.frameMs))), 1, 8));
+        const bool enough = answered || (t.holds >= 0 && !t.runs && t.per == 1 && !d->busy && frame - t.stood >= t.holds + d->slack + std::clamp(int(std::ceil(kSpareMs / std::max(1.0, t.frameMs))), 1, 8));
         if (enough) {
             if (answered && !f.done) {
-                if (++f.tries < kTries) { ++t.retakes; mine.until = frame; t.ordered = 0; return t.go(kOrders); }
+                if (++f.tries < kTries) { ++t.retakes; mine.until = mark(t, frame); t.ordered = 0; return t.go(kOrders); }
                 f.why = "no picture of it came in time";
                 finishFrame(t, t.cur);
             }
-            mine.until = frame;
+            mine.until = mark(t, frame);
             nextFrame(t);
             if (t.st == kOrders) begin(t, frame);  // the next one is ordered in this same game frame
             return;
@@ -932,7 +944,7 @@ void step(Take& t) {
         look(t, f, s);
         if (s.ok) return;
         // Something moved it: what the helper has until here counts, and the frame is ordered anew.
-        mine.until = frame - 1;
+        mine.until = mark(t, frame - 1);
         t.shown = -1;
         if (++f.tries >= kTries * 4) return finish(t, "failed", "frame " + std::to_string(f.n) + " does not stay as it was set: " + s.why);
         ++t.retakes;

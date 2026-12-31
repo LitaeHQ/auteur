@@ -345,7 +345,8 @@ static Prepared prepare(const JVal& q) {
         p.cap->hdrScreen = p.disp.hdr || q.str("hdr") == "force";
         // Left alone for a while no frames come: one of now is waited for, never an old one given.
         p.wasWarm = p.cap->lastFrameTime() > t0 - 500000;
-        if (!p.wasWarm && !p.cap->waitFrameAfter(t0 - 500000, 2500)) throw Fail{"no frame came from the game within 2.5 s: " + p.cap->tapWhy()};
+        // The first time a device on the game's card is made as well, which takes seconds on a busy computer.
+        if (!p.wasWarm && !p.cap->waitFrameAfter(t0 - 500000, p.cap->frames() ? 2500 : 8000)) throw Fail{"no frame came from the game within " + std::to_string((qpcNow100ns() - t0) / 10000000) + " s: " + p.cap->tapWhy()};
         p.warmupMs = ms100ns(qpcNow100ns() - t0);
         return p;
     }
@@ -973,6 +974,12 @@ static void cmdWindows(const JVal& q, JOut& o) {
     JOut h;
     h.add("hdr", d.hdr).add("sdrWhiteNits", round1(d.sdrWhite)).add("peakNits", round1(d.peak));
     o.raw("display", h.done());
+    MEMORYSTATUSEX m{sizeof m};
+    if (GlobalMemoryStatusEx(&m)) {  // commit: what programs can still ask for, with the page file. The game ends when that runs out, too
+        JOut f;
+        f.add("free", uint64_t(m.ullAvailPhys)).add("commit", uint64_t(m.ullAvailPageFile));
+        o.raw("memory", f.done());
+    }
 }
 
 static void cmdProbe(const JVal& q, JOut& o) {

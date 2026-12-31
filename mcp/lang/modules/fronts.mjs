@@ -4,9 +4,9 @@ import { frontOf, frontOfBody } from '../../knowledge/fronts.mjs';
 import { modelFiles } from '../model_files.mjs';
 
 export const api = [
-  { name: 'Entity.front', sig: 'entity.front()', returns: '{ front: "known" | "none" | "unknown", headingDeg: number | null, turnDeg: number | null, sure: 0..1, from: "use" | "rooms" | "shape" | "kind", bareDeg: number[], says }', required: ['front', 'says'],
+  { name: 'Entity.front', sig: 'entity.front()', returns: '{ front: "known" | "none" | "unsure" | "unknown", headingDeg: number | null, turnDeg: number | null, sure: 0..1, from: "use" | "rooms" | "shape" | "kind", bareDeg: number[], says }', required: ['front', 'says'],
     tags: ['front', 'which way it faces', 'back', 'backside', 'facing', 'screen', 'seat', 'other side', 'no surface', 'see through from behind'],
-    summary: 'Which side of a prop is its front, and which way that front faces now. headingDeg: the way its front looks now, in the world. turnDeg: what to add to its own heading for that; a prop\'s front is mostly not its heading (a chair\'s or television\'s is 180 off). With "none" it is the side the calls take for one. "none": it has no front, any side will do. "unknown": nothing is known of this model. sure: how likely the answer is right. from: "use" (people sit on it or use it from there), "rooms" (the side the game\'s own rooms turn away from the wall), "shape", or "kind" (people, vehicles). bareDeg: the ways from which one sees no surface, like the back of a sign. You seldom need it: entity.face(target), spawn.model(name, { facing }), shot({ focus, angleDeg }), cam.lookAt and place.fit turn and look by the front already.',
+    summary: 'Which side of a prop is its front, and which way that front faces now. headingDeg: the way its front looks now, in the world. turnDeg: what to add to its own heading for that; a prop\'s front is mostly not its heading (a chair\'s or television\'s is 180 off). With "none" and "unsure" it is the side the calls take for one. "none": it has no front, any side will do. "unsure": less certain than where the answers are right 19 times in 20; says names what is likeliest, look at it before it matters. "unknown": nothing is known of this model. sure: how likely the answer is right. from: "use" (people sit on it or use it from there), "rooms" (the side the game\'s own rooms turn away from the wall), "shape", or "kind" (people, vehicles). bareDeg: the ways from which one sees no surface, like the back of a sign. You seldom need it: entity.face(target), spawn.model(name, { facing }), shot({ focus, angleDeg }), cam.lookAt and place.fit turn and look by the front already.',
     example: 'const tv = await spawn.model("prop_am_tv_02a", { facing: me }); const f = await tv.front(); await tv.delete(); return f.says' },
 ];
 
@@ -34,14 +34,18 @@ export function install(ctx) {
         f = await live.get(name);
       }
       if (!f) return { front: 'unknown', headingDeg: null, turnDeg: null, sure: 0, from: null, bareDeg: [], says: `Nothing is known of which way ${name ?? 'this model'} faces. Look at it: shot({ focus: it, angleDeg: 0 }) and 180.` };
-      const h = await this.heading(), bareDeg = f.bare.map(d => turn(h + d)), bare = bareDeg.length ? ` Seen from ${bareDeg.map(d => d + '°').join(' and ')} it has no surface.` : '', sure = Math.round(f.sure * 100) / 100, likely = sure < 0.6 ? 'Probably' : sure < 0.85 ? 'Most likely' : null;
-      if (f.front === null) return { front: 'none', headingDeg: null, turnDeg: f.best, sure, from: f.from, bareDeg, says: `${likely ? likely + ' it' : 'It'} has no front (${HOW[f.from]}).${bare}` };
-      return { front: 'known', headingDeg: turn(h + f.front), turnDeg: f.front, sure, from: f.from, bareDeg, says: `${likely ? likely + ' its' : 'Its'} front looks to ${turn(h + f.front)}°, ${f.front ? `${f.front}° from its heading` : 'the same as its heading'} (${HOW[f.from]}).${bare}` };
+      const h = await this.heading(), bareDeg = f.bare.map(d => turn(h + d)), bare = bareDeg.length ? ` Seen from ${bareDeg.map(d => d + '°').join(' and ')} it has no surface.` : '', sure = Math.round(f.sure * 100) / 100;
+      if (f.front === undefined) {
+        const it = turn(h + f.best), most = f.likely === null ? `it has none, and else it looks to ${it}°` : `it looks to ${it}°, ${f.best}° from its heading`;
+        return { front: 'unsure', headingDeg: null, turnDeg: f.best, sure, from: f.from, bareDeg, says: `Not sure which side is its front: most likely ${most} (${HOW[f.from]}, ${Math.round(sure * 100)} in 100). Look at it when it matters: shot({ focus: it, angleDeg: 0 }) and 180.${bare}` };
+      }
+      if (f.front === null) return { front: 'none', headingDeg: null, turnDeg: f.best, sure, from: f.from, bareDeg, says: `It has no front (${HOW[f.from]}).${bare}` };
+      return { front: 'known', headingDeg: turn(h + f.front), turnDeg: f.front, sure, from: f.from, bareDeg, says: `Its front looks to ${turn(h + f.front)}°, ${f.front ? `${f.front}° from its heading` : 'the same as its heading'} (${HOW[f.from]}).${bare}` };
     },
   } } };
 }
 
 export const checks = [
   { name: 'a thing with a front turns it to its target, and one without says so', in: ['game'], changes: true, timeoutS: 60,
-    code: 'const p = await me.pos(), all = []; try { const tv = await spawn.model("prop_am_tv_02a", { at: [p[0] + 3, p[1] + 3, p[2]], facing: me }); all.push(tv); const f = await tv.front(), want = await me.bearing?.(tv) ?? null, q = await tv.pos(), to = ((-Math.atan2(p[0] - q[0], p[1] - q[1]) * 180 / Math.PI) % 360 + 360) % 360; log(JSON.stringify(f)); await expect("its front looks at the player", f.front === "known" && Math.abs(((f.headingDeg - to + 540) % 360) - 180) < 4); await expect("its heading is not its front", f.turnDeg === 180); const cup = await spawn.model("prop_am_cup_mug_02a", { at: [p[0] - 2, p[1] + 2, p[2]] }); all.push(cup); const c = await cup.front(); log(JSON.stringify(c)); await expect("an answer for another", typeof c.says === "string"); } finally { for (const e of all) await e.delete().catch(() => {}); }' },
+    code: 'const p = await me.pos(), all = []; try { const tv = await spawn.model("prop_am_tv_02a", { at: [p[0] + 3, p[1] + 3, p[2]], facing: me }); all.push(tv); const f = await tv.front(), want = await me.bearing?.(tv) ?? null, q = await tv.pos(), to = ((-Math.atan2(p[0] - q[0], p[1] - q[1]) * 180 / Math.PI) % 360 + 360) % 360; log(JSON.stringify(f)); await expect("its front looks at the player", f.front === "known" && Math.abs(((f.headingDeg - to + 540) % 360) - 180) < 4); await expect("its heading is not its front", f.turnDeg === 180); const cup = await spawn.model("prop_am_cup_mug_02a", { at: [p[0] - 2, p[1] + 2, p[2]] }); all.push(cup); const c = await cup.front(); log(JSON.stringify(c)); await expect("the cup is not said to have a front", c.front === "none" || c.front === "unsure"); return true; } finally { for (const e of all) await e.delete().catch(() => {}); }' },
 ];
