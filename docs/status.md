@@ -390,7 +390,8 @@ run offline. A good plan is not a good take, so look at the result in the game. 
 |---|---|---|
 | [Scene routes](scene-routes.md), [part selection](parts.md), `anim.rehearse`, [cast plans](scene-cast.md) | Search results, order of cues and roles, offline | That a named cast performs together |
 | [Material palettes](material-palette.md) | One pane beside an untouched copy, in the game | How every color looks in every light |
-| [Lighting studies](scene-looks.md) | The plan and the restored settings, in the simulator | How the light looks in the game |
+| [Light for film](lamp.md) (`lamp.on`) | Game, Dec 31: a driver's face through three moving exact takes at noon varied by at most 1.1 %; live takes, night, on foot, above a car, at a point and in colors seen in pictures once | Other vehicles than one car; the evenness of live takes in numbers |
+| [Lighting studies](scene-looks.md) | Game, Dec 31, once: six hours from 07:00 to 19:30 under one sky, side by side, clock and weather put back | Studies with several weathers in the game |
 | [A night-time lamp](practical.md) | The steps, on made-up pictures | That the lamp lit a real scene |
 
 A [focused receipt](testing.md#one-check-at-an-exact-revision) names the exact revision, one check and what answered. Even a passing
