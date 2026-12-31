@@ -652,7 +652,8 @@ each time in half a minute, and 16 m otherwise).
 ### Messages, story and saves (`hud`, `story`)
 
 `hud.objective`, `hud.subtitle`, `hud.hint`, `hud.tip` in the game's own style (`hud.toast` is taken by the game, but none was seen on this build); `hud.ask(["Yes", "No"])` waits
-for a button. `story.status()` says whether a mission runs, `story.addMoney(n)`, `story.holdSaves(seconds)`;
+for a button. `story.status()` says whether a mission runs, `story.addMoney(n)`, `story.holdSaves(seconds)`
+(it lasts for that time, over any number of scripts and connections, and then ends by itself; without a number it reads how it stands);
 `events.next("entered_vehicle")` waits for something the game reports.
 
 `story.missions()` lists what the story offers now (title, id, node, marker, distance) and `story.running()` reads the
