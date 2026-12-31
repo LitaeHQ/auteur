@@ -238,7 +238,7 @@ older code, passed 440 and 438 of 447 on December 24 and 293 of 298 on December 
 | Cues in time | Game, Dec 24 | In the first frame at or after their time. |
 | One description of a shot (`film.rehearse`, `film.take`) | Game, Dec 28 and 29 | Live and frame by frame were 0.02 s and 1 mm of camera apart at most. Frame by frame keeps the brightness of its first picture, so a scene that goes into the night gets darker than live. A live take at 40 frames a second drops a few. |
 | Frame by frame (`film.shoot`) | Game | Every frame is read back before its picture is taken, also with eight people. A frame takes some 0.2 s with one person near the camera at 2560 x 1440 ([more](film.md#what-to-know)). |
-| Several clips as one film (`film.cut`) | Made clips, Dec 29, no game | Every frame at the cuts was the one that belongs there, and every sound that was looked for lay within 2 ms of its place. Every film is checked the same way after it is written. Not shown yet: another PC ([more](cutting.md)). |
+| Several clips as one film (`film.cut`) | Made clips, Dec 29, no game | Every frame at the cuts was the one that belongs there, and every sound that was looked for lay within 2 ms of its place. Every film is checked the same way after it is written, and looked through for frozen, dark, flickering and repeated pictures. Not shown yet: another PC ([more](cutting.md)). |
 | Depth of field (`cam.focus`) | Game, Dec 29 | Seen in pictures, with the near one sharp and with the far one sharp. The distance is taken once: ask again when somebody moved. |
 | A path moved clear of a van | Game, Dec 24, twice | |
 | A dolly zoom | Game, Dec 24 | The person keeps their size in every frame that measured them; without the zoom they do not. |

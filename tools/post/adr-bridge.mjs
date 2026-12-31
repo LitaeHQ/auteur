@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Bounded offline dialogue conform. Never synthesize speakers or infer transcript/lip sync.
+import * as OT from '../../mcp/lang/otio.mjs';
 import { readFileSync,writeFileSync,mkdirSync,mkdtempSync,statSync,rmSync,realpathSync,existsSync } from 'node:fs';
 import { join,resolve,dirname,basename,relative,isAbsolute,sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -131,28 +132,20 @@ function readPcm(file,length,label){
     String(t.error??t.stderr??'').trim().slice(0,480));
   return t.stdout;
 }
-function time(v){return {OTIO_SCHEMA:'RationalTime.1',rate:hz,value:v};}
-function range(n){return {OTIO_SCHEMA:'TimeRange.1',start_time:time(0),duration:time(n)};}
-function item(type,name,source_range=null,metadata={}){
-  return {OTIO_SCHEMA:type,name,source_range,metadata,effects:[],markers:[],enabled:true,color:null};
-}
-function clip(name,file,n,meta={}){
-  return {...item('Clip.2',name,range(n),meta),active_media_reference_key:'DEFAULT_MEDIA',media_references:{DEFAULT_MEDIA:{
-    OTIO_SCHEMA:'ExternalReference.1',name,metadata:{},available_range:range(n),available_image_bounds:null,target_url:file}}};
-}
+const range=n=>OT.range(0,n,hz);
+const clip=(name,file,n,meta={})=>OT.clip(name,range(n),OT.external(file,range(n),name),meta);
+const silence=n=>({...OT.gap(n,hz),name:'Silence'});
 function editorial(cfg,paths){
   const voice=[],bed=[clip('M and E','m-and-e.wav',cfg.clock.samples,{auteur:{role:'supplied-bed'}})];
   let at=0;
   for(const [i,p] of cfg.phrases.entries()){
-    if(p.atSample>at)voice.push(item('Gap.1','Silence',range(p.atSample-at)));
+    if(p.atSample>at)voice.push(silence(p.atSample-at));
     voice.push(clip(p.id,paths[i],p.endSample-p.atSample,{auteur:{role:'adr-line',atSample:p.atSample,endSample:p.endSample}}));
     at=p.endSample;
   }
-  if(at<cfg.clock.samples)voice.push(item('Gap.1','Silence',range(cfg.clock.samples-at)));
-  return {OTIO_SCHEMA:'Timeline.1',name:cfg.title,global_start_time:time(0),
-    metadata:{auteur:{format:'auteur.adr-bridge/1',offline:true,pictureLink:null,lipSyncVerified:null}},
-    tracks:{...item('Stack.1','ADR tracks'),children:[[bed,'M and E'],[voice,'ADR']].map(([children,name])=>
-      ({...item('Track.1',name),kind:'Audio',children}))}};
+  if(at<cfg.clock.samples)voice.push(silence(cfg.clock.samples-at));
+  return OT.timeline(cfg.title,[OT.track('M and E','Audio',bed),OT.track('ADR','Audio',voice)],{rate:hz,stack:'ADR tracks',
+    metadata:{auteur:{format:'auteur.adr-bridge/1',offline:true,pictureLink:null,lipSyncVerified:null}}});
 }
 const official=String.raw`
 import sys, json
