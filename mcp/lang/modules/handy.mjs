@@ -29,6 +29,8 @@ export const api = [
     example: 'return await me.invincible()' },
 ];
 
+// How far from the seat's heading somebody on it looks: front is what entity.front() says, back what the felt back says, or null.
+export const sitTurn = (front, back) => { const own = front?.front === 'known' ? front.turnDeg : null; return front?.from === 'use' && own !== null ? own : back ?? own; };
 export function install({ globals, calls, call1, sleep, GtaError, handleOf, Entity, Ped, Vehicle, round }) {
   const until = async (fn, ms) => { for (const end = Date.now() + ms; ;) { if (await fn()) return true; if (Date.now() > end) return false; await sleep(80); } };
   const known = (o, list, what) => { const bad = Object.keys(o ?? {}).filter(k => !list.includes(k)); if (bad.length) throw new GtaError(`${what}: unknown option ${bad.join(', ')}. It takes ${list.join(', ')}.`); };
@@ -72,8 +74,7 @@ export function install({ globals, calls, call1, sleep, GtaError, handleOf, Enti
     // Where it is higher than the seat is the back, unless the game itself says which way people sit on this model. Where neither is
     // known the front of the thing counts, and on a stool, which has none, they sit the way they already face.
     let back = null; felt.forEach((z, i) => { if (z !== null && z > seatM + 0.12 && (back === null || z > felt[back])) back = i; });
-    const front = await seat.front?.({ look: false }).catch(() => null), own = front?.front === 'known' ? front.turnDeg : null;
-    const turn = front?.from === 'use' && own !== null ? own : back !== null ? sides[back][2] : own ?? (await ped.heading() - await seat.heading() + 360) % 360, a = (await seat.heading() + turn) / 57.29578;
+    const turn = sitTurn(await seat.front?.({ look: false }).catch(() => null), back === null ? null : sides[back][2]) ?? (await ped.heading() - await seat.heading() + 360) % 360, a = (await seat.heading() + turn) / 57.29578;
     // From the floor before the seat; from further off they walk to it first.
     if (await ped.distance(seat) > 2) await ped.setPos([base[0] - Math.sin(a) * 0.8, base[1] + Math.cos(a) * 0.8, base[2]], { heading: (a * 57.29578) % 360 });
     await calls([{ name: 'FREEZE_ENTITY_POSITION', args: [ped, false] }, { name: 'SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', args: [ped, true] }, { name: 'SET_PED_KEEP_TASK', args: [ped, true] }]);

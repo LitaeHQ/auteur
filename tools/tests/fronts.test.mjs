@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { judge, features, frontOfUses, familyOf, bareSides, useFronts, frontOf, turnOf, usesOf, CELLS } from '../../mcp/knowledge/fronts.mjs';
-import { learn, limits } from '../../mcp/knowledge/fronts_learn.mjs';
+import { learn, limit } from '../../mcp/knowledge/fronts_learn.mjs';
+import { sitTurn } from '../../mcp/lang/modules/handy.mjs';
 import { fromFront } from '../../mcp/lang/judge/decide.mjs';
 import { install } from '../../mcp/lang/modules/fronts.mjs';
 import { install as placement } from '../../mcp/lang/modules/placement.mjs';
@@ -58,16 +59,24 @@ test('entity.front gives the way in the world, says "no front", and says when no
   assert.equal(usesOf('Screen')[0].at[2], 0.5); assert.equal(usesOf('crate'), null);
 });
 
-test('below the certainty at which it is reliable it says it is not sure, for a side and for "none" apart', async () => {
-  useFronts({ ...data, least: { front: 0.9, none: 0.94 } });
+test('below the certainty at which it is reliable it says it is not sure, for a side and for "none"', async () => {
+  useFronts({ ...data, least: 0.94 });
   const e = new Entity('sideways', 10), f = await e.front({ look: false });
   assert.deepEqual([f.front, f.headingDeg, f.turnDeg, f.sure], ['unsure', null, 90, 0.7]); assert.match(f.says, /^Not sure .* 100°/);
   assert.equal((await new Entity('screen').front({ look: false })).front, 'known');
   const none = await new Entity('crate').front({ look: false }); assert.equal(none.front, 'unsure'); assert.match(none.says, /it has none/);
   assert.deepEqual([frontOf('sideways').front, frontOf('sideways').likely, turnOf('sideways')], [undefined, 90, 90], 'the calls still turn it by the likeliest side');
-  // Right down to 0.7 for a side; "none" is wrong as soon as it is less than 0.9 sure.
-  const tried = Array.from({ length: 200 }, (_, i) => ({ says: i % 2 ? 2 : -1, sure: 1 - i / 400, ok: i % 2 ? i < 121 : i < 82 }));
-  const l = limits(tried); assert.ok(l.front > 0.68 && l.front < 0.71, String(l.front)); assert.ok(l.none > 0.78 && l.none < 0.81, String(l.none));
+  // As right as it is sure: 0.95 on the mean lies near 0.9. Never wrong: no limit is needed. Always half wrong: nothing is sure enough.
+  const tried = ok => Array.from({ length: 1000 }, (_, i) => { const sure = 0.5 + i / 2000; return { sure, ok: ok(sure, i) }; });
+  const l = limit(tried((sure, i) => (i * 0.618034) % 1 < sure)); assert.ok(l > 0.86 && l < 0.94, String(l));
+  assert.ok(limit(tried(() => true)) < 0.55); assert.equal(limit(tried((_, i) => i % 2 === 0)), 1);
+});
+
+test('who sits down looks as the game marks it, else away from the back, else out of the front', () => {
+  assert.equal(sitTurn({ front: 'known', turnDeg: 180, from: 'use' }, 0), 180);
+  assert.equal(sitTurn({ front: 'known', turnDeg: 90, from: 'shape' }, 0), 0);
+  assert.equal(sitTurn({ front: 'known', turnDeg: 90, from: 'shape' }, null), 90);
+  for (const f of [{ front: 'unsure', turnDeg: 90, from: 'shape' }, { front: 'none', turnDeg: 180, from: 'rooms' }, null]) assert.equal(sitTurn(f, null), null);
 });
 
 test('"in front of" a prop is before its front, however its model is laid', () => {

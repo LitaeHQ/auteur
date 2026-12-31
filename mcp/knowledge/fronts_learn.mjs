@@ -100,10 +100,11 @@ export function check(rows, labels, parts = 8, uses = {}, only = null) {
   for (let g = 0; g < parts; g++) if (!only || only.includes(g)) { const skip = new Set([...group].filter(q => q[1] === g).map(q => q[0])), k = learn(rows, labels, { skip }); for (const r of names) if (skip.has(familyOf(r.name))) { const a = judge(r, k.learned, k.families, uses[r.name], k.means), l = labels[r.name], says = a.front === null ? -1 : a.front / 90; out.push({ name: r.name, says, best: a.best / 90, raw: a.raw, sure: a.sure, ok: l.includes(says), side: l.includes(a.best / 90), label: l }); } }
   return out;
 }
-// From how sure on the answers are right: the lowest limit above which `share` of them were, for "this side" and for "none" apart.
-export function limits(tried, share = 0.96) {
-  const one = list => { let good = 0, least = 1; [...list].sort((a, b) => b.sure - a.sure).forEach((t, i, all) => { good += t.ok ? 1 : 0; if (i >= 29 && good / (i + 1) >= share && (i + 1 === all.length || all[i + 1].sure < t.sure)) least = t.sure; }); return Math.ceil(least * 100) / 100; };
-  return { front: one(tried.filter(t => t.says >= 0)), none: one(tried.filter(t => t.says < 0)) };
+// From how sure on `share` of the answers are right. By a curve through all that were tried: counting from the top alone would hang on a few of them.
+export function limit(tried, share = 0.95) {
+  const l = [...tried].sort((a, b) => b.sure - a.sure), x = l.map(t => { const p = Math.max(0.05, Math.min(0.995, t.sure)); return [Math.log(p / (1 - p))]; }), [a, b] = logistic(x, l.map(t => (t.ok ? 1 : 0)), l.map(() => 1), 1, 1, 3000);
+  let right = 0, least = 1; l.forEach((t, i) => { right += sigmoid(a * x[i][0] + b); if (right / (i + 1) >= share) least = t.sure; });
+  return Math.ceil(least * 100) / 100;
 }
 // Numbers of five digits do.
 const short = v => typeof v === 'number' ? Number(v.toPrecision(5)) : Array.isArray(v) ? v.map(short) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, short(x)])) : v;
@@ -115,8 +116,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]).toLowerCase() === here.t
   if (at > 0) process.stdout.write(JSON.stringify(check(known.rows, labels, 8, known.uses, process.argv[at + 1].split(',').map(Number))));
   else {
     const parts = await Promise.all(['0,1', '2,3', '4,5', '6,7'].map(p => new Promise((yes, no) => { let out = ''; const c = spawn(process.execPath, [here, '--parts', p], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true }); c.stdout.on('data', d => { out += d; }); c.on('close', code => (code ? no(new Error(`part ${p} ended with ${code}`)) : yes(JSON.parse(out)))); })));
-    const tried = parts.flat(), least = limits(tried), tell = (what, l) => console.log(`${what}: ${l.filter(t => t.ok).length} of ${l.length} right`), says = t => t.sure >= (t.says < 0 ? least.none : least.front);
-    tell('all, without a limit', tried); tell(`a side, from ${least.front} on`, tried.filter(t => t.says >= 0 && says(t))); tell(`none, from ${least.none} on`, tried.filter(t => t.says < 0 && says(t))); console.log(`not sure: ${tried.filter(t => !says(t)).length} of ${tried.length}`);
+    const tried = parts.flat(), least = limit(tried), tell = (what, l) => console.log(`${what}: ${l.filter(t => t.ok).length} of ${l.length} right`), says = t => t.sure >= least;
+    tell('all, without a limit', tried); tell(`a side, from ${least} on`, tried.filter(t => t.says >= 0 && says(t))); tell(`none, from ${least} on`, tried.filter(t => t.says < 0 && says(t))); console.log(`not sure: ${tried.filter(t => !says(t)).length} of ${tried.length}`);
     if (!process.argv.includes('--check')) { fs.writeFileSync(new URL('front-weights.json', import.meta.url), JSON.stringify(short({ ...learn(known.rows, labels).learned, least })) + '\n'); console.log('front-weights.json written'); }
   }
 }

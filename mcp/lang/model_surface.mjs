@@ -41,10 +41,22 @@ function paletteOf(body, p, shader, palettes) {
   return null;
 }
 
-// Where the second part begins: the first thing in it is the table of a mesh, whose places end in 4.0.
+// Where the second part begins. In it lie the tables of the meshes, whose places end in 4.0, and pictures may come before them: it begins
+// where the model's own pointers to those tables all hit one.
 export function secondPart(b) {
-  const u32 = o => b.readUInt32LE(o), small = o => { const v = b.readFloatLE(o); return v > 0 && v < 0.01; };
-  for (let q = 0x70; q + 32 <= b.length; q += 4) if (u32(q + 28) === 0x40800000 && (u32(q - 0x60) & 255) === 0x42 && small(q + 16) && small(q + 20) && small(q + 24)) return q - 0x60;
+  const u32 = o => b.readUInt32LE(o), small = o => { const v = b.readFloatLE(o); return v > 0 && v < 0.01; }, p = pointers(b, 0);
+  const table = o => o >= 0x10 && o + 0x80 <= b.length && u32(o + 0x7c) === 0x40800000 && (u32(o) & 255) === 0x42 && small(o + 0x70) && small(o + 0x74) && small(o + 0x78);
+  let offs = null; const wanted = () => {
+    if (offs) return offs; offs = [];
+    try { const lod = p.at(drawableOf(b, p) + 0x50), models = p.at(lod); for (let m = 0; m < p.u16(lod + 8); m++) { const M = p.at(models + m * 8), list = p.at(M + 8); for (let i = 0; i < p.u16(M + 0x10); i++) { const q = p.at(p.at(list + i * 8) + 8, -1); if (q >= 0 && u32(q + 0x18) >>> 28 === 6) offs.push(u32(q + 0x18) & 0xfffffff); } } } catch { /* no drawable: the first table has to do */ }
+    return offs;
+  };
+  let first = -1;
+  for (let q = 0x10; q + 0x80 <= b.length; q += 4) if (table(q)) {
+    if (first < 0) first = q; const l = wanted(); if (!l.length) return first;
+    const low = Math.min(...l), hits = v => v >= 0 && l.every(o => table(v + o)); if (first === q && hits(q)) return q; if (hits(q - low)) return q - low;
+  }
+  if (first >= 0) return first;
   throw Error('the model holds no points that can be read');
 }
 
@@ -76,7 +88,7 @@ export function eachTriangle(body, virt, each, materials = Infinity) {
       // Two numbers of 24 bits and one of 16: the second one's lowest byte comes first, as mesh-pack.mjs writes them.
       const place = v => { const o = pos.at + v * 8, r = [0, 0, 0]; r[ax[0]] = from[0] + body.readUIntLE(o + 1, 3) * step[0]; r[ax[1]] = from[1] + (body[o] | u16(o + 4) << 8) * step[1]; r[ax[2]] = from[2] + body.readUInt16LE(o + 6) * step[2]; return r; };
       // Groups of triangles: their number, then for each what it holds, the triangles (three 7-bit numbers and their group), and the corners those number.
-      const n = u32(mesh) & 0x7fffffff, tris = u32(mesh + 4), heads = mesh + 12, faces = heads + n * 16, refs = faces + tris * 4, first = new Uint32Array(n);
+      const n = u32(mesh) & 0xffff, tris = u32(mesh + 4), heads = mesh + 12, faces = heads + n * 16, refs = faces + tris * 4, first = new Uint32Array(n);
       for (let g = 1; g < n; g++) first[g] = first[g - 1] + (u16(heads + (g - 1) * 16) & 127) + 1;
       if (refs + 2 > body.length) continue;
       for (let t = 0; t < tris; t++) {

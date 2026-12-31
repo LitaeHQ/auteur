@@ -532,6 +532,8 @@ async function stageShapes() {
           const name = f.slice(f.lastIndexOf('/') + 1, -4).toLowerCase(); if (FAR.test(name)) continue;
           try {
             const body = fs.readFileSync(path.join(tmp, f)), virt = secondPart(body), look = looksAt(body, virt), parts = look ? partsOf(body, virt).filter(p => p.parent >= 0) : [], x = look && features(look, parts);
+            // What lies flat has a look from above only, and no numbers for its sides.
+            if (look && !x) rows.push([name, f.split('/props/')[1].split('/')[0], null, null, [], []]);
             if (x) rows.push([name, f.split('/props/')[1].split('/')[0], x.sides.map(s => s.map(v => Math.round(v * 1e4) / 1e4)), x.whole.map(v => Math.round(v * 1e4) / 1e4), bareSides(look), [...new Set(parts.map(p => p.name.toLowerCase()))].slice(0, 80)]);
           } catch { bad++; }
         }

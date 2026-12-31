@@ -206,30 +206,31 @@ export function countWalls(types, names, interiors) {
   }
   return out;
 }
-// Every prop as the learner and the judge want it, from the raw files; null when they are not there.
+// Every prop as the learner and the judge want it, from the raw files, and the names of those that lie flat; null when they are not there.
 export function rowsOnFile() {
   const shapes = json(new URL('shapes.json', RAW)), types = json(new URL('types.json', RAW)), names = json(new URL('names.json', RAW))?.names, inside = json(new URL('interior-entities.json', RAW))?.interiors;
   if (!shapes || !types || !names || !inside) return null;
   const uses = json(new URL('uses.json', RAW))?.models ?? {}, walls = countWalls(types, names, inside);
-  return { uses, rows: shapes.models.filter(r => r[2][0].length === 39).map(([name, kind, sides, whole, bare, parts]) => ({ name, kind, sides, whole, bare, parts, walls: walls.get(name) ?? null })) };
+  return { uses, flat: shapes.models.filter(r => !r[2]).map(r => r[0]), rows: shapes.models.filter(r => r[2]?.[0].length === 39).map(([name, kind, sides, whole, bare, parts]) => ({ name, kind, sides, whole, bare, parts, walls: walls.get(name) ?? null })) };
 }
-// least: { front, none }, from how sure on each of the two answers is right 19 times in 20.
-const unsure = (a, least) => a.sure < ((a.front === null ? least?.none : least?.front) ?? 0);
+// A thing without height has no side to see, so no front: 17 of 17 that were judged by eye had none.
+const FLAT = { front: null, sure: 0.95, from: 'shape', best: 0 };
 export function buildFronts(problems) {
   const known = rowsOnFile(), learned = json(WEIGHTS);
   if (!known?.rows.length) { problems.push('raw/game/shapes.json is missing or old: which way a thing faces is not known. Run node tools/data/extract-assets.mjs uses, then shapes'); return { fronts: 0 }; }
-  const { rows, uses } = known, families = familiesOf(rows), means = wordMeans(rows, learned, families), models = {}, count = { front: 0, none: 0, unsure: 0 };
+  const { rows, uses, flat } = known, families = familiesOf(rows), means = wordMeans(rows, learned, families), models = {}, count = { front: 0, none: flat.length, unsure: 0 };
+  for (const name of flat) models[name] = [-4, FLAT.sure * 100, FROM.indexOf(FLAT.from)];
   // Per model: the side (0..3, less 4 where it has no front), how sure in hundredths, where it comes from, the sides without a surface.
-  for (const r of rows) { const a = judge(r, learned, families, uses[r.name], means); models[r.name] = [a.best / 90 - (a.front === null ? 4 : 0), Math.floor(a.sure * 100), FROM.indexOf(a.from), ...(r.bare.length ? [r.bare.map(d => d / 90)] : [])]; count[unsure(a, learned.least) ? 'unsure' : a.front === null ? 'none' : 'front']++; }
+  for (const r of rows) { const a = judge(r, learned, families, uses[r.name], means); models[r.name] = [a.best / 90 - (a.front === null ? 4 : 0), Math.floor(a.sure * 100), FROM.indexOf(a.from), ...(r.bare.length ? [r.bare.map(d => d / 90)] : [])]; count[a.sure < learned.least ? 'unsure' : a.front === null ? 'none' : 'front']++; }
   fs.writeFileSync(FILE, JSON.stringify({ least: learned.least, means, models, uses: Object.fromEntries(Object.entries(uses).filter(([, l]) => l.some(u => !/^(Animal|hash)_/i.test(u.what)))) }));
-  return { fronts: rows.length, ...count };
+  return { fronts: rows.length + flat.length, ...count };
 }
 let kept; const file = () => (kept ??= json(FILE) ?? {});
 // Tests bring their own.
 export function useFronts(data) { kept = data; }
 // What is known of a model's front: { front: degrees from its heading | null (none) | undefined (not sure enough to say), likely: the same without
 // that limit, best, sure, from, bare: [degrees] }, or null when nothing is. Below `least` more than one answer in twenty would be wrong.
-const said = (a, least) => ({ front: unsure(a, least) ? undefined : a.front, likely: a.front, best: a.best, sure: a.sure, from: a.from, bare: a.bare });
+const said = (a, least = 0) => ({ front: a.sure < least ? undefined : a.front, likely: a.front, best: a.best, sure: a.sure, from: a.from, bare: a.bare });
 export function frontOf(name) { const m = file().models?.[String(name).toLowerCase()]; return m ? said({ front: m[0] < 0 ? null : SIDES[m[0]], best: SIDES[(m[0] + 4) % 4], sure: m[1] / 100, from: FROM[m[2]], bare: (m[3] || []).map(i => SIDES[i]) }, file().least) : null; }
 // Where the game has people sit on a model, lie on it or stand at it: [{ what: the scenario, at: [x, y, z] in its own frame, deg: the way they
 // look, from its heading }], or null.
@@ -238,6 +239,6 @@ export const usesOf = name => file().uses?.[String(name).toLowerCase()] ?? null;
 export const turnOf = name => (typeof name === 'string' && frontOf(name)?.best) || 0;
 // The same for a model the file lacks, from its own model file.
 export function frontOfBody(name, body) {
-  const learned = json(WEIGHTS), virt = secondPart(body), look = learned && looksAt(body, virt), parts = look ? partsOf(body, virt).filter(p => p.parent >= 0) : [], f = look && features(look, parts); if (!f) return null;
+  const learned = json(WEIGHTS), virt = secondPart(body), look = learned && looksAt(body, virt), parts = look ? partsOf(body, virt).filter(p => p.parent >= 0) : [], f = look && features(look, parts); if (!look) return null; if (!f) return said({ ...FLAT, bare: [] });
   const a = judge({ name: String(name).toLowerCase(), kind: null, ...f, parts: parts.map(p => p.name), walls: null }, learned, new Map(), null, file().means); return said({ ...a, bare: bareSides(look) }, learned.least);
 }
