@@ -125,9 +125,10 @@ export function install(ctx) {
     const now = await lowest(), gap = round(now.low - hit.pos[2], 3), off = Math.hypot(now.b.centre[0] - x, now.b.centre[1] - y);
     const under = await restsOn(child, now.b);
     const same = !t.entity || under?.entity?.handle === await handleOf(t.entity);
-    const good = Math.abs(gap) <= 0.05 && (!fell || fell.settled) && same;
+    // The box of a round thing that lies reaches below its side: what is under its middle says then that it lies there.
+    const lies = gap < -0.05 && tilt(now.b.frame) > 5 && under && under.z < now.b.centre[2], good = (Math.abs(gap) <= 0.05 || lies) && (!fell || fell.settled) && same;
     return { on: { what: t.what, ...(t.entity ? { entity: t.entity } : {}), chosenFrom: t.chosenFrom ?? 1 }, pos: r3(await child.pos()), gapM: gap, tiltDeg: tilt(now.b.frame), settled: fell ? fell.settled : false, movedM: round(off, 3), state: good ? 'verified' : 'partial',
-      ...(good ? {} : { reason: gap < -0.05 ? `it is ${Math.abs(gap)} m below that surface: it fell off or through` : !same ? 'it no longer lies over it' : fell && !fell.settled ? 'it is still moving' : `it is ${gap} m above the surface` }) };
+      ...(good ? {} : { reason: gap < -0.05 && !lies ? `it is ${Math.abs(gap)} m below that surface: it fell off or through` : !same ? 'it no longer lies over it' : fell && !fell.settled ? 'it is still moving' : `it is ${gap} m above the surface` }) };
   }
   return { into: { place: { on, settle } } };
 }
@@ -151,7 +152,7 @@ export const checks = [
         log({ beside, on, gap, board: board.entity?.handle === t.handle, aside, held, fell, down, under: under.pos, none, lies });
         await expect("the bottle was below the top of the table before", beside < -0.2);
         await expect("it stands on the top, over the middle: " + gap.toFixed(3) + " m, " + aside.toFixed(2) + " m aside", on.state === "verified" && /table/.test(on.on.what) && board.hit && board.entity?.handle === t.handle && Math.abs(gap) < 0.03 && aside < 0.4);
-        await expect("a cone laid on its side on the table lies there: " + lies.tiltDeg + " degrees", lies.tiltDeg > 60 && Math.abs(lies.gapM) < 0.1);
+        await expect("a cone laid on its side on the table lies there: " + lies.tiltDeg + " degrees", lies.tiltDeg > 60 && lies.state === "verified");
         // The box of a cone that lies reaches into the ground past its round side.
         await expect("a held cone stays up, a cone let go falls and lies on what is under it", Math.abs(held) < 0.01 && fell.state === "verified" && down > 0.5 && Math.abs(fell.movedM - down) < 0.4 && under.hit && Math.abs(await low(c) - under.pos[2]) < (fell.tiltDeg < 10 ? 0.06 : 0.3));
         await expect("a thing that is not there is refused by name", /nothing called "piano"/.test(none));

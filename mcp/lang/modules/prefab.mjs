@@ -7,7 +7,7 @@
 // radians ATTACH_ENTITY_TO_ENTITY wants, once, beside the native call (addon/src/engine/tasks_blips_cam.cpp).
 
 import { onOff } from '../onoff.mjs';
-import { TURNS } from '../attitude.mjs';
+import { TURNS, attitude } from '../attitude.mjs';
 const UNITS = 'offset: metres; rot: DEGREES [pitch about X, roll about Y, yaw about Z], applied in the game\'s rotation order 2; both in the parent\'s own frame (the bone\'s when a bone is given): +X right, +Y forward, +Z up';
 
 export const api = [
@@ -405,7 +405,7 @@ export function install(ctx) {
     }
     async clone(at, { heading, name, ...way } = {}) {
       const odd = Object.keys(way).filter(k => !TURNS.includes(k)); if (odd.length) throw new GtaError(`${this.name}.clone: unknown option ${odd.join(', ')}. It takes name, ${TURNS.join(', ')}.`);
-      const tilt = ctx.turning.read({ ...(heading !== undefined ? { heading } : {}), ...way }, 'Assembly.clone'); heading = tilt?.heading ?? heading;
+      const tilt = attitude({ ...(heading !== undefined ? { heading } : {}), ...way }, 'Assembly.clone', GtaError); heading = tilt?.heading ?? heading;
       const v = await ask('assembly.clone', { assembly: this.id, ...(at !== undefined ? { at: await point(at) } : {}), ...(heading !== undefined ? { heading } : {}), ...(name ? { name } : {}) },
         { timeout: 20000 + 1500 * Object.keys(this.parts).length });
       const a = new Assembly(v); if (tilt) await ctx.turning.made(a.root, tilt, 'Assembly.clone', log);
@@ -459,7 +459,7 @@ export function install(ctx) {
       const known = ['root', 'parts', 'at', 'name', 'shows', ...TURNS];
       const unknown = Object.keys(spec).filter(k => !known.includes(k));
       if (unknown.length) throw new GtaError(`prefab.build has no field ${unknown.map(k => `"${k}"`).join(', ')}. It takes: ${known.join(', ')}.`);
-      const tilt = ctx.turning.read(spec, 'prefab.build'); if (tilt?.heading !== undefined) spec = { ...spec, heading: tilt.heading };
+      const tilt = attitude(spec, 'prefab.build', GtaError); if (tilt?.heading !== undefined) spec = { ...spec, heading: tilt.heading };
       // Everything is resolved and checked here, before the addon spawns anything.
       const count = { n: 0, notes: [] };
       const parts = await expand(spec.parts, 'parts', new Set(), count);
