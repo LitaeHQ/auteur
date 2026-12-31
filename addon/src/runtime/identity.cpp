@@ -190,7 +190,7 @@ Json opEntityAround(const Json& req, int, uint64_t, std::string& err) {
     Ent me{};
     Vec3 origin{};
     if (!callEnt(nat::kPlayerPedId, nullptr, 0, &me) || !readPos(me, origin)) { err = "there is no player"; return {}; }
-    const float radius = float(std::max(1.0, std::min(150.0, req.num("radius", 40))));
+    const float radius = float(std::max(0.0, std::min(150.0, req.num("radius", 40))));
     const size_t most = size_t(std::max(1.0, std::min(256.0, req.num("limit", 200))));
     Json list = Json::array();
     std::vector<Ent> seen;
@@ -221,9 +221,19 @@ Json opEntityAround(const Json& req, int, uint64_t, std::string& err) {
         if (!v.alive || v.owner != "auteur") return;
         if (++made <= most) add(v.ent, &v, v.kind == "vehicle");
     });
+    // The strangers of an earlier answer, wherever they are by now.
+    if (const Json* list = req.get("entities"); list && list->isArr()) for (const Json& item : list->a) {
+        Json one = Json::object().set("entity", item);
+        Ent e{};
+        std::string gone;
+        bool ped = false, vehicle = false;
+        const bool there = seen.size() < 400 && parseReqEnt(one, "entity", e, gone);
+        const uint64_t a2[2] = {e.a, e.b};
+        if (there && callBool(nat::kIsEntityAPed, a2, 2, &ped) && callBool(nat::kIsEntityAVehicle, a2, 2, &vehicle) && (ped || vehicle)) add(e, nullptr, vehicle);
+    }
     std::vector<Ent> around;
     Json stats = Json::object();
-    for (int k = 0; k < 2; ++k) {
+    for (int k = 0; k < 2 && radius > 0; ++k) {
         around.clear();
         if (collectPoolEntities(k == 0, k == 1, false, origin, radius, 32, around, stats)) for (Ent e : around) add(e, nullptr, k == 1);
     }
@@ -236,7 +246,7 @@ const OpModule kIdentity{"engine.identity", always, {
     {"entity.tag", opEntityTag, "entity; add: tag | [tags]; remove: tag | [tags]", "ledger readback", false},
     {"entity.find", opEntityFind, "name; tag | tags; kind; model; owner (default: created by Auteur or named by a script); near; within (m); sort; limit",
      "each hit confirmed to exist; says how many matched and whether the list was cut", false},
-    {"entity.around", opEntityAround, "radius (m, 40) round the player for what Auteur did not make; limit (200) of what it made",
+    {"entity.around", opEntityAround, "radius (m, 40; 0: nobody) round the player for what Auteur did not make; entities: [handles] of others to read too; limit (200) of what it made",
      "position, speed, health and vehicle of each, read from the game", false},
 }};
 

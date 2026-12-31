@@ -481,7 +481,7 @@ The unit is one option of one call. 472 calls can change something in the game o
 | `prefab.build` | the call, `root`, `parts`, `at`, `heading`, `name`, `shows` | makes a thing of several | the call, `root`, `parts`, `at`, `name`: live_proofs: game: parts of an assembly are changed, hidden and cloned, each read back alone; `heading`: prefab: game: the player sits at the wheel of the hidden root before, during and after a drive |
 | `Vehicle.popTyres` | the call | each wheel is read back | handy: all four tyres go flat, and repair makes them whole |
 | `spawn.onStreet` | the call, `count`, `way`, `aheadM`, `of`, `gapM` | makes vehicles, and where each stands and how it is turned is read back | street_cars: a road block closes the street from kerb to kerb |
-| `Vehicle.flip` | the call | how it lies is read from its own axes after it came to rest | street_cars: a car is laid on its roof and back on its wheels, twice |
+| `Entity.turn` | the call | how it is turned is read back from its rotation, and once a loose thing lies still | turn: game: a car is laid on its roof and back on its wheels, twice, and one tilted a little falls back |
 | `Ped.sitOn` | the call | where the hips are is read back from the bones | handy: four people sit on four chairs round a table, and one gets up |
 | `me.putAway` | the call | the hand and what shows on the body are read back | handy: a pistol is put away out of sight, then given up |
 | `Ped.putAway` | the call, `hide` | the hand and what shows on the body are read back | handy: a pistol is put away out of sight, then given up |
@@ -1038,7 +1038,7 @@ Worked out from the code: what a call that changes something sets with, what it 
 | `story.retry` | `story.act`, `story.nodes`, `story.status` | `_GET_INSTANCE_ITEMS`, `_GET_INSTANCE_GUID`, `_GET_INSTANCE_ITEM_STATUS`, `_GET_SCRIPT_THREAD_GUID` and 4 more | verified when it reads as asked |
 | `story.restart` | `story.act`, `story.nodes`, `story.status` | `_GET_INSTANCE_ITEMS`, `_GET_INSTANCE_GUID`, `_GET_INSTANCE_ITEM_STATUS`, `_GET_SCRIPT_THREAD_GUID` and 4 more | verified when it reads as asked |
 | `story.jump` | `_CAM_SET_GAMEPLAY_RELATIVE_HEADING_AND_PITCH`, `SET_ENTITY_HEADING`, `FREEZE_ENTITY_POSITION`, `SET_ENTITY_VELOCITY` and 2 more | `GET_ENTITY_COORDS`, `_GET_STATE_FLAGS_OF_CONTENT_LOCATION`, `_GET_TRANSFORM_POSITION_FROM_GUID`, `_GET_IS_UNLOCKED_FOR_GUID` and 7 more | verified when it reads as asked |
-| `Vehicle.flip` | `FREEZE_ENTITY_POSITION`, `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION`, `SET_ENTITY_VELOCITY` and 2 more |  | verified when it reads as asked |
+| `Entity.turn` | `FREEZE_ENTITY_POSITION`, `SET_ENTITY_COORDS_NO_OFFSET`, `SET_ENTITY_ROTATION`, `SET_ENTITY_VELOCITY` and 2 more |  | verified when it reads as asked |
 | `place.on` | `ACTIVATE_PHYSICS` |  | verified when it reads as asked |
 | `place.settle` | `ACTIVATE_PHYSICS` |  | verified when it reads as asked |
 | `timeline.start` | `_SET_WEATHER_TYPE_FROZEN`, `CLEAR_PLAYER_WANTED_LEVEL`, `CLEAR_OVERRIDE_WEATHER`, `CLEAR_WEATHER_TYPE_PERSIST` and 3 more | `GET_PREV_WEATHER_TYPE_HASH_NAME`, `GET_NEXT_WEATHER_TYPE_HASH_NAME`, `GET_PLAYER_WANTED_LEVEL`, `GET_ENTITY_COORDS` and 3 more | verified when it reads as asked |

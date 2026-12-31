@@ -4,6 +4,7 @@
 // (mcp/knowledge/effects.mjs). They are pictures in the air: nothing burns, breaks or is hurt. For what does, there is
 // world.fire and world.explode.
 import { effectOf, effects, findEffects, EFFECT_WORDS } from '../../knowledge/effects.mjs';
+import { nearestOf } from '../options.mjs';
 import { joaat } from '../../natives.mjs';
 import { oneOrAll, noLostOptions } from '../given.mjs';
 import { parseColour } from './materials.mjs';
@@ -29,7 +30,7 @@ export function install(ctx) {
     const e = effectOf(effect);
     if (!e) {
       const near = findEffects(effect, { max: 3 }).map(x => x.name);
-      throw new GtaError(`fx.play: no effect fits "${effect}". ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/data/extract-assets.mjs effects.'}`);
+      throw new GtaError(`fx.play: no effect fits "${effect}".${nearestOf(effect, WORDS)} ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/data/extract-assets.mjs effects.'}`);
     }
     noLostOptions(arguments[1], ['at', 'on'], 'fx.play', GtaError);
     if (on === undefined && (bone !== undefined || offset !== undefined)) throw new GtaError(`fx.play: ${bone !== undefined ? 'bone' : 'offset'} goes with on: the entity it belongs to.`);

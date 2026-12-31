@@ -14,6 +14,8 @@ const here = fileURLToPath(import.meta.url), root = path.join(path.dirname(here)
 const argv = process.argv.slice(2), value = (n, or) => { const i = argv.indexOf('--' + n); return i < 0 ? or : argv.splice(i, 2)[1]; };
 // What the game itself refuses, or answers with a word of its own, and the simulator takes: a check in the game shows it.
 const IN_GAME = /^(?:Ped|Group|me)\.(?:walkStyle|mood)$|^world\.lookValue$|^anim\.layer$/;
+// Described in words of one's own, and the answer names what was taken.
+const IN_WORDS = /^(?:spawn\.models|sound\.play)$/, OWN = /^(?:Entity\.tag|game\.routes)$/;
 const NOTHING = 'zzqx nothing';
 // What the caller chooses: a name to give, a text to show, a file to write, a word to search for.
 const FREE = /^(?:timeline|question|name|as|out|save|dir|folder|file|tag|tags|title|text|note|label|query|q|say|words|summary|sentence|description|location|start|setup|key|goal|choices|goalOrName|exe|path|token|picture|lines|spec|e|label|valueOrFn|preferences|version|crashLog|files|value)$/;
@@ -25,6 +27,8 @@ if (argv[0] === '--worker') {
   for (const f of ['auteur-sim.exe', 'ViceHook.dll', 'Auteur.asi']) fs.copyFileSync(path.join(base, f), path.join(dir, f));
   registerHooks({ load(u, context, next) {
     const r = next(u, context);
+    // What a call says in the script's log counts as said.
+    if (u.endsWith('/mcp/lang/engine.mjs')) return { ...r, source: String(r.source).replace('const log = (...values) => {', 'const log = (...values) => { globalThis.heardNames?.(values.join(" "));') };
     if (!u.endsWith('/mcp/lang/accepts.mjs')) return r;
     return { ...r, source: String(r.source).replace('export function judged(', 'function judging(') + '\nexport const judged = (...a) => globalThis.tryNames(accept, takenBy, isCore, judging, ...a);\n' };
   } });
@@ -35,7 +39,7 @@ if (argv[0] === '--worker') {
   const mayBe = kinds => !kinds || kinds.some(k => k.kind === 'name' || k.kind === 'list' && k.of?.some(o => o.kind === 'name'));
   globalThis.tryNames = (accept, takenBy, isCore, judging, fn, key, args, make, ctx) => {
     const made = judging(fn, key, args, make, ctx);
-    if (!isCore(key) || seen.has(key) || !args.length || /^native\.|^(?:log|sleep|check|expect)$/.test(key)) return made;
+    if (OWN.test(key) || !isCore(key) || seen.has(key) || !args.length || /^native\.|^(?:log|sleep|check|expect)$/.test(key)) return made;
     seen.add(key);
     const spots = [], taken = takenBy(key, fn).args;
     taken.forEach((t, i) => {
@@ -45,12 +49,13 @@ if (argv[0] === '--worker') {
       if (t.object && (plain(a) || a === undefined && i <= args.length)) for (const [n, kinds] of t.object.fields) if (!FREE.test(n) && mayBe(kinds)) spots.push([[i, n], typeof a?.[n] === 'string' ? a[n] : undefined]);
     });
     const one = async (at, wrong, right) => {
-      const notes = [], row = { key, at: at.filter(p => typeof p === 'string').join('.') || `argument ${at[0] + 1}`, wrong, right };
+      const notes = []; globalThis.heardNames = t => notes.push(t);
+      const row = { key, at: at.filter(p => typeof p === 'string').join('.') || `argument ${at[0] + 1}`, wrong, right };
       try {
         const given = accept(fn, key, put(args, at, wrong), { ...ctx, note: t => notes.push(t) });
-        const r = await Promise.race([Promise.resolve(judging(fn, key, given, make, ctx)), new Promise((_, no) => setTimeout(no, 6000, Error('it did not end in 6 s')))]), said = text(r) + notes.join(' ');
-        rows.push({ ...row, got: /"(?:state|result)":"(?:failed|refused|partial|unsupported|invalid|unknown|blocked|not[ _-]\w+)|"(?:ok|supported|found|available|ofThisKit)":false|"(?:reason|why|note)":"/.test(said) || said.includes(wrong.slice(0, 8)) && /no |not |unknown/i.test(said) || notes.length ? 'told' : IN_GAME.test(key) ? 'only the game knows' : /^(?:\[\]|null|nothing|false|0|\{\})$/.test(said) ? 'nothing found' : 'taken', said: said.slice(0, 260) });
-      } catch (e) { const said = String(e?.message ?? e); rows.push({ ...row, got: /did not end in/.test(said) ? 'taken' : e instanceof TypeError || e instanceof ReferenceError ? 'a raw error' : 'refused', nearest: !!right && wrong !== NOTHING && said.toLowerCase().includes(right.toLowerCase()), said: said.slice(0, 360) }); }
+        const r = await Promise.race([Promise.resolve(judging(fn, key, given, make, ctx)), new Promise((_, no) => setTimeout(, Error('it did not end in 6 s')))]), said = text(r) + notes.join(' ');
+        rows.push({ ...row, got: /"(?:state|result)":"(?:failed|refused|partial|unsupported|invalid|unknown|blocked|not[ _-]\w+)|"(?:ok|supported|found|available|ofThisKit)":false|"(?:reason|why|note)":"/.test(said) || said.includes(wrong.slice(0, 8)) && /no |not |unknown/i.test(said) || notes.length || right && wrong !== NOTHING && said.includes(right) ? 'told' : IN_WORDS.test(key) && wrong !== NOTHING ? 'found by its words' : IN_GAME.test(key) ? 'only the game knows' : /^(?:\[\]|null|nothing|false|0|\{\})$/.test(said) ? 'nothing found' : 'taken', said: said.slice(0, 260) });
+      } catch (e) { const said = String(e?.message ?? e); rows.push({ ...row, got: /did not end in/.test(said) ? notes.length ? 'told' : IN_GAME.test(key) ? 'only the game knows' : 'taken' : e instanceof TypeError || e instanceof ReferenceError ? 'a raw error' : 'refused', nearest: !!right && wrong !== NOTHING && said.toLowerCase().includes(right.toLowerCase()), said: said.slice(0, 360) }); }
     };
     const all = async () => { for (const [at, right] of spots) { await one(at, NOTHING, right); const near = right && typo(right); if (near) await one(at, near, right); } };
     if (!(made instanceof Promise)) { late.push(all()); return made; }

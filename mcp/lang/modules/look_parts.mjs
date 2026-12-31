@@ -41,6 +41,8 @@ export function install({ req, handleOf, GtaError, GameError, E, globals }) {
     if (typeof target === 'string' && !/^0x[0-9a-f]+:0x[0-9a-f]+$/i.test(target)) {
       const rec = await E.resolve('ped', target).catch(() => null);
       model = (rec && (rec.model || rec.id)) || target;
+      // The game answers a name it does not have with whatever stands nearest in its own list, so the files say it first.
+      if (!rec && lookParts() && !looksOf(model)) throw new GtaError(`looks.list: no person is called "${target}".${await E.nearest('ped', target)}`);
       try { r = await req('looks.list', { model }); if (r.ok === false) throw new Error(r.reason || r.state); }
       catch (e) {
         // The files hold the same Looks in the same order, so a closed game is no reason to stop.

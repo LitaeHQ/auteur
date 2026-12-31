@@ -380,7 +380,7 @@ export function install(ctx) {
     for (const l of layerList) if (!LAYERS[l]) throw new GtaError(`vehicle.paint: layer "${layer}" is not one of primary, secondary, third, trim, all.`);
     const direct = asHash(colour);
     const parsed = direct ? null : parseColour(colour);
-    if (!direct && !parsed) throw new GtaError(`vehicle.paint: "${colour}" is not a colour: use a name (${PALETTE.slice(0, 8).join(', ')}...), "#RRGGBB" or [r, g, b], or a catalogue paint "0x...".`);
+    if (!direct && !parsed) throw new GtaError(`vehicle.paint: "${colour}" is not a colour: use a name (${PALETTE.slice(0, 8).join(', ')}...), "#RRGGBB" or [r, g, b], or a catalogue paint "0x...".${nearestOf(colour, Object.keys(CSS))}`);
     const plan = [], warnings = [];
     const paintLayers = layerList.filter(l => l !== 'trim');
     const want = [...new Set(paintLayers.flatMap(l => (LAYERS[l] === S.secondary ? [S.secondary, S.secondaryAlt] : [LAYERS[l]])))];
@@ -458,7 +458,7 @@ export function install(ctx) {
     const what = 'vehicle.paint';
     if (layer !== 'primary') throw new GtaError(`${what}: { exact: true } is for the body paint (layer "primary"), not "${layer}".`);
     const parsed = parseColour(colour);
-    if (!parsed) throw new GtaError(`${what}: "${colour}" is not a colour: use a name, "#RRGGBB" or [r, g, b].`);
+    if (!parsed) throw new GtaError(`${what}: "${colour}" is not a colour: use a name, "#RRGGBB" or [r, g, b].${nearestOf(colour, Object.keys(CSS))}`);
     const [{ lists }, slotsWere] = await Promise.all([paintsIn([S.primary], what), slotsNow(vehicle)]), near = rank(lists[S.primary], parsed.rgb, lists[S.primary].length);
     // The base gives the finish, and its colour tells its coats from the car's other materials: no dark one, as rubber
     // and plastic are dark too.
@@ -548,7 +548,7 @@ export function install(ctx) {
         ranked = neutral.map(o => ({ o, d: Math.abs(o.darkness - dark) * 100 })).sort((x, y) => x.d - y.d);
       } else {
         const p = parseColour(want);
-        if (!p) throw new GtaError(`${what}: "${want}" is not a colour, a darkness 0..1, "N%" (light let through, as the game names its black tints), "limo", "none" or a tint item "0x...".`);
+        if (!p) throw new GtaError(`${what}: "${want}" is not a colour, a darkness 0..1, "N%" (light let through, as the game names its black tints), "limo", "none" or a tint item "0x...".${nearestOf(want, Object.keys(CSS))}`);
         target = { rgb: p.rgb }; path = 'nearest-tint-colour';
         ranked = options.map(o => ({ o, d: deltaE(p.rgb, o.rgb) })).sort((x, y) => x.d - y.d);
       }
@@ -691,7 +691,7 @@ export function install(ctx) {
       garage: {
         async colour(colour, { layer = 'primary', limit = 5 } = {}) {
           const p = parseColour(colour);
-          if (!p) throw new GtaError(`garage.colour: "${colour}" is not a colour (a name, "#RRGGBB" or [r, g, b]).`);
+          if (!p) throw new GtaError(`garage.colour: "${colour}" is not a colour (a name, "#RRGGBB" or [r, g, b]).${nearestOf(colour, Object.keys(CSS))}`);
           const slot = LAYERS[String(layer).toLowerCase()];
           if (!slot) throw new GtaError(`garage.colour: layer is primary, secondary or third, not "${layer}".`);
           const { list } = await nearestPaint(slot, p.rgb, limit);
@@ -723,7 +723,7 @@ export function install(ctx) {
         async setColour(slot, colour) {
           const s = slotOf(slot);
           const p = parseColour(colour);
-          if (!p) throw new GtaError(`vehicle.setColour: "${colour}" is not a colour.`);
+          if (!p) throw new GtaError(`vehicle.setColour: "${colour}" is not a colour.${nearestOf(colour, Object.keys(CSS))}`);
           const c = await chooseByColour(this, s, p.rgb, 'vehicle.setColour');
           const job = s === S.primary ? { slots: await slotsNow(this) } : null;
           const r = await fitBody(this, [{ item: c.item, slot: hx(s) }], 'vehicle.setColour', job), out = { ...r, value: { ...r.value, choice: c } };
@@ -735,7 +735,7 @@ export function install(ctx) {
           const r = await fitParts(this, rim, { slot: S.rims });
           if (colour === undefined) return r;
           const p = parseColour(colour);
-          if (!p) throw new GtaError(`vehicle.wheels: colour "${colour}" is not a colour.`);
+          if (!p) throw new GtaError(`vehicle.wheels: colour "${colour}" is not a colour.${nearestOf(colour, Object.keys(CSS))}`);
           const c = await chooseByColour(this, S.rimColour, p.rgb, 'vehicle.wheels');
           const r2 = await fitRaw(this, [{ item: c.item, slot: hx(S.rimColour) }], 'vehicle.wheels');
           return { ...r, value: { ...r.value, colour: { ...r2.value, choice: c } }, state: r.state === 'verified' && r2.state === 'verified' ? 'verified' : 'partial' };

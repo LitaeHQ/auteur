@@ -3,6 +3,7 @@
 // Every run is a fresh script: no variable survives it. What does survive is in the game (the ledger of the addon:
 // ids, names and tags, kept even across a reload of the plugins) and in `state` (values kept in the data folder
 // for as long as the same game process runs, shared by every client that uses that folder).
+import { nearestOf } from '../options.mjs';
 import { awaitable } from '../awaitable.mjs';
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -117,7 +118,9 @@ export function install(ctx) {
     }
     // An id or a name is looked up in the game: only awaiting it gives the entity.
     const lookup = async () => {
-      const r = await req('entity.resolve', { entity: h }).catch(e => { throw new GtaError(`entity("${h}"): nothing has that id or name (${e.message}). world.find() lists what Auteur created and what scripts named.`); });
+      const r = await req('entity.resolve', { entity: h }).catch(async e => {
+        const all = await req('entity.find', { limit: 200 }).catch(() => null), names = (all?.value?.entities ?? []).flatMap(x => [x.name, x.id]).filter(Boolean);
+        throw new GtaError(`entity("${h}"): nothing has that id or name (${e.message}).${nearestOf(h, names)} world.find() lists what Auteur created and what scripts named.`); });
       if (!r || r.ok === false || !r.value || !r.value.handle) throw new GtaError(`entity("${h}") no longer exists${r && r.reason ? ': ' + r.reason : ''}. world.find() lists what is still there.`);
       const v = r.value;  // the resolve already says what it is: no second question to the game
       const e = v.kind === 'vehicle' ? new Vehicle(v.handle) : v.kind === 'ped' ? new Ped(v.handle) : new Entity(v.handle);

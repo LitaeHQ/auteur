@@ -63,7 +63,7 @@ export const api = [
       'look: a point [x, y, z], somebody, { entity, bone, offset } or "camera": the eyes stay on it, also when it or the head moves; look in the answer says when it is more to the side than eyes turn (the head does not turn). ' +
       'A call adds to what is held; what it does not name stays. rest: what the other channels show: "live" (the game\'s own, blinks and mood too; without a clip), "none" (a blank face; with a clip, so it is the same each time) or "still" (as they were). ped.holdFace("still") freezes the face as it is now. fade: seconds to get there. With nothing it reads the face: channels are the values it is made of.',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); const r = await p.holdFace({ clip: "smile", phase: 0.5, eyelid: 0 }); await p.holdFace(null); return r' },
-  { name: 'Ped.lips', sig: 'ped.lips(file | { seconds, jaw: { 0: 0, 0.5: 1 }, ... }, { at: seconds, speed, loop, sound: file, strength = 1 } = {})', returns: '{ seconds, time, from, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
+  { name: 'Ped.lips', sig: 'ped.lips(file | { seconds, jaw: { 0: 0, 0.5: 1 }, ... }, { at: seconds, speed, loop, sound: object | number, strength = 1 } = {})', returns: '{ seconds, time, from, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
     tags: ['lip sync', 'lipsync', 'lips', 'mouth', 'mouth movement', 'visemes', 'talk to a sound file', 'speak along', 'sing along', 'dub', 'facial performance', 'animate a face', 'mouth at a time'],
     summary: 'A mouth that follows a sound file (what ped.say answers as file: then it is exact to the words; any other WAV: from its sound), or a face of your own over time: per channel { seconds: value }, as anim.load takes them. It runs at once (speed 1), or stands at a time: { at: 1.25 }, which a film sets frame by frame (film.shoot actors: face: { lips: file, at }). sound: what sound.play answered, and the mouth stays with it. Eyes, brows and smile stay the mood\'s. ped.say speaks and moves the lips by itself. ped.lips(null) ends it.',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); const s = await p.say("Is this your car?", { face: false }); return await p.lips(s.file, { at: 0.4 })' },
@@ -173,6 +173,7 @@ export function install({ op, handleOf, GtaError, Entity, Ped, globals, sleep })
     const fail = why => { throw new GtaError('ped.lips: ' + why + '.'); }, entity = await handleOf(ped);
     if (source === null) { const r = await op('face.hold', { entity, curve: null, wait: false }); return { ended: true, state: r.state === 'dispatched' ? 'verified' : r.state }; }
     if (sound && typeof source !== 'string') fail('sound goes with the file that it plays');
+    if (sound !== undefined && !Number.isFinite(Number(sound?.sound ?? sound))) fail(`sound is what sound.play answered, a sound that plays now; it got ${JSON.stringify(sound)}`);
     if (at !== undefined && !(at >= 0)) fail('at is seconds from its start');
     const rows = rowsFrom(source, strength, fail), file = path.join(DIR, `${process.pid}-${++count}.bin`);
     fs.mkdirSync(DIR, { recursive: true });
