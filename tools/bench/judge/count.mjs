@@ -13,7 +13,7 @@
 //
 // Without fresh agents one pair of eyes does all the looking, in three rounds that are closed one after the other. Every
 // picture has a number in a mixed order and neither its scene nor its truth, and a round that is closed takes no answer:
-//   node tools/bench/judge/count.mjs dry [--shard k/n]     builds every scene in the simulator and says only how many ran
+//   node tools/bench/judge/count.mjs dry [--shard k/n | --failed]     builds every scene in the simulator and says only how many ran
 //   node tools/bench/judge/count.mjs ask verdict|after|came   pictures and questions of a round, in eye-<round>/
 //   node tools/bench/judge/count.mjs told verdict|after|came  takes eye-<round>/eye.json: { "<number>": { "1": "yes", ... } }
 // came is last: it shows what was really built, which would give the other answers away.
@@ -56,10 +56,12 @@ await k.view([r, f, up], [r, f, up], fov = 45) puts the camera at the first poin
 await k.near(ped, distance = 1.3) a view of a face;  await k.wear(ped, "red jacket") dresses, repeat for each piece (plain names: hat, cap, sunglasses, jacket, shirt, trousers, dress, shoes), wardrobe.takeOff undresses a piece;  await k.clip(ped, dict, clip) plays an animation in a loop;  await car.paint("red");  await thing.setMaterial({ color: "#C01818" })
 await k.time(hours, minutes);  await k.sky("SUNNY" | "RAIN" | "THUNDER" | "FOG" | "OVERCAST" | "CLEAR")  (it is 13:00 and sunny unless you change it)
 await k.travel([r, f, up], [r, f, up], [r, f, up] or null, seconds) in an act: the camera goes from the first point to the second, looking at the third;  await k.wait(milliseconds)
-Useful of the language: ped.act("dance" | "sit" | "wave" | "cheer" ...), ped.goTo([x, y, z], { wait: false }), ped.pointAt, ped.mood, ped.getIn(car), ped.$.SET_PED_INTO_VEHICLE(car, -1), driver.drive(car, { to: [x, y, z], speedKmh, wait: false }), car.doors({ open: "hood" }), car.lights({ on: true }), spawn.model, entity.setPos, entity.appearance.`;
+Useful of the language: ped.act("dance" | "sit" | "wave" | "cheer" ...), ped.goTo([x, y, z], { wait: false }), ped.pointAt, ped.mood, ped.getIn(car), ped.$.SET_PED_INTO_VEHICLE(car, -1), driver.drive(car, { to: [x, y, z], speedKmh }), car.doors({ open: "hood" }), car.lights({ on: true }), spawn.model, entity.setPos, entity.appearance.`;
 const servers = work => ({ auteur: { command: 'node', args: [path.join(root, 'mcp/server.mjs')], env: { AUTEUR_DATA: path.join(work, 'data'), AUTEUR_PIPE: 'auteur-count-none' } } }), tool = l => l.map(n => `mcp__auteur__${n}`);
 const kitCode = () => { const f = path.resolve(root, 'build/judge/rec/places.json'); return `const PLACES = ${fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '{}'};\n${fs.readFileSync(path.join(root, 'tools/bench/judge/kit.js'), 'utf8')}\nawait world.population({ people: 0, scenarioPeople: 0, traffic: 0, parked: 0, seconds: 1800 }).catch(() => {}); k.fresh.first = true;\n`; };
-const makes = c => `async k => { ${c.make}\n}`, acts = c => c.act ? `async (k, c) => { ${c.act}\n}` : 'null';
+// Whoever wrote the scenes was told that drive takes wait. It never did; today it says so, and a scene would stop there.
+const today = code => code.replace(/(\.drive\([^;]*?),\s*wait: (?:true|false)/g, '$1');
+const makes = c => `async k => { ${today(c.make)}\n}`, acts = c => c.act ? `async (k, c) => { ${today(c.act)}\n}` : 'null';
 const place = s => /\b(bar)\b/i.test(s) ? 'bar' : s;
 let busy = 0; const line = []; const turn = async f => { if (busy >= 6) await new Promise(ok => line.push(ok)); else busy++; try { return await f(); } finally { if (line.length) line.shift()(); else busy--; } };
 // Runs one script in the simulator or the game without holding up the others.
@@ -91,11 +93,11 @@ function frozen() {
   if (!was) write('frozen.json', { judge: now, at: new Date().toISOString() }); return now;
 }
 async function dry() {
-  const [i, n] = String(arg('shard', '1/1')).split('/').map(Number), code = read('code.json', {}), list = Object.keys(code).filter((_, q) => q % n === i - 1), bad = [];
-  const one = async id => { const c = code[id], x = await run(`${kitCode()}await k.tidy(); await k.go(${JSON.stringify(place(c.place))}); await k.fresh(); const c = await (${makes(c)})(k); if (!c || !Object.keys(c).length) throw Error("make returned nothing"); await (${acts(c)})?.(k, c); await k.tidy(); return { ran: true };`, 75, 'tools/sim-run.mjs', `dry-${id}`); if (!x.r?.ran) bad.push([id, x.out.split('\n').find(l => /ERROR|SyntaxError/.test(l)) || 'no answer']); };
+  const [i, n] = String(arg('shard', '1/1')).split('/').map(Number), code = read('code.json', {}), failed = process.argv.includes('--failed') && fs.readdirSync(F('.')).filter(f => /^dry-\d+\.json$/.test(f)).flatMap(f => read(f, []).map(([id]) => id)), list = failed || Object.keys(code).filter((_, q) => q % n === i - 1), bad = [];
+  const one = async id => { const c = code[id], x = await run(`${kitCode()}await k.tidy(); await k.go(${JSON.stringify(place(c.place))}); await k.fresh(); const c = await (${makes(c)})(k); if (!c || !Object.keys(c).length) throw Error("make returned nothing"); await (${acts(c)})?.(k, c); await k.tidy(); return { ran: true };`, failed ? 150 : 75, 'tools/sim-run.mjs', `dry-${id}`); if (!x.r?.ran) bad.push([id, x.out.split('\n').find(l => /ERROR|SyntaxError/.test(l)) || 'no answer']); };
   const todo = [...list]; await Promise.all([0, 1].map(async () => { for (let id; (id = todo.shift());) await one(id); }));
   // Why is kept in a file: it tells of the scenes. Only the kind of fault is said here.
-  write(`dry-${i}.json`, bad); console.log(`${list.length - bad.length} of ${list.length} ran in the simulator, ${secs()} s; faults: ${JSON.stringify(bad.reduce((o, [, e]) => { const k = /no option/.test(e) ? 'option' : /is not a function|no call/.test(e) ? 'call' : /SyntaxError/.test(e) ? 'syntax' : /no answer|time/.test(e) ? 'time' : 'other'; o[k] = (o[k] || 0) + 1; return o; }, {}))}`);
+  write(failed ? 'dry-again.json' : `dry-${i}.json`, bad); console.log(`${list.length - bad.length} of ${list.length} ran in the simulator, ${secs()} s; faults: ${JSON.stringify(bad.reduce((o, [, e]) => { const k = /no option/.test(e) ? 'option' : /is not a function|no call/.test(e) ? 'call' : /SyntaxError/.test(e) ? 'syntax' : /no answer|time/.test(e) ? 'time' : 'other'; o[k] = (o[k] || 0) + 1; return o; }, {}))}`);
 }
 
 // One script for each few scenes: what one breaks does not take the others along, and what was made is kept.
