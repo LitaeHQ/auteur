@@ -3,6 +3,7 @@
 // A writer gives the expression whose answer is kept ({ expr, pre, post }, or a text), or null when the step does not hold what
 // the call needs: then the call was not the one that is meant, and the next best is asked.
 import { searchClips } from '../../knowledge/clips_index.mjs';
+import { tiltIn } from '../attitude.mjs';
 import { colourNamed } from '../colour_names.mjs';
 import { colourIn, hourIn, isNew, kmhIn, metresIn, moneyIn, numberOf, secondsIn, skyIn, spokenIn, thingsIn } from './read.mjs';
 
@@ -36,6 +37,8 @@ const wear = s => {
   const m = /\b(?:wear(?:s|ing)?|put(?:s|ting)? on|dress(?:es|ed)?(?: (?:me|him|her|them|\w+))?(?: up)?(?: in| as| like)?|chang(?:e|es)(?: (?:me|him|her))? into|in|with|give(?:s)? (?:me|him|her|them|lucia|jason)|put (?:me|him|her|them|lucia|jason) in|get (?:me|him|her) (?:in)?(?:to)?)\b (?:on )?(.+)$/.exec(s.step.replace(/\bput (?!on|me|him|her|them)(.+) on (?:me|him|her|them|myself|jason|lucia|the \w+)$/, 'wear $1')) ?? /^(?:then )?(an? (?:\w+ ){0,3}(?:jacket|coat|hat|cap|shirt|dress|suit|pair of \w+))()$/.exec(s.step.trim())?.toSpliced(0, 1, '');
   return m?.[1].replace(/ (?:who|that|which|walks?|walking|comes?|coming|stands?|standing|sits?|sitting|danc\w+|wav\w+)\b.*$/, '').replace(/ (?:for (?:me|tonight|the|this).*|tonight|please|too|instead|now)$/, '').split(/,? (?:and|with) |, /).map(x => x.replace(/^(?:an?|some|the|my|his|her|something|anything|all) /, '').trim()).filter(Boolean) ?? null;
 };
+// A step that says how something is to be turned, in words no other call is asked with.
+export const TURNED = /\bupside down\b|\bon (?:its|his|her|their) (?:left |right )?(?:side|nose|roof|tail|wheels)\b|\bflip (?:the|that|this|my|his|her|it)\b(?!.*\boff\b)|\b(?:tilt|bank)(?:s|ed|ing)?\b|\b(?:lean|rotate|tip|roll|pitch|turn) .*\b\d+ ?(?:degrees?|deg|°).*\b(?:left|right|forwards?|back(?:wards?)?|up|down)\b|\blying flat\b.*\bair\b/;
 const NEEDS_BODY = /\b(?:hood|bonnet|roof|wing)\b/;
 
 // The player gets in: at the wheel, or beside whoever has it already.
@@ -65,7 +68,15 @@ export const WRITERS = {
     const line = s.cast.name('line'), list = s.cast.name('cars'); s.cast.say(`const ${line} = await spawn.onStreet(${q(w)}, ${opts({ way: q(across ? 'across' : 'beside'), count: n?.count > 1 ? n.count : across ? null : 2, aheadM: across ? 25 : 12 })}), ${list} = ${line}.vehicles;`);
     const m = s.cast.add({ name: list, list, many: true, made: true, type: 'vehicle', word: n?.word ?? 'car', text: n?.text ?? 'car' });
     return race ? { made: m, expr: `await Promise.all(${list}.map(async c => { const p = await spawn.ped("man", { at: await c.spot({ right: 3 }) }); await c.put(p, "driver"); return await p.drive(c, { to: (await world.spot(${line}.at, { heading: ${line}.heading, ahead: 400 })).pos, speedKmh: 100, style: "fast" }); }))`, lastsS: 8 } : { made: m, expr: line }; },
-  'Vehicle.flip': s => { const m = s.car(); return m && s.each(m, p => `${p}.flip(${q(has(s, /\b(?:wheels|back|upright|right way|right side|over again)\b/) && !has(s, /upside down|on (?:its|the) (?:roof|back|side)/) ? 'wheels' : 'roof')})`); },
+  'Entity.turn': s => {
+    // "Flip my car back on its wheels": back and wheels say how, not what. "That sign", which no list knows, is a thing all the same.
+    const what = s.step.toLowerCase().replace(/\b(?:back|over|upside down|sideways|upright|flat|(?:on|onto) (?:its|the|his|her|their) (?:left |right )?\w+|(?:nose|face|front) ?(?:up|down)|in the air|by \d+|\d+ ?(?:degrees?|deg|°).*)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+    const n = thingsIn(what).find(x => ['vehicle', 'thing', 'person', 'animal', 'people'].includes(x.type) && !x.prep), noun = !n && /^(?:please |then |and )*(?:tilt|lean|flip|turn|lay|put|stand|tip|rotate|roll) (the|that|this|my|an?) (?:\w+ )?(\w+)$/.exec(what);
+    const m = (n ? s.cast.get(n) : noun ? s.cast.get({ word: noun[2], text: noun[2], type: 'thing', det: noun[1], count: 1, many: false }) : null) ?? s.car(true) ?? s.who(); if (!m || m.me) return null;
+    // "My car lies on its side" tells what is wrong with it: it is to stand again.
+    const t = /\b(?:is|lies|landed|ended up)\b/.test(s.step) && n?.det === 'my' ? { pitch: 0, roll: 0 } : tiltIn(s.step, { alive: ['person', 'animal', 'people'].includes(m.type), vehicle: m.type === 'vehicle' }); if (!t) return null;
+    // In the air is where it is put, not only how it is turned.
+    return t.hold && !m.list && has(s, /\bair\b|\bfloat|\bhover/) ? `await ${m.name}.setPos(await me.spot({ ahead: ${m.type === 'vehicle' ? 14 : 6}, up: 3 }), ${opts({ ...t, exact: true })})` : s.each(m, p => `${p}.turn(${opts(t)})`); },
   'Vehicle.plate': s => { const t = s.quote() ?? spokenIn(s.step)?.replace(/[^\w ]/g, '') ?? /\b(?:to|says?|say|saying|reads?|with|called) (?:the (?:text|word|name) )?([a-z0-9]{1,8})(?: on it)?$/.exec(s.step.toLowerCase().trim())?.[1], m = s.car(); return t && m && s.each(m, p => `${p}.plate(${q(String(t).toUpperCase().slice(0, 8))})`); },
   'Ped.sitOn': s => { const seats = s.cast.all.findLast(x => x.type === 'thing' && /chair|stool|bench|sofa|couch|seat/.test(x.word)); if (!seats) return null; let m = s.things.find(x => ['person', 'people'].includes(x.type) && isNew(x) && !x.pronoun); m = m ? s.cast.get(m, { opts: ['hold: true'] }) : s.who(); if (!m) return null;
     return seats.list ? m.list ? `await Promise.all(${m.list}.slice(0, ${seats.list}.length).map((p, i) => p.sitOn(${seats.list}[i])))` : `await ${m.name}.sitOn(${seats.list}[0])` : `await ${m.list ? m.list + '[0]' : m.name}.sitOn(${seats.name})`; },
@@ -263,8 +274,15 @@ export const WRITERS = {
   'hud.mark': s => { const m = s.object(), to = m ? (m.list ? `${m.list}[0]` : m.name) : place(s); return to && to !== 'me' && `await hud.mark(${to})`; },
   'radio.now': s => { if (has(s, /\b(?:off|no|stop|silent|mute)\b/)) return `await radio.volume(0, ${s.car().name})`; const k = /\b(rap|hip ?hop|rock|country|jazz|classical|pop|electronic|dance|reggae|latin|metal|soul|funk|news|talk)\b/.exec(s.step)?.[1]; return { pre: s.memo.seated ? [] : [`if (!(await me.vehicle())) await me.enter(${s.car().name});`], expr: `await radio.tune(${q(k ?? 'rock')})`, ...(k ? {} : { choice: 'which music: radio.stations() lists the stations with what they play' }) }; },
   'radio.volume': s => `await radio.volume(${has(s, /\b(?:down|quiet|low)/) ? 20 : has(s, /\b(?:off|mute|silent)/) ? 0 : 100}, ${s.car().name})`,
+  // A song is a file of the user's; any other noise the game has itself, by the words it was asked for with.
+  'sound.play': s => {
+    const m = /\b(?:sounds?|noise) (?:of|like) (.+)$/.exec(s.step) ?? /\bplay (.+?)(?: (?:sound|noise)s?)?$/.exec(s.step), what = m?.[1].replace(/\s+(?:on|at|near|next to|beside|by|from|behind|in) (?:the|a|an|my|his|her|me|it|them)\b.*$/, '').replace(/^(?:the|an?|some) /, '').trim();
+    if (!what || has(s, /\b(?:music|song|mp3|wav|file|track|tune)\b/)) return { expr: 'await sound.play("C:/Windows/Media/tada.wav")', choice: 'the sound: put the path of a file of the user\'s there' };
+    // What it sounds from comes last: the truck in "the beep of a truck" is no truck to put it on.
+    const last = s.things.at(-1), on = !/\b(?:on|from) (?:it|him|her|the|my)\b/.test(s.step) || !last ? null : /\b(?:on|from) it\b/.test(s.step) ? s.cast.last.it : ['vehicle', 'person', 'animal'].includes(last.type) ? s.cast.get(last) : null;
+    return { expr: `await sound.play(${q(what)}${on && !on.list && on.name ? `, { on: ${on.name}, range: 40 }` : ''})`, choice: 'the sound: sound.find(words) lists what the game has' };
+  },
   'file.read': s => ({ expr: `await file.read("C:/work/data.${/\bcsv|spreadsheet|table\b/i.test(s.step) ? 'csv' : /\bnpy|numpy\b/i.test(s.step) ? 'npy' : /\btext\b/i.test(s.step) ? 'txt' : 'json'}")`, choice: 'the data: put the path of the user\'s file there; what is done with it comes after' }),
-  'sound.play': s => ({ expr: 'await sound.play("C:/Windows/Media/tada.wav")', choice: 'the sound: put the path of a file of the user\'s there' }),
 };
 // The colour as Vehicle.paint knows it: "matte purple" is purple.
 const paintOf = t => { const c = colourIn(t); if (!c) return null; for (const k of [c, c.replace(/^\S+ /, ''), c.split(' ')[0]]) if (colourNamed(k)) return k; return null; };
