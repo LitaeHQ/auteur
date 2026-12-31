@@ -124,6 +124,7 @@ struct AsyncOp {
     std::string target;
     int connId = -1;
     uint64_t connGen = 0;
+    std::string script;             // whose script asked (borrowed.h): what it takes from the game in a later frame is that one's
     std::string state = "running";  // running, verified, partial, failed, cancelled, timed_out
     double startedMs = 0;
     double updatedMs = 0;
@@ -311,6 +312,7 @@ Json opProtagonistSwitch(const Json& req, int connId, uint64_t connGen, std::str
 bool cameraAvailable(std::string* why = nullptr);
 bool blipsAvailable(std::string* why = nullptr);
 void cameraForceReleaseAll();
+bool cameraDirected();  // a camera of cam.* is on the screen or held
 void cameraReleaseForConn(int connId, uint64_t connGen);
 void groupsClearAll();
 Json opPedHold(const Json& req, std::string& err);

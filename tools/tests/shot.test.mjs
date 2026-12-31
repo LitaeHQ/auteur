@@ -117,7 +117,7 @@ test('words find a gesture of the game', () => {
 });
 
 // An addon that plays every frame as asked (missed: how many it was too slow for), and a helper that writes what it is told of.
-function stand(dir, { missed = 0 } = {}) {
+function stand(dir, { missed = 0, noClip = false } = {}) {
   const sent = [], made = [];
   let start = null, frames = [], gone = false, helperDir;
   class Entity { constructor(handle) { this.handle = handle; } async freeze() {} async setPos(p) { sent.push(['setPos', p]); } async setHeading() {} async pos() { return [0, 0, 0]; } }
@@ -136,8 +136,8 @@ function stand(dir, { missed = 0 } = {}) {
       frames: frames.slice(p.since).map(f => ({ frame: f.n, at: f.n / start.fps, confirmed: true, cam: f.cam, where: start.who.map(() => [0, 0, 1, 0]), seen: [] })) });
   };
   const cap = { built: () => true, stamp: () => 'now', outPath: n => path.join(dir, n), call: async (cmd, p) => { if (cmd === 'filmStart') { helperDir = p.dir; return { film: 1 }; } if (cmd === 'filmVideo') { made.push(p); return { path: p.out }; } return {}; } };
-  const capture = { start: async p => { sent.push(['capture.start', p]); return { clip: 1, path: p.out, startClockMs: 5600 }; }, stop: async () => ({ path: path.join('live', 'film.mp4'), sound: { present: true }, frames: {} }) };
-  const { globals } = install({ s: { h: { pid: 1 }, images: [], deadline: 1e6 }, E: { natives: {}, bridge: { clock: () => 0, request: async () => {} } }, req, calls: async () => [], call1: async () => 1, GtaError: Error, Ped, Vehicle, Entity, handleOf: async e => e.handle, sleep: async () => {}, log: () => {}, globals: { capture, world: {}, anim: {} } }, cap);
+  const capture = { start: async p => { sent.push(['capture.start', p]); if (noClip) throw new Error('no recording'); return { clip: 1, path: p.out, startClockMs: 5600 }; }, stop: async () => ({ path: path.join('live', 'film.mp4'), sound: { present: true }, frames: {} }) };
+  const { globals } = install({ s: { h: { pid: 1 }, images: [], deadline: 1e6 }, E: { natives: {}, bridge: { clock: () => 0, request: async (op, p) => { sent.push([op, p]); return op === 'film.stop' ? { ok: true, value: { state: 'restoring' } } : { ok: true, value: { state: sent.filter(q => q[0] === 'film.status').length > 3 ? 'stopped' : 'restoring' } }; } } }, req, calls: async () => [], call1: async () => 1, GtaError: Error, Ped, Vehicle, Entity, handleOf: async e => e.handle, sleep: async () => {}, log: () => {}, globals: { capture, world: {}, anim: {} } }, cap);
   return { film: globals.film, sent, made, crate: new Entity('5:1') };
 }
 const within = async f => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shot-')); try { await f(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); } };
@@ -168,6 +168,15 @@ test('a game too slow for live is filmed frame by frame too, unless live was ask
   const asked = await on.film.take(shot, { way: 'live', out: path.join(dir, 'b') });
   assert.equal(asked.way, 'live');
   assert.match(asked.problems.join(), /slower than the film/);
+}));
+
+test('a live take whose recording does not begin is stopped, and the scene is back before anything else is asked', () => within(async dir => {
+  const on = stand(dir, { noClip: true });
+  await assert.rejects(on.film.take(song(on.crate), { way: 'live', out: path.join(dir, 'a') }), /no recording/);
+  const ops = on.sent.map(([op]) => op), at = ops.indexOf('film.stop');
+  assert.ok(at > ops.indexOf('capture.start'));
+  assert.ok(!ops.includes('film.go'));
+  assert.ok(ops.slice(at).filter(op => op === 'film.status').length >= 2, ops.join());
 }));
 
 test('a car goes straight to what lies ahead of it, by the road to anything else, and as fast as by asks', () => {
