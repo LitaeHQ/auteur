@@ -19,13 +19,13 @@ const LOOK = [
 const WHOLE = /^(?:story|mission|scene|routines|recovery|intent|native|scripts|mem|hooks|ext)\b|^game\.(?:restore|every|when|stopJob|adapt)|^me\.(?:become|switchTo|press)$/;
 // Which calls are there to change what. A call on the player themselves (me.x) may move them; the rest is by name.
 const ASKED = {
-  seat: /^me\.(?:enter|leave|getIn|getOut|fly|drive)$|^journey|\bput$|^prefab\.car$/,
+  seat: /^me\.(?:goto|enter|leave|getIn|getOut|fly|drive)$|^journey|\bput$|^prefab\.car$/,
   place: /^me\.|^journey|^world\.(?:explode|water)|\bpush$|\bput$|\b(?:setPos|move|drive|fly|race|throw|carry|pedals)$/,
   health: /^me\.(?:heal|setHealth)$/,
   seen: /^me\.(?:appearance|hide|show)|\bappearance$/,
   frozen: /\b(?:freeze|hold|release)$/,
   hand: /^me\.(?:give|putAway|equip|shoot|aim|throw|hand)|\b(?:ammo|endless)$/,
-  clock: /^game\.(?:setClock|clock|daySpeed|advance)|^lighting|\blook$/,
+  clock: /^cue\b|^game\.(?:setClock|clock|daySpeed|advance)|^lighting|\blook$/,
   gone: /delete|clear|undo|remove|release|stop|letGo|cleanup|reset|dismiss|\bcut$/i,
 };
 // What the script itself asked for with an option, or by naming the player.

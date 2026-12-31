@@ -34,7 +34,7 @@ means(SIZE, 'seconds radius duration timeout timeoutMs durationMs maxWidth maxMB
 means(COUNT, 'count limit max cols columns officers shots times frames maxChars line variant sheetFrames');
 means(NUMBER, 'heading headingDeg fov height angleDeg startDeg elevationDeg ahead right up scale alpha rate phase speed roll x y levelM waves people scenarioPeople traffic parked since strength amount bob toughness hour percent mass grip speedCap turnCap brakeForce handbrakeForce brakeBias steeringLock tractionBias lowSpeedTractionLoss upshift wheelMass estimatedTopSpeed accuracy_spread recoil_accuracy_max recoil_error_time recoil_recovery_rate');
 means(BOOL, 'freeze loop hold keepPrevious collision visible frozen resetAlpha confirm stayUndressed flat soft held block audio overlay attach dryRun rehearse resume video cut open locked walkable alive human female male explain measure bold italic bindless checkCamera includeRoot instant siren exact storyMode replace liftIfGrounded');
-means(NAME, 'name out save dir file folder id tag kind type model weapon format clip dict owner shader param texture category voice key script method window exe start location crashLog section title style formation soundFrom as sort');
+means(NAME, 'name out save dir file folder id tag kind type model weapon clip dict owner shader param texture category voice key script method window exe start location crashLog section title style soundFrom as sort');
 means(TEXT, 'text query words filter search summary code check example note');
 means(NAMES_LIST, 'names tags has lacks weapons kinds categories models include');
 means(WHERE, 'at pos near around center from to toward facing away behind lookAt');
@@ -43,6 +43,8 @@ means(THINGS, 'peds entities');
 means(COLOUR, 'colour color');
 means([XYZ], 'rot rotRad offset spin');
 means([NAME, NUMBER], 'bone slot hash identityHash moduleHash');
+means([{ kind: 'word', words: ['jpeg', 'png', 'jpg'] }], 'format');
+means([{ kind: 'word', words: ['line', 'grid', 'circle', 'arc'] }], 'formation');
 means([FN, OBJECT], 'fn');
 means(FN, 'act run');
 means([LIST], 'actors cues tracks members');
@@ -141,7 +143,7 @@ function one(name, rest) {
   if (said[0] === '=') {
     const value = said.slice(1).trim(), by = kindsOf(value, name);
     // One word by itself is what it is when left out; which others there are, the call says itself.
-    if (!kinds) kinds = /^"[^"]*"$/.test(value) ? [NAME] : /^\{\s*\}$/.test(value) ? [OBJECT] : by;
+    if (!kinds) kinds = /^"[^"]*"$/.test(value) ? (meant(name)?.some(k => k.kind === 'word') ? meant(name) : [NAME]) : /^\{\s*\}$/.test(value) ? [OBJECT] : by;
     // What the name means everywhere says more (0 or more, a name as well), as long as this value is of that kind.
     const always = meant(name); if (always && !said.includes('|') && kinds?.every(k => always.some(a => a.kind === k.kind))) kinds = always;
   }

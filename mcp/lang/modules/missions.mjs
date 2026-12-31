@@ -201,6 +201,9 @@ export function install(ctx) {
   const looked = async (data, call) => {
     const { plan, problems } = planMission(data);
     const walked = problems.length ? { paths: [], problems: [], loops: [] } : await rehearse(plan);
+    // A model nobody has would only show when the mission starts.
+    for (const [kind, list] of [['ped', data?.people], ['vehicle', data?.cars]]) for (const [who, x] of Object.entries(list && typeof list === 'object' ? list : {}))
+      if (typeof x?.model === 'string') await E.resolve(kind, x.model).catch(e => problems.push(`${who}: ${e.message}`));
     return { plan, problems: [...problems, ...walked.problems], paths: walked.paths, ...(walked.cut ? { cut: 'there are more ways through it than were walked' } : {}), call };
   };
   const mission = {
