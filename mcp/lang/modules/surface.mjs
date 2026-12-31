@@ -94,7 +94,7 @@ export function install(ctx) {
   }
 
   async function on(child, where, { spot = 'centre', heading, pitch, roll, rot, settle: fall = true, radius = 15 } = {}) {
-    const tilt = ctx.turning.read(Object.fromEntries(Object.entries({ heading, pitch, roll, rot }).filter(([, v]) => v !== undefined)), 'place.on');
+    const turned = ctx.turning.read(Object.fromEntries(Object.entries({ heading, pitch, roll, rot }).filter(([, v]) => v !== undefined)), 'place.on');
     child = entity(await handleOf(child));
     const t = await target(where, child, radius);
     if (t.entity && await handleOf(t.entity) === child.handle) throw new GtaError('place.on: a thing can\'t be put on itself.');
@@ -116,7 +116,7 @@ export function install(ctx) {
     if (!hit.hit) throw new GtaError(`place.on: a probe down onto ${t.what} hit nothing${hit.collisionLoaded === false ? ' (the world there is not loaded)' : ' (it is open there: try another spot)'}.`);
     if (t.entity && (!hit.entity || hit.entity.handle !== await handleOf(t.entity))) throw new GtaError(`place.on: at that spot of ${t.what} the probe met ${hit.entityKind || 'the map'} instead: it is open or covered there. Give spot: [right, forward] in metres.`);
     await child.freeze(true);
-    if (tilt) await ctx.turning.turn(child, { ...tilt, hold: true }, { call: 'place.on' }); else if (heading !== undefined) await child.setHeading(heading);
+    if (turned) await ctx.turning.turn(child, { ...turned, hold: true }, { call: 'place.on' }); else if (heading !== undefined) await child.setHeading(heading);
     const lowest = async () => { const b = await G().spatial.box(child); return { b, low: Math.min(...b.corners.map(c => c[2])) }; };
     const was = await lowest(), at = await child.pos();
     // The box's middle over the spot, its lowest corner on the surface.
@@ -146,10 +146,12 @@ export const checks = [
         const c = await spawn.model("prop_am_roadcone_01a", { at: [p[0] - 2, p[1] + 1, p[2] + 1.5] }); made.push(c); await c.freeze(true);
         const h0 = (await c.pos())[2]; await sleep(700); const held = h0 - (await c.pos())[2];
         const fell = await place.settle(c), down = h0 - (await c.pos())[2], under = await world.raycast([(await c.pos())[0], (await c.pos())[1], await low(c) + 0.2], [(await c.pos())[0], (await c.pos())[1], await low(c) - 1], { ignore: c });
+        const lies = await place.on(c, "the table", { heading: 40, roll: 90 });
         let none = ""; try { await place.on(b, "the piano"); } catch (e) { none = e.message; }
-        log({ beside, on, gap, board: board.entity?.handle === t.handle, aside, held, fell, down, under: under.pos, none });
+        log({ beside, on, gap, board: board.entity?.handle === t.handle, aside, held, fell, down, under: under.pos, none, lies });
         await expect("the bottle was below the top of the table before", beside < -0.2);
         await expect("it stands on the top, over the middle: " + gap.toFixed(3) + " m, " + aside.toFixed(2) + " m aside", on.state === "verified" && /table/.test(on.on.what) && board.hit && board.entity?.handle === t.handle && Math.abs(gap) < 0.03 && aside < 0.4);
+        await expect("a cone laid on its side on the table lies there: " + lies.tiltDeg + " degrees", lies.tiltDeg > 60 && Math.abs(lies.gapM) < 0.1);
         // The box of a cone that lies reaches into the ground past its round side.
         await expect("a held cone stays up, a cone let go falls and lies on what is under it", Math.abs(held) < 0.01 && fell.state === "verified" && down > 0.5 && Math.abs(fell.movedM - down) < 0.4 && under.hit && Math.abs(await low(c) - under.pos[2]) < (fell.tiltDeg < 10 ? 0.06 : 0.3));
         await expect("a thing that is not there is refused by name", /nothing called "piano"/.test(none));

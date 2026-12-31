@@ -60,7 +60,7 @@ export function tiltIn(text, { alive = false, vehicle = false } = {}) {
   if (has(/\b(?:upright|right way|right side up|on (?:its|the|his|her|their) (?:wheels|feet))\b/)) return { pitch: 0, roll: 0 };
   if (by === null) {
     if (has(/\bupside down\b|\bon (?:its|the) roof\b/) || vehicle && has(/\bon (?:its|the) back\b/)) return out({ pitch: 0, roll: 180 }, true);
-    if (has(/\bon (?:its|the|his|her|their) (?:left |right )?side\b|\bsideways\b/)) return out({ pitch: 0, roll: 90 * left }, true);
+    if (has(/\bon (?:its|the|his|her|their) (?:left |right )?side\b|\bsideways\b/)) return out({ pitch: 0, roll: 90 * left }, !vehicle);
     if (has(/\bon (?:its|the|his|her|their) (?:nose|front|face|belly|stomach)\b|\bnose ?down\b|\bface ?down\b/)) return out({ pitch: -90, roll: 0 }, !vehicle);
     if (has(/\bon (?:its|the|his|her|their) (?:tail|rear|back)\b|\bface ?up\b|\blying flat\b|\blies? flat\b/)) return out({ pitch: 90, roll: 0 }, !vehicle);
     if (has(/\bflip\w*\b|\bturn\w*(?: \w+){0,3} over\b|\brolled?\b(?: \w+){0,3} over\b/)) return has(/\bback\b/) ? { pitch: 0, roll: 0 } : out({ pitch: 0, roll: 180 }, true);

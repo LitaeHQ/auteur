@@ -59,7 +59,7 @@ export function install(ctx) {
       if (z !== null) { pos[2] = z - low + gap; grounded = true; }
     }
     const put = () => calls([{ name: 'FREEZE_ENTITY_POSITION', args: [e, false] }, { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [e, pos, false, false, false, -1] }, { name: 'SET_ENTITY_ROTATION', args: [e, rot.map(v => v / DEG), 2, true] },
-      ...(person ? [] : [{ name: 'SET_ENTITY_VELOCITY', args: [e, [0, 0, hold ? 0 : -0.3]] }, { name: 'SET_ENTITY_ANGULAR_VELOCITY', args: [e, [0, 0, 0]] }]), ...(hold ? [{ name: 'FREEZE_ENTITY_POSITION', args: [e, true] }] : [])]);
+      ...(person ? [] : [{ name: 'SET_ENTITY_VELOCITY', args: [e, [0, 0, hold ? 0 : -0.3]] }, { name: 'SET_ENTITY_ANGULAR_VELOCITY', args: [e, [0, 0, 0]] }, ...(hold ? [] : [{ name: 'ACTIVATE_PHYSICS', args: [e] }])]), ...(hold ? [{ name: 'FREEZE_ENTITY_POSITION', args: [e, true] }] : [])]);
     await put();
     let still = true;
     if (hold || person) await sleep(150);

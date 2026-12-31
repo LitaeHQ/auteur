@@ -49,7 +49,7 @@ test('a tilt said in words becomes the angles that are meant', () => {
   const car = { vehicle: true }, man = { alive: true };
   assert.deepEqual(tiltIn('stand the car on its nose', car), { pitch: -90, roll: 0, hold: true });
   assert.deepEqual(tiltIn('flip my car back on its wheels', car), { pitch: 0, roll: 0 });
-  assert.deepEqual(tiltIn('put the car on its left side', car), { pitch: 0, roll: -90 });
+  assert.deepEqual(tiltIn('put the car on its left side', car), { pitch: 0, roll: -90, hold: true });
   assert.deepEqual(tiltIn('put the car on its back', car), { pitch: 0, roll: 180 });
   assert.deepEqual(tiltIn('a man flat on his back', man), { pitch: 90, roll: 0, hold: true });
   assert.deepEqual(tiltIn('lean that sign 15 degrees forward'), { pitch: -15, hold: true });
