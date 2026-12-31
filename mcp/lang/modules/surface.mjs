@@ -2,12 +2,15 @@
 // physics bring it to rest. The surface is what a probe from above really hits, not the top of a model box, and the
 // answer says what the thing rests on after it came to rest.
 export const api = [
-  { name: 'place.on', sig: 'place.on(child, where, { spot = "centre", heading, settle = true, radius = 15 } = {})',
+  { name: 'place.on', sig: 'place.on(child, where, { spot = "centre", heading, pitch, roll, rot, settle = true, radius = 15 } = {})',
     returns: '{ on: { what, model, entity, chosenFrom }, pos, gapM, tiltDeg, settled, movedM, state, reason? }', changes: 'moves the child', required: ['state', 'gapM'],
     tags: ['on the table', 'on top of', 'put on', 'on the roof', 'on the hood', 'on the floor', 'on the ground', 'on the counter', 'surface', 'lay down', 'set down', 'drop on', 'stand on'],
-    summary: 'Put a thing on something, said in words or given as an entity or [x, y, z]: "the table", "the roof of my car", "the hood" (nearest vehicle), "the bench", "the ground" (in front of the player). The nearest object whose model name says that word is taken, among live objects and then the map\'s own furniture; on.chosenFrom says how many there were. The real surface is probed, the thing is set down on it and physics lets it come to rest. spot: "centre" | "near" (the edge near the player) | [right, forward] in metres from the centre. "verified" means it lies still within 5 cm of that surface and has not fallen off.',
+    summary: 'Put a thing on something, said in words or given as an entity or [x, y, z]: "the table", "the roof of my car", "the hood" (nearest vehicle), "the bench", "the ground" (in front of the player). The nearest object whose model name says that word is taken, among live objects and then the map\'s own furniture; on.chosenFrom says how many there were. The real surface is probed, the thing is set down on it and physics lets it come to rest. pitch, roll or rot set it down tilted (entity.turn): with settle: false it stays so, frozen. spot: "centre" | "near" (the edge near the player) | [right, forward] in metres from the centre. "verified" means it lies still within 5 cm of that surface and has not fallen off.',
     example: 'const t = await spawn.model("mint_kitchen_table_01a"); await t.freeze(true); const b = await spawn.model("prop_am_beer_aleusion_bottle_01a"); return await place.on(b, "the table")' },
-  { name: 'place.settle', sig: 'place.settle(entity, { timeoutMs = 6000, freeze = false } = {})', returns: '{ settled, movedM, tiltDeg, restsOn: { kind, entity?, gapM } | null, pos, state, reason? }', changes: 'lets physics move the entity', required: ['state', 'settled'],
+  { name: 'place.settle',
+    knows: [{ name: "dropped things hang", with: ['spawn.vehicle', 'spawn.model', 'Entity.push', 'Entity.gravity'], when: "'fall|'drop vehicle|thing|animal -'rain -'snow -'suspension -sleep -mission; detach thing|vehicle hold|'above|'over|'high|'air|'sky",
+      say: 'What was made or held up in the air can be asleep: it stays hanging there, also after freeze(false). Wake it when it has to fall: place.settle(thing) lets go and waits until it lies, native.call("ACTIVATE_PHYSICS", thing) only wakes it. Then read its height: animals and people do not drop like things.' }],
+    sig: 'place.settle(entity, { timeoutMs = 6000, freeze = false } = {})', returns: '{ settled, movedM, tiltDeg, restsOn: { kind, entity?, gapM } | null, pos, state, reason? }', changes: 'lets physics move the entity', required: ['state', 'settled'],
     tags: ['physics', 'gravity', 'fall', 'drop', 'come to rest', 'let go', 'unfreeze', 'stable', 'settle'],
     summary: 'Let go of a thing and wait until the game\'s physics has brought it to rest: how far it moved, how far it leans, and what it lies on. freeze: true fixes it there afterwards. "partial" when it is still moving after timeoutMs or lies on nothing that was found.',
     example: 'const p = await me.pos(); const cone = await spawn.model("prop_am_roadcone_01a", { at: [p[0] + 2, p[1], p[2] + 1] }); return await place.settle(cone)' },
@@ -93,7 +96,8 @@ export function install(ctx) {
       ...(settled ? touches ? {} : { reason: 'it lies still, but nothing was found right under its middle (it may lean on something)' } : { reason: `still moving after ${timeoutMs} ms` }) };
   }
 
-  async function on(child, where, { spot = 'centre', heading, settle: fall = true, radius = 15 } = {}) {
+  async function on(child, where, { spot = 'centre', heading, pitch, roll, rot, settle: fall = true, radius = 15 } = {}) {
+    const turned = ctx.turning.read(Object.fromEntries(Object.entries({ heading, pitch, roll, rot }).filter(([, v]) => v !== undefined)), 'place.on');
     child = entity(await handleOf(child));
     const t = await target(where, child, radius);
     if (t.entity && await handleOf(t.entity) === child.handle) throw new GtaError('place.on: a thing can\'t be put on itself.');
@@ -115,7 +119,7 @@ export function install(ctx) {
     if (!hit.hit) throw new GtaError(`place.on: a probe down onto ${t.what} hit nothing${hit.collisionLoaded === false ? ' (the world there is not loaded)' : ' (it is open there: try another spot)'}.`);
     if (t.entity && (!hit.entity || hit.entity.handle !== await handleOf(t.entity))) throw new GtaError(`place.on: at that spot of ${t.what} the probe met ${hit.entityKind || 'the map'} instead: it is open or covered there. Give spot: [right, forward] in metres.`);
     await child.freeze(true);
-    if (heading !== undefined) await child.setHeading(heading);
+    if (turned) await ctx.turning.turn(child, { ...turned, hold: true }, { call: 'place.on' }); else if (heading !== undefined) await child.setHeading(heading);
     const lowest = async () => { const b = await G().spatial.box(child); return { b, low: Math.min(...b.corners.map(c => c[2])) }; };
     const was = await lowest(), at = await child.pos();
     // The box's middle over the spot, its lowest corner on the surface.
@@ -124,9 +128,10 @@ export function install(ctx) {
     const now = await lowest(), gap = round(now.low - hit.pos[2], 3), off = Math.hypot(now.b.centre[0] - x, now.b.centre[1] - y);
     const under = await restsOn(child, now.b);
     const same = !t.entity || under?.entity?.handle === await handleOf(t.entity);
-    const good = Math.abs(gap) <= 0.05 && (!fell || fell.settled) && same;
+    // The box of a round thing that lies reaches below its side: what is under its middle says then that it lies there.
+    const lies = gap < -0.05 && tilt(now.b.frame) > 5 && under && under.z < now.b.centre[2], good = (Math.abs(gap) <= 0.05 || lies) && (!fell || fell.settled) && same;
     return { on: { what: t.what, ...(t.entity ? { entity: t.entity } : {}), chosenFrom: t.chosenFrom ?? 1 }, pos: r3(await child.pos()), gapM: gap, tiltDeg: tilt(now.b.frame), settled: fell ? fell.settled : false, movedM: round(off, 3), state: good ? 'verified' : 'partial',
-      ...(good ? {} : { reason: gap < -0.05 ? `it is ${Math.abs(gap)} m below that surface: it fell off or through` : !same ? 'it no longer lies over it' : fell && !fell.settled ? 'it is still moving' : `it is ${gap} m above the surface` }) };
+      ...(good ? {} : { reason: gap < -0.05 && !lies ? `it is ${Math.abs(gap)} m below that surface: it fell off or through` : !same ? 'it no longer lies over it' : fell && !fell.settled ? 'it is still moving' : `it is ${gap} m above the surface` }) };
   }
   return { into: { place: { on, settle } } };
 }
@@ -151,6 +156,8 @@ export const checks = [
         await expect("it stands on the top, over the middle: " + gap.toFixed(3) + " m, " + aside.toFixed(2) + " m aside", on.state === "verified" && /table/.test(on.on.what) && board.hit && board.entity?.handle === t.handle && Math.abs(gap) < 0.03 && aside < 0.4);
         // The box of a cone that lies reaches into the ground past its round side.
         await expect("a held cone stays up, a cone let go falls and lies on what is under it", Math.abs(held) < 0.01 && fell.state === "verified" && down > 0.5 && Math.abs(fell.movedM - down) < 0.4 && under.hit && Math.abs(await low(c) - under.pos[2]) < (fell.tiltDeg < 10 ? 0.06 : 0.3));
+        const lies = await place.on(c, "the table", { heading: 40, roll: 90 });
+        await expect("a cone laid on its side on the table lies there: " + lies.tiltDeg + " degrees", lies.tiltDeg > 60 && lies.state === "verified");
         await expect("a thing that is not there is refused by name", /nothing called "piano"/.test(none));
         return true;
       } finally { for (const e of made) await e.delete(); }` },

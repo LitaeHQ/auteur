@@ -199,7 +199,26 @@ The game's exposure gets used to a view over time, so the camera stands at the f
 hour, before time stops. With `world: "runs"` it goes on getting used to the light by the time of the film; with `world: "held"` no time goes
 by, so it keeps that exposure for the whole take, and `warnings` says so when the hour changes.
 
-Frame generation shows pictures the game never worked out. The take ends with a message then: turn it off.
+Frame generation shows pictures the game never worked out between its own. The take counts how many come to a frame, waits
+until the last picture of the frame it wants and takes that game frame's own, so frame generation may stay on.
+
+## Ready to record
+
+Before every recording (`film.take`, `film.shoot`, `capture.clip`, `start`, `burst`, `sheet`, `sound`, `film.passBy` and `film.walk`) one check reads what could
+spoil it halfway. It takes up to half a second, and changes nothing in the game. Three things can come of it:
+
+| What it finds | What happens |
+| --- | --- |
+| Less than 1 GB of memory free, too little room on the disk for this recording, a folder that cannot be written to | It stops before anybody is moved, and says what to change |
+| Another take that is being filmed, a camera that is held, a screen faded to black, a game that shows no new picture | The same |
+| The window is covered, minimised or on another desktop | It takes the game's own frames instead of Windows' picture of the window |
+| The game works out fewer frames than the film has | `film.take` films frame by frame by itself; a clip, or a take with `way: "live"`, says in `warnings` that pictures come twice |
+| Frame generation | Frame by frame takes the game's own pictures; a clip or a live take says in `warnings` that some are made up |
+| A picture that is not 16:9, or is smaller than 1280 across | `warnings` says so, and the film gets that shape |
+
+HDR, ray reconstruction and motion blur need no change. HDR frames are tone-mapped. Ray reconstruction lets a colour change come
+a few frames later, and a take frame by frame waits until the picture stands still. Frame by frame has no motion blur
+with `world: "held"`, because nothing moves while the picture is taken; a live take has what the player set.
 
 ## What to know
 

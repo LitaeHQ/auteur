@@ -22,6 +22,8 @@ function fixture() {
     GET_ENTITY_COORDS: e => [...world[who(e)].position],
     GET_ENTITY_HEADING: e => world[who(e)].heading,
     SET_ENTITY_COORDS_NO_OFFSET(e, pos) { writes.push(who(e)); world[who(e)].position = [...pos]; },
+    GET_ENTITY_ROTATION: e => [0, 0, world[who(e)].heading],
+    SET_ENTITY_ROTATION(e, rot) { native.SET_ENTITY_HEADING(e, rot[2]); },
     SET_ENTITY_HEADING(e, angle) { writes.push(who(e)); if (!world[who(e)].stuck) world[who(e)].heading = angle; },
     batch: rows => rows.map(([name, ...args]) => native[name](...args)),
   };
