@@ -37,15 +37,6 @@ test('a crash in the log counts although another program has the number now; an 
   log(at - 3600); assert.equal(files.deadProcesses(h).length, 0);
 });
 
-test('a game that ended itself because it stood still is told from one that crashed', () => {
-  const at = Math.floor(Date.parse('2026-12-24T13:00:30') / 1000), still = pid => fs.writeFileSync(path.join(dir, 'Auteur.stall.txt'), `2026-12-24 13:00:20 process ${pid}: no frame of ours for 20.4 s. Memory free: 3.1 GB\n`);
-  const what = () => files.deadProcesses(h, { isRunning: () => false })[0].crash.what;
-  journal([`2026-12-24 13:00:00.000 71 > 1 ${ask}`]); crashed(`unix time ${at}, process 71\n  larp: unhandled exception 0xc0000005\n`);
-  still(71); assert.match(what(), /stood still for 20 s .*Auteur\.stall\.txt/);
-  still(72); assert.doesNotMatch(what(), /stood still/);
-  fs.rmSync(path.join(dir, 'Auteur.stall.txt'));
-});
-
 test('counts from before the rule are taken back once; confirmed crashes stay', () => {
   const file = path.join(dir, 'learned-7.json');
   fs.writeFileSync(file, JSON.stringify({ game_build: '7', ran: { A: 3 }, endings: { 'world.teleport': { ended: 138, crashed: 0 }, 'ped.giveWeapon': { ended: 4, crashed: 1 } } }));

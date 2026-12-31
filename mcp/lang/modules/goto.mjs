@@ -71,10 +71,8 @@ export function install(ctx) {
       const [at, deg, kmh] = await Promise.all([place.pos(), place.heading(), place.speed().catch(() => 0)]), t = deg * Math.PI / 180, name = place.label || place.handle;
       const rides = place instanceof Vehicle || await call1('IS_ENTITY_A_VEHICLE', place).catch(() => false);
       if (arrive === 'aboard' || (arrive === 'auto' && rides && kmh > 5)) return { on: place, target: at, arrivedBy: `on ${name}`, place: name, kind: 'entity' };
-      // Its real front (fronts.mjs), a prop's is seldom its heading; and clear of its body, however long that is.
-      const f = await place.front({ look: false }).catch(() => null), back = arrive === 'behind', a = ((f?.turnDeg ?? 0) * Math.PI) / 180, look = [-Math.sin(t + a), Math.cos(t + a)], b = await globals.spatial.box(place).then(x => [x.min, x.max], () => null), deep = b ? Math.max(...[b[0][0], b[1][0]].flatMap(x => [b[0][1], b[1][1]].map(y => (back ? -1 : 1) * (y * Math.cos(a) - x * Math.sin(a))))) : 0.5;
-      const m = (back ? -1 : 1) * (Math.max(0, deep) + 1.5), side = p => ((p[0] - at[0]) * look[0] + (p[1] - at[1]) * look[1]) * Math.sign(m) > 0, none = back && f && f.front !== 'known' ? (f.front === 'none' ? '; it has no front, so this is only one of its sides' : '; which side is its front is not known, so its heading was taken') : '';
-      return { target: [at[0] + look[0] * m, at[1] + look[1] * m, at[2]], layer: back || arrive === 'auto' || arrive === 'entrance' ? 'nearest' : arrive, ...(back ? { side } : {}), arrivedBy: back ? `behind it${none}` : `${round(m, 1)} m in front of it`, place: name, kind: 'entity' };
+      if (arrive === 'behind') return { target: [at[0] + 4 * Math.sin(t), at[1] - 4 * Math.cos(t), at[2]], layer: 'nearest', arrivedBy: 'behind it', place: name, kind: 'entity' };
+      return { target: [at[0] - 2.5 * Math.sin(t), at[1] + 2.5 * Math.cos(t), at[2]], layer: arrive === 'auto' || arrive === 'entrance' ? 'nearest' : arrive, arrivedBy: '2.5 m in front of it', place: name, kind: 'entity' };
     }
     if (typeof place === 'string') { const sort = await ofSort(place, arrive); if (sort) return sort; }
     const rec = await E.resolve('place', place, { strict: true, kinds: ['place', 'interior', 'area'] });
@@ -329,7 +327,6 @@ export function install(ctx) {
     if (!entity && !s.h?.simulator) {
       if (r.way) r.way = await leads(r.way);
       if (a.door) r.notBehind = !a.behind?.(r.pos) || !!await call1('GET_INTERIOR_FROM_ENTITY', me);
-      if (a.side) r.notBehind = !a.side(r.pos);
       if (a.layer === 'inside') r.outside = !await until(async () => await call1('GET_INTERIOR_FROM_ENTITY', me), { timeout: 600, every: 100 }).catch(() => null);
       if (a.layer === 'under') {
         const above = async () => { const p = await me.pos(); return !!(await op('world.raycast', { from: [p[0], p[1], p[2] + 1.2], to: [p[0], p[1], p[2] + 60], flags: 'map,objects', ignore: await handleOf(me) }, { timeout: 5000 }).catch(() => ({ hit: true }))).hit; };

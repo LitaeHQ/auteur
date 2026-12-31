@@ -42,7 +42,6 @@
 #include "engine/builds/b1794606036.h"
 #include "engine/hudframe.h"
 #include "engine/pause.h"
-#include "engine/stall.h"
 #include "runtime/camera_director.h"
 
 namespace {
@@ -2244,7 +2243,6 @@ void scriptMain() {
     double last = ks::realMs(), lastEnd = last, pausedAt = 0;
     for (;;) {
         ++g_ticks;
-        ks::stallBeat();
         const double real = ks::realMs(), gap = real - last;
         const bool wasPaused = ks::pausedNow(), paused = ks::pauseFrame(clients());
         // Time in which the world stood still counts for nothing here: not for a wait, a job, an operation's deadline or a
