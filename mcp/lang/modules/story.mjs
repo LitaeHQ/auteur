@@ -48,7 +48,7 @@ rob_veh sfh_taxi`.split(/\s+/);
 const joaat = s => { let h = 0; for (const c of Buffer.from(String(s).toLowerCase())) { h = (h + c) >>> 0; h = (h + (h << 10)) >>> 0; h ^= h >>> 6; h >>>= 0; } h = (h + (h << 3)) >>> 0; h ^= h >>> 11; h >>>= 0; return (h + (h << 15)) >>> 0; };
 const hex32 = n => '0x' + (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
 const IDS = new Map(MISSION_IDS.map(id => [hex32(joaat(id)), id]));
-export function install({ op, req, GtaError, E, globals, sleep, Ped }) {
+export function install({ also = () => {}, op, req, GtaError, E, globals, sleep, Ped }) {
   const need = (confirm, what) => { if (!confirm) throw new GtaError(`${what}. Pass { confirm: true } when the user asked for exactly that.`); };
   const poll = async (seconds, look) => { const until = Date.now() + seconds * 1000; for (;;) { const got = await look(); if (got || Date.now() >= until) return got; await sleep(700); } };
   const offer = (m, me) => ({ title: m.title, id: IDS.get(m.name) || null, node: m.node, name: m.name, guid: m.guid, at: m.at, distance: me && m.at ? Math.round(Math.hypot(m.at[0] - me[0], m.at[1] - me[1], m.at[2] - me[2])) : null, unlocked: m.unlocked, waiting: m.waiting });
@@ -137,7 +137,7 @@ export function install({ op, req, GtaError, E, globals, sleep, Ped }) {
     return { action, before: m, ...(at ? { now: at } : {}), node, flags: await flagsOf(m.name, before), changes, ...(action === 'pass' || action === 'skip' ? { saves: await savesNow() } : {}), state: good ? 'verified' : 'partial', ...(good ? {} : { reason: !ends && over && at ? `its script was started again, but at ${action === 'skip' ? 'the same' : 'another'} stage` : !ends ? 'its script was not started again in that time' : over ? 'the mission ended, but the story does not show it' : `the mission had not ${action === 'pass' || action === 'leave' ? 'ended' : 'moved'} in that time (${said.state})` }) };
   };
   // How the save stands after a change: the addon keeps the game from saving a changed story, whoever leaves.
-  const savesNow = async () => { const s = await op('story.status', {}).catch(() => null); return s?.storyChanged ? 'held: the changed story is not in the save, and starting the game again brings the old one back. story.holdSaves(0, { keepStory: true }) keeps the change; until then the game saves nothing else either, unless the player saves in the pause menu' : s?.savesHeld ? 'held by a hold that ends' : s ? 'free: the game saves as usual' : 'unknown: the story could not be read'; };
+  const savesNow = async () => { const s = await op('story.status', {}).catch(() => null); if (s?.storyChanged) also('story', 'the game saves nothing from here on, so that the old story can come back; story.holdSaves(0, { keepStory: true }) lets it save'); return s?.storyChanged ? 'held: the changed story is not in the save, and starting the game again brings the old one back. story.holdSaves(0, { keepStory: true }) keeps the change; until then the game saves nothing else either, unless the player saves in the pause menu' : s?.savesHeld ? 'held by a hold that ends' : s ? 'free: the game saves as usual' : 'unknown: the story could not be read'; };
   const story = {
       async status({ nodes = 0 } = {}) {
         const s = await op('story.status', { nodes });

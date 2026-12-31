@@ -272,6 +272,7 @@ export function install(ctx) {
     Object.assign(r, { load, hook });
     await op('entity.tag', { entity: r.handle, remove: [], add: [`rope.load=${load.handle}`, `rope.hook=${hook.handle}`] });
     const on = await call1('IS_ENTITY_ATTACHED_TO_ENTITY', load, hook), ok = !!on && r.state === 'verified';
+    if (put) ctx.also?.('vehicle.tow', 'the load stood elsewhere and was brought to the hook');
     return { ...out, towing: on ? load : null, rope: r, ...(put ? { moved: true } : {}), state: ok ? 'verified' : 'failed', ...(ok ? {} : { reason: r.reason ?? 'the hook did not take it' }) };
   };
   const tow = async (car, what, { by, lengthM: asked, lift = 0.3 } = {}) => {

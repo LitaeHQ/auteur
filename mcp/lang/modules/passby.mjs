@@ -16,7 +16,7 @@ export const api = [
     example: 'return await film.walk({ seconds: 8, from: "front" })' },
 ];
 
-export function install({ globals, calls, call1, sleep, point, me, GtaError, Entity, Ped, Vehicle, round }) {
+export function install({ also = () => {}, globals, calls, call1, sleep, point, me, GtaError, Entity, Ped, Vehicle, round }) {
   const along = h => { const a = h / RAD; return { f: [-Math.sin(a), Math.cos(a)], r: [Math.cos(a), Math.sin(a)] }; };
   const number = (v, lo, hi, what) => { if (!(typeof v === 'number' && v >= lo && v <= hi)) throw new GtaError(`film.passBy: ${what} is ${lo} to ${hi}.`); return v; };
   const at = (p, d, fwd, side, z) => [p[0] + d.f[0] * fwd + d.r[0] * side, p[1] + d.f[1] * fwd + d.r[1] * side, z];
@@ -81,6 +81,7 @@ export function install({ globals, calls, call1, sleep, point, me, GtaError, Ent
         clip = await film; if (hold) await globals.game.stopJob('passby').catch(() => {});
         if (o.keep !== false) await driver.drive(car, { speedKmh: Math.min(kmh, 60) }).catch(() => {});
       } finally { await cam.stop().catch(() => {}); }
+      if (replaced) also('film.passBy', 'the car and driver of the film before this one were removed');
       const want = Math.abs(line.side) + 3, came = nearest <= want && top > kmh * 0.7 && off < 4, saved = !!clip?.path;
       const out = { path: clip?.path ?? null, ...(clip?.sheet ? { sheet: clip.sheet } : {}), seconds, car, driver, nearestM: round(nearest, 1), topKmh: Math.round(top), offLineM: round(off, 1), side: o.otherSide ? 'across the line, looking back' : 'over their shoulder', on: line.on, headingDeg: Math.round(line.heading),
         state: came && saved ? 'verified' : 'partial', ...(came && saved ? {} : { reason: !saved ? 'the video was not saved' : `it came no nearer than ${round(nearest, 1)} m, at most ${Math.round(top)} km/h, and left its line by ${round(off, 1)} m` }), ...(replaced ? { replaced: 'the car and driver of the film before this one' } : {}) };

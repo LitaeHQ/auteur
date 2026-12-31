@@ -70,7 +70,7 @@ export function install(ctx) {
       if (percent !== undefined) {
         // Without a vest no part of the body can hold any.
         if (percent > 0 && !sum('max')) {
-          const on = await ctx.globals.wardrobe.wear(VEST, { ped: this }).catch(() => null); if (on?.on?.length) wore = VEST;
+          const on = await ctx.globals.wardrobe.wear(VEST, { ped: this }).catch(() => null); if (on?.on?.length) { wore = VEST; ctx.also?.('ped.armour', 'a black vest was put on first: armor sits on one'); }
           for (let i = 0; i < 15 && !sum('max'); i++) { await sleep(100); parts = await read(); }
           // On anybody but the player a vest is cloth until they have a kind of armor.
           if (!sum('max')) { await call1('_SET_PED_ARMOUR_TYPE', this, 1); for (let i = 0; i < 10 && !sum('max'); i++) { await sleep(100); parts = await read(); } }

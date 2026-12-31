@@ -111,6 +111,7 @@ export function install(ctx) {
       ...(v.phases ? { phases: v.phases } : {}),
       ...(v.inventory && v.inventory.removed && v.inventory.removed.length ? { swappedOut: v.inventory.removed.map(h => nameOf(h)), swappedOutKept: (v.inventory.removedStillOwned || []).map(h => nameOf(h)) } : {}), ...(v.equipRequests ? { equipRequests: v.equipRequests } : {}),
     };
+    if (out.swappedOut) ctx.also?.(`${who}.give`, `${out.swappedOut.join(', ')} left the weapon wheel to make room${out.swappedOutKept?.length ? ', and is still owned' : ''}`);
     if (r.verification && r.verification.unconfirmed) out.unconfirmed = r.verification.unconfirmed;
     if (r.warnings && r.warnings.length) out.warnings = r.warnings;
     if (viaItem) out.givenBy = 'ViceHook\'s give, after the game\'s give task added nothing';

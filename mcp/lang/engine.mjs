@@ -9,6 +9,7 @@
 import { thingNamed } from '../knowledge/thing_names.mjs';
 import { strangers, numberFirst, lostPerson, textForOptions } from './options.mjs';
 import { accept } from './accepts.mjs';
+import { Besides, reads } from './besides.mjs';
 import { awaitable } from './awaitable.mjs';
 import { onOff, onlyNumbers } from './onoff.mjs';
 import { oneOrAll, noLostOptions, whose, aName, nameOrOptions } from './given.mjs';
@@ -41,6 +42,8 @@ const AsyncFunction = (async () => {}).constructor;
 const round = (x, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(d)) : x);
 const lower = s => String(s).toLowerCase();
 const deg = rad => round(((rad * RAD) % 360 + 360) % 360, 1);
+// How a thing or a weapon is called in what is told besides (besides.mjs).
+const NAMES = { model: h => files.modelName(modelText(h)) || null, weapon: h => files.weaponList().find(w => w.hash === h)?.name ?? null };
 const modelText = m => (typeof m === 'number' ? '0x' + m.toString(16).toUpperCase() : m);
 
 // fix: what to do instead, as a line that runs, or a function that makes it of the line that failed (mistakes.mjs).
@@ -402,6 +405,7 @@ export class Engine {
       this.#saveLearned(!!error);
     }
     const said = s.h && !s.offline ? files.logSince(s.h, s.logFrom) : [];
+    const also = await s.besides.end();
     // A script that failed part-way may have left things in the world. What it created is in the ledger: said with
     // the error, so the next script can use it or clean it up instead of spawning everything again.
     let left;
@@ -417,7 +421,7 @@ export class Engine {
     const fresh = this.bridge.notices.slice(this.bridge.noticesTold);
     this.bridge.noticesTold = this.bridge.notices.length;
     const notices = fresh.map(n => { const ago = Math.round((Date.now() - n.at) / 1000); return `${ago <= 1 ? 'just now' : ago + ' s ago'}: ${n.text}`; });
-    return { ...(notices.length ? { notices } : {}), ...(left && left.length ? { left } : {}), methods: [...s.methods], invoked: [...s.invoked], ...(s.spent && { spent: Object.fromEntries(s.spent) }), ...(s.took && { took: Object.fromEntries(s.took) }), ok: !error, value: error || value === undefined ? undefined : s.texts?.has(value) ? value : ser(value, 0, whole), ...(!error && s.texts?.has(value) ? { text: true } : {}), error, logs: s.logs, said, images: s.images, checks: s.checks, ms: Date.now() - t0, calls: s.calls, natives: s.nativeCalls,
+    return { ...(notices.length ? { notices } : {}), ...(also.length ? { also } : {}), ...(left && left.length ? { left } : {}), methods: [...s.methods], invoked: [...s.invoked], ...(s.spent && { spent: Object.fromEntries(s.spent) }), ...(s.took && { took: Object.fromEntries(s.took) }), ok: !error, value: error || value === undefined ? undefined : s.texts?.has(value) ? value : ser(value, 0, whole), ...(!error && s.texts?.has(value) ? { text: true } : {}), error, logs: s.logs, said, images: s.images, checks: s.checks, ms: Date.now() - t0, calls: s.calls, natives: s.nativeCalls,
       ...(error ? { trail: trailText(s.trail) } : {}), unconfirmed: unconfirmedOf(s.trail) };
   }
 
@@ -577,6 +581,9 @@ export class Engine {
         throw e;
       } finally { spend(sess, op, sentAt); sess.flying--; }
     };
+
+    // What a call does besides what it was asked: said in one form, at the end of the answer (besides.mjs).
+    const also = (call, text) => s.besides.say(call, text);
 
     // An operation only newer addon builds have. Tried under each name it may be served as; the name that worked is
     // remembered. An addon without it answers "unknown op": said as what it is, with what to use meanwhile.
@@ -1070,7 +1077,7 @@ export class Engine {
               { name: 'SET_ENTITY_COORDS_NO_OFFSET', args: [vehicle, [p[0], p[1], p[2] + 900], false, false, false, -1] },
               { name: 'SET_VEHICLE_FORWARD_SPEED', args: [vehicle, Math.max(speed, 80), false] },
             );
-            lifted = true;
+            lifted = true; also('ped.fly', 'the plane was put 900 m up, where it can fly');
           }
         }
         // The outcome, not the dispatch: apply tasks and wait for motion in one batch request.
@@ -1158,6 +1165,8 @@ export class Engine {
         const { wait: took } = await callsWithUntil(
           steps, [condOf(['GET_PED_IN_VEHICLE_SEAT', this, index], '==', 1, { as: 'same', cells: cellsOf(want) })], { timeout: 1500 });
         if (took.timed_out) throw new GtaError(`Seat ${index} didn't take the ped: the game lists it but nobody can sit there (true of the cabin seats of some aircraft and extra slots of cars). Seats that work show free: true in vehicle.seats() while empty.`);
+        if (moved) also('vehicle.put', `whoever sat in that seat (${moved.ped.handle}) was put ${moved.toSeat === null ? 'out of it: no other seat was free' : `in seat ${moved.toSeat}`}`);
+        if (strangers.length) also('vehicle.put', `${strangers.length > 1 ? `${strangers.length} people` : 'somebody'} in the vehicle became an ally of the player, or they would get out`);
         return { seat: index, ...(moved ? { moved } : {}), ...(strangers.length ? { allied: strangers.length } : {}), state: 'verified' };
       }
       async topSpeed() { return round((await call1('GET_VEHICLE_ESTIMATED_MAX_SPEED', this)) * 3.6, 0); }
@@ -1487,8 +1496,8 @@ export class Engine {
         if (r.value.onGround === false && !(r.warnings || []).some(w => /not loaded, so it hangs/.test(w))) await call1('SET_VEHICLE_FORWARD_SPEED', v, 1, false).catch(() => {});
         // Where it ended up when that is not simply "ahead", and what is wrong with the spot: said, since the
         // script gets an entity back and would not see it otherwise.
-        if (r.value.placed) { v.placed = r.value.placed; log(`spawn.vehicle: ${r.value.placed}.`); }
-        if (r.value.replaced) log(`spawn.vehicle: the car made for the player before (${r.value.replaced}) made room for this one; keepPrevious: true, or a name, keeps it.`);
+        if (r.value.placed) { v.placed = r.value.placed; also('spawn.vehicle', r.value.placed); }
+        if (r.value.replaced) also('spawn.vehicle', `the car made for the player before (${r.value.replaced}) was removed to make room; keepPrevious: true, or a name, keeps it`);
         if (Array.isArray(r.warnings) && r.warnings.length) { v.warnings = r.warnings; for (const w of r.warnings) log(`spawn.vehicle: ${w}.`); }
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
         if (version) {
@@ -1519,7 +1528,7 @@ export class Engine {
         const p = new Ped(r.value.handle);
         p.label = (rec && rec.name) || String(model);
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
-        if (r.value.placed) { p.placed = r.value.placed; log(`spawn.ped: ${r.value.placed}.`); }
+        if (r.value.placed) { p.placed = r.value.placed; also('spawn.ped', r.value.placed); }
         if (Array.isArray(r.warnings) && r.warnings.length) { p.warnings = r.warnings; for (const w of r.warnings) log(`spawn.ped: ${w}.`); }
         if (hold && r.value.aboveFloorM) log(`spawn.ped: held ${r.value.aboveFloorM} m above the floor, in the air. at is where the feet go (a height within reach of the floor stands them on it).`);
         if (towards !== null) await p.setHeading(typeof towards === 'number' ? towards : await p.headingTo(towards));
@@ -2880,10 +2889,12 @@ export class Engine {
         const named = self === me && !key.startsWith('me.') ? key.replace(/^\w+/, 'me') : key;
         const mark = e => { if (e && typeof e === 'object' && !e.key) try { e.key = named; e.at = at; e.given = args; } catch { /* a frozen error stays as it is */ } return e; };
         const go = given => invoke(target, self, mistakes.repairArgs(target, named, given, text => sess.note(text), GtaError), sess, named);
-        const done = meter(sess, named);
+        const done = meter(sess, named), acts = !reads(key), besides = sess.besides, sent = sess.calls;
+        if (acts) besides.begin();
+        const told = v => { if (acts && sess.calls > sent) besides.after(named, args, self === me || args.includes(me)); return v; };
         try {
           const value = mistakes.needsWaiting(key, args) ? mistakes.waitedFor(args).then(given => { sess.note(`${named} was given something that was not awaited yet, and waited for it.`); return go(given); }) : go(args);
-          if (value instanceof Promise) return mistakes.follow(value.then(v => { done?.(); mistakes.didNot(sess, named, at, v); return mistakes.withXyz(v); }, e => { done?.(); throw mark(e); }), { key: named, at, sess, GtaError });
+          if (value instanceof Promise) return mistakes.follow(value.then(v => { done?.(); told(v); mistakes.didNot(sess, named, at, v); return mistakes.withXyz(v); }, e => { done?.(); throw mark(e); }), { key: named, at, sess, GtaError });
           if (value && typeof value.then === 'function' && !(value instanceof Entity)) return mistakes.follow(value, { key: named, at, sess, GtaError, natively: false });
           return value;
         } catch (e) { throw mark(e); }
@@ -2895,7 +2906,7 @@ export class Engine {
     // those of the namespaces and entity classes above. Installed before the wrapping below, so their calls count
     // as evidence like any other.
     const classes = { Entity, Ped, Vehicle, Player, Group };
-    const ctx = { E, s, req, op: async (name, params, opts) => settled(name, await req(name, params, opts)), settled, engineOp, calls, call1, cond, until, awaitConds, holds, inOne, condOf, sleep, log, check, expect,
+    const ctx = { E, s, req, also, op: async (name, params, opts) => settled(name, await req(name, params, opts)), settled, engineOp, calls, call1, cond, until, awaitConds, holds, inOne, condOf, sleep, log, check, expect,
       Entity, Ped, Vehicle, Player, Group, me, entity, typed, handleOf, point, vec, GtaError, GameError, round, deg, files, know: () => E.know(), globals };
     const own = {};  // classes of the modules' own things (Door): their calls count and are checked like an entity's
     for (const m of MODULES) {
@@ -3007,6 +3018,7 @@ class Session {
     this.file = file;       // where the script came from, when it was a file
     this.folder = folder;   // what the names of its data files count from
     this.logs = [];
+    this.besides = new Besides(engine, this, NAMES);
     this.images = [];
     this.checks = [];
     this.calls = 0;         // requests to the game (each is served within a frame, or parked until its wait is over)

@@ -238,6 +238,7 @@ export function install(ctx) {
           const cameOff = before.filter(c => !now.has(c.item)).map(c => describe(c, K)).filter(x => x.class);
           // How they sit on each other (clothes_fit.mjs). Without the game's files that can't be seen; the clothes are on all the same.
           const sits = sit && on.length ? await sit.settle(3000).catch(e => ({ clipping: null, reason: e.message })) : null;
+          if (cameOff.length) ctx.also?.('wardrobe.wear', `the game took off what does not go with it: ${cameOff.slice(0, 4).map(c => c.name ?? c.class).join(', ')}`);
           return { on, notListed, pieces, cameOff, fitted: sits?.changed || [], clipping: sits?.state === 'unsupported' ? null : sits?.clipping ?? null, ...(sits?.reason && { notFitted: sits.reason }) };
         },
         async takeOff(...items) {

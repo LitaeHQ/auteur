@@ -26,7 +26,7 @@ export const api = [
     example: 'await game.pause({ seconds: 20, freeze: true }); try { await shot() } finally { await game.resume() }' },
 ];
 
-export function install({ E, req, op, s, me, sleep, GtaError, cond, globals, round }) {
+export function install({ also = () => {}, E, req, op, s, me, sleep, GtaError, cond, globals, round }) {
   const hash = name => joaatExact(name.toLowerCase()) >>> 0;
   const resolve = (what, amount) => {
     const list = Array.isArray(what) ? what.map(w => [w, amount]) : what && typeof what === 'object' ? Object.entries(what) : [[what, amount]];
@@ -92,6 +92,7 @@ export function install({ E, req, op, s, me, sleep, GtaError, cond, globals, rou
       const lock = await endLoadingScene().catch(e => ({ ended: false, why: String(e.message || e).slice(0, 160) }));
       // The game's script takes the lock off at a moment of its own, and a press before that is lost: pressed again until the phone comes.
       if (lock.ended) for (let i = 0; i < 3; i++) { await sleep(1000); r = { ...(await pressed(control, options)), unlocked: 'the scene with which the game had loaded the player in was still running and kept the phone locked: it was ended' }; if (await phoneIs(true, 4000)) break; }
+      if (r.unlocked) also('me.press', r.unlocked);
       // Just unlocked, the phone can take more than 3 s to come (seen on 2026-12-24, on a busy computer).
       if (!lock.ended || !(await phoneIs(true, 8000))) return { ...r, phone: 'away', state: 'dispatched', reason: `the game read the button, but the phone did not come out${lock.ended ? '' : ` (${lock.why})`}` };
     } else if (was) await phoneIs(false, 1500);

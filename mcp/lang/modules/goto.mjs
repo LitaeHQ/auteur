@@ -431,6 +431,9 @@ export function install(ctx) {
       if (!way) warnings.push(w?.cut || (w && !w.refused) ? `no way out of here on foot was found${w.cut ? ' in ten seconds' : ''}: me.goto("back") takes you back` + other : 'whether a way leads out of here on foot could not be measured: await world.footing() asks again');
     }
     const brought = party.rows.length ? await bring(party, r, heading0, a) : null;
+    if (parkIt) ctx.also?.('me.goto', 'the player got out of the vehicle, and it was parked near by: it cannot come in there');
+    if (part && !part.was) ctx.also?.('me.goto', `"${a.rec.name}" is not there in free play: it was switched on`);
+    if (opened) ctx.also?.('me.goto', 'a door near by was unlocked, so that there is a way out');
     if (parkIt) { const i = brought.findIndex(b => b.entity?.handle === parkIt.handle); vehicleRow = brought.splice(i, 1)[0]; }
     for (const b of [...(brought || []), ...(vehicleRow ? [vehicleRow] : [])]) if (b.state === 'failed') warnings.push(`${b.who} did not come along: ${b.reason || 'not in the seat any more'}`);
 
