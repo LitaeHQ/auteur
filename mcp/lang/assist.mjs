@@ -165,7 +165,7 @@ export async function orient(engine, goal) {
     return (await Promise.all(parts.map(async (p, i) => read[i] ?? (request && !i ? await orient(engine, p) : `"${p}":\n` + await Promise.all([find(engine, { query: p, limit: 4 }), clipLine(p)]).then(([t, clips]) => (clips && /^Nothing indexed/.test(t) ? clips.trim() : t + clips)))))).join('\n\n');
   }
   const v = down ? { down: down.message } : await look(engine);
-  const now = (v.down ? `Now: the game is not reachable (${String(v.down).split(/\.(?:\s|$)/)[0]}). What follows is from the knowledge base; help("start the game") says how this user starts it.` : nowLine(v, K)) + notedLine(goal);
+  const now = (v.down ? `Now: the game is not reachable (${String(v.down).split(/\.(?:\s|$)/)[0]}). What follows is from the knowledge base; help("start the game") says how to start one.` : nowLine(v, K)) + notedLine(goal);
   if (!K) {
     const leads = routeLines(sceneRoutes(goal, planFor(goal), API));
     return now + '\n\nThe knowledge base is not built (node mcp/knowledge/build.mjs --all).\n\n' +
