@@ -163,6 +163,10 @@ Rules that go with them:
 - An answer says what limited it: a radius or count that was clamped, a fallback that was taken, entities left out.
 - Angles are degrees and distances metres at every boundary an agent sees; the conversion to what a native wants
   happens once, beside the call. Say the unit, the axis order and the frame of reference in the reference entry.
+- **What the game does by itself is a fact of its own.** People swerve round each other, a driver's hands stay on the wheel: such a
+  thing goes into `knows` of the reference entry it touches most, once, with what to do about it, and only when it was seen in the
+  game. `help` tells it in full where its `when` fits a request and names it at the end of every other answer
+  (`mcp/knowledge/behavior.mjs`). `node tools/check/check-behavior.mjs --all` counts how often that works.
 - Set `AUTEUR_SLOT` to build and test beside other work: `addon\build.bat` then writes `addon\build-<slot>`,
   `tools\sim\build.bat` writes `build\sim-<slot>`, and the simulator session uses its own pipe.
 - A build compiles only what changed, by content, and shares objects between worktrees (`tools/build-cpp.mjs`, needs Node.js).

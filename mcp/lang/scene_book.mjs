@@ -114,7 +114,7 @@ export function sceneBook(ctx, weather) {
       }
     }
     if (d.timeScale) await globals.world.slowMotion(w.timeScale);
-    if (d.weather) { await native(['_SET_WEATHER_TYPE_FROZEN', false]); await weather.set(w.weather.hash); if (w.weather.frozen) await native(['_SET_WEATHER_TYPE_FROZEN', true]); }
+    if (d.weather) { await weather.hold(null, false); await weather.set(w.weather.hash); if (w.weather.frozen) await weather.hold(w.weather.hash, true); }
     if (d.clock || w.clock.seconds !== n.clock.seconds) rows.push(['SET_CLOCK_TIME', w.clock.hours, w.clock.minutes, w.clock.seconds ?? 0, false]);
     await native(...rows);
     if (d.wanted) await globals.law.setWanted(w.wanted);
