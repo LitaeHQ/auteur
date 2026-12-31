@@ -61,6 +61,13 @@ export function optionKeys(fn) {
   return list;
 }
 
+// The parameter list of a function as it is written, in one line.
+export function paramsOf(fn) {
+  const text = Function.prototype.toString.call(alike.get(fn) ?? fn), arrow = text.indexOf('=>'), open = text.indexOf('(');
+  if (/\{\s*\[native code\]\s*\}\s*$/.test(text)) return '...';
+  return arrow >= 0 && (open < 0 || arrow < open) ? text.slice(0, arrow).replace(/^async\s+/, '').trim() : parts(inside(text, open) ?? '...').join(', ').replace(/\s+/g, ' ');
+}
+
 // Whether argument i is the number a call starts with (numberFirst reads it).
 export const firstIsNumber = (fn, i) => { optionKeys(fn); return i === 0 && leading.has(fn); };
 // Whether a function takes no arguments at all.

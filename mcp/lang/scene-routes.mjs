@@ -2,6 +2,7 @@
 // These are complementary paths, not a script, a claim of support, or permission to change the scene.
 import { planFor } from "../knowledge/intents.mjs";
 import { productionClauses } from "./production-leads.mjs";
+import { callsOf } from "./areas.mjs";
 const registry = new WeakMap();
 function commands(api) {
   if (registry.has(api)) return registry.get(api);
@@ -9,8 +10,7 @@ function commands(api) {
   for (const entry of api) {
     if (entry.dynamic) continue; // a startup snapshot is not the current ext.list()
     for (const method of entry.contract?.methods || []) names.set(method, entry);
-    if (/^(Entity|Ped|Vehicle|Group|Assembly)$/.test(entry.name))
-      for (const [, method] of entry.sig.matchAll(/(?:^|\s)\.(\w+)\(/g)) names.set(entry.name + '.' + method, entry);
+    for (const method of callsOf(entry)) names.set(method, entry);
   }
   // An entry dedicated to a method takes precedence over a namespace or class listing it.
   for (const entry of api) if (!entry.dynamic) names.set(entry.name, entry);

@@ -5,6 +5,7 @@ import { parentPort } from 'node:worker_threads';
 import { instructions } from '../instructions.mjs';
 import { Engine } from './engine.mjs';
 import * as assist from './assist.mjs';
+import { callables } from './callables.mjs';
 import * as files from '../gamefiles.mjs';
 
 
@@ -18,6 +19,7 @@ async function warm(engine) {
     if (!engine.natives.list.length) engine.natives.load();
     for (const load of [() => files.modelName('0'), () => files.weaponList()]) { await breathe(); load(); }
     for (const step of K?.warming() ?? []) { void step; await breathe(); }
+    await callables(engine);  // the names of all methods
   } catch { /* the first request says what is wrong */ }
 }
 

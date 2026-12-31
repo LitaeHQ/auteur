@@ -33,6 +33,7 @@ export function callsOf(a) {
     if (m.startsWith(root + '.')) out.add(m);
     else if (CLASSES.has(root) && m.startsWith(root.toLowerCase() + '.')) out.add(root + m.slice(root.length));
   }
-  if (CLASSES.has(a.name)) for (const [, m] of a.sig.matchAll(/(?:^|\s)\.(\w+)\(/g)) out.add(a.name + '.' + m);
+  // "Entity: .pos() .heading()", and the shorter ways an entry gives beside its own: "entity.appearance({ ... })  |  .scale(n) .alpha(n?)".
+  if (CLASSES.has(root)) for (const [, m] of a.sig.matchAll(/(?:^|\s)\.(\w+)\(/g)) out.add(root + '.' + m);
   return [...out];
 }
