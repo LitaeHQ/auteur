@@ -147,3 +147,23 @@ for (const shell of ['powershell', 'pwsh']) test(`a game of its own is made read
   assert.equal(fs.readFileSync(path.join(own, 'bindings.ini'), 'utf8'), 'Headlights = H');
   assert.deepEqual([hashes(launcher), hashes(home)], before);
 });
+
+// A game that has just been stopped is listed by Windows for a while without a start time. Taken for the user's, it kept the next one from starting.
+for (const shell of ['powershell', 'pwsh']) test(`a lane's game that is still closing is the lane's, and another program under an old number is not (${shell})`, { skip: process.platform !== 'win32' || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0'], { windowsHide: true }).status !== 0 }, () => {
+  // Process 0 is always there and never tells when it began.
+  const script = put(dir, 'seen.ps1', `param([string]$Script, [string]$Dir)
+$tree = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null)
+foreach ($f in $tree.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -in 'Get-SeenFile', 'Add-Seen', 'Get-Seen' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+function Get-LaneDir($n) { $Dir }
+$me = Get-Process -Id $PID; $none = Get-Process -Id 0; $file = Join-Path $Dir 'processes.txt'
+Add-Seen 1 @($me, $none)
+"noted: $(@(Get-Content -LiteralPath $file).Count)"
+Set-Content -LiteralPath $file -Value '0 639343451951090766', "$PID 639343451951090766"
+"closing: $(@(Get-Seen 1 -Closing | ForEach-Object Id) -join ',')"
+"running: $(@(Get-Seen 1 | ForEach-Object Id) -join ',')"
+Set-Content -LiteralPath $file -Value "$PID $($me.StartTime.Ticks)"
+"itself: $(@(Get-Seen 1 | ForEach-Object Id) -join ',')" -replace "$PID", 'yes'
+`);
+  const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, path.join(ROOT, 'tools/game.ps1'), dir], { encoding: 'utf8', windowsHide: true });
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/).map(l => l.trim()), ['noted: 1', 'closing: 0', 'running:', 'itself: yes'], r.stdout + r.stderr);
+});
