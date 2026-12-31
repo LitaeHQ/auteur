@@ -38,10 +38,12 @@
 
 #include "json.h"
 #include "ownoutput.h"
+#include "runtime/borrowed.h"
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
 #include "engine/hudframe.h"
 #include "engine/pause.h"
+#include "engine/save_routes.h"
 #include "runtime/camera_director.h"
 
 namespace {
@@ -262,6 +264,7 @@ void markerClose() {
 // 0, or the fault's code: the caller's other calls go on.
 unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, bool unsafe = false) {
     if (!unsafe && isRefused(id)) return kRefused;
+    if (ks::saveCallWaits(id)) return kSavesWait;  // unsafe: true does not open this
     unsigned code = 0;
     g_marker->native = id;
     ++g_marker->count;
@@ -282,6 +285,7 @@ unsigned rawCall(uint64_t id, const uint64_t* cells, size_t n, uint64_t* out16, 
 }
 std::string faultText(uint64_t id, unsigned code) {
     if (code == kRefused) return "native " + hex(id) + " refused: see native.refusals or explicitly set unsafe:true on this call";
+    if (code == kSavesWait) return "native " + hex(id) + " makes a save, and something of a script is on the player's phone: phone.clear() first";
     char b[120];
     snprintf(b, sizeof b, "native 0x%llX faulted (0x%08X) with these arguments; it was caught and the game goes on",
              static_cast<unsigned long long>(id), code);
@@ -960,6 +964,7 @@ Json opCall(const Json& req, Batch* batch, StepCells* cellsOut, std::string& err
         logLine(("[Auteur] " + err).c_str());
         return {};
     }
+    ks::borrowNative(id, cells, ncells, r);  // a focus, a loaded place, a camera: given back when the script is over
     Json out = Json::object();
     Json rc = Json::array();
     rc.a.reserve(size_t(ret));
@@ -1488,7 +1493,7 @@ Json opHello(const Json& req, int conn, uint64_t connGen) {
         for (const std::string& n : staying) names.push(n);
         out.set("stays", std::move(names)).set("stay_rules", double(stayingJobs()));
     }
-    out.set("auteur", kVersion).set("protocol", kProtocol).set("multi", true);
+    out.set("auteur", kVersion).set("protocol", kProtocol).set("multi", true).set("borrowed", true);
     out.set("instance", ks::runtimeInstanceId()).set("capability_rev", ks::kCapabilityRevision);
     out.set("scheduler", Json::object().set("frame_budget_ms", kFrameBudgetMs).set("max_conns", kConns));
     out.set("game_build", getGameVersion()).set("vicehook", hex(getHookVersion()));
@@ -1529,7 +1534,7 @@ Json dispatch(const Json& req, Batch* batch, StepCells* cellsOut, std::string& e
         if (err.empty() && !simulated && state && state->isStr() && (state->s == "verified" || state->s == "dispatched" || state->s == "partial") && !out.has("operationId")) {
             Json unread = Json::array();
             for (const auto& kv : req.o)
-                if (!kv.second.read && kv.first != "op" && kv.first != "id" && kv.first != "noted" && !kv.second.isNull()) unread.push(kv.first);
+                if (!kv.second.read && kv.first != "op" && kv.first != "id" && kv.first != "noted" && kv.first != "by" && !kv.second.isNull()) unread.push(kv.first);
             if (!unread.a.empty()) out.set("unread", std::move(unread));
         }
         return out;
@@ -1738,6 +1743,7 @@ void stepThunk(void* p) {
 // One go at a run, fault-guarded. true: finished, and its answer is written to its client (if that is still there).
 bool step(Run& r) {
     Step s{&r, false};
+    ks::BorrowScope who({r.conn, r.connGen, r.req.isObj() ? r.req.str("by") : std::string()});
     const unsigned code = sehCall(stepThunk, &s);
     if (code) {
         char b[120];
@@ -1935,6 +1941,7 @@ void endJob(Job& j, const char* state) {
     if (j.state != "running") return;
     j.state = state;
     j.ended = nowMs();
+    ks::BorrowScope who({-1, 0, "job:" + j.name});
     if (j.onStop.isArr() && !j.onStop.a.empty()) {
         ks::RequestClientScope client(j.client);
         Batch batch;
@@ -1942,6 +1949,7 @@ void endJob(Job& j, const char* state) {
         std::string e;
         if (!runSteps(j.onStop, batch, results, e) && j.lastError.empty()) j.lastError = "on_stop " + e;
     }
+    ks::borrowScriptOver(-1, 0, "job:" + j.name);
     happened(j.name + " " + j.state);
     journal("#", 0, "job " + j.name + " " + j.state + (j.lastError.empty() ? "" : ": " + j.lastError));
 }
@@ -1973,6 +1981,7 @@ void tickJob(Job& j) {
     j.nextAt = now + j.every;
     ++j.ticks;
     ks::RequestClientScope client(j.client);
+    ks::BorrowScope who({-1, 0, "job:" + j.name});
     Batch batch;
     std::string e;
     bool due = true;

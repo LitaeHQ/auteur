@@ -253,7 +253,7 @@ export function install(ctx, cap = captureHelper) {
       if (drawn) await ask('frame.tap', { ms: 10000 }, { timeout: 20000 });  // a street that is still loading can stop the game for longer than 5 s
       const { film } = await ask('film.start', { ...params, total: play.length, world: plan.world, pictures: drawn, hud, settle: settle === 'auto' ? -1 : settle });
       plan.begun = true;
-      const stop = async why => { await E.bridge.request('film.stop', { film, why }, { timeout: 4000 }).catch(() => {}); if (helper) await cap.call('filmStop', { film: helper.film, waitMs: 5000 }, { timeoutMs: 8000 }).catch(() => {}); };
+      const stop = async why => { await ended(film, why); if (helper) await cap.call('filmStop', { film: helper.film, waitMs: 5000 }, { timeoutMs: 8000 }).catch(() => {}); };
       let open = true;
       const watch = drawn && shows ? ctx.carry?.filming(shows, plan.fps, plan.frames) : null;  // vision_verdict.mjs
       (s.onFail ??= []).push(async () => { if (open) await stop('the script ended'); });
@@ -338,6 +338,14 @@ export function install(ctx, cap = captureHelper) {
     return { path: r.path, width: r.width, height: r.height, fps: r.fps, pictures: r.pictures, encoder: r.encoder, file: r.file, ms: r.ms };
   }
 
+  // Stops a take after something went wrong, and waits until the scene is back: what comes next may be another take.
+  async function ended(film, why) {
+    try {
+      let v = await E.bridge.request('film.stop', { film, why }, { timeout: 4000 });
+      for (const till = Date.now() + 10000; v && ['starting', 'measuring', 'ready', 'playing', 'filming', 'restoring'].includes(v.value?.state) && Date.now() < till;) { await sleep(100); v = await E.bridge.request('film.status', { film, since: 0 }, { timeout: 4000 }); }
+    } catch { /* the game went away: nothing is left to stop */ }
+  }
+
   // The same plan at its own speed: everything stands first, then a recording is asked to begin a moment from now and the shot with it.
   // record: { out, maxWidth, sheetFrames, sheetWidth, attach } or null.
   async function live(plan, x = {}) {
@@ -345,7 +353,7 @@ export function install(ctx, cap = captureHelper) {
     const { film } = await ask('film.start', { ...params, total: plan.count, world: 'runs', live: true, pictures: false, hud: !!x.hud, ...(x.eyesMs !== undefined ? { eyesMs: x.eyesMs } : {}) });
     plan.begun = true;
     let open = true, clip = null, status = null;
-    const stop = async why => { open = false; await E.bridge.request('film.stop', { film, why }, { timeout: 4000 }).catch(() => {}); if (clip) await globals.capture.stop(clip.clip, { sheetFrames: 0 }).catch(() => {}); clip = null; };
+    const stop = async why => { open = false; await ended(film, why); if (clip) await globals.capture.stop(clip.clip, { sheetFrames: 0 }).catch(() => {}); clip = null; };
     (s.onFail ??= []).push(async () => { if (open) await stop('the script ended'); });
     const rows = new Map(), over = v => ['finished', 'stopped', 'failed'].includes(v.state);
     try {
