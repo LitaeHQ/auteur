@@ -17,6 +17,7 @@ import { asksPlanning, planningFor, rankApi, rankedSteps, stem as apiStem, steps
 import { typeOf } from '../lang/recipe/read.mjs';
 import { writeScript } from '../lang/recipe/index.mjs';
 import { ruleOf, useCatalogue } from './everyday.mjs';
+import { factsFor, named as behaviorNames, told } from './behavior.mjs';
 import { cannot } from './cannot.mjs';
 import { keep, keptOf, prepare } from './kept.mjs';
 import { absent } from './absent.mjs';
@@ -1189,6 +1190,13 @@ export function orient(asked, { limit = 6, now, near, scripts } = {}) {
   if (entries.length) { /* the calls speak for themselves: told that nothing matched, agents search on */ } else if (!found && !acts && !routed) put('none', 'No direct catalog or script match for those words.' + (/[^\x00-\u024f\u2000-\u2bff\ufe0f\u{1f000}-\u{1ffff}]/u.test(goal) ? ' help reads English: ask again with the request translated.' : '') + ' That means "not indexed under these words", not "not in the game": try other words with facts.find(), native.find() or wiki.search().');
   else if (!found) put('none', 'No catalog record matched the remaining words: the plan above is what the language offers for it; facts.find() / scripts.search() look further.');
 
+  // How the game behaves by itself, before the script and the calls: read after them it comes too late.
+  const behaves = question || asksPlanning(goal) || !entries.length ? null : factsFor(goal, script ? its : entries.slice(0, 2));
+  if (behaves?.length) {
+    const at = sections.findIndex(x => ['script', 'plan', 'calls'].includes(x.key));
+    sections.splice(at < 0 ? sections.length : at, 0, { key: 'behavior', text: told(behaves), whole: true });
+  }
+
   // Assemble within the limit: parts in order while they fit; a part that does not fit whole is cut at a word.
   const out = [];
   let used = now ? now.length + 1 : 0;
@@ -1206,5 +1214,6 @@ export function orient(asked, { limit = 6, now, near, scripts } = {}) {
   if (!sure) out.push(allNames(entries));
   // Agents sent two to four lookups side by side for what this leaves open: names to help, things to find.
   if (entries.length && !question && !(script && !script.open.length && !script.unsure.length)) out.push('If a call or a thing is still missing, one lookup answers all of it, names before the semicolon, words to search for after it: help("Name.one, Name.two; a thing; words for a native").');
+  if (behaves) out.push(behaviorNames(behaves));
   return { text: out.join('\n'), sure: !!sure };
 }

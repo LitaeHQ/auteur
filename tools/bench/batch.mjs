@@ -18,6 +18,7 @@ import { openAgent as freshAgent } from '../lib/fresh-agent.mjs';
 import { WRITER, followUp, openWritten, scriptOf, wordsOf } from './written.mjs';
 import { LIB, tasks as requests } from './tasks/requests.mjs';
 import { tasks as unseen } from './tasks/unseen.mjs';
+import { tasks as behavior } from './tasks/behavior.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const rowsFile = path.join(root, '.local/bench/requests.jsonl');
@@ -27,7 +28,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 // The older blind tasks belong to the set too. They have one sentence and a cleanup of their own; car-from-buildings is
 // left out, because building-car-pink asks for the same and measures more.
 const older = () => loadTasks().tasks.filter(t => t.id !== 'car-from-buildings').map(t => ({ ...t, area: t.category, before: t.prepare, older: true }));
-export const allTasks = () => [...requests, ...older(), ...unseen];
+export const allTasks = () => [...requests, ...older(), ...unseen, ...behavior];
 
 // ---- what a transcript says ------------------------------------------------------------------------------------
 
