@@ -16,9 +16,9 @@ const GIVE_SUMMARY =
 
 export const api = [
   { name: 'me.give',
-    knows: [{ name: "no gun is drawn in homes, shops and bars", with: ['Ped.give', 'Ped.shoot', 'Ped.aim'], when: "weapon|aim|shoot building|venue|swim -find -teleport -'nearest -'closest",
+    knows: [{ name: "no guns indoors", with: ['Ped.give', 'Ped.shoot', 'Ped.aim'], when: "weapon|aim|shoot building|venue|swim -find -teleport -'nearest -'closest",
       say: 'In and around homes, shops and bars, in water and in some vehicles the game lets nobody draw a gun: it is carried and stays out of the hand (the answer is "partial"). Who sits draws no long gun. Read equipped before going on, and play it outdoors when it stays away.' },
-      { name: "a body carries two long guns", with: ['Ped.give'], when: "weapon*3",
+      { name: "two long guns", with: ['Ped.give'], when: "weapon*3",
       say: 'A body has room for 2 long guns, 2 handguns, 1 melee weapon and 1 throwable. One more swaps one out, and the game picks which: swappedOut names it, and it stays in the inventory.' }],
     sig: 'me.give(weapon, { equip = true, fillAmmo = true, count = 1, fit = "auto" } = {})', returns: GIVE_RETURNS,
     tags: ['player', 'weapons', 'gun', 'ammo', 'give', 'inventory', 'throwable', 'grenade'], required: ['weapon', 'ammo'],
@@ -41,7 +41,7 @@ export const api = [
     summary: 'Set a ped\'s combat style, with the game\'s own words or their numbers. ability: 0 "poor", 1 "average", 2 "professional". movement: 0 "stationary", 1 "defensive", 2 "will advance", 3 "will retreat". range: 0 "near", 1 "medium", 2 "far", 3 "very far". targetLoss: 0 "exit task", 1 "never lose target", 2 "search for target". Anything else is refused. All four are read back from the game; ped.settings() reads ability, range and targetLoss as numbers at any time.',
     example: 'const guard = await spawn.bodyguard(); return await guard.behavior({ movement: "will advance", range: "medium" })' },
   { name: 'Ped.calm',
-    knows: [{ name: "shots and blasts scare people off what they do", with: ['Ped.hold', 'world.explode', 'world.fire', 'Ped.shoot', 'Ped.fight'], when: "explode|shoot|burn|attack person|crowd 'keep|'stay|'calm|'ignore|'react|'flinch|'nothing; explode|shoot flee not",
+    knows: [{ name: "shots scare", with: ['Ped.hold', 'world.explode', 'world.fire', 'Ped.shoot', 'Ped.fight'], when: "explode|shoot|burn|attack person|crowd 'keep|'stay|'calm|'ignore|'react|'flinch|'nothing; explode|shoot flee not",
       say: 'Shots, blasts, fire and fights startle everybody near: they run, cower or fight back and drop what they were doing. Who has to go on with it is told before it begins: ped.calm(), spawn.ped(..., { hold: true }) or group.hold().' }],
     sig: 'ped.calm({ freeze = false, clearTasks? } = {})', returns: '{ ok, state, value: { applied, wasFleeing, tasksCleared, observed }, verification }',
     tags: ['ped', 'calm', 'flee', 'panic', 'task'], changes: 'tasks',

@@ -11,7 +11,7 @@ import { parseColour } from './materials.mjs';
 const WORDS = Object.keys(EFFECT_WORDS);
 export const api = [
   { name: 'fx.play',
-    knows: [{ name: "thin effects do not show at dusk", when: "money effect|'fall|'rain|'shower -vehicle",
+    knows: [{ name: "thin effects vanish at dusk",
       say: 'Thin effects need light behind the eye of the camera: falling banknotes are small by day and not to be seen at dusk.' }],
     sig: 'fx.play(effect, { at, on, bone, offset, scale = 1, seconds = 6, every, colour, alpha, rot } = {})', in: ['game'], required: ['state'], changes: 'the air, until the effect is over',
     returns: '{ fx, effect, kind: "lasting" | "burst", at | entity, seconds, playing, state }',

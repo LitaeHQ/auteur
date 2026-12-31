@@ -54,7 +54,7 @@ export const api = [
   },
   {
     name: 'game.weather',
-    knows: [{ name: "a held weather can let go", with: ['film.take', 'film.shoot'], when: "together weather 'keep|'stay|'hold|'always|until|long",
+    knows: [{ name: "held weather ends", with: ['film.take', 'film.shoot'], when: "together weather 'keep|'stay|'hold|'always|until|long",
       say: 'The game changes the weather by itself, and a held one (freeze: true) is not held for certain: now and then it is let go after some 30 seconds, cause unknown. For longer than that read game.weather().frozen on the way, for instance from a routine, and set it again when it is false.' }],
     sig: 'await game.weather() | await game.weather(name, { transitionS = 0, freeze? })',
     returns: '{ name, hash, next, nextHash, transitioning, frozen?, state } (reading) | { name, hash, asked, transitionS, shown, next, frozen, state: "verified" | "dispatched" | "partial", holds?, note? } (setting)',

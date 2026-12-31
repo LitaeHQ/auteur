@@ -5,7 +5,7 @@ import { tidy } from '../check_tidy.mjs';
 
 export const api = [
   { name: 'Ped.goTo',
-    knows: [{ name: "people swerve round each other", with: ['Ped.follow', 'spawn.peds', 'Group'], when: "crowd follow|'chase|'march|'parade -'police -'cop; crowd|person walk 'line|'row|'column|'formation|'gather|'spot|'side -vehicle",
+    knows: [{ name: "people swerve", with: ['Ped.follow', 'spawn.peds', 'Group'], when: "crowd follow|'chase|'march|'parade -'police -'cop; crowd|person walk 'line|'row|'column|'formation|'gather|'spot|'side -vehicle",
       say: 'People keep clear of each other and of what is in their way: sent to one spot, or all after one person, a group swerves, spreads out and ends up beside it. For rows, a march or a chase give each a goal of their own, equally far straight ahead of where they stand, the front row first; native.call("SET_ENTITY_NO_COLLISION_ENTITY", a, b, false) for every two of them lets them run close together.' }],
     sig: 'ped.goTo(where, { pace = "walk" | "jog" | "run", withinM = 1.5, wait = true, seconds = 60 } = {})', returns: '{ arrived, distanceM, seconds, to, state, reason? }', changes: 'the ped\'s task', required: ['state'],
     tags: ['walk to', 'run to', 'go over to', 'go to', 'send him to', 'walk over', 'come here', 'come to me', 'move to', 'path', 'step'],
@@ -16,7 +16,7 @@ export const api = [
     summary: 'A person turns their back on somebody and walks (or runs) off, distanceM metres further away, along a way that can be walked: straight away from them when that is free, else more to a side. wait: false only sends them. "verified": they stand at least two thirds of that further off.',
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"); return await p.goAway({ distanceM: 8, seconds: 12 })' },
   { name: 'Ped.follow',
-    knows: [{ name: "who follows opens no door and enters no car", when: "follow|'along self person vehicle|building|door|'wherever -'police",
+    knows: [{ name: "followers walk", when: "follow|'along self person vehicle|building|door|'wherever -'police",
       say: 'Who follows goes on foot: they open no doors and get into no vehicle. A companion who comes along in the car too is spawn.bodyguard(), who is in the player\'s group; anybody else has to be sent in with ped.getIn(car, { seat }).' }],
     sig: 'ped.follow(target = me, { distanceM = 2, pace = "jog", seconds = 0, keepUp = false } = {})', returns: '{ following, distanceM, state, reason? }', changes: 'the ped\'s task', required: ['state'],
     tags: ['follow me', 'follow someone', 'come with me', 'stay with me', 'escort', 'tag along', 'companion', 'walk behind'],

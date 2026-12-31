@@ -84,13 +84,14 @@ const work = [
 // A picture that comes back is one, of the kind it says.
 const isPicture = c => { const b = Buffer.from(c.data, 'base64'); return c.mimeType === 'image/png' ? b.readUInt32BE(0) === 0x89504e47 && b.includes('IEND') : c.mimeType === 'image/jpeg' && b.readUInt16BE(0) === 0xffd8; };
 
-test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 120000 }, async () => {
+test('every module: help names its calls and answers what people ask, its checks hold, its examples run, and nothing goes to a game', { timeout: 400000 }, async () => {  // 40 s on a free computer, over 120 s beside other work
   const wrong = [], ran = { check: 0, example: 0 }, servers = [];
   // Every server has a data folder of its own, for some examples save something, and always the same work.
+  // The setup is one folder for both: its examples build on each other (a note needs a saved setup), so one server runs them in order.
   for (let i = 0; i < (only ? 1 : 2); i++) { process.env.AUTEUR_DATA = path.join(data, String(i)); servers.push(await import('../mcp-call.mjs?modules-offline-' + i)); }
   await Promise.all(servers.map(async ({ call, close }, i) => {
     try {
-      for (const job of work.filter((_, n) => n % servers.length === i)) {
+      for (const job of work.filter((w, n) => (/^example setup\./.test(w.what) ? 0 : n % servers.length) === i)) {
         const r = await call(job.tool, job.args), text = (r.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('\n');
         const pictures = (r.content ?? []).filter(c => c.type === 'image');
         if (!job.judge(text, r) || !pictures.every(isPicture) || r._meta?.requests > 0) wrong.push(`${job.what} (${r._meta?.requests ?? 0} requests): ${text.slice(0, 300)}`);

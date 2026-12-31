@@ -11,7 +11,7 @@
 //         "fifteen men" as crowd), so that it is found in other words as well. Terms side by side all have to be there, a|b is one of
 //         them, ; begins another way of asking, -idea must not be there, 'word is that word itself and not what it can also mean,
 //         weapon*2 asks for two different words, and led for one of the fact's calls at the head of the answer. far: a distance of 100 m or more,
-//         long: something lasts a minute or more. together: all of it in one part of the request, between two commas. A fact without it is told with its calls only.
+//         long: something lasts a minute or more. together: all of it in one part of the request, between two commas. A fact without it is told with its calls only, and not named elsewhere.
 import { API } from '../lang/api.mjs';
 import { commandEntry } from '../lang/scene-routes.mjs';
 import { ideas, spelledOut, splitWords, stem } from './everyday.mjs';
@@ -76,6 +76,6 @@ export const factLines = list => list.map(f => `  - ${f.say}`).join('\n');
 // What an answer says about it: the facts that fit in full, before the script; the others by name, as its last line.
 export const LOOK_UP = 'by itself';
 export const told = known => (known.length ? 'The game does this by itself; plan for it:\n' + factLines(known) : '');
-export const named = known => `The game also does this by itself. If the request comes near one, help("${LOOK_UP}") says what to do: ${facts().filter(f => !known.includes(f)).map(f => f.name).join('; ')}.`;
+export const named = known => `Game habits (help("${LOOK_UP}")): ${facts().filter(f => f.ways.length && !known.includes(f)).map(f => f.name).join('; ')}.`;
 // A call a fact names that does not exist, or a name given twice: the test asks.
 export const wrongCalls = () => facts().flatMap(f => (f.with || []).filter(n => !API.some(a => a.name === n) && !commandEntry(API, n)).map(n => `${f.name}: ${n}`));

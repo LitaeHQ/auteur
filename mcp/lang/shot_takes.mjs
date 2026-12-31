@@ -14,7 +14,7 @@ const EXAMPLE = 'const [x, y, z] = await me.pos(); const p = await spawn.ped("s_
 
 export const api = [
   { name: 'film.take',
-    knows: [{ name: "no crash, car or crowd goes the same way twice", with: ['film.shoot', 'capture.clip', 'timeline', 'journey.drive', 'Entity.push', 'world.explode'], when: "'same|'again|'twice|'cut vehicle|crowd|push|explode|'fall video|'shoot|'record",
+    knows: [{ name: "no crash repeats", with: ['film.shoot', 'capture.clip', 'timeline', 'journey.drive', 'Entity.push', 'world.explode'], when: "'same|'again|'twice|'cut vehicle|crowd|push|explode|'fall video|'shoot|'record",
       say: 'A car, a crash, a crowd or anything that falls never goes the same way twice, from the same start neither. What has to match between two takes is given frame by frame (keys of an actor in film.take or film.shoot, which put it in the same place each time); a crash left to the game is another crash in every take, so cut between its takes only where nobody can compare them.' }],
     sig: `film.take(${SHAPE}, { from, way = "auto" | "live" | "exact" | "rehearse", final = false, sound, out, maxWidth, sheet = true, shows })`,
     returns: '{ state, way, why, video, sheet, problems: [text], events: [{ at, name, happenedAt }], inPicture: [{ name, inPictureS, out, hidden }], arrivals, sound, frames, confirmed, gameFps, soundFrom?, apart?, again?: { filmed, of, stretches, changed, joins, tookS, wholeTakeS, why?, twice?, note? }, verdict?, dir, report, next }',

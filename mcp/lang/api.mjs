@@ -32,7 +32,7 @@ export const API = [
   { name: 'game.status', sig: 'game.status()', returns: '{ build, protocol, instance, simulator, addonBuilt, clock: "HH:MM", fps, gameSideJobs, waitingRequests }', tags: ['game', 'is the game running', 'is it connected', 'frame rate'],
     summary: 'What is running: the game build, the addon\'s protocol and when the loaded addon binary was compiled (addonBuilt: tells one build of the addon from the next), the game clock and what the addon is busy with.', example: 'return await game.status()' },
   { name: 'game.clock',
-    knows: [{ name: "light needs seconds to settle after a new hour", with: ['game.weather', 'game.sun', 'cam.steady'], when: "clock picture|photograph; weather picture|photograph -'clear",
+    knows: [{ name: "light settles late", with: ['game.weather', 'game.sun', 'cam.steady'], when: "clock picture|photograph; weather picture|photograph -'clear",
       say: 'After a new hour, weather or place the light goes on changing in the picture, some nine seconds from night to noon: await cam.steady() before a picture that counts.' }],
     sig: 'game.clock()  |  game.clock(hours, minutes = 0)  |  game.setClock(hours, minutes = 0)', returns: '{ hours, minutes, state? }', tags: ['game', 'time', 'clock', 'night', 'day', 'sunset'],
     summary: 'The in-game time of day; setClock changes it.', example: 'await game.setClock(19, 30)' },
@@ -100,9 +100,9 @@ export const API = [
 
   // ---- spawn ------------------------------------------------------------------------------------------------
   { name: 'spawn.vehicle',
-    knows: [{ name: "new cars get a random paint", with: ['spawn.onStreet', 'spawn.model'], when: "vehicle 'same|'exactly|'alike|'match 'two|'both|'pair|'fleet|'row|'all; vehicle 'identical|'twin",
+    knows: [{ name: "random paint", with: ['spawn.onStreet', 'spawn.model'], when: "vehicle 'same|'exactly|'alike|'match 'two|'both|'pair|'fleet|'row|'all; vehicle 'identical|'twin",
       say: 'The game picks the paint of a new vehicle, so two of one model seldom look alike: give both the same with car.paint(colour, { layer: "all" }).' },
-      { name: "the ground is solid only within 120 m of the player", with: ['spawn.model', 'spawn.ped', 'spawn.onStreet', 'Ped.goTo', 'Ped.drive'], when: "far vehicle|person|thing|new -aircraft",
+      { name: "no ground past 120 m", with: ['spawn.model', 'spawn.ped', 'spawn.onStreet', 'Ped.goTo', 'Ped.drive'], when: "far vehicle|person|thing|new -aircraft",
       say: 'The ground is solid only within some 120 m of the player. What is made or let go farther off sinks in or hangs in the air until they come near: make it when the player is close, or hold it with freeze(true) and let go then.' }],
     sig: 'spawn.vehicle(what, { inside = true, keepPrevious, at, heading } = {})', returns: 'Vehicle', tags: ['spawn', 'vehicle', 'car'],
     summary: 'With no at, it is put where there is room near the player: dry floor outdoors with nothing in between and nobody standing on it, ahead if that is free, else to a side or behind (the log says where and why); with at: [x, y, z] (await me.spot({ ahead: 5, right: 2 }) gives one) it goes exactly there, and the log warns when that is in water, inside a building or has no floor. Create a vehicle through the engine and return it: beside the player, or at [x, y, z] with a heading in degrees. It stands on its wheels when it is returned; put more than 2.5 m above the floor it falls (freeze it to keep it there). what: a name ("Rhino Tank"), a model ("rhino"), an everyday word ("tank"), a working version of an ordinary model ("police car", "taxi", "Police Granger", "coast guard boat": its livery and siren are fitted, vehicle.version names it), or a record from facts.query(). inside: seat the player as driver. Vehicles made before stay, with one exception that is logged: a car made for the player to sit in (inside: true) takes the place of the last such car, unless that has a name or a tag. keepPrevious: true keeps that one too; keepPrevious: false removes the last vehicle made, whatever it was for.',

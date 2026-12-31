@@ -102,7 +102,7 @@ export const faceClip = async (ped, group, what) => choose(await faceSet(ped, gr
 
 export const api = [
   { name: 'Ped.mood',
-    knows: [{ name: "moods hardly show on a face", with: ['Ped.expression'], when: "mood led; mood|scared 'look|'face|'portrait|'expression -sleep -'birthday -'anniversary",
+    knows: [{ name: "moods hardly show", with: ['Ped.expression'], when: "mood led; mood|scared 'look|'face|'portrait|'expression -sleep -'birthday -'anniversary",
       say: 'A mood does not show on the face reliably: "angry" did in four of eight tries. Where the face has to be seen, hold it: ped.holdFace({ clip: an expression, phase }) or its channels (brows, squint, jaw, smile), and look at it with shot().' }],
     sig: 'ped.mood(mood, { seconds, body = true, force = false } = {})  |  ped.mood()  |  ped.mood(null)', returns: '{ mood, was?, body, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
     tags: ['face', 'facial', 'emotion', 'expression', 'look angry', 'look happy', 'look scared', 'smile', 'sad', 'cry', 'asleep', 'eyes closed', 'drunk face', 'mood', 'feeling'],

@@ -12,7 +12,7 @@ test('each fact has a name of its own, is short enough to be read, and names cal
   assert.equal(new Set(all.map(f => f.say)).size, all.length);
   assert.deepEqual(wrongCalls(), []);
   for (const f of all) { assert.ok(f.name.length <= 60, f.name); assert.ok(f.say.length <= 620, f.name + ' is long: ' + f.say.length); }
-  assert.ok(named([]).length <= 1100, 'the line every answer ends with stays short');
+  assert.ok(named([]).length <= 345, 'the line every answer ends with stays short');
 });
 test('help on one of its calls tells a fact too', () => {
   assert.ok(factsOf(API.find(a => a.name === 'world.explode')).some(f => f.calls[0] === 'Ped.calm'));
@@ -29,5 +29,5 @@ test('the requests worked on get their fact in full, and requests that run into 
 test('an answer holds the fact in full before the script, and names all others at its end', () => {
   const text = K.orient(LOOKED_AT[0][0]).text, f = facts().find(x => x.name === LOOKED_AT[0][1]);
   assert.ok(text.indexOf(f.say) >= 0 && text.indexOf(f.say) < text.search(/^(?:Script|Calls|Plan)/m));
-  for (const o of facts()) if (o !== f) assert.ok(text.includes(o.name), o.name);
+  for (const o of facts()) if (o !== f && o.ways.length) assert.ok(text.includes(o.name), o.name);
 });
