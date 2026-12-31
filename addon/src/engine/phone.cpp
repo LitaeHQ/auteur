@@ -605,7 +605,7 @@ bool pick(const Saved& s, uint32_t from, bool named, size_t answers, uint32_t me
     return best != SIZE_MAX;
 }
 
-constexpr const char* kSavesSay = "The game makes no save until the phone is put back: by phone.clear(), when leftS is over, or when the addon is unloaded. If that fails, saving stays off until the game is closed; closing it saves nothing of this.";
+constexpr const char* kSavesSay = "The game makes no save until the phone is put back: by phone.clear(), when leftS is over, or when the addon is unloaded. If that fails, saving stays off until the game is closed; closing it saves nothing of this. Not tried in the game: leaving by the game's own menu, and an addon that is gone for good without having reached the phone (saving is shut off then, shown in the simulator only).";
 Json opMessage(const Json& req, int conn, uint64_t gen, std::string& err) {
     Json no;
     if (refused(no)) return no;
