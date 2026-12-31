@@ -28,7 +28,7 @@ export const api = [
 const HANDLE = /0x[0-9a-f]{4,16}:0x[0-9a-f]+/i;
 
 export function install(ctx) {
-  const { E, GtaError, Entity, handleOf } = ctx;
+  const { E, s, GtaError, Entity, handleOf } = ctx;
   const only = (opts, keys, call) => { const no = Object.keys(opts).filter(k => !keys.includes(k)); if (no.length) throw new GtaError(`${call} has no option ${no.join(', ')}. It takes ${keys.join(', ')}.`); };
   const plain = async v => (v instanceof Entity ? { $entity: String(await handleOf(v)) } : Array.isArray(v) ? await Promise.all(v.map(plain)) : typeof v === 'function' ? Promise.reject(new GtaError('routines.start: with holds data and entities, no functions.')) : v && typeof v === 'object' ? Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await plain(x)]))) : v);
   const REVIVE = 'const revive = async v => v && typeof v === "object" ? typeof v.$entity === "string" ? await entity(v.$entity) : Array.isArray(v) ? await Promise.all(v.map(revive)) : Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await revive(x)]))) : v;';
@@ -51,11 +51,11 @@ export function install(ctx) {
       if (!stay) {
         if (E.routines.get(name)?.state === 'running' && !replace) throw new GtaError(`"${name}" runs already. routines.stop("${name}") ends it; replace: true puts this one in its place.`);
         if (undo !== undefined) throw new GtaError('routines.start: undo goes with stay: true.');
-        E.start(String(name), body, forMs ? { timeoutMs: forMs } : {});
+        E.start(String(name), body, { folder: s.folder, ...(forMs ? { timeoutMs: forMs } : {}) });
         return { name, kind: 'script', state: 'running', stays: `until this server ends${forMs ? '' : ', 30 minutes at most'}; stay: true goes on without it` };
       }
       const handles = HANDLE.test(body) || HANDLE.test(back ?? '');
-      try { return await E.stays.keep({ kind: 'script', name: String(name), spec: { code: body }, undo: back, forMs: forMs ?? null, replace, ...(handles ? { again: false, why: 'it names a car, person or thing of this game, so it cannot begin again in the next' } : {}) }); }
+      try { return await E.stays.keep({ kind: 'script', name: String(name), spec: { code: body, ...(s.folder ? { folder: s.folder } : {}) }, undo: back, forMs: forMs ?? null, replace, ...(handles ? { again: false, why: 'it names a car, person or thing of this game, so it cannot begin again in the next' } : {}) }); }
       catch (e) { throw lostVariable(e, code); }
     },
     async list(name) {

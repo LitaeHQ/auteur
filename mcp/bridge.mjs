@@ -27,6 +27,14 @@ export class GameLostError extends GameError {
   constructor(message, op) { super(message); this.op = op; this.outcome = 'unknown'; }
 }
 
+// The addon drops a client whose line is longer than 8 MB (kMaxLine in auteur.cpp), which looks here like a game that went away.
+const MAX_LINE = (8 << 20) - 1024;
+const lineOf = (op, msg) => {
+  const line = JSON.stringify(msg), bytes = line.length * 3 < MAX_LINE ? line.length * 3 : Buffer.byteLength(line);
+  if (bytes > MAX_LINE) throw new GameError(`"${op}" would carry ${(bytes / 1048576).toFixed(1)} MB, and the game takes 8 MB in one request. Nothing was sent: do it in several calls, each with a part.`);
+  return line;
+};
+
 export class Bridge {
   constructor() {
     this.sock = null;
@@ -198,6 +206,15 @@ export class Bridge {
     this.pending.clear();
   }
 
+  // The request as it goes out, or null when it is too long: whoever asked is told, and the others go on.
+  #lineOf({ id, op, params }) {
+    try { return lineOf(op, { id, op, ...params }); } catch (e) {
+      const p = this.pending.get(id);
+      this.pending.delete(id); p.disarm(); p.reject(e);
+      return null;
+    }
+  }
+
   #flush() {
     this.flushing = false;
     if (!this.sock || !this.queue.length) { this.queue.length = 0; return; }
@@ -206,21 +223,29 @@ export class Bridge {
     if (!live.length) return;
     if (live.length === 1) {
       const it = live[0];
+      const line = this.#lineOf(it);
+      if (line === null) return;
       this.sent++;
       it.onSend(null);
-      this.sock.write(JSON.stringify({ id: it.id, op: it.op, ...it.params }) + '\n');
+      this.sock.write(line + '\n');
       return;
     }
-    for (let i = 0; i < live.length; i += 128) {
-      const chunk = live.slice(i, i + 128);
+    let items = [], size = 0, seen = new Set();
+    const send = () => {
+      if (!items.length) return;
       this.sent++;
-      const seen = new Set();
-      const items = chunk.map(it => {
-        it.onSend(seen);
-        return { id: it.id, op: it.op, ...it.params };
-      });
-      this.sock.write(JSON.stringify({ op: 'multi', items }) + '\n');
+      this.sock.write(`{"op":"multi","items":[${items.join(',')}]}\n`);
+      items = []; size = 0; seen = new Set();
+    };
+    for (const it of live) {
+      const line = this.#lineOf(it);
+      if (line === null) continue;
+      const bytes = Buffer.byteLength(line) + 1;
+      if (items.length === 128 || size + bytes > MAX_LINE) send();
+      it.onSend(seen);
+      items.push(line); size += bytes;
     }
+    send();
   }
 
   async request(op, params = {}, { timeout = 20000, noConnect = false, signal, onSend } = {}) {
@@ -254,10 +279,12 @@ export class Bridge {
       });
       this.pending.set(id, { resolve, reject, disarm, op });
       if (noConnect || NO_COALESCE.has(op) || !this.hello?.multi) {
+        const line = this.#lineOf({ id, op, params });
+        if (line === null) return;
         sentToWire = true;
         this.sent++;
         onSend?.(null);
-        this.sock.write(JSON.stringify({ id, op, ...params }) + '\n');
+        this.sock.write(line + '\n');
       } else {
         this.queue.push({ id, op, params, onSend: seen => { sentToWire = true; onSend?.(seen); } });
         if (!this.flushing) {
