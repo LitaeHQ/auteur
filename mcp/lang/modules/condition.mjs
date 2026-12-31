@@ -42,7 +42,7 @@ const AS_CONDITION = { drunk: { drunk: 0.7 }, tipsy: { drunk: 0.3 }, 'very drunk
 const WALK_OF = new Map(Object.entries(WALKS).map(([k, v]) => [hash(v), k]));
 
 export const api = [
-  { name: 'Ped.condition', sig: 'ped.condition({ drunk, wet, sweat, limp, marks, clean } = {})', returns: '{ drunk, wet, sweat, limp, marks: [name], bloody, dirty, cuffed, knockedOut, state, reason? }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
+  { name: 'Ped.condition', sig: 'ped.condition({ drunk: share | true, wet: share | true, sweat: share | true, limp: share | true, marks: name | list, clean: true } = {})', returns: '{ drunk, wet, sweat, limp, marks: [name], bloody, dirty, cuffed, knockedOut, state, reason? }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
     tags: ['drunk', 'tipsy', 'wasted', 'wet', 'soaked', 'sweaty', 'sweat', 'limp', 'limping', 'injured', 'wounded', 'blood', 'bloody', 'bleeding', 'bruises', 'black eye', 'bloody nose', 'beaten up', 'mud', 'muddy', 'dirty', 'oil', 'burnt', 'soot', 'clean up', 'wash', 'wound', 'gore', 'make-up', 'damage'],
     summary: `The state someone is in, read and set. drunk, wet, sweat, limp: 0 to 1 (true is 1, false 0). marks: what is on their skin and clothes, a name or a list: ${Object.keys(MARKS).map(m => `"${m}"`).join(', ')}. They add up and cost no health. clean: true takes blood, mud and water off first. Everything is read back from the person. Being drunk shows when they walk or stand; wet clothes and sweat dry in minutes. With nothing it only reads.`,
     example: 'const p = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00", { hold: true }); return await p.condition({ marks: ["beaten up", "bloody nose"], limp: 0.7 })' },

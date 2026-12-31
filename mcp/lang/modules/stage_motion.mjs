@@ -31,7 +31,7 @@ export const api = [{
   name: 'stage.motionPlan', sig: 'stage.motionPlan({ origin, headingDeg=0, props, beats, keepOut=[] })',
   returns: '{ok,state,source,moves,conflicts,duration,tracks,executed:false,visualConfirmed:null}',
   tags: ['stage','move prop','prop choreography','slide','turn prop','rise','keyframes','animate scenery'],
-  summary: 'Compile relative, named prop motion. 1–3 props with exact model, initial offset:[right,forward,up] in metres, radiusM and optional yawDeg. 1–6 beats with poses for every role, each {offset,yawDeg?}, and optional moveS (0.4–3), holdS (0.8–2). No handles. Tests swept horizontal pivot circles against each other and keepOut:[{pos,radiusM}] in world XYZ, not against the actual map. A blocked score has no tracks. No game calls. See docs/stage-motion.md.',
+  summary: 'Compile relative, named prop motion. 1–3 props with exact model, initial offset:[right,forward,up] in metres, radiusM and optional yawDeg, pitch and roll (degrees, as entity.turn takes them; pitch ±80). 1–6 beats with poses for every role, each {offset,yawDeg?,pitch?,roll?}, and optional moveS (0.4–3), holdS (0.8–2). No handles. Tests swept horizontal pivot circles against each other and keepOut:[{pos,radiusM}] in world XYZ, not against the actual map. A blocked score has no tracks. No game calls. See docs/stage-motion.md.',
   example: ex + 'return stage.motionPlan(spec)',
 },{
   name: 'stage.motionTake', sig: 'await stage.motionTake(spec, { confirmClearStage:true })',
@@ -65,15 +65,18 @@ function stagePlan(spec, need) {
   });
   const sine = Math.sin(headingDeg*rad), cosine = Math.cos(headingDeg*rad);
   function pose(x, initial=false) {
-    shape(x,initial ? ['offset','yawDeg','model','radiusM'] : ['offset','yawDeg'],'prop pose');
+    shape(x,initial ? ['offset','yawDeg','pitch','roll','model','radiusM'] : ['offset','yawDeg','pitch','roll'],'prop pose');
+    const {pitch=0,roll=0} = x;
+    need(number(pitch,-80,80) && number(roll,-180,180),'pitch must be in ±80° and roll in ±180°');
     const yaw=x.yawDeg===undefined?0:x.yawDeg;
     need(point(x.offset) && x.offset.every(n => Math.abs(n)<=5) && number(yaw,-180,180),
       'offset components must be in ±5 m and yawDeg in ±180°');
     const [r,f,u] = x.offset;
     const pos = [origin[0]+r*cosine-f*sine,origin[1]+r*sine+f*cosine,origin[2]+u].map(rounded);
     need(point(pos),'world pose out of bounds');
-    return {pos,yawDeg:wrap(headingDeg+yaw)};
+    return {pos,yawDeg:wrap(headingDeg+yaw),...(pitch||roll?{rotDeg:[pitch,roll,wrap(headingDeg+yaw)]}:{})};
   }
+  const level = p => p.rotDeg?.slice(0,2) ?? [0,0];
   const radii={}, start={}, models={}, tracks={};
   for (const role of names) {
     const o = props[role];
@@ -81,7 +84,7 @@ function stagePlan(spec, need) {
     need(model(o.model) && number(o.radiusM,.1,2),'exact model and radiusM 0.1–2 required for ' + role);
     models[role] = o.model;
     radii[role] = o.radiusM;
-    tracks[role] = [{at:0,pos:start[role].pos,rot:[0,0,start[role].yawDeg]}];
+    tracks[role] = [{at:0,pos:start[role].pos,rot:[...level(start[role]),start[role].yawDeg]}];
   }
   const distFromZero = (p,q) => {
     const x=q[0]-p[0],y=q[1]-p[1], length=x*x+y*y;
@@ -101,7 +104,7 @@ function stagePlan(spec, need) {
     for (const [j,k] of names.entries()) {
       const a=previous[k], b=next[k], d=turn(b.yawDeg,a.yawDeg);
       const yaw=tracks[k].at(-1).rot[2]+d;  // unwrap before interpolation to avoid a 350° turn
-      meaningful ||= distance(a.pos,b.pos) >= .5 || Math.abs(d) >= 10;
+      meaningful ||= distance(a.pos,b.pos) >= .5 || Math.abs(d) >= 10 || level(b).some((v,n)=>Math.abs(turn(v,level(a)[n])) >= 10);
       const against = (p,q,r,who) => {
         const gap=distFromZero(p,q)-r-radii[k];
         if (gap < .2) conflicts.push({beat:i+1,role:k,against:who,gapM:rounded(gap)});
@@ -110,7 +113,8 @@ function stagePlan(spec, need) {
         against(difference(a.pos,previous[other].pos),difference(b.pos,next[other].pos),radii[other],other);
       for (const [n,f] of circles.entries())
         against(difference(a.pos,f.pos),difference(b.pos,f.pos),f.radiusM,'keepOut '+(n+1));
-      tracks[k].push({at:arrival,pos:b.pos,rot:[0,0,yaw]}, {at:until,pos:b.pos,rot:[0,0,yaw]});
+      const lean=level(b).map((v,n)=>{const last=tracks[k].at(-1).rot[n]; return last+turn(v,last);});
+      tracks[k].push({at:arrival,pos:b.pos,rot:[...lean,yaw]}, {at:until,pos:b.pos,rot:[...lean,yaw]});
     }
     moves.push({beat:i+1,arrivalS:arrival,untilS:until,poses:next});
     previous=next; time=until;
@@ -330,6 +334,8 @@ export function install({E,s,req,calls,Entity,globals,GtaError,sleep}) {
         need(b?.kind === 'object' && point(b.min) && point(b.max) && b.min.every((v,i)=>v < b.max[i]) &&
           Math.hypot(...b.min.map((v,i)=>Math.max(Math.abs(v),Math.abs(b.max[i]))))+.01 <= plan.radii[r.role],
           'declared prop radius does not cover the model box for '+r.role);
+        const lean=plan.start[r.role].rotDeg;
+        if (lean) await globals.native.call('SET_ENTITY_ROTATION',[r.handle,lean.map(v=>v*rad),2,true]);
       }
       const before=await measure();
       out.baseline=compare(plan.start,before);
@@ -338,7 +344,7 @@ export function install({E,s,req,calls,Entity,globals,GtaError,sleep}) {
       await permit();
       const tracks=receipts.map(r=>({
         name:r.role,kind:'entity',entity:r.handle,keys:plan.tracks[r.role].map(k=>({
-          at:k.at,x:k.pos[0],y:k.pos[1],z:k.pos[2],pitch:0,roll:0,yaw:k.rot[2],
+          at:k.at,x:k.pos[0],y:k.pos[1],z:k.pos[2],pitch:k.rot[0],roll:k.rot[1],yaw:k.rot[2],
         })),
       }));
       // Use the ordinary timeline wire envelope directly: an unsuccessful start can still own an ID.

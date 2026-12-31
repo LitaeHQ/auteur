@@ -22,7 +22,7 @@ test('facts.find takes kind and kinds, and refuses one that does not exist', { s
   assert.ok(r.ok, r.error);
   for (const kinds of r.value) assert.ok(kinds.length && kinds.every(k => k === 'object'), JSON.stringify(r.value));
   assert.match((await run('return await facts.find("chair", { kind: "furniture" })')).error, /no kind "furniture".*Kinds:.*object/s);
-  assert.match((await run('return (await facts.find("chair", { sort: "x" })).length')).logs.join('\n'), /sort/);
+  assert.match((await run('return (await facts.find("chair", { sort: "x" })).length')).error, /no option "sort"/);
 });
 
 test('"awning" is no object, and the answer says where it is', { skip: !facts }, async () => {

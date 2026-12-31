@@ -517,6 +517,11 @@ float phaseOf(const Clip& c) {
     const double p = c.phase0 + (now() - c.t0) * c.rate / c.lengthMs;
     return float(c.mode == 1 ? p - std::floor(p) : std::min(1.0, p));
 }
+// Nobody loose stays tilted: upright again within a second. Held (frozen) or hung on something they stay so (live, 2026-12-31).
+SIM_FRAME(balance) {
+    (void)dt;
+    for (auto& [id, e] : g_world) if (e.kind == 1 && !e.frozen && !e.attachedTo) { e.ext.erase("pitch"); e.ext.erase("roll"); }
+}
 SIM_FRAME(clips) {
     for (auto& [id, m] : g_minds)
         m.clips.erase(std::remove_if(m.clips.begin(), m.clips.end(), [](const Clip& c) { const double t = now() - c.t0; return (c.forMs >= 0 && t >= c.forMs) || (c.mode == 0 && c.phase0 + t * c.rate / c.lengthMs >= 1); }), m.clips.end());
