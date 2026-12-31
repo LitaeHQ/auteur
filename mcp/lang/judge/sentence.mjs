@@ -132,7 +132,7 @@ export function claimsOf(sentence, cast, pick = null) {
   // What one of the cast may be called: its name, the words given with it, and for a thing the last word of its model
   // ("mint_kitchen_table_01a" is a table). The other words of a model are no names: "beach" in that of a woman is a place.
   const known = new Map();
-  for (const k of names) { const c = cast[k]; known.set(k.toLowerCase(), k); for (const w of [...(c.called || []), ...(c.kind === 'object' || c.kind === 'effect' ? (c.words || []).slice(-1) : [])]) if (!NOUNS.has(w) && !COLOUR.has(w) && !known.has(w)) known.set(w, k); }
+  for (const k of names) { const c = cast[k]; known.set(k.toLowerCase(), k); for (const w of [...(c.called || []), ...(c.also || []), ...(c.kind === 'object' || c.kind === 'effect' ? (c.words || []).slice(-1) : [])]) if (!NOUNS.has(w) && !COLOUR.has(w) && !known.has(w)) known.set(w, k); }
   // "crate" for one called "top crate": when no word of the sentence's own list says it already.
   for (const k of names) { const w = k.toLowerCase().split(' ').pop(); if (!known.has(w) && !NOUNS.has(w) && !COLOUR.has(w) && !/^\d+$/.test(w)) known.set(w, k); }
   // Several things of one kind: "the chairs" are all of them, and "a chair" is not one in particular.
@@ -305,7 +305,7 @@ export function claimsOf(sentence, cast, pick = null) {
       const after = items[p.i + 2]; brought = p.text === 'with' && who.length > 0; if (brought && after && ((after.t === 'rel' && after.rel !== 'at') || (after.t === 'where' && ['middle', 'left', 'right'].includes(after.at)))) return;  // where it is comes next
       for (const a of p.who) for (const b of who) add({ kind: 'relation', who: a, rel: p.rel, with: b, ...(p.wheel ? { wheel: true } : {}), text: `${a} ${p.text} ${b}`, ...(a === b ? { unsure: 'both words mean the same one of the cast' } : {}) });
       if (p.text === 'with' && !p.who.length && who.length) return;  // "an empty street with one car": it is there, and that is all
-      if (!who.length || !p.who.length) add({ kind: 'relation', who: p.who[0] ?? null, rel: p.rel, with: null, text: `${p.text} ${p.named || ''}`.trim(), unsure: p.who.length ? `"${p.named || p.text}" is not one thing of the cast` : 'nobody of the cast fits who this is about' });
+      if (!who.length || !p.who.length) add({ kind: 'relation', who: p.who[0] ?? null, rel: p.rel, with: null, ...(p.thing ? { thing: p.thing } : {}), text: `${p.text} ${p.named || ''}`.trim(), unsure: p.who.length ? `"${p.named || p.text}" is not one thing of the cast` : 'nobody of the cast fits who this is about' });
     } else for (const c of p.claims) {
       c.with = who[0] ?? null; if (p.named) c.text += ' ' + p.named;
       if (who.length !== 1 || who[0] === c.who) c.unsure ??= who.length > 1 ? 'more than one of the cast is meant' : `"${p.named || p.text}" is not one other thing of the cast`;
@@ -320,7 +320,8 @@ export function claimsOf(sentence, cast, pick = null) {
     if (it.t === 'how') { how = it; continue; }
     if (it.t === 'turn') { open.set(part, [...(open.get(part) || []), it.text]); continue; }
     if (it.t === 'pic') { subject = []; group = []; last = null; continue; }
-    if (it.t === 'unknown') { if (pending) { pending.named = it.text; settle([]); } else if (it.noun && !said) { subject = []; group = []; last = null; } continue; }
+    if (it.t === 'unknown') { if (pending) { // "a wooden bench": the thing is the last of the words
+        const words = [it.text]; while (items[i + 1]?.t === 'unknown') words.push(items[++i].text); pending.named = words.join(' '); pending.thing = words.at(-1); settle([]); } else if (it.noun && !said) { subject = []; group = []; last = null; } continue; }
     if (it.t === 'both') { if (subject.length !== 2) unjudged('both'); continue; }
     if (it.t === 'which') { if (ante?.length) { outer ??= { subject, group }; subject = ante; group = ante; last = ante; afterVerb = false; } else unjudged(it.text); continue; }
     if (how && it.t !== 'verb') { unjudged(how.text); how = null; }
@@ -399,7 +400,7 @@ export function claimsOf(sentence, cast, pick = null) {
     else if (it.t === 'camera') { const c = add({ kind: 'camera', is: it.is, with: null, event: false, text: it.text }); if (it.object && next && (next.t === 'np' || next.t === 'pro')) pending = { t: 'verb', claims: [c], text: it.text }; afterVerb = true; }
     else if (it.t === 'setting') add({ kind: 'setting', who: null, is: it.is, ...(it.quiet ? { quiet: true } : {}), text: it.text });
     else if (it.t === 'water') { const who = afterVerb || !last?.length ? subject : last; for (const k of who.length ? who : [null]) add({ kind: 'water', who: k, text: `${k ?? 'the picture'} ${it.text}` }); }
-    else if (it.t === 'eye') { const who = subject.length ? subject : last || []; add({ kind: 'eye', who: who[0] ?? null, ...(who.length > 1 ? { others: who.slice(1) } : {}), ...(it.phone ? { phone: it.phone } : {}), ...(it.spin ? { spin: true } : {}), ...(it.play ? { play: it.play, ...(it.act ? { act: true } : {}) } : {}), ...(it.car ? { car: it.car } : {}), ...(it.dim ? { dim: true } : {}), ...(it.near ? { near: true } : {}), ...(it.gaze ? { gaze: it.gaze } : {}), text: `${it.whole ? 'in the picture:' : who.join(' and ')} ${it.text}`.trim() }); }
+    else if (it.t === 'eye') { const who = subject.length ? subject : last || []; add({ kind: 'eye', who: who[0] ?? null, ...(who.length > 1 ? { others: who.slice(1) } : {}), ...(it.phone ? { phone: it.phone } : {}), ...(it.play ? { play: it.play, ...(it.act ? { act: true } : {}) } : {}), ...(it.car ? { car: it.car } : {}), ...(it.dim ? { dim: true } : {}), ...(it.near ? { near: true } : {}), ...(it.gaze ? { gaze: it.gaze } : {}), text: `${it.whole ? 'in the picture:' : who.join(' and ')} ${it.text}`.trim() }); }
     else if (it.t === 'beside') { const who = subject.length > 1 ? subject : last || []; if (who.length < 2) unjudged(it.text); else for (let j = 1; j < who.length; j++) add({ kind: 'relation', who: who[j - 1], rel: 'near', with: who[j], text: `${who[j - 1]} next to ${who[j]}` }); }
     else if (it.t === 'inrow') { const who = subject.length > 2 ? subject : last?.length > 2 ? last : names.filter(n => seen.has(n)); if (who.length > 2) add({ kind: 'inrow', who: who[0], all: [...who], text: `${who.join(' and ')} ${it.text}` }); else unjudged(it.text); }
     else if (it.t === 'turned') { const who = (last?.length ? last : subject).filter(k => cast[k].kind !== 'ped'); if (!who.length) unjudged(it.text); for (const k of who) add({ kind: 'turned', who: k, is: it.is, text: `${k} ${it.text}` }); }

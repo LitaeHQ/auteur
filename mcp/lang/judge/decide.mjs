@@ -461,6 +461,11 @@ export function decide(m, claims) {
       if (before < 0.4) return { ...r, notShown: true, verdict: NO, why: `the clip begins too late: only ${r2(before)} s before it is ${d === 'enter' ? 'inside' : 'out'}` };
       return withPicture({ ...r, frame: at(d === 'enter' ? from : run[out].t + 300) }, k);
     }
+    if (d === 'spins') { // how far round it goes, counted on from reading to reading
+      let sum = 0, lo = 0, hi = 0, from = null; const h = run.filter(r => r.c[k]?.r); if (h.length < 4) return say(claim, UNSURE, 'too short to measure how it turns');
+      for (let i = 1; i < h.length; i++) { sum += ((h[i].c[k].r[2] - h[i - 1].c[k].r[2] + 540) % 360 + 360) % 360 - 180; lo = Math.min(lo, sum); hi = Math.max(hi, sum); if (from === null && hi - lo > 15) from = h[i].t; }
+      const deg = Math.round(hi - lo), numbers = { turnedDeg: deg }; return deg >= 130 ? withPicture(event(claim, k, from, h.at(-1).t, `it turns by ${deg} degrees`, numbers), k) : say(claim, deg <= 60 ? NO : UNSURE, `it turns by ${deg} degrees in this clip`, { basis: ['game'], frame: frames.length - 1, numbers });
+    }
     if (['driveoff', 'drives', 'moves', 'walks', 'runs', 'stops', 'flies', 'still'].includes(d)) {
       const v = speeds(k); if (v.length < 4 && !(single && d === 'still')) return say(claim, UNSURE, 'too short to measure movement');
       const top = Math.max(...v.map(x => x.v)), way = Math.max(...v.map(x => dist(x.p, v[0].p))), onFoot = r => !r.c[k].in, numbers = { topSpeedMs: r2(top), wayM: r2(way) };
@@ -593,7 +598,9 @@ export function decide(m, claims) {
     return withPicture(say(claim, up < 0.06 && aside < 0.5 ? YES : up > 0.15 || aside > 0.75 ? NO : UNSURE, up < 0.06 && aside < 0.5 ? 'each stands on the one below it' : 'not each of them stands on another', o), ...claim.all);
   };
   const extra = more({ m, say, YES, NO, UNSURE, withPicture, all, run: null, single, at, isPed, viewOf, project, headingTo, turn, best, T0, T1, speeds, now: () => run });
-  const eye = claim => claim.car === 'tyre' && typeof take.extra?.[claim.who]?.burst === 'boolean' ? say(claim, take.extra[claim.who].burst ? YES : NO, take.extra[claim.who].burst ? 'a tyre of it is flat' : 'none of its tyres is flat', { basis: ['game'], frame: 0 }) : say(claim, UNSURE, 'only an eye can tell', { frame: (claim.who && best(claim.who)?.i) ?? 0 });
+  // What is certainly not so needs no eye. That the lights flash or a roof is off, the picture has to show as well.
+  const off = claim => { const x = take.extra?.[claim.who] || {}; return claim.car === 'siren' && x.siren === false ? 'its warning lights are off' : claim.car === 'roof' && x.roof === 'up' ? 'its roof is up' : null; };
+  const eye = claim => off(claim) ? say(claim, NO, off(claim), { basis: ['game'], frame: 0 }) : claim.car === 'tyre' && typeof take.extra?.[claim.who]?.burst === 'boolean' ? say(claim, take.extra[claim.who].burst ? YES : NO, take.extra[claim.who].burst ? 'a tyre of it is flat' : 'none of its tyres is flat', { basis: ['game'], frame: 0 }) : say(claim, UNSURE, 'only an eye can tell', { frame: (claim.who && best(claim.who)?.i) ?? 0 });
   const by = { ...extra, stack, some, setting, eye, present, is, ground, uncovered, whole, sharp, lit, colour, grounded, solid, steady, clean, where, relation, does, world, count, alone, order, together: order };
   // "is not red": the answer about red, turned round. What was only not shown (it was over before the clip began) is not
   // thereby shown never to happen.

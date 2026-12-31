@@ -4,6 +4,7 @@ import { bestReading, expected } from './sentence.mjs';
 import { measure, decide, LIMITS } from './decide.mjs';
 import { repairOf, otherKind } from './repair.mjs';
 import { sheet } from './pixels.mjs';
+import { thingNamed } from '../../knowledge/thing_names.mjs';
 
 // Of what is taken for granted: what is worth a question when the measure stands on the line.
 const WORTH = new Set(['uncovered', 'lit', 'whole', 'natural', 'complete']);
@@ -29,11 +30,14 @@ export function verdictOf({ m, claims, said, results }, sentence, answers = null
   const named = q => (q.who || []).map(k => ({ what: q.text, repair: otherKind(k, { take: T, claims }) || undefined }));
   if (answers) {
     for (const q of items) { const a = String(answers[q.n] ?? '').trim(); q.answer = /^(y|true|1|right)/i.test(a) ? 'yes' : /^(n|false|0|wrong)/i.test(a) ? 'no' : null; q.saw = a.replace(/^(?:no|false|wrong)\b[\s:,.;-]*/i, ''); }
-    for (const q of items) if (q.answer === 'no') { const why = q.saw ? `seen by eye: ${q.saw}` : 'seen by eye', of_ = (q.ids || []).map(id => claims.find(c => c.id === id)); if (of_.length) for (const c of of_) wrong.push({ ...item(m, { ...results.find(r => r.id === c.id), verdict: 'no', why }, c, claims), by: 'eye' }); else for (const x of q.who ? named(q) : [{ what: q.text }]) wrong.push({ ...x, why, by: 'eye' }); }
+    for (const q of items) if (q.answer === 'no') { const why = q.saw ? `seen by eye: ${q.saw}` : 'seen by eye', of_ = (q.ids || []).map(id => claims.find(c => c.id === id)); if (of_.length) for (const c of of_) wrong.push({ ...item(m, { ...results.find(r => r.id === c.id), verdict: 'no', why }, c, claims), by: 'eye' }); else for (const x of q.who ? named(q) : q.things?.length ? q.things.map(w => ({ what: `a ${w}`, repair: repairOf({ kind: 'thing', why }, { kind: 'thing', thing: w }, { take: T, m, claims }) || undefined })) : [{ what: q.text }]) wrong.push({ ...x, why, by: 'eye' }); }
     if (answers.broken && !/^(no|none|nothing|false)?[.]?$/i.test(String(answers.broken).trim())) wrong.push({ what: String(answers.broken), why: 'seen by eye', by: 'eye' });
   }
   const open = items.filter(q => !q.answer), right = results.filter(r => r.verdict === 'yes' && !r.assumed).map(r => r.claim).concat(items.filter(q => q.answer === 'yes').map(q => q.text));
-  return { verdict: wrong.length ? 'wrong' : open.length ? 'look' : 'right', right: [...new Set(right)].filter(t => !wrong.some(w => w.what === t)), wrong, ...(wrong.length || !open.length ? {} : { ask: { question: ask(sentence, open, T), items: open } }) };
+  // Something is wrong already: what the sentence says and nobody has decided yet is asked all the same, so that all of it
+  // is repaired at once. Doubts about what nobody asked for wait until then.
+  const said_ = !wrong.length ? open : open.filter(q => !(q.ids || []).some(id => claims.find(c => c.id === id)?.assumed) && !wrong.some(w => w.what === q.text));
+  return { verdict: wrong.length ? 'wrong' : open.length ? 'look' : 'right', right: [...new Set(right)].filter(t => !wrong.some(w => w.what === t)), wrong, ...(said_.length ? { ask: { question: ask(sentence, said_, T), items: said_ } } : {}) };
 }
 function item(m, r, c, claims) {
   const f = m.frames[r.frame ?? 0], k = c.who, box = k && f ? f.who[k]?.shape?.box || f.who[k]?.box : null, fix = repairOf(r, c, { take: m.take, m, claims });
@@ -51,7 +55,7 @@ function asks(results, of, said, m) {
   // old man", "a striped umbrella": a word that stands in somebody's name is asked of them alone.
   const venues = new Set(said.claims.map(c => c.venue)), words = said.notJudged.filter(w => !venues.has(w) && !/^(of|on|in|at|to|and|with|for|up|down|by|from|over|i|you|his|her|then|just|some)$/.test(w));
   const named = said.claims.filter(c => c.kind === 'present' && c.who && !c.negate && !c.unsure), has = (c, w) => c.text.toLowerCase().split(/[^a-z0-9'-]+/).includes(w), loose = words.filter(w => !named.some(c => has(c, w)));
-  if (loose.length || (said.notJudged.length && !said.claims.length)) add(`all of the sentence holds, also "${loose.join(', ') || said.notJudged.join(', ')}"`, { whole: true });
+  if (loose.length || (said.notJudged.length && !said.claims.length)) add(`all of the sentence holds, also "${loose.join(', ') || said.notJudged.join(', ')}"`, { whole: true, things: loose.filter(w => thingNamed(w) && !said.claims.some(c => c.thing === w)) });
   for (const c of named) { const its = words.filter(w => has(c, w)); if (its.length) { const who = named.filter(d => d.text === c.text).map(d => d.who); add(who.length > 1 ? `the ${who[0].replace(/ \d+$/, '')}s are ${c.text}` : c.text.replace(/^(?:the|his|her|their) /, 'a '), { who, words: its }); } }
   // One question about all of whom the same is said.
   const open = results.filter(r => r.verdict === 'cannot tell'), rest = r => { const c = of(r); return c.who ? `${c.kind}|${r.claim.replace(c.who, '')}` : `${c.kind}|${r.claim}`; };

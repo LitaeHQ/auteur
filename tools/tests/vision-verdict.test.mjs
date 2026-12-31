@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { film, stand, still, CAST } from './vision-judge-fixture.mjs';
 import { judged, verdictOf, eyePicture } from '../../mcp/lang/judge/verdict.mjs';
 import { claimsOf, bestReading, expected } from '../../mcp/lang/judge/sentence.mjs';
+import { kindOfThing } from '../../mcp/knowledge/thing_names.mjs';
 
 const check = ({ T, load }, sentence, answers) => { const x = judged(T, load, sentence); return { ...verdictOf(x, sentence, answers), x, of: (kind, who) => x.results.find(r => r.kind === kind && (!who || x.claims.find(c => c.id === r.id).who === who)) }; };
 const handles = f => { for (const [i, c] of Object.values(f.T.cast).entries()) c.handle = `0x${i + 1}:0x0`; return f; };
@@ -187,4 +188,31 @@ test('what is not there is brought, or takes the place of another of its kind; a
 test('the question names each thing by where it stands, says once what is asked of several, and takes what was seen instead', () => {
   const g = scene(), v = check(g, 'an elegant woman reading'); assert.deepEqual(v.ask.items.map(q => q.text), ['an elegant woman', 'woman reading']);
   const no = check(g, 'an elegant woman reading', { 1: 'yes', 2: 'no: she waves' }); assert.equal(no.wrong[0].why, 'seen by eye: she waves'); assert.match(no.wrong[0].repair.code, /anim\.perform/);
+});
+const Code = Object.getPrototypeOf(async () => {}).constructor, runs = r => { assert.ok(r, 'no repair'); for (const c of [r.code, r.act, r.with]) if (c) new Code('entity', 'spawn', c); return r; };
+test('a thing nobody made is brought where the sentence has it, once an eye says it is not there', () => {
+  const said_ = (s, f = scene()) => { const v = check(f, s), no = v.ask ? check(f, s, Object.fromEntries(v.ask.items.map(q => [q.n, 'no']))) : v; return no.wrong.map(w => w.repair).filter(Boolean); };
+  const [near] = said_('the woman stands next to a wooden bench'); assert.match(runs(near).code, /spawn\.model\("bench"/); assert.equal(near.rank, 3);
+  assert.match(runs(said_('the woman sits on a bench')[0]).code, /spawn\.model\("bench".*sitOn/); assert.match(runs(said_('the crate is under a table').find(r => /table/.test(r.code))).code, /vision\.settle/);
+  assert.equal(said_('the woman stands next to a zeppelin').length, 0, 'what the game has no word for is not made up');
+});
+test('a prop goes by what people call it', () => {
+  const cast = { table: { kind: 'object', words: ['dining', 'table'], also: ['table', 'dining table'] }, coolbox: { kind: 'object', words: ['coolbox', 'cooler'], also: ['cooler', 'cool box'] } }, x = claimsOf('a cooler under a table', cast);
+  assert.deepEqual(x.notJudged, []); const c = x.claims.find(q => q.kind === 'relation'); assert.deepEqual([c.who, c.rel, c.with], ['coolbox', 'under', 'table']);
+  assert.equal(kindOfThing('prop_am_table_dining_44x').word, 'table'); assert.equal(kindOfThing('prop_am_bin_04e').word, 'bin'); assert.equal(kindOfThing('xs_nothing_01a'), null);
+});
+test('turning round is measured, and its repair turns twice by a quarter or a half', () => {
+  const turning = deg => handles(film(t => ({ woman: { p: [0, 0, 0], h: (180 + Math.min(1, t / 2) * deg) % 360 } }), { seconds: 3 }));
+  assert.equal(check(turning(175), 'the woman turns around').of('spins').verdict, 'yes'); assert.equal(check(turning(90), 'the woman turns around').of('spins').verdict, 'cannot tell');
+  const no = check(turning(10), 'the woman turns around'); assert.equal(no.verdict, 'wrong'); assert.match(runs(no.wrong.find(w => /turns around/.test(w.what)).repair).act, /TASK_ACHIEVE_HEADING/);
+});
+test('a car that should stop drives first and brakes; one that should pass does so before the camera as it stands', () => {
+  const parked = (s, o = {}) => check(handles(film(() => ({ car: { p: [0, 4, 0], h: 270 } }), { seconds: 5, ...o })), s);
+  const stop = runs(parked('the car comes to a stop').wrong[0].repair); assert.match(stop.act, /\.drive\(.*sleep\(\d+\).*\.stop\(\)/);
+  const pass = runs(parked('the car drives past from right to left').wrong[0].repair); assert.equal(pass.across, true); const at = /intent\.place\(.*?, \[([-\d.]+), ([-\d.]+)/.exec(pass.code).slice(1).map(Number); assert.ok(at[0] > 3 && at[1] > 0, `it starts on the right, in front of the camera: ${at}`);
+});
+test('warning lights that are off, a roof that is up, a car on its roof: read, and repaired by the call for it', () => {
+  const no = (extra, s) => runs(check(scene({ car: extra }), s).wrong.find(w => w.repair).repair);
+  assert.match(no({ siren: false }, 'the car with its lights flashing').code, /lights\(\{ siren/); assert.match(no({ roof: 'up' }, 'the car with the top down').code, /roof\("down"/);
+  assert.match(no({}, 'the car lies upside down').code, /turn\(\{ pitch: 0, roll: 180/); const v = check(scene({ car: { roof: 'none' } }), 'the car with the top down'), q = check(scene({ car: { roof: 'none' } }), 'the car with the top down', Object.fromEntries(v.ask.items.map(i => [i.n, 'no']))); const r = runs(q.wrong[0].repair); assert.match(r.code, /convertible/); assert.equal(r.replaces, '0x2:0x0');
 });

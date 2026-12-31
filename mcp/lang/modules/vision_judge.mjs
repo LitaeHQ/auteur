@@ -10,6 +10,7 @@ import { claimsOf, expected } from '../judge/sentence.mjs';
 import { measure, decide, conclude, bonePoints, viewOf, project, LIMITS } from '../judge/decide.mjs';
 import { stateOf } from '../judge/state.mjs';
 import { joaat } from '../../natives.mjs';
+import { kindOfThing } from '../../knowledge/thing_names.mjs';
 import { sheet, sharpness, tonesIn, flickers } from '../judge/pixels.mjs';
 
 export const api = [{
@@ -82,7 +83,8 @@ export function install(ctx) {
       } else if (kind === 'vehicle') { const t = await e.type?.().catch(() => null); c.type = t === 'car' ? (/^(bus|coach)/.test(id) ? 'bus' : null) : t; // What the game's data calls it: the only thing that makes a car a sedan, a taxi or a van.
         const f = await e.facts?.().catch(() => null); c.is = [f?.class, f?.wiki?.body_style].flatMap(x => String(x || '').toLowerCase().split(/[^a-z]+/)).filter(w => w.length > 2); if (!c.type) { const [bike, cycle] = await batch([['IS_THIS_MODEL_A_BIKE', model], ['IS_THIS_MODEL_A_BICYCLE', model]]).catch(() => [false, false]); c.type = cycle ? 'bicycle' : bike ? 'motorcycle' : 'car'; } }
       else {
-        c.words.push(...parts.filter(w => w.length > 3 && !/^\d/.test(w)));
+        // What people call it comes last: a "table_dining" is a table, a "coolbox" a cooler.
+        c.words.push(...parts.filter(w => w.length > 3 && !/^\d/.test(w))); const said = kindOfThing(/\(([^)]+)\)$/.exec(id)?.[1] ?? id); if (said) { c.words = [...c.words.filter(w => w !== said.word), said.word]; c.also = said.also; }
         // Rays meet some props as objects and others (a table, a sofa, a wall) as part of the world, and a small one, such
         // as a bottle, not at all: 0. Its box has to do then.
         if (light) { out[name] = c; continue; }

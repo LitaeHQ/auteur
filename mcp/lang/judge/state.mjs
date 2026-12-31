@@ -14,8 +14,8 @@ export async function stateOf(ctx, cast, row, { near: only = false } = {}) {
       if (mood?.mood) x.mood = mood.mood; if (face?.clip) x.faceClip = true; if (ready[0] === false) x.drawn = false; if (typeof armed[0] === 'boolean') x.armed = armed[0];
       if (Array.isArray(on)) x.wears = on.map(w => ({ class: w.class || classOfSlot(w.slot), slot: w.slot, group: groupOf(w.class || classOfSlot(w.slot)), ...(w.colour ? { colour: plain(w.colour) } : {}), name: w.name }));
     } else if (c.kind === 'vehicle') {
-      const r = await batch([...DOORS.map((_, i) => ['GET_VEHICLE_DOOR_ANGLE_RATIO', e, i]), ['GET_VEHICLE_DIRT_LEVEL', e], ['_IS_VEHICLE_ANY_TYRE_BURST', e]]).catch(() => []), l = await e.lights?.().catch(() => null);
-      if (r.length) { x.doors = Object.fromEntries(DOORS.map((d, i) => [d, Math.round((Number(r[i]) || 0) * 100) / 100])); if (Number.isFinite(r[6])) x.dirt = r[6]; x.burst = !!r[7]; }
+      const r = await batch([...DOORS.map((_, i) => ['GET_VEHICLE_DOOR_ANGLE_RATIO', e, i]), ['GET_VEHICLE_DIRT_LEVEL', e], ['_IS_VEHICLE_ANY_TYRE_BURST', e], ['IS_VEHICLE_SIREN_ON', e], ['IS_VEHICLE_A_CONVERTIBLE', e, false], ['GET_CONVERTIBLE_ROOF_STATE', e]]).catch(() => []), l = await e.lights?.().catch(() => null);
+      if (r.length) { x.doors = Object.fromEntries(DOORS.map((d, i) => [d, Math.round((Number(r[i]) || 0) * 100) / 100])); if (Number.isFinite(r[6])) x.dirt = r[6]; x.burst = !!r[7]; if (r[8] !== undefined && r[8] !== null) x.siren = !!r[8]; if (typeof r[9] === 'boolean') x.roof = !r[9] ? 'none' : ({ 0: 'up', 2: 'down' })[Number(r[10])] || 'moving'; }
       if (typeof l?.read?.on === 'boolean') x.lights = l.read.on;
     }
   }));

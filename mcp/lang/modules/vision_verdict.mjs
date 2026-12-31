@@ -20,7 +20,7 @@ export const api = [{
   name: 'vision.check', sig: 'await vision.check(sentence?, { cast: object, seconds = 0, act, perSecond = 6, attach = true, dir } = {})',
   returns: VERDICT, changes: 'hides each of the cast for a moment, and shows them again',
   tags: ['vision', 'check', 'verdict', 'does it look right', 'is the picture right', 'what is wrong with the picture', 'check the shot', 'check the clip', 'check the scene', 'looks broken', 'floating', 'frozen', 'sliding feet', 't-pose', 'mood', 'expression', 'gesture', 'clothes', 'light', 'framing', 'headroom', 'horizon', 'verify the scene', 'how do I fix the picture'],
-  summary: 'Does the game show what the sentence says, and does nothing look broken? One call on the view as it is now: no take to build, no cast to name. It finds the people, vehicles and things the sentence names (what Auteur made first), looks for about a second and answers short: right lists what holds; wrong what does not, why, where in the picture (0 to 1), and repair, code that puts it right as it stands. verdict "right": everything said and expected holds. "wrong": see wrong. "look": the rest only an eye can tell: ask.question is about the attached picture (cut to what matters); look at it and call vision.answer(id, { 1: "yes", 2: "no" }). ' +
+  summary: 'Does the game show what the sentence says, and does nothing look broken? One call on the view as it is now: no take to build, no cast to name. It finds the people, vehicles and things the sentence names (what Auteur made first), looks for about a second and answers short: right lists what holds; wrong what does not, why, where in the picture (0 to 1), and repair, code that puts it right as it stands. verdict "right": everything said and expected holds. "wrong": see wrong. "look", or an ask beside something wrong: the rest only an eye can tell: ask.question is about the attached picture (cut to what matters); look at it and call vision.answer(id, { 1: "yes", 2: "no" }). ' +
     'It decides faces and moods, crossed arms, pointing, poses, clothes and their colours, open doors, lights, dirt, colours, how many, where things stand to each other, day, night, weather, warm, dark and black and white pictures, close, wide, from above, left, right, how the camera moves, walking, running, stopping, falling. It always looks for what nobody asks for and everybody sees: floating, sunk in, inside something, arms straight out, missing head, flat tyres, see-through, upside down, covered, cut off, too small, too dark, a hanging horizon, the camera in the bodywork; in a clip gliding, walking on the spot, frozen, jumps. ' +
     'For what happens give seconds, and act (an async function) that lets it happen while it records. cast: { woman: entity, car: entity } when it should not search by itself. Without a sentence it only looks for what is broken in what Auteur made in view. shot, capture.clip, film.shoot and prefab.build take shows: "sentence" and carry the same verdict.',
   example: 'const p = await me.pos(); const car = await spawn.vehicle("sultan", { inside: false, at: [p[0] + 6, p[1], p[2]] }); await car.paint("red"); await cam.lookAt(car, { distance: 7, angleDeg: 40, height: 1.5 }); await sleep(800); try { const v = await vision.check("a red car with its hood open"); return v.verdict === "wrong" ? await vision.repair(v) : v } finally { await cam.release() }',
@@ -30,7 +30,7 @@ export const api = [{
   summary: 'Your eyes for what vision.check cannot measure. It answered verdict "look" with a question and a picture; say yes or no to each numbered item, and in broken what looks broken, if anything. Gives the whole verdict back with your answers in it, and the repair of what you said no to where there is one. Works from a later script too: the id is enough.',
   example: 'const v = await vision.check("the woman stands on the beach"); if (!v.ask) return v; return await vision.answer(v.id, { 1: "yes" })',
 }, {
-  name: 'vision.repair', sig: 'await vision.repair(verdict | id, { rounds = 2, attach = true } = {})', returns: '{ did: [text], failed?: [text], verdict: ' + 'the verdict of a new look }',
+  name: 'vision.repair', sig: 'await vision.repair(verdict | id, { rounds = 3, attach = true } = {})', returns: '{ did: [text], failed?: [text], verdict: ' + 'the verdict of a new look }',
   tags: ['vision', 'repair', 'fix the picture', 'put it right', 'correct the scene', 'fix what is wrong'], changes: 'what the verdict says is wrong: places, poses, clothes, light, clock, weather, camera',
   summary: 'Run what vision.check named as repairs, things first, then light, then the camera, and look again with the same sentence. For a clip the scene is set back and what should have happened is done while it records again. rounds: how often at most. Read a repair first (verdict.wrong[0].repair) when you want to do only one of them: it is plain code.',
   example: 'const v = await vision.check("a red car on the road"); return v.verdict === "wrong" ? await vision.repair(v) : v',
@@ -165,19 +165,25 @@ export function install(ctx) {
   }
   const Run = Object.getPrototypeOf(async () => {}).constructor;
   const run = async code => { const names = Object.keys(g).filter(k => /^[a-z]\w*$/i.test(k)); return await new Run(...names, code)(...names.map(k => g[k])); };
-  async function repair(v, { rounds = 2, attach = true, ...rest } = {}) {
+  async function repair(v, { rounds = 3, attach = true, ...rest } = {}) {
     known(rest, ['rounds', 'attach'], 'vision.repair'); let dir = await folder(v); const did = [], failed = []; let now = null;
     for (let i = 0; i < rounds; i++) {
       const C = JSON.parse(fs.readFileSync(idFile(dir), 'utf8')), T = JSON.parse(fs.readFileSync(path.join(dir, 'take.json'), 'utf8')), seen = new Set(), list = (C.repairs || []).filter(r => !seen.has(r.code + r.act) && seen.add(r.code + r.act)).sort((a, b) => a.rank - b.rank);
       if (!list.length) break; const acts = [];
       // What happens in a clip is set out for the place where they were: after a move it is done in the next round.
-      const moves = list.some(r => /vision\.bring/.test(r.code || ''));
-      for (const r of list) { if (r.act && (acts.length || moves)) continue; try { if (r.code) await run(r.code); if (r.act) acts.push(r.act); did.push(r.say); } catch (e) { if (s.controller?.signal?.aborted) throw e; failed.push(`${r.say}: ${e.message}`); } }
+      const moves = list.some(r => /vision\.bring/.test(r.code || '')), across = list.some(r => r.across);
+      // Who takes the place of another has a handle of their own: what is still to be done goes to them.
+      const now_ = new Map(), to = code => [...now_].reduce((c, [old, h]) => c.replaceAll(old, h), code), made = async () => await g.world.find({ limit: 64, owner: 'auteur' }).catch(() => []);
+      // What passes through the picture is seen by the camera as it stands: one that went to it would lose it again.
+      for (const r of list) { if ((r.act && (acts.length || moves)) || (across && r.rank === 9)) continue; try {
+        const had = r.replaces ? new Set((await made()).map(e => String(e.handle))) : null; if (r.code) await run(to(r.code));
+        if (had) { const e = (await made()).find(e => !had.has(String(e.handle))); if (e) { now_.set(r.replaces, String(e.handle)); if (r.with) await run(`const car = await entity(${JSON.stringify(String(e.handle))}); ${r.with}`); } }
+        if (r.act) acts.push(to(r.act)); did.push(r.say); } catch (e) { if (s.controller?.signal?.aborted) throw e; failed.push(`${r.say}: ${e.message}`); } }
       if (C.film) return { did, ...(failed.length ? { failed } : {}), verdict: null, note: 'this was a film: take it again with the same shows to see whether it is right now' };
       if (list.some(r => r.rank >= 6 && r.rank < 9)) { await sleep(1200); await g.cam.steady({ timeout: 11 }).catch(() => {}); } else await sleep(800);
-      const cast = {}; for (const [n, c] of Object.entries(T.cast)) if (c.handle) { const e = await ctx.entity(c.handle).catch(() => null); if (e && await e.exists?.().catch(() => false)) cast[n] = c.aside ? { entity: e, aside: true } : e; }
+      const cast = {}; for (const [n, c] of Object.entries(T.cast)) if (c.handle) { const e = await ctx.entity(now_.get(c.handle) ?? c.handle).catch(() => null); if (e && await e.exists?.().catch(() => false)) cast[n] = c.aside ? { entity: e, aside: true } : e; }
       // More people than before, or somebody gone: then it looks for them again.
-      const fresh = list.some(r => r.rank === 4 || r.rank === 0) || !Object.keys(cast).length; now = await check(C.sentence, { ...(fresh ? {} : { cast }), seconds: C.seconds, perSecond: C.perSecond, attach, ...(acts.length ? { act: async () => { for (const a of acts) await run(a); } } : {}) });
+      const fresh = list.some(r => r.rank === 4 || r.rank === 0 || /spawn\.model/.test(r.code || '')) || !Object.keys(cast).length; now = await check(C.sentence, { ...(fresh ? {} : { cast }), seconds: C.seconds, perSecond: C.perSecond, attach, ...(acts.length ? { act: async () => { for (const a of acts) await run(a); } } : {}) });
       if (now.verdict !== 'wrong' || !now.id) break; dir = await folder(now);
     }
     if (!now) return { did, ...(failed.length ? { failed } : {}), verdict: null, note: 'none of what is wrong has a repair this call knows: see wrong in the verdict' };
