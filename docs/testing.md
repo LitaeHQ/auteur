@@ -65,6 +65,7 @@ read `mcp/knowledge/data/facts.json`, a local file: run `node mcp\knowledge\buil
 cmd /c tools\sim\build.bat                 # after addon\build.bat: it takes the addon that was built last
 node tools\check\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
 node tools\check\check-errors.mjs                # about 120 typical wrong scripts, and every everyday call with wrong values: each works, or its error has a call that runs
+node tools\check\check-borrowed.mjs              # in the game, 3 minutes: the world loads as before after each kind of scene, returned, failed or dropped
 node tools\check\check-options.mjs               # every option of every everyday call with wrong values: refused before the game is asked (no game, 4 s)
 node tools\check\check-judged.mjs --tests         # the planning calls, each made again with every value wrong: refused or said (no game, 15 min; --only names: a minute)
 node tools\check\check-names.mjs --checks         # a wrong model, clip or weapon is refused and the nearest names are said (simulator, 5 min)
@@ -194,7 +195,7 @@ saves are read, never written, and `stop` closes only what this script started. 
 | `look` (default) | Every check that takes a picture, a clip or a color | 2560x1440, DLSS quality, ray tracing | Series X textures, 40 fps, draw distance 80%, crowds and traffic 65% |
 | `state` | Checks that read the game and take no picture | 1280x720, DLSS performance, ray tracing: coarse, not to be judged by | Series S memory, 30 fps (the game's own rate), draw distance 60%, crowds and traffic 40% |
 
-Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start. `AUTEUR_PICTURE="frame_generation=2x; motion_blur=on"` starts one with picture settings a player may have, and `AUTEUR_RESOLUTION=3440x1440` with another window.
+Both leave out generated frames, HDR, motion blur, vignette and overlays. `-Resolution`, `-FrameRate` and `-RayTracing on|off` change one start. `AUTEUR_PICTURE="frame_generation=2x; motion_blur=on"` starts one with picture settings a player may have, and `AUTEUR_RESOLUTION=3440x1440` with another window. A key that begins with `LARP_` is given to the launcher as a switch of that start.
 A second checkout uses lanes that are prepared already with `AUTEUR_LANES=<that checkout>\.local\lanes`; never start one lane from two checkouts.
 
 ```powershell
@@ -302,6 +303,7 @@ Some things cannot be shown by one script, because they are about losing a clien
 | `node tools\check\check-sim-truth.mjs` | How far [the simulator](simulator.md) answers like the game, against the game's recorded answers. Needs no game. |
 | `node tools\check\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |
 | `node tools\check\check-stopped-starts.mjs` | A script that ends while its shot is just starting leaves nothing behind. Also with `--sim`. |
+| `node tools\check\check-behavior.mjs --all` | Whether `help` tells how the game behaves for requests that run into it. No game needed. |
 | `node tools\check\check-unseen.mjs` | Somebody hidden for a picture is visible again when the client dies. Also with `--sim`. |
 | `node tools\check\check-scale-reload.mjs`, `node tools\check\check-paint-reload.mjs` | A grown prop and an exact paint across a reload of the plugins. |
 | `node tools\acceptance\materials-reload.mjs` | Coloured things are deleted while the addon is loaded again, and nothing new is drawn with their materials. |

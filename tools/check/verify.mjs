@@ -102,7 +102,7 @@ return { was, now, weather };`;
 const RELEASE = `const kept = Number(await state.get("auteur.wantedCap")); const cap = Number.isFinite(kept) ? kept : 5; await native.batch([["SET_MAX_WANTED_LEVEL", cap]]); await state.delete("auteur.wantedCap");
 await world.population(null); await story.holdSaves(0).catch(() => {});
 const changed = (await story.status().catch(() => null))?.storyChanged ?? null;
-let weather = null; try { const w = await state.get("auteur.weather"); await native.batch([["_SET_WEATHER_TYPE_FROZEN", false]]); if (w) { const set = await game.weather(w); weather = { back: set.shown, state: set.state }; } await state.delete("auteur.weather"); } catch (e) { weather = { error: String(e.message).slice(0, 120) }; }
+let weather = null; try { const w = await state.get("auteur.weather"); if (w) { const set = await game.weather(w, { freeze: false }); weather = { back: set.shown, state: set.state }; } await state.delete("auteur.weather"); } catch (e) { weather = { error: String(e.message).slice(0, 120) }; }
 return { cap, now: (await native.batch([["GET_MAX_WANTED_LEVEL"]]))[0], weather, changed };`;
 // Each check starts from the scene the run started from. A car a check forgot to delete, or a player left twenty
 // metres from where the run began, puts the next check's camera inside somebody else's leftovers: what a check left
