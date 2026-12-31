@@ -7,8 +7,8 @@
 // from what has run before (learned.mjs); work that belongs inside the game (asking many entities at once, waiting
 // for a condition, repeating something every frame) is handed to the addon as one request.
 import { thingNamed } from '../knowledge/thing_names.mjs';
-import { strangers, numberFirst, lostPerson, textForOptions } from './options.mjs';
-import { accept } from './accepts.mjs';
+import { strangers, numberFirst, lostPerson, nearestOf, textForOptions } from './options.mjs';
+import { accept, judged } from './accepts.mjs';
 import { Besides, reads } from './besides.mjs';
 import { awaitable } from './awaitable.mjs';
 import { onOff, onlyNumbers } from './onoff.mjs';
@@ -255,7 +255,18 @@ export class Engine {
         return { ...rec, kind: hit.kind, id: hit.id, name: hit.name, alternatives: rivals.map(x => x.name) };
       }
     }
-    throw new GtaError(`No ${kind} called "${what}".` + (K ? ` facts.find("${what}") searches by meaning.` : ' The knowledge base is not built yet (node mcp/knowledge/build.mjs --all).'));
+    throw new GtaError(`No ${kind} called "${what}".` + (K ? nearestOf(what, K.namesOf(kind)) + ` facts.find("${what}") searches by meaning.` : ' The knowledge base is not built yet (node mcp/knowledge/build.mjs --all).'));
+  }
+
+  // The names a misspelt one comes nearest to, for the end of an error.
+  async nearest(kind, what) { const K = typeof what === 'string' ? await this.know().catch(() => null) : null; return K ? nearestOf(what, K.namesOf(kind)) : ''; }
+
+  // A name that is handed to the game as it is, and that no list here holds: said, because the game may answer it with
+  // nothing at all. kinds: where it could stand. A name in none of them can still be right, so this refuses nothing.
+  async unheard(log, call, what, kinds) {
+    const K = await this.know().catch(() => null), hash = /^0x[0-9a-f]+$/i.test(String(what)) ? '0x' + String(what).slice(2).toUpperCase().padStart(8, '0') : null;
+    if (!K || typeof what !== 'string' || kinds.some(k => K.get(k, what) || hash && K.get(k, hash)) || hash?.length > 10 || hash && files.modelName(hash)) return;
+    log(`NOTE: ${call}: no list here holds the name "${what}".${nearestOf(what, kinds.flatMap(k => K.namesOf(k)))}`);
   }
 
   // A piece of clothing: a record from facts (it carries the item's id), an item id ("0x..."), or words.
@@ -1496,7 +1507,7 @@ export class Engine {
           keepPrevious: keepPrevious !== false, ...(keepPrevious === undefined && inside ? { replaceSeated: true } : {}),
           ...(pos ? { at: pos } : {}), ...(heading !== undefined ? { heading } : {}),
         }, { timeout: 30000 });
-        if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.vehicle("${(rec && rec.name) || model}") failed: ${r.reason || 'unknown error'}`);
+        if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.vehicle("${(rec && rec.name) || model}") failed: ${r.reason || 'unknown error'}.${rec ? '' : await E.nearest('vehicle', model)}`);
         const v = new Vehicle(r.value.handle);
         v.label = (rec && rec.name) || String(model);
         // Made high up it hangs there asleep, whatever its velocity is set to: only a push along its nose wakes it (from
@@ -1532,7 +1543,7 @@ export class Engine {
         let r = await make();
         // Just after a long teleport the game can turn down a model it takes a second later: a known one is asked again.
         if (!r.ok && rec && /refused to spawn/.test(r.reason || '')) { await sleep(1000); r = await make(); }
-        if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.ped(${JSON.stringify(what)}) failed: ${r.reason || 'unknown error'}`);
+        if (!r.ok || !r.value || !r.value.handle) throw new GtaError(`spawn.ped(${JSON.stringify(what)}) failed: ${r.reason || 'unknown error'}.${rec ? '' : await E.nearest('ped', what)}`);
         const p = new Ped(r.value.handle);
         p.label = (rec && rec.name) || String(model);
         if (r.value.model) s.models.set(r.value.handle, modelText(r.value.model));
@@ -1585,6 +1596,7 @@ export class Engine {
             made.push(p);
           }
         }
+        if (!made.length) throw new GtaError(`spawn.peds: nobody was made of ${[...new Set(models)].slice(0, 3).map(m => JSON.stringify(m)).join(', ')}: ${[...new Set(problems)].slice(0, 2).join('; ') || 'the game knows no such model'}.${await E.nearest('ped', models[0])}`);
         const g = await group(made, opts.name);
         g.requested = models.length;
         if (models.length > 64 && made.length) {
@@ -1611,6 +1623,7 @@ export class Engine {
           }
           return team;
         }
+        const none = !weapons || /^none$/i.test(String(weapons)), arms = none ? null : await E.resolve('weapon', weapons).catch(e => { if (/^0x/i.test(String(weapons))) return null; throw e; });
         {
           let guardModel = model;
           if (!guardModel && type) {
@@ -1640,8 +1653,8 @@ export class Engine {
           }
           // Read back: a guard who is not in the player's group stands where they are.
           guard.inGroup = !!await (async () => { const [pl] = await calls([{ name: 'GET_PLAYER_INDEX', args: [] }]), [grp] = await calls([{ name: 'GET_PLAYER_GROUP', args: [pl] }]); return await call1('IS_PED_GROUP_MEMBER', guard, grp, false); })().catch(() => false);
-          if (weapons && !/^none$/i.test(String(weapons))) {
-            const wRec = await E.resolve('weapon', weapons).catch(() => null);
+          if (!none) {
+            const wRec = arms;
             const wId = wRec ? String(wRec.hash || wRec.id || weapons) : String(weapons);
             // The bodyguard exists either way; a weapon that did not arrive is said, never swallowed, and a game that
             // went away is not an unarmed bodyguard.
@@ -1662,7 +1675,10 @@ export class Engine {
         if (meant) { log(`spawn.model: "${model}" is ${meant}.`); model = meant; }
         const pos = at ? vec(at) : await call1('GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', me, [0, 2.5, 0]);
         const key = /^0x[0-9a-f]{9,16}$/i.test(String(model)) ? model : hex(modelKey(model));
-        const r = await req('spawn', { kind, model: key, pos, heading: Number(heading) / RAD }, { timeout: 30000 });
+        const r = await req('spawn', { kind, model: key, pos, heading: Number(heading) / RAD }, { timeout: 30000 }).catch(async e => {
+          if (/refused to create/.test(e.message)) e.message = `spawn.model(${JSON.stringify(model)}): ${e.message.replace(/\.$/, '')}.${await E.nearest(kind, model)}`;
+          throw e;
+        });
         const handle = r.cells.join(':');
         const x = kind === 'vehicle' ? new Vehicle(handle) : kind === 'ped' ? new Ped(handle) : new Entity(handle);
         x.label = String(model);
@@ -1848,6 +1864,7 @@ export class Engine {
       // The first call only asks for a piece that is not in memory: it is asked again until the person holds it.
       equip: async (ped, item, { waitMs = 6000, ...opts } = {}) => {
         const handle = await handleOf(ped), end = Date.now() + waitMs;
+        await E.unheard(log, 'metaped.equip', item, ['clothing']);
         // pack: the way to wear it (tucked in, open). A piece that is on keeps the way it has, so it comes off first.
         if (opts.pack) await metaped.remove(handle, item);
         for (;;) {
@@ -2035,7 +2052,7 @@ export class Engine {
           }
         } else {
           // A watch of nothing would run and catch nothing. (Without the list of natives the addon has the word.)
-          if (strict && E.natives.list.length) throw new GtaError(`hooks.watch: there is no native named "${t}", and no namespace either.`);
+          if (strict && E.natives.list.length) throw new GtaError(`hooks.watch: there is no native named "${t}", and no namespace either.${nearestOf(t, [...new Set(E.natives.list.flatMap(n => [n.name, n.ns ?? n.namespace]))])}`);
           out.push({ namespace: ns });
         }
       }
@@ -2134,6 +2151,8 @@ export class Engine {
       read: async (nameOrOpts, opts = {}) => {
         nameOrOptions(nameOrOpts, 'hooks.read', 'the name of a watch', ['name', 'native', 'scriptHash', 'since', 'limit'], GtaError);
         const o = (nameOrOpts && typeof nameOrOpts === 'object') ? nameOrOpts : { ...opts, ...(nameOrOpts ? { name: String(nameOrOpts) } : {}) };
+        if (o.native && !E.natives.list.length) E.natives.load();
+        if (o.native && E.natives.list.length && !/^0x/i.test(String(o.native)) && !E.natives.find(String(o.native))) throw new GtaError(`hooks.read: no native named "${o.native}".${nearestOf(o.native, E.natives.list.map(n => n.name))}`);
         const body = { ...(o.name ? { name: String(o.name) } : {}), ...(o.since !== undefined ? { since: o.since } : {}), ...(o.native ? { native: (E.natives.find(String(o.native))?.id ?? o.native) } : {}), ...(o.scriptHash ? { scriptHash: o.scriptHash } : {}), limit: o.limit ?? 200 };
         const v = settled('hooks.read', await engineOp('hooks.read', ['hook.events', 'hook.read', 'hooks.read'], body, undefined, NO_HOOKS));
         const list = (v && (Array.isArray(v.events) ? v.events : Array.isArray(v.calls) ? v.calls : null));
@@ -2390,7 +2409,11 @@ export class Engine {
     };
 
     const trace = {
-      start: async (opts = {}) => await req('trace.start', opts),
+      start: async (opts = {}) => {
+          const groups = [...new Set(E.natives.list.map(n => n.ns))].filter(Boolean), strange = [].concat(opts.include ?? []).find(w => groups.length && !E.natives.list.some(n => n.ns === String(w).toUpperCase() || n.name.includes(String(w).toUpperCase())));
+          if (strange !== undefined) throw new GtaError(`trace.start: no native and no group of them has "${strange}" in its name.${nearestOf(strange, groups)} Groups: ${groups.join(', ')}.`);
+          return await req('trace.start', opts);
+        },
       status: async () => await req('trace.status', {}),
       // Another client's trace is refused, with whose it is.
       stop: async ({ force = false } = {}) => { const r = await req('trace.stop', onOff(force, 'trace.stop: force', GtaError) ? { force: true } : {}); if (r.state === 'refused') throw new GtaError(`trace.stop: ${r.reason}`); return r; },
@@ -2686,7 +2709,7 @@ export class Engine {
         if (prop === 'probes') return async name => await req('probe.plan', name ? { name } : {});
         if (prop === 'info') return name => {
           const n = E.natives.find(name);
-          if (!n) throw new GtaError(`No native named "${name}". native.find("words") searches.`);
+          if (!n) throw new GtaError(`No native named "${name}".${nearestOf(name, E.natives.list.map(n => n.name))} native.find("words") searches.`);
           return nativeInfo(n);
         };
         // A native that hands back one of the game's own lists (a pointer in a buffer): its elements.
@@ -2789,7 +2812,7 @@ export class Engine {
         }
       }
       if (where && typeof where === 'object' && liveWanted.length) rows = rows.filter(r => holds(r, where));
-      if (sortKey && rows.length && !rows.some(r => sortKey in r) && !F[sortKey]) throw new GtaError(k + ' has no field ' + sortKey + '. Check facts.schema("' + k + '").');
+      if (sortKey && rows.length && !rows.some(r => sortKey in r) && !F[sortKey]) throw new GtaError(k + ' has no field ' + sortKey + '.' + nearestOf(sortKey, Object.keys(F)) + ' Check facts.schema("' + k + '").');
       const result = K.select(k, { source: rows, sort, group, limit });
       const { matched, ranked } = result;
       if (ranked < matched) log(sortKey + ': known for ' + ranked + ' of ' + matched + ' ' + k + 's; only those are ranked.');
@@ -2822,7 +2845,7 @@ export class Engine {
       get: async (kind, id) => { const K = await needK(); const r = K.get(kind, id); if (r && E.observed) { const f = E.observed.fields(r.kind, r.id); if (f) Object.assign(r, f); } return r; },
       query,
       count: async (kind, { by, ...rest } = {}) => (by ? await query(kind, { ...rest, group: by }) : (await query(kind, rest)).length),
-      schema: async kind => (await needK()).schema(kind),
+      schema: async kind => { const K = await needK(); if (kind !== undefined && !K.isKind(kind)) throw new GtaError(`facts.schema: there is no kind "${kind}".${nearestOf(kind, K.kindNames())} Kinds: ${K.kindNames().join(', ')}.`); return K.schema(kind); },
       where: async (pos = me) => { const K = await needK(); const p = await point(pos); return { pos: p, areas: K.whereIs(p), nearest: K.nearestPlace(p) }; },
       vehicles: (f, o) => query('vehicle', asked(f, o)),
       weapons: (f, o) => query('weapon', asked(f, o)),
@@ -2886,7 +2909,7 @@ export class Engine {
           catch (e) { if (target instanceof AsyncFunction) return Promise.reject(e); throw e; }
         }
         else for (const o of strangers(target, args)) unused(sess, key, o.name, `${o.meant ? `here it is "${o.meant}"; it` : 'it'} takes ${o.takes.join(', ') || 'no options'}`);
-        const value = Reflect.apply(target, self, args);
+        const value = named ? judged(target, named, args, a => Reflect.apply(target, self, a), { note: text => sess.note(text), shown: mistakes.shown, Err: GtaError }) : Reflect.apply(target, self, args);
         return value instanceof Promise ? value.then(finish) : finish(value);
       };
       // A call that stands in the script itself: what is wrong with it is put right where that is plain, what it gives is

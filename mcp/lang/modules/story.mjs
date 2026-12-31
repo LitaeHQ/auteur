@@ -1,4 +1,5 @@
 // Where the story stands, its money and phone, holding saves while a scene is staged, and the game's events as they happen.
+import { nearestOf } from '../options.mjs';
 import { tidy } from '../check_tidy.mjs';
 export const api = [
   { name: 'story.status', sig: 'story.status({ nodes = 0 } = {})', returns: '{ missionInProgress, mission, missionFrom, flow: { running, ticking, busy, activeNodes }, money: { wallet, stash, checking, savings }, autosaving, savesHeld, savesHeldForS, savesHoldEnded: { agoS, why } | null, storyChanged: { by, agoS } | null, activeMissionScripts }', tags: ['mission', 'story', 'progress', 'chapter', 'money', 'cash', 'am I on a mission', 'save'],
@@ -48,7 +49,7 @@ rob_veh sfh_taxi`.split(/\s+/);
 const joaat = s => { let h = 0; for (const c of Buffer.from(String(s).toLowerCase())) { h = (h + c) >>> 0; h = (h + (h << 10)) >>> 0; h ^= h >>> 6; h >>>= 0; } h = (h + (h << 3)) >>> 0; h ^= h >>> 11; h >>>= 0; return (h + (h << 15)) >>> 0; };
 const hex32 = n => '0x' + (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
 const IDS = new Map(MISSION_IDS.map(id => [hex32(joaat(id)), id]));
-export function install({ also = () => {}, op, req, GtaError, E, globals, sleep, Ped }) {
+export function install({ also = () => {}, log, op, req, GtaError, E, globals, sleep, Ped }) {
   const need = (confirm, what) => { if (!confirm) throw new GtaError(`${what}. Pass { confirm: true } when the user asked for exactly that.`); };
   const poll = async (seconds, look) => { const until = Date.now() + seconds * 1000; for (;;) { const got = await look(); if (got || Date.now() >= until) return got; await sleep(700); } };
   const offer = (m, me) => ({ title: m.title, id: IDS.get(m.name) || null, node: m.node, name: m.name, guid: m.guid, at: m.at, distance: me && m.at ? Math.round(Math.hypot(m.at[0] - me[0], m.at[1] - me[1], m.at[2] - me[2])) : null, unlocked: m.unlocked, waiting: m.waiting });
@@ -320,15 +321,19 @@ export function install({ also = () => {}, op, req, GtaError, E, globals, sleep,
       },
       async phone(thread, { limit = 40 } = {}) { return await op('phone.read', thread === undefined ? {} : { thread, limit }); },
   };
+  // Other mods send events of their own, so a name that is not the addon's can be right.
+  const EVENTS = ['player_spawned', 'player_died', 'entered_vehicle', 'left_vehicle', 'wanted_changed', 'mission_started', 'mission_ended', 'save_started', 'save_done', 'wheel_item_chosen'];
+  const heard = (call, names) => { for (const n of [].concat(names ?? [])) if (!EVENTS.includes(n)) log(`${call}: "${n}" is no event of Auteur's own, only another mod could send it.${nearestOf(n, EVENTS)}`); };
   return { globals: {
     story,
     events: {
       async next(names, { seconds = 30, since } = {}) {
+        heard('events.next', names);
         const r = await req('events.wait', { ...(names ? { names: [].concat(names) } : {}), ms: seconds * 1000, ...(since !== undefined ? { since } : {}) }, { timeout: seconds * 1000 + 5000 });
         if (r.state !== 'verified' && r.state !== 'timed_out') throw new GtaError(`events.next: ${r.reason || r.state}`);
         return { ...r.value, state: r.state };
       },
-      async recent({ names, since, limit = 100 } = {}) { return await op('events.read', { ...(names ? { names: [].concat(names) } : {}), ...(since !== undefined ? { since } : {}), limit }); },
+      async recent({ names, since, limit = 100 } = {}) { heard('events.recent', names); return await op('events.read', { ...(names ? { names: [].concat(names) } : {}), ...(since !== undefined ? { since } : {}), limit }); },
     },
   } };
 }

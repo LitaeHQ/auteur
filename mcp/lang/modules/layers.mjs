@@ -88,12 +88,13 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep, s }) {
     });
   }
   async function stopLayer(ped, dict, clip) {
-    const stopped = await globals.anim.stop(ped, dict, clip);
+    const [was] = await layers(ped, [[dict, clip]]).catch(() => [null]), stopped = await globals.anim.stop(ped, dict, clip);
     let read;
     try { [read] = await layers(ped, [[dict, clip]]); }
     catch (e) { return { state: 'failed', stop: stopped.state, playing: null, phase: null, reason: e?.message || String(e) }; }
     const state = stopped.state !== 'verified' && stopped.state !== 'partial' ? stopped.state : read.playing ? 'failed' : 'verified';
-    return { state, stop: stopped.state, playing: read.playing, phase: read.phase, ...(stopped.reason && { reason: stopped.reason }) };
+    const reason = stopped.reason ?? (was && !was.playing ? 'that clip was not playing on them' : null);
+    return { state, stop: stopped.state, playing: read.playing, phase: read.phase, ...(reason && { reason }) };
   }
   // The bones in the ped's own frame, in every frame of the game: the addon reads them there (cam.trace). Asked for one at a
   // time from outside, a busy game answers so seldom that a clip of a second is over after two readings.

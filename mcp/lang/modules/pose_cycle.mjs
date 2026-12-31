@@ -135,6 +135,7 @@ export function install({GtaError}) {
     const row=record(o,['startMs','endMs','poses'],'frame');
     need(n(row.startMs,0,Number.MAX_SAFE_INTEGER)&&n(row.endMs,row.startMs,Number.MAX_SAFE_INTEGER),'give finite ordered read brackets');
     need(row.poses===undefined||plain(row.poses),'frame poses must be an object or omitted for missing evidence');
+    for(const k of Object.keys(row.poses??{}))need(roles.includes(k),`frame poses name "${k}", and the roles are ${roles.join(', ')}`);
     const samples=roles.map(name=>{
       const v=row.poses?value(row.poses,name):null;
       if(v==null)return null;

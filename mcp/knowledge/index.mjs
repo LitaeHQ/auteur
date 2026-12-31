@@ -109,6 +109,10 @@ export function get(kind, id) {
   return rows.find(r => String(r.id).toLowerCase() === key) ?? rows.find(r => [r.key, r.hash, r.name, r.model, r.gameName].some(v => typeof v === 'string' && v.toLowerCase() === key)) ?? null;
 }
 
+// Every name the records of a kind go by: what a misspelt one is held against.
+export const isKind = k => KINDS.includes(singular(k));
+export const namesOf = kind => (groups[singular(kind)] ?? []).flatMap(r => [r.name, r.model, r.key, r.gameName, ...(r.aliases ?? []), /^0x/i.test(r.id) ? null : r.id].filter(v => typeof v === 'string' && !/^0x/i.test(v)));
+
 // ---- search ---------------------------------------------------------------------------------------------------
 const cache = new WeakMap();
 const sharedBy = new Map();

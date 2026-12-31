@@ -31,7 +31,7 @@ export const api = [{
   example: 'return await anim.play(me, "gameplay@sports@pool@proto@outro", "outro_fwd_0")',
 }, {
   name: 'anim.rehearse',
-  sig: 'anim.rehearse({ actors, cues, duration, timeline? })',
+  sig: 'anim.rehearse({ actors, cues, duration, timeline?: object })',
   returns: '{ state: "planned", duration, dictionaries, batches: [{ at, cues }] }',
   required: ['state', 'duration', 'dictionaries', 'batches'],
   tags: ['actors', 'rehearsal', 'choreography', 'schedule', 'preflight', 'dry run', 'offline'],
@@ -136,6 +136,7 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError, me }) {
     if (!actors || typeof actors !== 'object' || (uncast && !roles))
       throw new GtaError('Provide actors as a map of roles to peds');
     // timeline.start({ sheet }) waits for the shot to end and stops it before returning.
+    if (timeline && !Array.isArray(timeline.tracks)) throw new GtaError('timeline needs tracks: [...], as timeline.start takes them');
     if (timeline?.sheet) throw new GtaError('timeline.sheet finishes before actors can start. Omit sheet from anim.sequence');
     const events = [], dictionaries = new Set();
     for (const [index, cue] of cues.entries()) {
@@ -205,9 +206,9 @@ export function install({ globals, req, handleOf, sleep, Ped, GtaError, me }) {
     }
     return { batches, dictionaries: [...dictionaries] };
   }
-  function rehearse(scene) {
-    const { batches, dictionaries } = schedule(scene, true);
-    return { state: 'planned', duration: scene.duration, dictionaries,
+  function rehearse({ actors, cues, duration, timeline } = {}) {
+    const { batches, dictionaries } = schedule({ actors, cues, duration, timeline }, true);
+    return { state: 'planned', duration, dictionaries,
       batches: batches.map(({ at, jobs }) => ({ at, cues: jobs.map(j => j.event) })) };
   }
   async function sequence({ actors = {}, duration, cues, timeline } = {}) {

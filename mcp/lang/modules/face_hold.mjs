@@ -3,6 +3,7 @@
 //
 // The addon (face_hold.cpp) writes the values a face is made of, after mood, clips, speech and blinks are put together, so nothing of
 // the game comes over them. Here are the names, the units and what is read back.
+import { nearestOf } from '../options.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -91,7 +92,7 @@ export function install({ op, handleOf, GtaError, Entity, Ped, globals, sleep })
     if (spec.clip === null) req.clip = null;
     else if (spec.clip !== undefined) {
       const c = typeof spec.clip === 'object' ? spec.clip : spec.dict ? { dict: spec.dict, clip: spec.clip } : await faceClip(ped, (await op('face.read', { entity: await handleOf(ped) })).group, spec.clip);
-      if (!c?.dict || !c?.clip) fail(`no expression "${typeof spec.clip === 'object' ? JSON.stringify(spec.clip) : spec.clip}" for them. anim.faces() lists them; or give { dict, clip }`);
+      if (!c?.dict || !c?.clip) fail(`no expression "${typeof spec.clip === 'object' ? JSON.stringify(spec.clip) : spec.clip}" for them.${nearestOf(spec.clip, globals.anim ? (await globals.anim.faces()).expressions : [])} anim.faces() lists them; or give { dict, clip }`);
       await globals.anim.dictionary(c.dict, 'load');
       Object.assign(req, { dict: c.dict, clip: c.clip });
     }

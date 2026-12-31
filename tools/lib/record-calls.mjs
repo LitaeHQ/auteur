@@ -44,6 +44,7 @@ if (dir && test && !globalThis[LOADED]) {
   const wrap = (fn, name, file) => {
     if (typeof fn !== 'function' || fn[told] || /^class\b/.test(Function.prototype.toString.call(fn))) return fn;
     const w = function (...a) {
+      globalThis[Symbol.for('auteur.called')]?.(fn, this, a, name);  // tools/lib/judge-calls.mjs
       const r = Reflect.apply(fn, this, a), good = v => { handed(v, file); if (!calls.has(name)) { calls.set(name, file); if (!itself) try { fs.appendFileSync(path.join(parts, mine), `${name}\t${file}\n`); } catch { /* a record is no reason to fail a call */ } } return v; };
       return r instanceof Promise ? r.then(good) : good(r);
     };

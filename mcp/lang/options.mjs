@@ -91,6 +91,19 @@ export function closest(word, list) {
     ((w.length >= 3 && list.find(k => k.toLowerCase().startsWith(w) || (k.length >= 3 && w.startsWith(k.toLowerCase())))) ||
     list.map(k => [distance(w, k.toLowerCase()), k]).filter(([d, k]) => d <= Math.max(1, Math.floor(Math.min(w.length, k.length) / 3))).sort((a, b) => a[0] - b[0])[0]?.[1]) ?? null;
 }
+// The names a word that nobody has comes nearest to, as the end of an error: ' Nearest: "chassis".', or nothing at all.
+export function nearestOf(word, names, most = 3) {
+  const w = String(word).toLowerCase().trim(), plain = s => s.replace(/[\s_-]+/g, '');
+  if (w.length < 2 || /^0x/.test(w)) return '';
+  const best = new Map();
+  for (const n of names) {
+    const k = String(n ?? '').toLowerCase(); if (!k || Math.abs(k.length - w.length) > Math.max(2, w.length / 2) && !k.includes(w)) continue;
+    const d = plain(k) === plain(w) ? 0 : k.includes(w) && w.length >= 4 ? 1 : distance(w, k);
+    if (d <= Math.max(1, Math.floor(w.length / 3)) && !(best.get(String(n)) <= d)) best.set(String(n), d);
+  }
+  const near = [...best].sort((a, b) => a[1] - b[1]).slice(0, most).map(([n]) => `"${n}"`);
+  return near.length ? ` Nearest: ${near.join(', ')}.` : '';
+}
 // Somebody who is given but is undefined or null, where leaving them out means the player: the name of that argument or
 // option, or null. JavaScript takes `undefined` for "left out", so a person who was never made became the player.
 export function lostPerson(fn, args) {

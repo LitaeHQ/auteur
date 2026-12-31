@@ -47,7 +47,7 @@ export function install({ op, call1, inOne, E, handleOf, sleep, round, GtaError,
     if (/^0x[0-9a-f]{1,8}$/i.test(String(weapon))) return String(weapon);
     const rec = weapon && typeof weapon === 'object' ? weapon : await E.resolve('weapon', weapon).catch(() => null);
     const id = rec && (rec.hash || rec.id);
-    if (!id) throw new GtaError(`No weapon called "${weapon}". facts.weapons() lists them.`);
+    if (!id) throw new GtaError(`No weapon called "${weapon}".${await E.nearest('weapon', weapon)} facts.weapons() lists them.`);
     return typeof id === 'number' ? hex8(id) : String(id);
   };
   const weaponName = h => { const w = files.weaponList().find(x => (x.hash >>> 0) === (Number(h) >>> 0)); return w ? w.name : null; };

@@ -820,6 +820,7 @@ Worked out from the code: what a call that changes something sets with, what it 
 | `hooks.stop` | `REQUEST_COLLISION_AT_COORD` | `PLAYER_PED_ID`, `GET_ENTITY_COORDS`, `GET_VEHICLE_PED_IS_USING`, `GET_ENTITY_HEADING` and 7 more | verified when it reads as asked |
 | `hooks.clear` | `REQUEST_COLLISION_AT_COORD` | `PLAYER_PED_ID`, `GET_ENTITY_COORDS`, `GET_VEHICLE_PED_IS_USING`, `GET_ENTITY_HEADING` and 7 more | verified when it reads as asked |
 | `mem.write` | `mem.write` | the game's own records | verified when it reads as asked |
+| `trace.start` | `REQUEST_COLLISION_AT_COORD` | `PLAYER_PED_ID`, `GET_ENTITY_COORDS`, `GET_VEHICLE_PED_IS_USING`, `GET_ENTITY_HEADING` and 7 more | verified when it reads as asked |
 | `world.explode` | `EXPLODE_VEHICLE`, `ADD_EXPLOSION` | `IS_ENTITY_DEAD`, `IS_EXPLOSION_IN_SPHERE` | verified, or dispatched when it cannot read |
 | `world.clear` | `world.clear` | `PLAYER_PED_ID`, `GET_VEHICLE_PED_IS_USING`, `GET_ENTITY_COORDS`, `GET_PED_IN_VEHICLE_SEAT` | verified when it reads as asked |
 | `world.wind` | `SET_WIND_SPEED`, `_CLEAR_WIND_DIRECTION`, `SET_WIND_DIRECTION` | `GET_WIND_SPEED`, `_GET_ITEMSLOT_KIT_FOR_PED` | verified, or dispatched when it cannot read |
@@ -1086,7 +1087,6 @@ Worked out from the code: what a call that changes something sets with, what it 
 | `state.delete` |  |  | no state |
 | `game.when` |  |  | no state |
 | `game.stopRule` |  |  | verified when it reads as asked |
-| `trace.start` | `trace.start` | its operation | verified when it reads as asked |
 | `trace.stop` | `trace.stop` | its operation | verified when it reads as asked |
 | `picture.free` | `texture.unswap` | the game's own records | verified when it reads as asked |
 | `mesh.free` | `texture.unswap` | the game's own records | verified when it reads as asked |

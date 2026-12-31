@@ -138,6 +138,7 @@ export function install({ calls, call1, point, me, sleep, GtaError, Entity, roun
       noLostOptions(opts, ['near'], 'world.venues', GtaError);
       for (const k of ['kind', 'name']) if (k in opts && !/[\p{L}\p{N}]/u.test(opts[k] ?? '')) throw new GtaError(`world.venues: ${k} is given but empty. Leave it out, or give it a value.`);
       const at = await point(near);
+      if (kind && !findVenues({ kind, limit: 1 }).length) throw new GtaError(`world.venues: no kind of venue is called "${kind}". Kinds: ${[...new Set(findVenues({ limit: 1e4 }).map(v => v.kind))].join(', ')}.`);
       return findVenues({ kind, name, near: at, radius, limit }).map(v => ({ name: v.name, kind: v.kind, pos: v.pos, distanceM: round(Math.hypot(v.pos[0] - at[0], v.pos[1] - at[1]), 0), spots: v.spots?.length || 0, people: v.cast?.length || 0, scenes: v.scripts?.reduce((n, s) => n + s.scenes.length, 0) || 0 }));
     },
     async venue(...args) {

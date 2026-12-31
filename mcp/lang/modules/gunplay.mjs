@@ -132,7 +132,7 @@ export function install({ E, op, call1, handleOf, point, me, sleep, until, cond,
       async bullet(from, to, { damage = 50, weapon = 'pistol', by } = {}) {
         const a = await point(from), t = await target(to), b = t.pos ?? (await call1('GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS', t.entity, [0, 0, 0.35]));
         const rec = /^0x/i.test(String(weapon)) ? { hash: weapon } : await E.resolve('weapon', weapon).catch(() => null), key = Number(rec && (rec.hash || rec.id));
-        if (!key) throw new GtaError(`No weapon called "${weapon}". facts.weapons() lists them.`);
+        if (!key) throw new GtaError(`No weapon called "${weapon}".${await E.nearest('weapon', weapon)} facts.weapons() lists them.`);
         const health = t.entity ? await t.entity.health().catch(() => null) : null;
         await globals.native.batch([['SHOOT_SINGLE_BULLET_BETWEEN_COORDS', a, b, damage, true, key, by ?? null, true, -1, true]]);
         await sleep(250);

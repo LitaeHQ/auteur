@@ -332,3 +332,53 @@ export function accept(fn, key, args, { note, shown, Err }) {
     throw new Err(`${key}${/^it has/.test(e.text) ? e.text.slice(2) : `: ${e.text}`}`);
   }
 }
+
+// ---- the planning tools ----
+// They hold what they are handed against rules of their own, and only they can. What they leave out is said here, for all of
+// them: where in a long description the value lies that they refuse, and that something given as null counted as nothing.
+const spot = (path, i) => (path.length ? path.map((p, n) => (typeof p === 'number' ? `[${p}]` : n ? `.${p}` : p)).join('') : `argument ${i + 1}`);
+const sealed = a => a !== null && typeof a === 'object' && Object.isFrozen(a);  // what a call gave out, not what the script wrote
+function* within(v, path = [], depth = 0) {
+  yield [path, v];
+  if (depth > 7 || v === null || typeof v !== 'object') return;
+  if (Array.isArray(v)) { for (let i = 0; i < v.length && i < 500; i++) yield* within(v[i], [...path, i], depth + 1); return; }
+  if (plain(v)) for (const k of Object.keys(v).slice(0, 200)) yield* within(Object.getOwnPropertyDescriptor(v, k).value, [...path, k], depth + 1);
+}
+// The first value that can be right nowhere, or that the signature gives another kind, in words; null when there is none.
+function whereWrong(fn, key, args, ctx) {
+  const taken = takenBy(key, fn).args; let empty = null;
+  for (const [i, a] of args.entries()) {
+    for (const [path, v] of within(a)) {
+      if (typeof v === 'number' && !Number.isFinite(v)) return `${spot(path, i)} is ${v}, which is no number that can be used`;
+      if (typeof v === 'function' && !sealed(a)) return `${spot(path, i)} is a function`;
+      if ((v === null || v === undefined && path.length) && !sealed(a)) empty ??= `${spot(path, i)} is ${v}`;
+    }
+    const t = taken[i]?.object;
+    if (!t || !plain(a)) continue;
+    const stranger = Object.keys(a).find(k => !t.fields.has(k));
+    if (stranger && t.fields.size) return `it knows no "${stranger}"; it takes ${[...t.fields.keys()].join(', ')}`;
+    for (const [name, kinds] of t.fields) if (kinds && a[name] !== undefined) try { hold(kinds, a[name], name, { ...ctx, key, note() {} }); } catch (e) { if (e instanceof Wrong) return e.text.replace(/\.$/, ''); throw e; }
+  }
+  return empty;
+}
+// Makes the call of a planning tool. ctx: { note(text), shown(value), Err }.
+export function judged(fn, key, args, make, ctx) {
+  if (isCore(key) || !args.length) return make(args);
+  const wrong = e => {
+    if (!e || typeof e !== 'object') return e;
+    let at = null; try { at = whereWrong(fn, key, args, ctx); } catch { /* the call's own words are enough */ }
+    // Its own rules did not see it, and it fell over the value: the words are the engine's then, and not the call's.
+    if ((e instanceof TypeError || e instanceof RangeError) && !String(e.message).startsWith(key.split('.')[0])) return new ctx.Err(`${key} cannot use what it was given: ${at ?? `something in it is of another kind than the call takes (${e.message})`}. help("${key}") shows how it is called.`, { cause: e });
+    if (at && !String(e.message).includes(at)) try { e.message = `${String(e.message).replace(/\.$/, '')} (${at}).`; } catch { /* a frozen error stays as it is */ }
+    return e;
+  };
+  const told = v => {
+    const at = [];
+    for (const [i, a] of args.entries()) if (!sealed(a)) for (const [path, x] of within(a)) if (x === null) at.push(spot(path, i));
+    if (at.length) ctx.note(`${key}: ${at.slice(0, 3).join(', ')}${at.length > 3 ? ` and ${at.length - 3} more` : ''} ${at.length > 1 ? 'were' : 'was'} given as null, and counted as not given.`);
+    return v;
+  };
+  let value;
+  try { value = make(args); } catch (e) { throw wrong(e); }
+  return value instanceof Promise ? value.then(told, e => { throw wrong(e); }) : told(value);
+}

@@ -11,7 +11,7 @@ export const api = [
   { name: 'game.features', sig: 'game.features()', returns: '{ vicehook, works: [..], missing: { name: why } }', tags: ['supported', 'version', 'vicehook', 'works here', 'diagnose'], summary: 'What the running ViceHook can do in this game build, function by function, with the reason for each that cannot.', example: 'return Object.keys((await game.features()).missing)' },
 ];
 export function install(ctx) {
-  const { op, handleOf, me, GtaError, call1, sleep } = ctx;
+  const { op, handleOf, me, GtaError, call1, sleep, E } = ctx;
   let worn = null;  // the look put on last, to put it back when the next one does not exist
   return { into: {
     world: {
@@ -51,6 +51,7 @@ export function install(ctx) {
     },
     Ped: {
       async items(item) {
+        await E.unheard(ctx.log, 'ped.items', item, ['weapon', 'clothing']);
         const r = await op('item', { entity: await handleOf(this), item });
         // The game counts a carried weapon as none of that item: whether they have it is asked the weapon way.
         if (r.count === 0 && /^0x[0-9a-f]{8}$/i.test(String(r.item)) && await call1('HAS_PED_GOT_WEAPON', this, parseInt(r.item, 16), 0, false).catch(() => false)) return { ...r, count: 1, weapon: true };

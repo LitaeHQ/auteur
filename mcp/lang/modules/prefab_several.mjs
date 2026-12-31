@@ -22,7 +22,7 @@ export const api = [
     example: 'const car = (await world.vehicles(60))[0]; return await prefab.wall({ of: "crate", toward: car })' },
 ];
 
-export function install({ globals, call1, sleep, handleOf, point, me, GtaError, Entity, know }) {
+export function install({ globals, call1, sleep, handleOf, point, me, GtaError, Entity, know, E }) {
   const known = (o, list, what) => { const bad = Object.keys(o).filter(k => !list.includes(k)); if (bad.length) throw new GtaError(`${what}: unknown option ${bad.join(', ')}. It takes ${list.join(', ')}.`); };
   const number = (v, lo, hi, what) => { if (!(typeof v === 'number' && v >= lo && v <= hi)) throw new GtaError(`${what}: ${lo} to ${hi}.`); return v; };
   const ahead = (p, h, m, side = 0) => { const a = h / RAD; return [p[0] - Math.sin(a) * m + Math.cos(a) * side, p[1] + Math.cos(a) * m + Math.sin(a) * side, p[2]]; };
@@ -33,7 +33,7 @@ export function install({ globals, call1, sleep, handleOf, point, me, GtaError, 
     const meant = thingNamed(what); if (meant) return meant;
     if (/^0x[0-9a-f]+$/i.test(what) || /^[a-z0-9]+_[a-z0-9_]+$/i.test(what)) return what;
     const [r] = (await know())?.search(what, { kinds: 'object', limit: 1 }) ?? [];
-    if (!r) throw new GtaError(`spawn.models: no prop is called "${what}".`, { fix: 'return await facts.query("object", { query: "crate", limit: 10 })' });
+    if (!r) throw new GtaError(`spawn.models: no prop is called "${what}".${await E.nearest('object', what)}`, { fix: 'return await facts.query("object", { query: "crate", limit: 10 })' });
     return r.model ?? r.name;
   };
   const make = async (model, p, heading, freeze) => {

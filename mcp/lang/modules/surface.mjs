@@ -2,7 +2,7 @@
 // physics bring it to rest. The surface is what a probe from above really hits, not the top of a model box, and the
 // answer says what the thing rests on after it came to rest.
 export const api = [
-  { name: 'place.on', sig: 'place.on(child, where, { spot = "centre", heading, settle = true, radius = 15 } = {})',
+  { name: 'place.on', sig: 'place.on(child, where, { spot: "centre" | "near" | [right, forward], heading, settle = true, radius = 15 } = {})',
     returns: '{ on: { what, model, entity, chosenFrom }, pos, gapM, tiltDeg, settled, movedM, state, reason? }', changes: 'moves the child', required: ['state', 'gapM'],
     tags: ['on the table', 'on top of', 'put on', 'on the roof', 'on the hood', 'on the floor', 'on the ground', 'on the counter', 'surface', 'lay down', 'set down', 'drop on', 'stand on'],
     summary: 'Put a thing on something, said in words or given as an entity or [x, y, z]: "the table", "the roof of my car", "the hood" (nearest vehicle), "the bench", "the ground" (in front of the player). The nearest object whose model name says that word is taken, among live objects and then the map\'s own furniture; on.chosenFrom says how many there were. The real surface is probed, the thing is set down on it and physics lets it come to rest. spot: "centre" | "near" (the edge near the player) | [right, forward] in metres from the centre. "verified" means it lies still within 5 cm of that surface and has not fallen off.',

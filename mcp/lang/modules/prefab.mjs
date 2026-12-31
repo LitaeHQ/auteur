@@ -6,6 +6,7 @@
 // +Y forward, +Z up; a rotation is [pitch about X, roll about Y, yaw about Z]). The addon turns degrees into the
 // radians ATTACH_ENTITY_TO_ENTITY wants, once, beside the native call (addon/src/engine/tasks_blips_cam.cpp).
 
+import { nearestOf } from '../options.mjs';
 import { onOff } from '../onoff.mjs';
 import { turnOf } from '../../knowledge/fronts.mjs';
 const UNITS = 'offset: metres; rot: DEGREES [pitch about X, roll about Y, yaw about Z], applied in the game\'s rotation order 2; both in the parent\'s own frame (the bone\'s when a bone is given): +X right, +Y forward, +Z up';
@@ -603,7 +604,7 @@ export function install(ctx) {
             offset: v3(opts.offset ?? [0, 0, 0], 'attachTo', 'offset'), ...turn,
             bone: opts.bone ?? 0, ...Object.fromEntries(['collision', 'softPinning', 'fixedRot'].map(k => [k, onOff(opts[k] ?? false, `attachTo: ${k}`, GtaError)])),
             ...(opts.rotOrder !== undefined ? { rotOrder: opts.rotOrder } : {}),
-          });
+          }).catch(async e => { if (/has no bone named/.test(e.message)) await other.bone(opts.bone); throw e; });
         },
         async appearance(changes = {}) {
           const { color, colour = color, ...rest } = changes ?? {};
@@ -647,7 +648,7 @@ export function install(ctx) {
           const v = await ask('entity.bones', body);
           await placeBones(this, v, [...(v.bones || []), ...(v.byIndex ? [v.byIndex] : [])]);
           if (typeof x === 'number') return { index: x, ...(v.byIndex || {}) };
-          if (!v.bones.length) throw new GtaError(`This ${v.kind} has no bone named "${x}". entity.bones() tries the names the game uses for a ${v.kind}.`);
+          if (!v.bones.length) throw new GtaError(`This ${v.kind} has no bone named "${x}".${nearestOf(x, (await ask('entity.bones', { entity: body.entity }).catch(() => ({}))).bones?.map(b => b.name) ?? [])} entity.bones() tries the names the game uses for a ${v.kind}.`);
           return v.bones[0];
         },
       },

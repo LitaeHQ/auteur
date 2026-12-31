@@ -13,6 +13,7 @@
 // makes mcp/knowledge/data/garage-names.txt from a local Kerosene clone (run on first use when the clone is there).
 // Without it everything works by hash and answers say names are not installed. An install runs once per engine and
 // is shared by scripts: nothing here keeps per-script state (the names are static data).
+import { nearestOf } from '../options.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { oneOrAll } from '../given.mjs';
@@ -272,6 +273,7 @@ export function install(ctx) {
     if (k === 'livery' || k === 'wrap') return S.livery;
     for (const [hash, v] of names().slots) if (v.name.toLowerCase() === k) return hash;
     for (const [hash, v] of names().slots) if (v.name.toLowerCase().includes(k)) return hash;
+    if (names().installed) throw new GtaError(`No slot of a vehicle is called "${s}".${nearestOf(k, [...names().slots.values()].map(v => v.name))} vehicle.customs() lists the slots of one.`);
     return joaat(k);
   }
 
@@ -601,7 +603,7 @@ export function install(ctx) {
     if (byName) return await fitRaw(vehicle, [{ item: hx(byName), remove: true }], 'vehicle.removePart');
     // A word that names no slot becomes the number of one that does not exist, and that one is always empty.
     const s = slotOf(x), has = s && (await inspect(vehicle, { parts: false })).value.slots?.some(y => num(y.slot) === s);
-    if (!has) throw new GtaError(`vehicle.removePart: this vehicle has no part or slot ${JSON.stringify(x)}. vehicle.customs() lists its slots.`);
+    if (!has) throw new GtaError(`vehicle.removePart: this vehicle has no part or slot ${JSON.stringify(x)}.${nearestOf(x, [...names().slots.values()].map(v => v.name))} vehicle.customs() lists its slots.`);
     return await fitRaw(vehicle, [{ slot: hx(s) }], 'vehicle.removePart');
   }
 

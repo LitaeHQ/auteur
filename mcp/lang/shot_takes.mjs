@@ -14,7 +14,7 @@ const EXAMPLE = 'const [x, y, z] = await me.pos(); const p = await spawn.ped("s_
 
 export const api = [
   { name: 'film.take', sig: `film.take(${SHAPE}, { from, way = "auto" | "live" | "exact" | "rehearse", final = false, sound: any, out, maxWidth, sheet = true, shows: text })`,
-    returns: '{ state, way, why, video, sheet, problems: [text], events: [{ at, name, happenedAt }], inPicture: [{ name, inPictureS, out, hidden }], arrivals, sound, frames, confirmed, gameFps, soundFrom?, apart?, again?: { filmed, of, stretches, changed, joins, tookS, wholeTakeS, why?, twice?, note? }, verdict?, dir, report, next }',
+    returns: '{ state, way, why, video, sheet, problems: [text], events: [{ at, name, happenedAt }], inPicture: [{ name, inPictureS, out, hidden }], arrivals, sound, frames, confirmed, missed?: frames the game was too slow for, gameFps, soundFrom?, apart?, again?: { filmed, of, stretches, changed, joins, tookS, wholeTakeS, why?, twice?, note? }, verdict?, dir, report, next }',
     changes: 'camera, actors, time, weather', required: ['state', 'way'],
     tags: ['film a scene', 'film a scene where', 'make a scene', 'make a movie scene', 'shoot a scene', 'record a scene', 'cutscene', 'short film', 'one description', 'direct a scene', 'scene with dialogue', 'walks and talks', 'car drives in', 'camera move', 'live or exact', 'take', 'cinematic', 'film only the changed frames', 'film part of it again', 'retake', 'reshoot', 'fix one moment of a film', 'change a shot without filming it all again'],
     summary: 'Film a scene from one description: the camera, who does what and when, light, weather and sound. The same object is tried in seconds with film.rehearse, recorded live with the game\'s sound, or filmed exactly, every frame confirmed. Without way Auteur chooses, and why says for what reason; final: true asks for the exact one, with the sound of a live take laid under it. '
@@ -409,9 +409,8 @@ export const checks = [
           actors: [{ who: p, name: "clerk", start: { pos: a, heading: 90 }, do: [{ at: 0.5, turn: 180 }, { at: 1.5, stop: true }] }, { who: q, name: "other", do: [{ at: 1, stop: true }] }], time: [{ at: 0, value: 9 }, { at: 2.9, value: 10 }] });
         log(r.state, r.events, r.problems, r.inPicture, r.confirmed, r.gameFps);
         const other = r.problems.join(" ");
-        // How many frames have a moment of their own is the computer's: those that have none are said when they are more than 3 in 100, and every event has its second.
-        const without = Number(/(\\d+) of 90 frames have no moment/.exec(other)?.[1] ?? 0);
-        return r.way === "rehearse" && (without ? r.confirmed + without === 90 : r.confirmed >= 87) && r.confirmed >= 45 && r.events.length === 3 && r.events.every(e => Math.abs(e.happenedAt - e.at) < 0.1) && /other is never in the picture/.test(other) && !/clerk is/.test(other);
+        // How many frames have a moment of their own is the computer's: those that have none are counted in missed, every other one is confirmed, and every event has its second.
+        return r.way === "rehearse" && r.confirmed + (r.missed ?? 0) === 90 && r.confirmed >= 45 && r.events.length === 3 && r.events.every(e => Math.abs(e.happenedAt - e.at) < 0.1) && /other is never in the picture/.test(other) && !/clerk is/.test(other);
       } finally { await p.delete(); await q.delete(); }` },
   // The same object, filmed twice: what happens when, and where everybody and the camera are, is read back in both and compared.
   { name: 'game: one description is filmed live and exact, with every event at its time and everybody at the same place in both', in: ['game'], changes: true, timeoutS: 200, code: `

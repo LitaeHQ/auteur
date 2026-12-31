@@ -6,6 +6,7 @@
 // neighbourhood for a remembered handle.
 #include "runtime/runtime.h"
 #include "engine/builds/b1794606036.h"
+#include "engine/pools.h"
 
 #include <algorithm>
 
@@ -182,11 +183,61 @@ Json opEntityFind(const Json& req, int, uint64_t, std::string& err) {
                     Json::object().set("method", "ledger filter, each hit confirmed with DOES_ENTITY_EXIST").set("examined", double(examined)));
 }
 
+// How everybody a script may have touched is doing, in one answer: what Auteur made, wherever it is, and the people and
+// vehicles round the player. The language asks before a script's first act and after its last (mcp/lang/besides.mjs).
+Json opEntityAround(const Json& req, int, uint64_t, std::string& err) {
+    namespace nat = b1794606036::nat;
+    Ent me{};
+    Vec3 origin{};
+    if (!callEnt(nat::kPlayerPedId, nullptr, 0, &me) || !readPos(me, origin)) { err = "there is no player"; return {}; }
+    const float radius = float(std::max(1.0, std::min(150.0, req.num("radius", 40))));
+    const size_t most = size_t(std::max(1.0, std::min(256.0, req.num("limit", 200))));
+    Json list = Json::array();
+    std::vector<Ent> seen;
+    size_t made = 0;
+    auto add = [&](Ent e, const LedgerView* v, bool vehicle) {
+        if (e == me || std::find(seen.begin(), seen.end(), e) != seen.end() || !entityExists(e)) return;
+        seen.push_back(e);
+        const uint64_t a2[2] = {e.a, e.b}, a3[3] = {e.a, e.b, 0};
+        Json j = Json::object().set("handle", entStr(e)).set("kind", v ? v->kind : std::string(vehicle ? "vehicle" : "ped"));
+        if (v) {
+            j.set("id", v->id).set("model", hex(v->model));
+            if (!v->name.empty()) j.set("name", v->name);
+        } else {
+            int64_t model = 0;
+            if (callInt(nat::kGetEntityModel, a2, 2, &model)) j.set("model", hex(uint64_t(model)));
+        }
+        Vec3 pos{};
+        if (readPos(e, pos)) j.set("pos", Json::array().push(pos.x).push(pos.y).push(pos.z));
+        int64_t health = 0;
+        float speed = 0;
+        if (callInt(nat::kGetEntityHealth, a2, 2, &health)) j.set("health", double(health));
+        if (callFloat(nat::kGetEntitySpeed, a2, 2, &speed)) j.set("speed", double(speed));
+        Ent car{};
+        if ((v ? v->kind == "ped" : !vehicle) && callEnt(nat::kGetVehiclePedIsUsing, a3, 3, &car) && car.valid()) j.set("car", entStr(car));
+        list.push(std::move(j));
+    };
+    ledgerForEach([&](const LedgerView& v) {
+        if (!v.alive || v.owner != "auteur") return;
+        if (++made <= most) add(v.ent, &v, v.kind == "vehicle");
+    });
+    std::vector<Ent> around;
+    Json stats = Json::object();
+    for (int k = 0; k < 2; ++k) {
+        around.clear();
+        if (collectPoolEntities(k == 0, k == 1, false, origin, radius, 32, around, stats)) for (Ent e : around) add(e, nullptr, k == 1);
+    }
+    return envelope("verified", "engine.identity", "around the player", Json::object().set("entities", std::move(list)).set("made", double(made)).set("radius", double(radius)),
+                    Json::object().set("method", "ledger and pools, each read from the game"));
+}
+
 const OpModule kIdentity{"engine.identity", always, {
     {"entity.name", opEntityName, "entity: handle | id | name; name: 1-64 characters, unique", "the name resolves back to this entity", false},
     {"entity.tag", opEntityTag, "entity; add: tag | [tags]; remove: tag | [tags]", "ledger readback", false},
     {"entity.find", opEntityFind, "name; tag | tags; kind; model; owner (default: created by Auteur or named by a script); near; within (m); sort; limit",
      "each hit confirmed to exist; says how many matched and whether the list was cut", false},
+    {"entity.around", opEntityAround, "radius (m, 40) round the player for what Auteur did not make; limit (200) of what it made",
+     "position, speed, health and vehicle of each, read from the game", false},
 }};
 
 }  // namespace

@@ -370,6 +370,7 @@ export function install(ctx) {
     const body = { ...opts, kinds: k };
     if (opts.center !== undefined) body.center = await posArg(opts.center, 'world.pools');
     if (typeof opts.models === 'string') body.models = [opts.models];
+    for (const m of [].concat(body.models ?? [])) await E.unheard(ctx.log, 'world.pools', m, ['vehicle', 'ped', 'object']);
     for (const key of ['alive', 'mission']) if (opts[key] !== undefined && typeof opts[key] !== 'boolean') throw new GtaError(`world.pools: ${key} is true or false.`);
     let r;
     try { r = await req('world.pools', body, { timeout: 30000 }); }

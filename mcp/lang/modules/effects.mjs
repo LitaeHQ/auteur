@@ -32,6 +32,7 @@ export function install(ctx) {
       throw new GtaError(`fx.play: no effect fits "${effect}". ${near.length ? `Close: ${near.join(', ')}.` : ''} Words it knows: ${WORDS.join(', ')}. More: fx.list("words").${effects().length ? '' : ' The names are not on this computer yet: node tools/data/extract-assets.mjs effects.'}`);
     }
     noLostOptions(arguments[1], ['at', 'on'], 'fx.play', GtaError);
+    if (on === undefined && (bone !== undefined || offset !== undefined)) throw new GtaError(`fx.play: ${bone !== undefined ? 'bone' : 'offset'} goes with on: the entity it belongs to.`);
     if (at !== undefined && on !== undefined) throw new GtaError('fx.play: give at (it stays there) or on (it goes with the entity), not both.');
     if (seconds !== undefined && !(seconds >= 0 && seconds <= 3600)) throw new GtaError('fx.play: seconds is 0 to 3600 (0: until fx.stop).');
     if (!(scale > 0 && scale <= 50)) throw new GtaError('fx.play: scale is more than 0, at most 50.');
