@@ -53,6 +53,7 @@ read `mcp/knowledge/data/facts.json`, a local file: run `node mcp\knowledge\buil
 cmd /c tools\sim\build.bat                 # after addon\build.bat: it takes the addon that was built last
 node tools\check\verify-sim.mjs                 # the whole of the next line, divided over several simulators at once: a minute or two
 node tools\check\check-errors.mjs                # about 120 typical wrong scripts, and every everyday call with wrong values: each works, or its error has a call that runs
+node tools\check\check-borrowed.mjs              # in the game, 3 minutes: the world loads as before after each kind of scene, returned, failed or dropped
 node tools\check\check-errors.mjs --texts        # every error text in the source; --game: the few that only the game can show
 node tools\check\verify.mjs --sim               # the language checks (core and every module's), stress tests, coverage of the reference
 node tools\check\verify.mjs --sim --only garage,timeline   # only checks whose name holds one of these words

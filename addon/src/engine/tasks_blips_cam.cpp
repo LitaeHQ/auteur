@@ -2091,6 +2091,7 @@ bool cameraAvailable(std::string* why) {
 }
 
 void cameraForceReleaseAll() { destroyAllDirectorCams(); }
+bool cameraDirected() { return g_camDir.leaseHeld || g_camDir.camId >= 0; }
 
 void cameraReleaseForConn(int connId, uint64_t connGen) {
     if ((g_camDir.leaseHeld || g_camDir.camId >= 0) && g_camDir.connId == connId && g_camDir.connGen == connGen) {
