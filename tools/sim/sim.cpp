@@ -1238,6 +1238,43 @@ extern "C" __declspec(dllexport) int auteurSimDrawnRoom() {
     return room;
 }
 
+// The plugins loaded again, in ViceHook's order (upstream/vicehook/src/core.cpp, reloadPlugins): the unload handlers, what was
+// held for the plugin, its scripts, the file itself, and then the file anew. Asked for by the addon (its "reload"), or by a word
+// in the file sim.do: "reload" as with the key, "remove" when the file is gone from the folder, "stuck" when a game thread is
+// still in the old copy, which then stays in the process and is told nothing.
+static std::vector<void (*)()> g_unloadHandlers;
+static bool g_reloadAsked = false;
+VH_API void requestPluginReload() { g_reloadAsked = true; }
+VH_API void unloadHandlerRegister(HMODULE, void (*handler)()) { if (handler) g_unloadHandlers.push_back(handler); }
+static std::string reloadWord() {
+    const std::wstring at = g_dir + L"sim.do";
+    char w[16] = "";
+    if (FILE* f = _wfopen(at.c_str(), L"r")) { if (fscanf(f, "%15s", w) != 1) w[0] = 0; fclose(f); DeleteFileW(at.c_str()); }
+    return w[0] ? w : g_reloadAsked ? "reload" : "";
+}
+static bool reloadAddon(HMODULE& addon, const std::string& word) {
+    g_reloadAsked = false;
+    const auto handlers = std::move(g_unloadHandlers);
+    g_unloadHandlers.clear();
+    for (auto h : handlers) h();
+    g_heard.clear();
+    g_autoSave = simAutoSave;  // the hooks of a plugin go with it
+    g_pauseHoldTo = std::min(g_pauseHoldTo, simNowMs() + 2000);  // ViceHook gives it ten seconds more
+    DeleteFiber(g_scriptFiber);
+    for (Worker& w : g_workers) DeleteFiber(w.fiber);
+    g_workers.clear();
+    g_scriptFiber = nullptr, g_scriptMain = nullptr, g_wake = 0;
+    std::wstring file = g_dir + L"Auteur.asi";
+    if (word == "stuck") { const std::wstring copy = g_dir + L"Auteur-2.asi"; CopyFileW(file.c_str(), copy.c_str(), FALSE); file = copy; }
+    else FreeLibrary(addon);
+    logText("plugins unloaded: " + word);
+    if (word == "remove") return true;
+    addon = LoadLibraryW(file.c_str());
+    if (!addon || !g_scriptMain) return false;
+    g_scriptFiber = CreateFiber(1 << 20, scriptThunk, nullptr);
+    return true;
+}
+
 // Loads Auteur.asi from this folder and runs it for `seconds` (0: until a file named sim.stop appears here).
 static int runSim(int seconds, bool stageMotionFixture) {
     g_stageMotionFixture = stageMotionFixture;
@@ -1288,8 +1325,9 @@ static int runSim(int seconds, bool stageMotionFixture) {
         last = now;
         ++g_frame;
         raiseEvents();
-        if (now >= g_wake) SwitchToFiber(g_scriptFiber);
+        if (g_scriptFiber && now >= g_wake) SwitchToFiber(g_scriptFiber);
         turnWorkers();
+        if (const std::string word = g_reloadAsked || (g_frame & 7) == 0 ? reloadWord() : ""; !word.empty() && !reloadAddon(addon, word)) { printf("the addon did not load again\n"); return 5; }
         if ((g_frame & 63) == 0 && GetFileAttributesW((g_dir + L"sim.stop").c_str()) != INVALID_FILE_ATTRIBUTES) break;
         Sleep(8);
     }

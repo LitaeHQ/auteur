@@ -67,9 +67,9 @@ export function install(ctx) {
       return { now: time(await minutes()), rainNow: round(now, 2), next: wet ? { inHours: wet.inHours, at: time(await minutes() + wet.inHours * 60) } : null, hours: list };
     },
     async save() {
-      // The hold stops what the game's own scripts ask for. This is asked for from here, and would go past it.
+      // A save asked for while they are held is not made now: the answer says what has to go first.
       const held = await op('saves.hold', {}).catch(() => null);
-      if (held?.savesHeld) return { asked: false, saving: false, state: 'failed', reason: held.storyChanged ? 'the saves are held for a changed story: story.holdSaves(0, { keepStory: true }) lets it into the save, when the user wants that' : `the saves are held for another ${held.savesHeldForS} s: story.holdSaves(0, { everyone: true }) ends that` };
+      if (held?.savesHeld) return { asked: false, saving: false, state: 'failed', reason: held.storyChanged ? 'the saves are held for a changed story: story.holdSaves(0, { keepStory: true }) lets it into the save, when the user wants that' : held.heldForPhone && !held.savesHeldForS ? `the saves are held: ${held.heldForPhone}. phone.clear() and phone.hangUp() put the phone back and end that` : `the saves are held for another ${held.savesHeldForS} s: story.holdSaves(0, { everyone: true }) ends that` };
       const asked = !!await call1('_REQUEST_AUTO_SAVE');
       let saving = false;
       for (let i = 0; i < 15 && !saving; i++) { saving = !!await call1('_IS_AUTO_SAVE_PENDING'); if (!saving) await sleep(100); }
