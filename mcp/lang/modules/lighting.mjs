@@ -1,5 +1,7 @@
 // Changing time and weather is global. Bracket every take with readbacks, then restore only
 // the controls we attempted. The names are starting points, not predictions about sunlight.
+import { sheet } from '../judge/pixels.mjs';
+import { decodePng } from './capture.mjs';
 import { BASE_WEATHER, sameWeather } from './scene_state.mjs';
 
 const presets = {
@@ -11,15 +13,15 @@ export const api = [{
   name: 'game.lightPlan', sig: 'game.lightPlan(looks?)',
   returns: '[{ name, time: "HH:MM", weather? }]',
   tags: ['lighting', 'presets', 'cinematic', 'weather', 'golden hour', 'dusk', 'sunrise', 'sunset', 'night', 'time of day'],
-  summary: 'Offline. List the six lighting presets or preview 1–6 looks for game.lightStudy: a preset name, { preset, name?, time?, weather? } or { time, name?, weather? }. Local 24 h HH:MM and base weather names only. Omit weather throughout for a clock-only study. These are starting points, not solar calculations.',
+  summary: 'Offline. List the six lighting presets or preview 1–6 looks for game.lightStudy: a preset name, a plain "HH:MM", { preset, name?, time?, weather? } or { time, name?, weather? }. Local 24 h HH:MM and base weather names only. Omit weather throughout for a clock-only study. These are starting points, not solar calculations.',
   example: 'return game.lightPlan(["dawn", { preset: "golden-hour", time: "17:45" }, "neon-rain"])',
 }, {
-  name: 'game.lightStudy', sig: 'await game.lightStudy(looks, { region, targetLuma, settleMs = 600, take } = {})',
-  returns: '{ state, before?, baseline?, takes: [{ look, start, frame?, result?, end, ok }], restore, nearest, semanticVerdict: null, stopped? }',
-  tags: ['lighting', 'compare shots', 'cinematography', 'exposure', 'sky', 'mood', 'day and night', 'golden hour', 'rain', 'clock', 'undo'],
+  name: 'game.lightStudy', sig: 'await game.lightStudy(looks, { region, targetLuma, settleMs = 6000, take } = {})',
+  returns: '{ state, before?, baseline?, takes: [{ look, start, frame?, result?, end, ok }], sheet?: { image, columns, order }, restore, nearest, semanticVerdict: null, stopped? }',
+  tags: ['lighting', 'compare shots', 'cinematography', 'exposure', 'sky', 'mood', 'day and night', 'golden hour', 'rain', 'clock', 'undo', 'best time of day', 'which hour', 'several hours side by side', 'choose the sun', 'where the sun stands', 'time of day comparison'],
   changes: 'clock, optional weather and still images', required: ['state', 'takes', 'restore', 'semanticVerdict'],
-  summary: 'Try game.lightPlan looks from a fixed camera. Capture a baseline then a fresh picture per look; region [left,top,right,bottom] in 0..1. Optional targetLuma (0..255) picks nearest median only after a complete comparison. Or supply take: async (look, index) => ({ok: true, ...}) instead of pictures. Wait 150..3000 ms, check time (±1 game minute) and stable weather before and after each take. Stop on mismatch. Attempt exact weather hash and clock restoration even on a failed take. Weather setters clear overrides that cannot be restored; omit weather on every custom look to change only time. A hard stop can prevent cleanup. Inspect pictures: no semantic verdict.',
-  example: 'return await game.lightStudy(["dawn", "golden-hour", "neon-rain"], { region: [0.25, 0.2, 0.75, 0.85], targetLuma: 120 })',
+  summary: 'The same picture at several hours, or in several weathers, side by side, to choose the sun: give times (["07:00", "12:00", "18:30"]) or game.lightPlan looks and hold the camera. The last picture is a sheet of all of them, in the order sheet.order says. Capture a baseline then a fresh picture per look; region [left,top,right,bottom] in 0..1. Optional targetLuma (0..255) picks nearest median only after a complete comparison. Or supply take: async (look, index) => ({ok: true, ...}) instead of pictures. settleMs (150..15000) lets the game\'s exposure adapt before each picture: from night to noon that takes about 6 s, a shorter wait gives stills that are too bright or too dark (with take the wait is 600). Check time (±1 game minute) and stable weather before and after each take. Stop on mismatch. Attempt exact weather hash and clock restoration even on a failed take. Weather setters clear overrides that cannot be restored; omit weather on every custom look to change only time (the weather is set again only when the hour changed it). A hard stop can prevent cleanup. Inspect pictures: no semantic verdict.',
+  example: 'return await game.lightStudy(["07:00", "10:00", "12:00", "15:00", "18:00", "19:30"])',
 }];
 
 const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -42,7 +44,7 @@ export function install({ globals, GtaError, sleep, s }) {
     const list = Array.isArray(looks) ? looks : [looks];
     if (!list.length || list.length > 6) fail('choose 1–6 looks');
     const rows = Array.from(list, item => {
-      const row = typeof item === 'string' ? { preset: item } : item;
+      const row = typeof item === 'string' ? (/^\d\d?:\d\d$/.test(item) ? { time: item.padStart(5, '0') } : { preset: item }) : item;
       fields(row, ['preset', 'name', 'time', 'weather']);
       const { preset } = row;
       if (preset !== undefined && (typeof preset !== 'string' || !Object.hasOwn(presets, preset)))
@@ -99,6 +101,17 @@ export function install({ globals, GtaError, sleep, s }) {
     return result;
   }
 
+  // The pictures of all looks as one, in the order they were asked for. The study stands without it.
+  function sideBySide(report) {
+    if (report.takes.length < 2) return;
+    try {
+      const pictures = report.takes.map(t => ({ picture: decodePng(Buffer.from(s.images[t.frame.image - 1].data, 'base64')) }));
+      const columns = Math.min(3, pictures.length), made = sheet(pictures, { columns }), order = report.takes.map(t => t.look.name);
+      s.images.push({ data: made.png.toString('base64'), mimeType: 'image/png', note: `Side by side, ${columns} in a row: ${order.join(', ')}` });
+      report.sheet = { image: s.images.length, columns, order };
+    } catch (e) { report.sheet = { stopped: reason(e) }; }
+  }
+
   // This namespace is shared by scripts on one Engine. Do not interleave two studies.
   // A cancelled script could still be waiting on a user callback. Its dead session
   // cannot make another game request; the next script must not be locked out forever.
@@ -108,8 +121,10 @@ export function install({ globals, GtaError, sleep, s }) {
     if (looks === undefined) fail('pass looks from game.lightPlan()');
     const plan = lightPlan(looks);
     fields(options, ['take', 'settleMs', 'region', 'targetLuma']);
-    const { take, settleMs = 600, region = [0, 0, 1, 1], targetLuma } = options;
-    if (!Number.isInteger(settleMs) || settleMs < 150 || settleMs > 3000) fail('settleMs must be 150–3000');
+    // The eye of the game adapts to a jump of the clock with a time constant of 1.4 s, measured from 23:00 to 12:00: after
+    // 0.7 s the picture was twice as bright as it ended, after 1.8 s half as bright again.
+    const { take, settleMs = take ? 600 : 6000, region = [0, 0, 1, 1], targetLuma } = options;
+    if (!Number.isInteger(settleMs) || settleMs < 150 || settleMs > 15000) fail('settleMs must be 150–15000');
     if (take !== undefined && typeof take !== 'function') fail('take must be a callback');
     if (take && (options.region !== undefined || targetLuma !== undefined)) fail('region and targetLuma require picture mode');
     if (!take && typeof globals.capture?.observe !== 'function') fail('need capture.observe or a take callback');
@@ -144,7 +159,7 @@ export function install({ globals, GtaError, sleep, s }) {
       // Check the helper and the fixed view before changing any controls.
       if (!take) await picture(report.baseline = {});
       const before = report.before = await read();
-      if (!stable(before)) fail('weather is already transitioning; wait for stable weather');
+      if (!stable(before)) fail('weather is already transitioning; hold one first: await game.weather("SUNNY")');
       for (const [index, look] of plan.entries()) {
         const row = { look, ok: false };
         report.takes.push(row);
@@ -156,6 +171,13 @@ export function install({ globals, GtaError, sleep, s }) {
         await globals.game.setClock(...split(look.time));
         await sleep(settleMs);
         row.start = await read();
+        // The game's own timetable changes the weather with the hour, also one that was asked for. Hours are compared under one sky.
+        if (!look.weather && nearTime(row.start.time, look.time) && !holds(row.start, look, before)) {
+          touched.weather = true;
+          await globals.game.weather(before.hash);
+          await sleep(settleMs);
+          row.start = await read();
+        }
         if (!holds(row.start, look, before)) fail('look did not settle; check clock and weather holds');
         if (take) row.result = await take({ ...look }, index);
         else await picture(row);
@@ -173,6 +195,7 @@ export function install({ globals, GtaError, sleep, s }) {
     }
     if (report.stopped === undefined && report.restore.state === 'verified') {
       report.state = 'verified';
+      if (!take) sideBySide(report);
       if (targetLuma !== undefined) {
         for (const { look, frame } of report.takes) {
           const error = Math.abs(frame.tones.median - targetLuma);

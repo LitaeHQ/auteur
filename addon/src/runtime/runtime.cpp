@@ -228,7 +228,7 @@ void runtimeTick(double deadlineMs) {
     ledgerTick();
     ownMaterialsTick();  // whatever the time: a frame without it could end the game
     for (auto& m : registeredModules())
-        if (m.hooks.tick && nowMs() < deadlineMs) m.hooks.tick(deadlineMs);
+        if (m.hooks.tick && (m.hooks.always || nowMs() < deadlineMs)) m.hooks.tick(deadlineMs);
     hooksMemTick();
 }
 

@@ -709,7 +709,7 @@ static void recordLoop(Clip* c) {
             minimized = !c->t.tap && IsIconic(c->t.hwnd) != 0;
             if (c->maxBytes) {
                 WIN32_FILE_ATTRIBUTE_DATA fa{};
-                if (GetFileAttributesExW(c->path.c_str(), GetFileExInfoStandard, &fa) &&
+                if (GetFileAttributesExW(c->mp4.file().c_str(), GetFileExInfoStandard, &fa) &&
                     ((uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) >= c->maxBytes) { c->stopReason = "reached its size cap"; break; }
             }
             ovs = overlaysFor(c->t, c->overlay, false);  // ViceHook shows and hides its overlay as text comes and goes
@@ -1097,5 +1097,6 @@ int main(int argc, char** argv) {
     endFilms();
     closeAllCaps();
     timeEndPeriod(1);
+    if (encoderStands()) TerminateProcess(GetCurrentProcess(), 0);  // leaving in order would wait for it
     ExitProcess(0);
 }

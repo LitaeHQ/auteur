@@ -183,6 +183,7 @@ struct OpHooks {
     void (*tick)(double deadlineMs) = nullptr;                    // every game frame, inside the frame budget
     void (*disconnect)(int connId, uint64_t connGen) = nullptr;   // a client went away: release what it held
     void (*shutdown)() = nullptr;                                 // the addon unloads (plugins reload, the game quits)
+    bool always = false;                                          // tick also in a frame whose time is used up: a frame without it shows in the picture
 };
 struct OpModule {
     OpModule(const char* provider, bool (*available)(std::string* why), std::initializer_list<OpInfo> ops, OpHooks hooks = {});
