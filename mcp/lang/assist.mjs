@@ -14,6 +14,7 @@ import { planFor } from '../knowledge/intents.mjs';
 import { cannot } from '../knowledge/cannot.mjs';
 import { absent } from '../knowledge/absent.mjs';
 import { waysFor } from '../knowledge/ways.mjs';
+import { LOOK_UP, factLines, facts, factsOf } from '../knowledge/behavior.mjs';
 import { answerSetup, asksSetup, notedLine, preferencesLine } from '../setup.mjs';
 import { installLines } from '../install_check.mjs';
 
@@ -50,7 +51,7 @@ const statusOf = (a, ev) => {
   if (!e) return 'no verification for this build';
   return e.ok ? `checked ${e.where === 'game' ? 'in game' : 'against the simulator'} ${String(e.at).slice(0, 10)}` : `FAILED its check ${e.where === 'game' ? 'in game' : 'against the simulator'} ${String(e.at).slice(0, 10)}: ${e.note || ''}`;
 };
-const apiLine = (a, ev) => `${a.sig}${a.returns && a.returns !== 'void' && a.returns !== 'class' ? '  -> ' + a.returns : ''}\n    ${a.summary}  [${statusOf(a, ev)}]${!a.dynamic && worksWithoutGame(a.name) ? ' ' + NO_GAME : ''}${a.example ? '\n    e.g. ' + a.example : ''}`;
+const apiLine = (a, ev, knows = factsOf(a)) => `${a.sig}${a.returns && a.returns !== 'void' && a.returns !== 'class' ? '  -> ' + a.returns : ''}\n    ${a.summary}  [${statusOf(a, ev)}]${!a.dynamic && worksWithoutGame(a.name) ? ' ' + NO_GAME : ''}${knows.map(f => '\n    The game: ' + f.say).join('')}${a.example ? '\n    e.g. ' + a.example : ''}`;
 
 // help() with nothing asked: every call by name and where to go on. help("all") is the reference itself, all of it.
 export async function overview(engine) {
@@ -70,7 +71,7 @@ export async function reference(engine) {
       Object.entries(s).filter(([, v]) => v.records).map(([k, v]) => `${k}: ${v.records}`).join(', ');
   }
   return 'Auteur (GTA VI Engine Cockpit): the GTA language. A script for the run tool is the body of an async JavaScript function. These are its globals; every call that touches the game is awaited; the returned value is the answer. The engine\'s own calls come first (entities by handle, casts, looks, animation, the game\'s scripts, hooks, memory), then knowledge and the player\'s wardrobe. Headings are degrees everywhere here; the game\'s raw heading natives are radians (native.info says so).\n\n' +
-    API.map(a => apiLine(a, ev)).join('\n') + kinds;
+    API.map(a => apiLine(a, ev, a.knows ?? [])).join('\n') + kinds;
 }
 
 // Several names at once ("Ped.follow, sound.play, vehicles"): each in full. Agents guess names too: one that does not exist is
@@ -133,6 +134,7 @@ export async function orient(engine, goal) {
   if (word === 'all' || word === 'reference') return await reference(engine);
   if (word === 'card') return await overview(engine);
   if (word === 'production') return productionCard();
+  if (word === LOOK_UP) return 'What the game does by itself, and what to do about it:\n' + factLines(facts());
   // An area or a namespace: its calls, a line each, with the entry of the same name in full above it ("cam").
   const area = /^[a-z]\w*$/i.test(word) && !['entity', 'ped', 'vehicle', 'me'].includes(word) ? areaCard(word) : null;
   if (area) {

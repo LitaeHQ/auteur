@@ -285,6 +285,7 @@ Some things cannot be shown by one script, because they are about losing a clien
 | `node tools\check\check-sim-truth.mjs` | How far [the simulator](simulator.md) answers like the game, against the game's recorded answers. Needs no game. |
 | `node tools\check\check-camera.mjs` | The player's camera comes back after a client is lost, in four ways. |
 | `node tools\check\check-stopped-starts.mjs` | A script that ends while its shot is just starting leaves nothing behind. Also with `--sim`. |
+| `node tools\check\check-behavior.mjs --all` | Whether `help` tells how the game behaves for requests that run into it. No game needed. |
 | `node tools\check\check-unseen.mjs` | Somebody hidden for a picture is visible again when the client dies. Also with `--sim`. |
 | `node tools\check\check-scale-reload.mjs`, `node tools\check\check-paint-reload.mjs` | A grown prop and an exact paint across a reload of the plugins. |
 | `node tools\acceptance\materials-reload.mjs` | Coloured things are deleted while the addon is loaded again, and nothing new is drawn with their materials. |

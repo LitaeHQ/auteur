@@ -54,6 +54,8 @@ export const api = [
   },
   {
     name: 'game.weather',
+    knows: [{ name: "a held weather can let go", with: ['film.take', 'film.shoot'], when: "together weather 'keep|'stay|'hold|'always|until|long",
+      say: 'The game changes the weather by itself, and a held one (freeze: true) is not held for certain: now and then it is let go after some 30 seconds, cause unknown. For longer than that read game.weather().frozen on the way, for instance from a routine, and set it again when it is false.' }],
     sig: 'await game.weather() | await game.weather(name, { transitionS = 0, freeze? })',
     returns: '{ name, hash, next, nextHash, transitioning, frozen?, state } (reading) | { name, hash, asked, transitionS, shown, next, frozen, state: "verified" | "dispatched" | "partial", holds?, note? } (setting)',
     tags: ['weather', 'set weather', 'storm', 'thunder', 'rain', 'fog', 'sunny', 'clear sky', 'hurricane', 'sandstorm', 'change the weather', 'what weather'],
@@ -61,7 +63,7 @@ export const api = [
       'Reads the weather the game shows (GET_PREV_WEATHER_TYPE_HASH_NAME) and the one it is moving to (GET_NEXT_...), by name; or sets it by name: one of the 168 weather types in facts ("weather" kind; base ones: ' + BASE.join(', ') + ', and "am_*" variants), case-insensitive. ' +
       'The game shows its own seasonal variant of a base weather (THUNDER shows as AM_THUNDER_STORM, SUNNY as AM_SUNNY or AM_SUNNY_W): the answer names what is shown and counts the variant as done; reading gives the variant\'s name, which can be set back exactly. ' +
       'transitionS: 0 changes it at once, more blends over that many seconds ("dispatched": the game names the new weather only when the blend is over; ask game.weather() then). The change is read back a few frames later: "verified" when the game shows it (or moves to it), "partial" with a note when not. ' +
-      'The game\'s own weather cycle and missions may change it again later; freeze: true holds it, but not for certain: in the game the hold sometimes ended by itself 30 seconds later, and the weather changed (seen December 29, cause unknown). For longer than that, read game.weather().frozen on the way and set it again when it is false. game.snapshot() / game.restore() put the weather back.',
+      'The game\'s own weather cycle and missions may change it again later; freeze: true holds it. game.snapshot() / game.restore() put the weather back.',
     example: 'const was = await game.weather(); const now = await game.weather("THUNDER"); await sleep(3000); await game.weather(was.name); return { was: was.name, set: now.state, shown: now.shown };',
   },
   {

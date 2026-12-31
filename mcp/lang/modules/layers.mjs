@@ -46,6 +46,8 @@ const round = (n, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
 
 export const api = [{
   name: 'anim.layer',
+    knows: [{ name: "a driver's hands stay on the wheel", with: ['anim.play', 'Ped.pose', 'anim.load', 'film.take', 'Ped.getIn', 'Vehicle'], when: "drive|seat|'wheel hand|wave|'gesture; sit vehicle hand|wave|'gesture",
+      say: 'The hands of whoever sits in the driver\'s seat stay on the wheel, over any clip or pose. For free hands do not seat them as the driver: ped.attachTo(car, { offset }) fixes them in the place of the seat of a standing car, and a seated clip with gestures (find("passenger gesture", { kind: "clip" })) moves them.' }],
   sig: 'await anim.layer(ped, dict, clip, { layer = "full" | "upper" | "arms", filter?, loop = false, hold = false, durationMs = 5500, blendIn = 0.125, blendOut = 0.125, rate, phase, flags, fields, checkMs = 250, confirm = false | true | { ms = 1200 } } = {})',
   returns: '{ state, layer, dict, clip, playing, phase, flags, filter, orders?: how many it took when the game ignored the first, effect?: { confirmed: true | false | null, measured, reference, stayed, moved, measuredTimes?, reason? }, reason?, cleanup() }',
   tags: ['animation', 'layer', 'upper body', 'partial body', 'arms', 'filter', 'bone mask', 'phase', 'rate', 'blend', 'clip', 'rig'],

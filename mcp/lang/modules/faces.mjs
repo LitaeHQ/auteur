@@ -101,7 +101,10 @@ async function faceSet(ped, group) {
 export const faceClip = async (ped, group, what) => choose(await faceSet(ped, group), what);
 
 export const api = [
-  { name: 'Ped.mood', sig: 'ped.mood(mood, { seconds, body = true, force = false } = {})  |  ped.mood()  |  ped.mood(null)', returns: '{ mood, was?, body, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
+  { name: 'Ped.mood',
+    knows: [{ name: "moods hardly show on a face", with: ['Ped.expression'], when: "mood led; mood|scared 'look|'face|'portrait|'expression -sleep -'birthday -'anniversary",
+      say: 'A mood does not show on the face reliably: "angry" did in four of eight tries. Where the face has to be seen, hold it: ped.holdFace({ clip: an expression, phase }) or its channels (brows, squint, jaw, smile), and look at it with shot().' }],
+    sig: 'ped.mood(mood, { seconds, body = true, force = false } = {})  |  ped.mood()  |  ped.mood(null)', returns: '{ mood, was?, body, state }', changes: 'ped', subject: ['ped', 'player'], required: ['state'],
     tags: ['face', 'facial', 'emotion', 'expression', 'look angry', 'look happy', 'look scared', 'smile', 'sad', 'cry', 'asleep', 'eyes closed', 'drunk face', 'mood', 'feeling'],
     summary: 'The mood someone shows, in the face and, for about twenty moods, in how they stand and walk (body: true in the result; { body: false } for the face alone), read back from them: "happy", "angry", "sad", "scared", "sleeping" (eyes closed), "drunk", "in pain", "flirty", ... (anim.faces() lists all). It stays until ped.mood(null), or for { seconds }. With nothing it says the mood they are in. Animals have moods too ("angry", "happy", "sleeping", "stalking"). For a moment\'s expression (a smirk, a wink, a kiss) use ped.expression. people.mood(mood) does a whole group.',
     example: 'const p = await spawn.ped("a_f_x_aa_activewear_casual_mixed_mid_00", { hold: true }); return await p.mood("happy")' },
