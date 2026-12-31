@@ -34,6 +34,8 @@ function scene() {
       writes.push(pos[0]);
       if (!e.stuck) e.pos = [...pos];
     },
+    GET_ENTITY_ROTATION: e => [0, 0, e.heading * (Math.PI / 180)],
+    SET_ENTITY_ROTATION(e, rot) { e.heading = rot[2] / (Math.PI / 180); },
     SET_ENTITY_HEADING(e, angle) { e.heading = angle / (Math.PI / 180); },
     batch: calls => calls.map(([name, ...args]) => native[name](...args)),
   };

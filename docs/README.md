@@ -180,6 +180,7 @@ Plan a set or a moving prop before building it.
 - [Compare set variants on one camera rig](set-screen.md)
 - [Reset a modeled set between takes](set-swap.md)
 - [See how much placement error a virtual set can tolerate](set-tolerance.md)
+- [Tilt and roll anything: what holds and what falls back](turning.md)
 - [Make a curved virtual canopy with a real opening](scenic-canopy.md)
 - [Cross a moving set without writing a physical controller](scenic-cross.md)
 - [Scenic Loft: sectional design for virtual sets](scenic-loft.md)

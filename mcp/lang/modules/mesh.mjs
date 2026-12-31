@@ -47,10 +47,10 @@ const DONORS = [
 ];
 
 export const api = [
-  { name: 'mesh.spawn', sig: 'mesh.spawn(source, { at, heading = 0, picture, heightM | sizeM | scale, up, gloss = 0.3, collision = false, name } = {})',
+  { name: 'mesh.spawn', sig: 'mesh.spawn(source, { at, heading = 0, pitch, roll, rot, picture, heightM | sizeM | scale, up, gloss = 0.3, collision = false, name } = {})',
     returns: '{ entity: Entity, model, triangles, sizeM: [w, l, h], simplifiedFrom?, picture, seenToM, state, reason? }', changes: 'spawns one prop with a shape of its own', required: ['state', 'model'],
     tags: ['custom model', 'own model', '3d model', 'mesh', 'obj', 'glb', 'gltf', 'blender', 'import a model', 'custom shape', 'new object', 'new prop', 'statue', 'sculpture', 'geometry', 'vertices', 'generate an object', 'procedural', 'logo in 3d', 'build a shape'],
-    summary: 'Put a 3D shape of your own in the world: an OBJ or GLB file (Blender, a generator), or { vertices: [[x, y, z]], triangles: [[a, b, c]], uvs?, normals? } computed in the script (metres; there up is "z", in files "y"). picture is what covers it: a file, a colour or words as in entity.setPicture; without one a GLB\'s own base texture, else light grey. Its middle stands at at, its lowest point on the height of at. heightM, sizeM (the longest side) or scale sets the size. Up to about 38,000 triangles (the first big shape; the next ones 28,000 and 19,000, later ones 4,600 to 13,000), more are simplified (simplifiedFrom says). A shape takes 1 to 3 s the first time; the same again is instant and can stand anywhere any number of times: spawn.model(model). It is drawn, lit and casts shadows, and is seen from as far as its size asks for (seenToM; copies made with spawn.model only from 30 to 60 m). It stays in the picture while any part of it is in view (a copy made with spawn.model goes by the small box of the donor: make copies with mesh.spawn, or give them one with entity.viewBox). People and cars pass through it (attach it to a frozen game prop for something solid). 22 different shapes for each run of the game; the same shape in another picture costs none. Needs vicerpf 0.8 or newer in tools/ext/vicerpf and the game\'s files.',
+    summary: 'Put a 3D shape of your own in the world: an OBJ or GLB file (Blender, a generator), or { vertices: [[x, y, z]], triangles: [[a, b, c]], uvs?, normals? } computed in the script (metres; there up is "z", in files "y"). picture is what covers it: a file, a colour or words as in entity.setPicture; without one a GLB\'s own base texture, else light grey. Its middle stands at at, its lowest point on the height of at; pitch, roll or rot tilt it about that point (entity.turn). heightM, sizeM (the longest side) or scale sets the size. Up to about 38,000 triangles (the first big shape; the next ones 28,000 and 19,000, later ones 4,600 to 13,000), more are simplified (simplifiedFrom says). A shape takes 1 to 3 s the first time; the same again is instant and can stand anywhere any number of times: spawn.model(model). It is drawn, lit and casts shadows, and is seen from as far as its size asks for (seenToM; copies made with spawn.model only from 30 to 60 m). It stays in the picture while any part of it is in view (a copy made with spawn.model goes by the small box of the donor: make copies with mesh.spawn, or give them one with entity.viewBox). People and cars pass through it (attach it to a frozen game prop for something solid). 22 different shapes for each run of the game; the same shape in another picture costs none. Needs vicerpf 0.8 or newer in tools/ext/vicerpf and the game\'s files.',
     example: 'const p = await me.pos(), v = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [0, 0, 1.6]]; return await mesh.spawn({ vertices: v, triangles: [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4], [0, 2, 1], [0, 3, 2]] }, { at: [p[0] + 4, p[1], p[2] - 1], picture: "#D4AF37" })' },
   { name: 'mesh.load', sig: 'mesh.load(source, { picture, heightM | sizeM | scale, up, gloss } = {})', returns: '{ model, triangles, sizeM, simplifiedFrom?, reused, state }', required: ['model'],
     tags: ['custom model', 'mesh', 'preload', 'prepare a model', 'obj', 'glb'],
@@ -336,7 +336,8 @@ export function install(ctx) {
 
   const mesh = {
     load,
-    async spawn(source, { at, heading = 0, collision = false, name, ...opts } = {}) {
+    async spawn(source, { at, heading = 0, pitch, roll, rot, collision = false, name, ...opts } = {}) {
+      const tilt = ctx.turning.read(Object.fromEntries(Object.entries({ ...(rot === undefined ? { heading } : {}), pitch, roll, rot }).filter(([, v]) => v !== undefined)), 'mesh.spawn'); if (tilt) heading = tilt.heading;
       if (!at) { const p = await me.pos(), h = (await me.heading()) * Math.PI / 180; at = [p[0] - Math.sin(h) * 4, p[1] + Math.cos(h) * 4, p[2] - 1]; } else if (!Array.isArray(at)) at = await ctx.point(at);
       let r, entity, far, stood, boxed = null, reads = 0, dressed = 0;
       for (let tries = 0; tries < 2 && !reads; tries++) {
@@ -346,7 +347,7 @@ export function install(ctx) {
         await entity.freeze(true);
         if (!collision) await entity.appearance({ collision: false }).catch(() => {});
         // With the heading again: the game makes every prop facing north, and this reads back that it was turned.
-        stood = await entity.setPos(at, { heading });
+        stood = await entity.setPos(at, tilt ? { ...tilt, hold: true, exact: true } : { heading });
         // The donor fades out at 30 to 60 m, which is close by for a shape of ten metres.
         far = Math.round(Math.min(1500, Math.max(60, 40 * Math.max(...r.sizeM))));
         await entity.$.SET_ENTITY_LOD_DIST(far);
@@ -362,7 +363,7 @@ export function install(ctx) {
         if (!reads && tries === 0) { await entity.delete(); fs.writeFileSync(tag(DONORS.find(d => d.model === r.model)), 'not shown'); }
       }
       const { geo, dress, ...told } = r;
-      return { entity, ...told, at: at.map(v => round(v, 2)), heading: round(stood.value?.headingDeg ?? heading, 1), ...(stood.state === 'verified' ? {} : { placeNote: stood.warnings?.[0] ?? stood.reason ?? 'the game did not leave it exactly there' }), seenToM: far, ...(boxed ? { boxNote: `it can go out of the picture while part of it is in view: ${boxed}` } : {}), state: !reads ? 'failed' : dressed && !boxed && stood.state === 'verified' ? 'verified' : 'partial', ...(!reads ? { reason: `the game did not read the shape for ${r.model}: it still has that prop in memory` } : dressed ? {} : { reason: 'the shape is there; its picture has not been read yet (it is, once the shape is in view), or the game still had the old one in memory' }) };
+      return { entity, ...told, at: at.map(v => round(v, 2)), heading: round(stood.rot?.[2] ?? stood.value?.headingDeg ?? heading, 1), ...(tilt ? { rot: stood.rot } : {}), ...(stood.state === 'verified' ? {} : { placeNote: stood.warnings?.[0] ?? stood.reason ?? 'the game did not leave it exactly there' }), seenToM: far, ...(boxed ? { boxNote: `it can go out of the picture while part of it is in view: ${boxed}` } : {}), state: !reads ? 'failed' : dressed && !boxed && stood.state === 'verified' ? 'verified' : 'partial', ...(!reads ? { reason: `the game did not read the shape for ${r.model}: it still has that prop in memory` } : dressed ? {} : { reason: 'the shape is there; its picture has not been read yet (it is, once the shape is in view), or the game still had the old one in memory' }) };
     },
     async list() {
       const now = await loaded(), was = await used();

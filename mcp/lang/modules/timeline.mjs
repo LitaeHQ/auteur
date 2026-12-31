@@ -18,7 +18,7 @@ const STATUS_FIELDS =
   'tracks[]: { name, kind, at (playhead of its last write), last ("pending"|"dispatched"|"computed"|"failed"|"restore dispatched"|"restore failed"), failed, error?, endedAtS?, writes, values (the channels it last wrote: x y z pitch roll yaw tx ty tz fov value), fovClamped, ' +
   'effect: { measured, method, toleranceM, samples, worstM, worstAtS, finalM, finalAtS, meanM, held (true: within toleranceM the whole time), lostAtS (first second it stopped having its effect, null if never), offForS, offSpans [[fromS, toS]], notRenderingSamples (camera: frames the script camera was not on screen) }, ' +
   'cuts? (camera with cut keys, one entry per cut passed): { at, sentAtS, afterMs (how long after its time the new pose was sent: less than stepMs, the length of that one frame), stepMs, before, after (the rendered camera read in the last frame before the cut and the first after it), jumpM, offM (after against where the key asked for), frames (1: it jumped between two frames that follow each other) } ' +
-  'or { measured: false, why } for tracks with no readback (attachment, native, value, rotation-only); the camera is read back as the RENDERED camera (GET_FINAL_RENDERED_CAM_COORD) one frame after each pose, an entity as GET_ENTITY_COORDS; ' +
+  'or { measured: false, why } for tracks with no readback (attachment, native, value); the camera is read back as the RENDERED camera (GET_FINAL_RENDERED_CAM_COORD) one frame after each pose, an entity as GET_ENTITY_COORDS and, with rot, GET_ENTITY_ROTATION (worstDeg, toleranceDeg); ' +
   'view (with watchView): { checks, blocked, everyFrames, spans [{ fromS, toS, kind, by?, pos }] }; restoredM (after the end, entity tracks: how far from its start position the entity now is) }; ' +
   'cues[]: { count (times fired), at (playhead second it last fired), pending (an operation cue still running), failed, error?, result (what its calls or operation returned) }. ' +
   'The answer\'s state is "verified" when every measurable track held, "partial" (with the problems as warnings) when not.';
@@ -42,7 +42,7 @@ export const api = [
       'Keys: { at, pos?, offset?, rot?, target?, fov?, roll?, value?, ease?: "linear"|"smooth"|"in"|"out", cut?: bool }. cut:true jumps without blending; spline:true uses Catmull-Rom smooth positions. ' +
       'Track kinds: ' +
       '(1) camera: needs pos; accepts target [x,y,z] or rot (not both), fov (10-130 deg), roll (deg), follow:entity (+ optional followBone) making pos a world-metre offset, aim:entity (+ optional bone) making target a world-metre offset; probe/avoid/watchView as in the presets; ' +
-      '(2) entity: needs entity and pos and/or rot (degrees); ' +
+      '(2) entity: needs entity and pos and/or rot (degrees, [pitch, roll, heading] as entity.turn takes them, read back every frame); freeze the entity first, or its own weight works against it; ' +
       '(3) attachment: needs already-attached entity, to:parent, restore:{ offset, rot } in parent space (+X right, +Y forward, +Z up; rot degrees [pitch,roll,yaw]), optional bone/flags/rotOrder, keys with offset and/or rot; ' +
       '(4) native: generic scalar native call:["SET_ENTITY_ALPHA", obj, "$value", false] or ["_SET_OBJECT_SCALE", obj, "$value"], numeric restore, value keys in native units; ' +
       '(5) value: computed scalar readable by later tracks as trackName.value. ' +

@@ -2,10 +2,10 @@
 // physics bring it to rest. The surface is what a probe from above really hits, not the top of a model box, and the
 // answer says what the thing rests on after it came to rest.
 export const api = [
-  { name: 'place.on', sig: 'place.on(child, where, { spot = "centre", heading, settle = true, radius = 15 } = {})',
+  { name: 'place.on', sig: 'place.on(child, where, { spot = "centre", heading, pitch, roll, rot, settle = true, radius = 15 } = {})',
     returns: '{ on: { what, model, entity, chosenFrom }, pos, gapM, tiltDeg, settled, movedM, state, reason? }', changes: 'moves the child', required: ['state', 'gapM'],
     tags: ['on the table', 'on top of', 'put on', 'on the roof', 'on the hood', 'on the floor', 'on the ground', 'on the counter', 'surface', 'lay down', 'set down', 'drop on', 'stand on'],
-    summary: 'Put a thing on something, said in words or given as an entity or [x, y, z]: "the table", "the roof of my car", "the hood" (nearest vehicle), "the bench", "the ground" (in front of the player). The nearest object whose model name says that word is taken, among live objects and then the map\'s own furniture; on.chosenFrom says how many there were. The real surface is probed, the thing is set down on it and physics lets it come to rest. spot: "centre" | "near" (the edge near the player) | [right, forward] in metres from the centre. "verified" means it lies still within 5 cm of that surface and has not fallen off.',
+    summary: 'Put a thing on something, said in words or given as an entity or [x, y, z]: "the table", "the roof of my car", "the hood" (nearest vehicle), "the bench", "the ground" (in front of the player). The nearest object whose model name says that word is taken, among live objects and then the map\'s own furniture; on.chosenFrom says how many there were. The real surface is probed, the thing is set down on it and physics lets it come to rest. pitch, roll or rot set it down tilted (entity.turn): with settle: false it stays so, frozen. spot: "centre" | "near" (the edge near the player) | [right, forward] in metres from the centre. "verified" means it lies still within 5 cm of that surface and has not fallen off.',
     example: 'const t = await spawn.model("mint_kitchen_table_01a"); await t.freeze(true); const b = await spawn.model("prop_am_beer_aleusion_bottle_01a"); return await place.on(b, "the table")' },
   { name: 'place.settle', sig: 'place.settle(entity, { timeoutMs = 6000, freeze = false } = {})', returns: '{ settled, movedM, tiltDeg, restsOn: { kind, entity?, gapM } | null, pos, state, reason? }', changes: 'lets physics move the entity', required: ['state', 'settled'],
     tags: ['physics', 'gravity', 'fall', 'drop', 'come to rest', 'let go', 'unfreeze', 'stable', 'settle'],
@@ -93,7 +93,8 @@ export function install(ctx) {
       ...(settled ? touches ? {} : { reason: 'it lies still, but nothing was found right under its middle (it may lean on something)' } : { reason: `still moving after ${timeoutMs} ms` }) };
   }
 
-  async function on(child, where, { spot = 'centre', heading, settle: fall = true, radius = 15 } = {}) {
+  async function on(child, where, { spot = 'centre', heading, pitch, roll, rot, settle: fall = true, radius = 15 } = {}) {
+    const tilt = ctx.turning.read(Object.fromEntries(Object.entries({ heading, pitch, roll, rot }).filter(([, v]) => v !== undefined)), 'place.on');
     child = entity(await handleOf(child));
     const t = await target(where, child, radius);
     if (t.entity && await handleOf(t.entity) === child.handle) throw new GtaError('place.on: a thing can\'t be put on itself.');
@@ -115,7 +116,7 @@ export function install(ctx) {
     if (!hit.hit) throw new GtaError(`place.on: a probe down onto ${t.what} hit nothing${hit.collisionLoaded === false ? ' (the world there is not loaded)' : ' (it is open there: try another spot)'}.`);
     if (t.entity && (!hit.entity || hit.entity.handle !== await handleOf(t.entity))) throw new GtaError(`place.on: at that spot of ${t.what} the probe met ${hit.entityKind || 'the map'} instead: it is open or covered there. Give spot: [right, forward] in metres.`);
     await child.freeze(true);
-    if (heading !== undefined) await child.setHeading(heading);
+    if (tilt) await ctx.turning.turn(child, { ...tilt, hold: true }, { call: 'place.on' }); else if (heading !== undefined) await child.setHeading(heading);
     const lowest = async () => { const b = await G().spatial.box(child); return { b, low: Math.min(...b.corners.map(c => c[2])) }; };
     const was = await lowest(), at = await child.pos();
     // The box's middle over the spot, its lowest corner on the surface.
