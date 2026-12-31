@@ -33,8 +33,9 @@ if (!list.length) { console.error('no such test'); process.exit(2); }
 // What a run that was cut short left behind would count for this one.
 const parts = path.join(dir, 'parts');
 for (const f of fs.existsSync(parts) ? fs.readdirSync(parts) : []) if (list.some(t => f.startsWith(t + '.'))) fs.rmSync(path.join(parts, f), { force: true });
-const t0 = Date.now(), r = spawnSync(process.execPath, ['--import', pathToFileURL(path.join(root, 'tools', 'lib', 'record-calls.mjs')).href, '--test', '--test-reporter=dot', '--test-concurrency=4', ...list.map(f => path.join(tests, f))],
+const t0 = Date.now(), r = spawnSync(process.execPath, ['--import', pathToFileURL(path.join(root, 'tools', 'lib', 'record-calls.mjs')).href, '--test', '--test-reporter=dot', '--test-concurrency=4', ...list.map(f => 'tools/tests/' + f)],      // short names: with whole paths five hundred files are more than Windows takes in one command
   { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true, env: { ...process.env, AUTEUR_CALLS: dir } });
+if (r.error) { console.error('The tests did not start: ' + r.error.message); process.exit(2); }
 console.log(r.stdout.replace(/^[.X]+\s*$/gm, '').trim().slice(0, 20000) + r.stderr.slice(0, 4000));
 const seen = list.map(f => { try { return JSON.parse(fs.readFileSync(path.join(dir, f + '.json'), 'utf8')); } catch { return null; } });
 const calls = new Set(seen.flatMap(x => (x?.passed ? Object.keys(x.calls) : [])));
