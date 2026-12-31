@@ -40,8 +40,8 @@ light and script runner on the way. These are the gaps it showed, in the order i
 
 ### Where it stands on December 31
 
-"Done" is what the last column of the item asks for. The versions put together that evening passed the offline tests and the simulator; the
-game has only played the parts, each before the last merges. [Status and limits](status.md) has the evidence.
+"Done" is what the last column of the item asks for. All of it together passed the offline tests and 14 of the new checks in the game;
+the full run there has not been done on it. In the simulator one line is open: no check calls `phone.screen` yet. [Status and limits](status.md) has the evidence.
 
 | | Item | Stands | Missing |
 |---|---|---|---|
@@ -55,7 +55,7 @@ game has only played the parts, each before the last merges. [Status and limits]
 | 8 | Turn anything any way | Done | |
 | 9 | What is borrowed is given back | Nearly | All seven endings gave the street back. After several cutscenes in a row it was once less sharp; the cause is not known. |
 | 10 | Editing, built in and open | Nearly | Three shots from one description became one film in the game. A shot filmed again was put in its place offline only, and no real editor has opened the timeline. |
-| 11 | Light for film | Nearly | A driver's face stayed within 1.1 % in three exact takes. Its check has not run in the game. |
+| 11 | Light for film | Done | Shown with one car. The lamp's check, a face in a car in the shade through a moving take, passed in the game. |
 | 12 | Acting while seated | In part | Any clip on any seat works. A driver who waves does not work every time and is left out. |
 | 13 | Gestures on the beat | Done | |
 | 14 | Which way a thing faces | Nearly | 78 of 80 answers were right, but for 59 of 139 new props the answer was "unsure". |

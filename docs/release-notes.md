@@ -8,7 +8,7 @@ behind these lines, and what does not work, are in [Status and limits](status.md
 
 ### New on December 31
 
-Each part was shown as [Status and limits](status.md) says. All of it together has passed the offline tests and the simulator, not yet the game.
+Each part was shown as [Status and limits](status.md) says. All of it together has passed the offline tests, the checks in the simulator and 14 of the new checks in the game, not yet the full run there.
 
 - **A game of Auteur's own.** Agents film in a game with its own settings, saves and mods, set for clean pictures. The settings and saves of your launcher
   are only read. `status` says whose game answers, and the agent asks before it closes yours or starts a second one ([how](setup.md)). No film has been made in it yet.
