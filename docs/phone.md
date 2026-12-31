@@ -41,8 +41,44 @@ stands still at 00:01. What these two do then was not tried.
 
 The phone button (`INPUT_PHONE`, up on the D-pad) answers, once its picture stands beside the card: pressed 4 s after the call began to
 ring, it answered 4 calls out of 4 on December 31, the first of them with three spoken lines, in a video. Pressed after 1.5 to 2 s it was often lost,
-and taken by the game as the next press. `PHONE_NOTIFICATION_REJECT` turned a call down (once). `PHONE_NOTIFICATION_ACCEPT`, `menu select`
+and taken by the game as the next press. `PHONE_NOTIFICATION_REJECT`, pressed 4 s after the ring, turned down 5 calls out of 5, within a second. `PHONE_NOTIFICATION_ACCEPT`, `menu select`
 and `menu back` did nothing. The game stops ringing by itself after about 20 s, and says the same of that as of a call turned down.
+
+## What reaches the player's save
+
+Nothing. What `phone.message` and `phone.call` do would be in a save made meanwhile, so none is made: the phone is put back first.
+
+| What happens while it is on the phone | The phone | The saves |
+|---|---|---|
+| `phone.clear()`, or its time is over | put back | wait until then; a save the game asked for is made after it |
+| Another hold on the saves ends, or somebody ends all of them | stays | go on waiting |
+| The agent's connection ends | a message goes when its time is over, a call is hung up at once | wait until then |
+| The addon is unloaded or loaded again | put back while it is unloaded | wait until then |
+| The same, and the story's script cannot be reached at that moment (a loading screen) | the next addon puts it back | wait for that. When no addon comes back, none is made until the game is closed |
+| The phone cannot be put back | stays as it is | none is made until the game is closed; `phone.message` says so |
+| The game is closed or ends by itself | gone with the game | the save files are those from before |
+
+The game has four ways to save, each with one function that starts it and one caller (read from its code):
+
+| Save | Who holds it |
+|---|---|
+| Free roam's autosave, `VI_START_FREE_ROAM_AUTOSAVE` | ViceHook, `holdGameSaves` |
+| The save operations of scripts, `_QUEUE_SAVEGAME_OPERATION` | the same |
+| Save in the pause menu | ViceHook, `holdPauseSave` |
+| The story's save manager, `_REQUEST_AUTO_SAVE` | `addon/src/engine/save_routes.cpp`, for `story.holdSaves` too |
+
+ViceHook's holds go on when the addon is gone, but the pause menu's for ten seconds only, and the last one is the addon's own. So
+an addon that goes without having put the phone back closes these two in the game's code; the next one opens them again. A script's own
+call of a native that saves is refused while something of a script is on the phone.
+
+Seen on December 31, with the save files compared: the game asked for its autosave while a message was there, and no story save was written, also
+when every other hold was ended; the addon was loaded again, the phone held what it held before, and only then the save was made. A
+call whose connection ended was hung up, and the phone was as before. The game's process was ended with a message on the phone and a save
+waiting: no story save had changed. `_REQUEST_AUTO_SAVE` waited under a hold and was made after it. A 2 KB file `Player`, which each start of
+the game writes, is no story save.
+
+Only in the simulator (`tools/tests/phone-hold.test.mjs`): a script that cannot be reached while the addon is unloaded, an addon that does not come
+back, and the two closed functions. Not tried: leaving the game by its own menu, and what the save holds of contacts and SIMs.
 
 ## The screen
 

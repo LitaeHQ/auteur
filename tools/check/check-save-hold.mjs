@@ -60,7 +60,7 @@ export async function saveHold({ saves, connections = 40, gapMs = 100, ask = asy
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { LanguageHost } = await import('../../mcp/lang/host.mjs');
-  // Far teleports make the game's own scripts ask for their autosave; game.save() goes another way, which a hold does not stop.
+  // Far teleports make the game's own scripts ask for their autosave.
   const ask = async () => {
     const h = new LanguageHost(), t0 = Date.now();
     try {
