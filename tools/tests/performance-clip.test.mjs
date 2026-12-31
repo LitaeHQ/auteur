@@ -46,6 +46,8 @@ const invented = {
     : /_start@/.test(dict) ? start : /_stop@/.test(dict) ? stop(/_rf_/.test(name)) : /@walk/.test(dict) ? cycle : /wave/.test(dict) ? { name, seconds: 1, frames: 31, tags: [], tracks: new Map([[key('SKEL_R_UPPERARM'), Array(31).fill(about(-2))]]) }
     : /stand_enter/.test(dict) ? clip(name, 61, k => { const x = Math.min(1, k / 50); return [0.5 - 0.5 * x, -SEAT * (1 - x)]; }, [[[0, 99, 0.6]], [[0, 99, 0.6]]].map(f => f))
     : /stand_exit/.test(dict) ? clip(name, 61, k => { const x = Math.min(1, k / 50); return [0.5 * x, -SEAT * x]; }, [[[0, 99, 0.6]], [[0, 99, 0.6]]])
+    // The same body on the same seat, in a clip whose origin is somewhere else.
+    : /gesture_sitting/.test(dict) ? clip(name, 61, () => [0.2, 0.576], [[[0, 99, 0.8]], [[0, 99, 0.8]]])
     : /sit@bench/.test(dict) ? clip(name, 31, () => [0, 0], [[[0, 99, 0.6]], [[0, 99, 0.6]]]) : clip(name, 61, () => [0], both)),
 };
 // The feet of a seat's clips stand on the floor, which is that much lower than the seat.
@@ -92,6 +94,14 @@ test('sitting ends exactly on the seat, from every side, and standing up is put 
   under(Math.abs(r.end.p[2] - 3), 1e-6, 'they stand on the floor again');
 });
 
+test('a clip played on a seat keeps the body on it in every frame, on a low chair and a high stool, wherever its origin is', async () => {
+  for (const top of [0.35, 0.55, 0.8]) for (const on of [false, true]) {
+    const z = begin.p[2] - 1 + top, spot = P.place(begin, { p: [0, 3, 0], h: 0 }).p, talk = { clip: { dict: 'gesture_sitting', clip: 'talk' } }, r = await perform([{ sit: [spot[0], spot[1], z], heading: 210, seconds: 1, on }, talk, { stand: 0.5 }]), one = r.people[0], feet = P.feetOf(one, one.legs);
+    const from = r.marks.find(m => m.do === 'sit').from + 0.4, seat = [spot[0], spot[1], z];
+    for (let k = Math.round(from * P.FPS); k < feet.length; k++) under(Math.hypot(...feet[k][0].hips.map((v, i) => v - seat[i])), 0.03, `${top} m, frame ${k}: the body is off the seat`);
+    if (on) under(Math.hypot(...feet[0][0].hips.map((v, i) => v - seat[i])), 0.03, `${top} m: they are not on the seat from the first frame`);
+  }
+});
 test('who sits is drawn on the seat, and stays on the floor before it as far as the game knows', async () => {
   const r = await perform([{ sit: { ahead: 3 }, heading: 210, seconds: 1 }, { walk: 2 }]), one = r.people[0], feet = P.feetOf(one, one.legs), seat = P.place(begin, { p: [0, 3, 0], h: 0 }).p;
   for (const m of one.move) under(Math.abs(m.p[2] - 3), 1e-6, 'the person sinks into the floor');
@@ -151,10 +161,11 @@ test('a gesture is there while it lasts and gone after it; a clip takes only its
 
 test('the clip says what the plan says: the way, the poses and a tag for every step', async () => {
   const r = await perform([{ walk: 4, bend: 30 }, { turn: 'around' }, { stand: 0.5 }]), one = r.people[0];
-  const base = [{ signature: 1, flags: 0x140, tracks: [{ bone: 0, kind: KINDS.moverotation, type: 0 }, { bone: 0, kind: KINDS.movetranslation, type: 2 }, ...REST(LEG).map(b => ({ bone: joaat(b.name), kind: KINDS.bonerotation, type: 0 })), { bone: joaat('SKEL_ROOT'), kind: KINDS.bonetranslation, type: 2 }] }];
-  base[0].values = base[0].tracks.map(t => ({ still: t.type === 0 ? [0, 0, 0, 1] : [0, 0, 0] }));
+  const base = [{ signature: 1, flags: 0x140, tracks: [{ bone: 0, kind: KINDS.moverotation, type: 0 }, { bone: 0, kind: KINDS.movetranslation, type: 2 }, ...REST(LEG).map(b => ({ bone: joaat(b.name), kind: KINDS.bonerotation, type: 0 })), { bone: joaat('SKEL_ROOT'), kind: KINDS.bonetranslation, type: 2 }, { bone: 0xfa019324, kind: 770636509, type: 4 }] }];
+  base[0].values = base[0].tracks.map(t => ({ still: t.type === 0 ? [0, 0, 0, 1] : t.type === 4 ? [1] : [0, 0, 0] }));
   const c = P.clipFrom(base, one, begin), made = clipOf('act', c.animations, c.tags), v = decode(c.animations[0]);
   assert.equal(c.animations[0].flags & 0x10, 0x10, 'the game is told that the clip carries the person');
+  assert.equal((v.at(-1).still ?? v.at(-1).frames[0])[0], 0, 'the game does not fit the hips to the person a second time');
   one.move.forEach((m, k) => { const at = P.place(begin, { p: v[1].frames[k], h: 0 }).p, b = one.move[Math.max(0, k - 1)]; under(Math.hypot(...at.map((x, i) => x - m.p[i] - (b.p[i] - m.p[i]) * P.LATE)), 0.001, `the place in frame ${k}`); });
   const way = travelOf(made), end = P.seen(begin, one.move.at(-1));
   under(flat(way.to, end.p), 0.01, 'where it leads'); under(Math.abs(P.wrap(way.turned - end.h)), 1, 'how far it turns');

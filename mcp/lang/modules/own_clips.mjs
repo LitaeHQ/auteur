@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ClipError, KINDS, animationOf, clipOf, describeClip, joaat, pack, readClips, writeInto } from '../clip-pack.mjs';
 import { DIR, clipSource } from '../clip-source.mjs';
+import { ONE_ARM, bonesUnder, cutTo } from '../part-clip.mjs';
 import { BONES } from './dynamics.mjs';
 
 // Where clips of one's own live, and what one made from data begins as: a man who stands still, and a face at rest. Both are
@@ -137,8 +138,8 @@ export function make(spec, base) {
   return parts.map((p, i) => animationOf({ name: `pack:/own_${i}.anim`, tracks: p.tracks, values: p.values, frames, seconds, signature: p.signature, flags: p.flags }));
 }
 
-export function install({ op, GtaError, globals, handleOf, sleep }) {
-  const files = clipSource({ GtaError });
+export function install({ E, op, GtaError, globals, handleOf, sleep }) {
+  const files = clipSource({ GtaError }), mine = (E.ownClips ??= new Map());
 
   const loadDict = async dict => { const r = await globals.anim.dictionary(dict, 'load'); if (!r.value?.loaded) throw new GtaError(`anim.load: the dictionary "${dict}" did not load: ${r.reason ?? r.state}`); return r; };
   const keep = async (dict, f) => { const r = await loadDict(dict); try { return await f(); } finally { if (r.value.waitedMs != null) await globals.anim.dictionary(dict, 'remove').catch(() => {}); } };
@@ -171,18 +172,33 @@ export function install({ op, GtaError, globals, handleOf, sleep }) {
     } catch (e) { if (e instanceof ClipError) throw new GtaError('anim.load: ' + e.message); throw e; }
 
     const out = [];
-    for (const c of clips) {
+    for (const c of clips) out.push(await add(c, { as, instead }));
+    return { ...out[0], ...(out.length > 1 ? { clips: out } : {}), ...(saved ? { saved } : {}) };
+  }
+  async function add(c, { as, instead } = {}) {
       const about = describeClip(c), home = instead ?? { dict: (about.moves === 'face' ? FACE : BODY).dict }, name = instead?.clip ?? as ?? c.name;
       const { file, parts, seconds, tags } = pack(c), version = crypto.createHash('sha256').update(file).digest('hex').slice(0, 12), at = path.join(DIR, `load-${process.pid}-${version}.bin`);
       fs.mkdirSync(DIR, { recursive: true });
       fs.writeFileSync(at, file);
       try {
         const r = await keep(home.dict, () => op('clip.add', { dict: home.dict, as: name, like: instead?.clip ?? (about.moves === 'face' ? FACE : BODY).clip, seconds, parts, ...(tags.length ? { tags } : {}), file: at, version, ...(instead ? { over: true } : {}) }));
-        out.push({ dict: home.dict, ...about, clip: name, version, ...(r.replaced ? { replaced: true } : {}), ...(r.over ? { instead: true } : {}), state: r.state });
+        mine.delete(name); mine.set(name, { dict: home.dict, clip: c }); if (mine.size > 60) mine.delete(mine.keys().next().value);
+        return { dict: home.dict, ...about, clip: name, version, ...(r.replaced ? { replaced: true } : {}), ...(r.over ? { instead: true } : {}), state: r.state };
       } finally { fs.rmSync(at, { force: true }); }
-    }
-    return { ...out[0], ...(out.length > 1 ? { clips: out } : {}), ...(saved ? { saved } : {}) };
   }
+  // The same clip with one arm in it (anim.layer): made once, and kept under a name of its own.
+  async function oneArm(dict, clip, arm) {
+    const from = mine.get(clip), own = from?.dict === dict ? from.clip : null, name = `${arm}_` + crypto.createHash('sha256').update(`${dict}/${clip}/${own ? own.parts.map(p => p.animation.sequences[0].raw.length + ':' + crypto.createHash('sha256').update(p.animation.sequences[0].raw).digest('hex')).join() : ''}`).digest('hex').slice(0, 10), there = mine.get(name);
+    if (there && (await op('clip.list', {})).clips.some(c => c.clip === name)) return { dict: there.dict, clip: name };
+    try {
+      const keep = bonesUnder(await files.skeleton('male'), ONE_ARM[arm]);
+      if (own) return await add(cutTo(own, keep, { name, arm }));
+      const c = (await files.dictionary(dict)).clips.find(c => c.name.toLowerCase() === String(clip).toLowerCase() && c.parts);
+      if (!c) throw new ClipError(`"${dict}" has no clip "${clip}" that can be read`);
+      return await add(cutTo(c, keep, { name, arm, rows: (await files.clip({ dict, clip })).tracks }));
+    } catch (e) { if (e instanceof ClipError) throw new GtaError(`anim.layer, ${arm}: ${e.message}`); throw e; }
+  }
+  E.oneArm = oneArm;
   return { into: { anim: {
     load,
     async loaded() { return (await op('clip.list', {})).clips.map(({ dict, clip, version, seconds, holders, ageS }) => ({ dict, clip, version, seconds, inUse: holders, ageS })); },

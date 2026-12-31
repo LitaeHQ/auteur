@@ -23,11 +23,16 @@ const LAYER = {
   full: { filter: 0, still: [], moves: ['arms'] },
   upper: { filter: 'Upperbody_filter', still: ['legs', 'pelvis'], moves: ['arms'] },
   arms: { filter: '0x52768EF6', still: ['legs', 'pelvis', 'head'], moves: ['arms'] },
+  // Not a filter of the game: the clip is made again with that arm alone in it (part-clip.mjs), so the other hand keeps what it does.
+  rightArm: { filter: '0x52768EF6', still: ['legs', 'pelvis', 'head', 'leftArm'], moves: ['rightArm'], cut: true },
+  leftArm: { filter: '0x52768EF6', still: ['legs', 'pelvis', 'head', 'rightArm'], moves: ['leftArm'], cut: true },
 };
 const LAYERS = Object.keys(LAYER);
 // Body parts as the bones spatial.points reads, each measured relative to the pelvis (the pelvis against the ped).
 const PARTS = {
   arms: ['skel_l_hand', 'skel_r_hand', 'skel_l_upperarm', 'skel_r_upperarm'],
+  leftArm: ['skel_l_hand', 'skel_l_upperarm'],
+  rightArm: ['skel_r_hand', 'skel_r_upperarm'],
   head: ['skel_head'],
   legs: ['skel_l_foot', 'skel_r_foot', 'skel_l_calf', 'skel_r_calf'],
 };
@@ -46,10 +51,10 @@ const round = (n, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
 
 export const api = [{
   name: 'anim.layer',
-  sig: 'await anim.layer(ped, dict, clip, { layer = "full" | "upper" | "arms", filter?, loop = false, hold = false, durationMs = 5500, blendIn = 0.125, blendOut = 0.125, rate, phase, flags, fields, checkMs = 250, confirm = false | true | { ms = 1200 } } = {})',
+  sig: 'await anim.layer(ped, dict, clip, { layer = "full" | "upper" | "arms" | "rightArm" | "leftArm", filter?, loop = false, hold = false, durationMs = 5500, blendIn = 0.125, blendOut = 0.125, rate, phase, flags, fields, checkMs = 250, confirm = false | true | { ms = 1200 } } = {})',
   returns: '{ state, layer, dict, clip, playing, phase, flags, filter, orders?: how many it took when the game ignored the first, effect?: { confirmed: true | false | null, measured, reference, stayed, moved, measuredTimes?, reason? }, reason?, cleanup() }',
-  tags: ['animation', 'layer', 'upper body', 'partial body', 'arms', 'filter', 'bone mask', 'phase', 'rate', 'blend', 'clip', 'rig'],
-  summary: 'Play a clip on the whole body or on part of it and read back that the pair plays and its phase (0..1) after checkMs. layer: "full" drives every bone; "upper" (Hash("Upperbody_filter"), as the game\'s scripts pass it) drives arms, spine and head while legs and pelvis stay with the ped\'s own motion; "arms" (the filter 0x52768EF6 of the game\'s club scripts) drives the arms only. filter: a name or hash overrides the layer\'s filter; a name the game does not know silently plays the whole body, so a custom filter is only "verified" with confirm. confirm: true first plays the clip on the whole body as a reference, then on the layer, measures how far each body part travelled both times (anim.motion) and judges the layer: effect.confirmed true (the parts the layer should leave alone stayed and the arms moved), false (they moved: state "failed"), which is only said when they did so three times in a row, because the player also shifts their legs with no clip playing (measuredTimes says how often it was measured), or null with the reason when it cannot be told, for example when the clip itself does not move the legs, the rig has no readable bones, or the clip ended first (state "partial"). Without confirm a partial layer answers "partial": playback alone cannot say which bones moved. loop repeats the clip until durationMs, though some clips end after one pass all the same (squats exit_front and pool outro_fwd_0 do, var04 and the dance loops do not), hold keeps its last frame; rate (0..10) scales playback and phase (0..1) is where it starts, both visible in the phase read back. flags: [a, b, c] sets the three flag words raw and fields: [{ offset, f32 | u32 | u8 }] any other field of the parameter block (0x10..0x8F) for what has no name yet. cleanup() stops the clip.',
+  tags: ['animation', 'layer', 'upper body', 'partial body', 'arms', 'one arm', 'one hand', 'driver waves', 'wave while driving', 'hand off the wheel', 'gesture at the wheel', 'filter', 'bone mask', 'phase', 'rate', 'blend', 'clip', 'rig'],
+  summary: 'Play a clip on the whole body or on part of it and read back that the pair plays and its phase (0..1) after checkMs. layer: "full" drives every bone; "upper" (Hash("Upperbody_filter"), as the game\'s scripts pass it) drives arms, spine and head while legs and pelvis stay with the ped\'s own motion; "arms" (the filter 0x52768EF6 of the game\'s club scripts) drives the arms only; "rightArm" and "leftArm" drive one arm, and the other hand stays with what it does: on the wheel, on a bag, round a glass. So a driver waves and has both hands on the wheel again after. filter: a name or hash overrides the layer\'s filter; a name the game does not know silently plays the whole body, so a custom filter is only "verified" with confirm. confirm: true first plays the clip on the whole body as a reference, then on the layer, measures how far each body part travelled both times (anim.motion) and judges the layer: effect.confirmed true (the parts the layer should leave alone stayed and the arms moved), false (they moved: state "failed"), which is only said when they did so three times in a row, because the player also shifts their legs with no clip playing (measuredTimes says how often it was measured), or null with the reason when it cannot be told, for example when the clip itself does not move the legs, the rig has no readable bones, or the clip ended first (state "partial"). Without confirm a partial layer answers "partial": playback alone cannot say which bones moved. loop repeats the clip until durationMs, though some clips end after one pass all the same (squats exit_front and pool outro_fwd_0 do, var04 and the dance loops do not), hold keeps its last frame; rate (0..10) scales playback and phase (0..1) is where it starts, both visible in the phase read back. flags: [a, b, c] sets the three flag words raw and fields: [{ offset, f32 | u32 | u8 }] any other field of the parameter block (0x10..0x8F) for what has no name yet. cleanup() stops the clip.',
   example: 'const r = await anim.layer(me, "ambient@scenarios@stand@squats@male_a@average@stand_exit", "exit_front", { layer: "upper", confirm: true }); await r.cleanup(); return [r.state, r.effect]',
 }, {
   name: 'anim.layers',
@@ -74,7 +79,7 @@ export const api = [{
   example: 'return await anim.stopLayer(me, "gameplay@sports@pool@proto@outro", "outro_fwd_0")',
 }];
 
-export function install({ globals, req, handleOf, Ped, GtaError, sleep, s }) {
+export function install({ E, globals, req, handleOf, Ped, GtaError, sleep, s }) {
   async function layers(ped, pairs) {
     if (!(ped instanceof Ped) || !Array.isArray(pairs) || !pairs.length || !pairs.every(p => Array.isArray(p) && p.length === 2))
       throw new GtaError('Expected a ped and a list of [dict, clip] pairs');
@@ -98,7 +103,7 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep, s }) {
   // The bones in the ped's own frame, in every frame of the game: the addon reads them there (cam.trace). Asked for one at a
   // time from outside, a busy game answers so seldom that a clip of a second is over after two readings.
   async function everyFrame(ped, ms) {
-    const { spatial, cam, native } = globals, names = ['skel_pelvis', ...Object.values(PARTS).flat()];
+    const { spatial, cam, native } = globals, names = [...new Set(['skel_pelvis', ...Object.values(PARTS).flat()])];
     const index = (await native.batch(names.map(n => ['GET_ENTITY_BONE_INDEX_BY_NAME', ped, joaat(n)]))).map(unwrap);
     const have = names.map((n, i) => [n, index[i]]).filter(([, i]) => Number.isInteger(i) && i >= 0);
     if (have[0]?.[0] !== 'skel_pelvis' || have.length < 5) return null;
@@ -128,7 +133,7 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep, s }) {
       try { local = seen ? seen[samples] : (await globals.spatial.points(ped)).local; }
       catch (e) { return { state: 'failed', samples, ms: Date.now() - t0, reason: e?.message || String(e) }; }
       const root = local?.skel_pelvis;
-      const have = Object.values(PARTS).flat().filter(k => local?.[k]);
+      const have = [...new Set(Object.values(PARTS).flat())].filter(k => local?.[k]);
       if (!root || have.length < 4) return { state: 'unsupported', samples, ms: Date.now() - t0, reason: 'This rig has no readable pelvis, hand and foot bones (spatial.points lists what it has), so its motion cannot be measured' };
       const rel = Object.fromEntries(have.map(k => [k, local[k].map((v, i) => v - root[i])]));
       first ??= { rel, root };
@@ -183,6 +188,8 @@ export function install({ globals, req, handleOf, Ped, GtaError, sleep, s }) {
     const measureMs = confirm && typeof confirm === 'object' ? confirm.ms ?? 1200 : 1200;
     if (confirm && (!Number.isInteger(measureMs) || measureMs < 300 || measureMs > 10000)) throw new GtaError('confirm.ms must be 300..10000');
     const spec = LAYER[layer];
+    if (spec.cut && filter !== undefined) throw new GtaError(`anim.layer: ${layer} has a filter of its own, so leave filter out`);
+    if (spec.cut) ({ dict, clip } = await E.oneArm(dict, clip, layer));
     const custom = filter !== undefined;
     const used = custom ? filter : spec.filter;
     const words = flags ?? [loop ? 1 : hold ? 2 : 0, 1, 0];
@@ -348,6 +355,20 @@ export const checks = [
       await expect("control: a clip that runs has gone on from its start", got[4].read > 0.5 + 0.005);
       return true;
     } finally { await ped.delete(); }` },
+  { name: 'game: a driver with the engine on waves with one hand, the other stays on the wheel, and the hand comes back', in: ['game'], changes: true, timeoutS: 60, code: `
+    const car = await spawn.vehicle("tailgater", { inside: false, at: await me.spot({ ahead: 8 }) }), d = await spawn.ped("a_m_x_aa_activewear_casual_mixed_mid_00"), out = {};
+    const hands = async () => { const l = (await spatial.points(d, ["skel_l_hand", "skel_r_hand", "skel_pelvis"])).local; return ["skel_l_hand", "skel_r_hand"].map(k => l[k].map((v, i) => v - l.skel_pelvis[i])); };
+    const cm = (a, b) => a.map((p, h) => Math.round(100 * Math.hypot(...p.map((v, i) => v - b[h][i]))));
+    try {
+      await car.put(d, "driver"); await native.SET_VEHICLE_ENGINE_ON(car, true, true, false); await sleep(7000); // A parked driver drops the right hand to the lap by themselves within that time.
+      const w = await anim.load({ seconds: 3, bones: { rightUpperArm: [0, -80, 0], leftUpperArm: [0, -80, 0] } }, { as: "auteur_check_wave" });
+      for (const [i, layer] of ["leftArm", "rightArm"].entries()) {
+        const rest = await hands(), r = await anim.layer(d, w.dict, w.clip, { layer, durationMs: 2500 }); await sleep(900);
+        const up = cm(await hands(), rest); log(layer, up); await r.cleanup(); await sleep(1500); const back = cm(await hands(), rest); log(layer, "after", back);
+        out[layer] = { up, back }; await expect(layer + " waves and the other hand stays", up[i] > 25 && up[1 - i] < 12); await expect(layer + ": the hand that waved is back after", back[i] < 8);
+      }
+      log(out); return true;
+    } finally { await anim.unload({ all: true }).catch(() => {}); await d.delete(); await car.delete(); }` },
   { name: 'game: stopLayer ends a clip on one person, and the same clip on another goes on', in: ['game'], changes: true, code: `
     const pair = ["0xF72F8FF5", "var04"]; const made = [];
     try {

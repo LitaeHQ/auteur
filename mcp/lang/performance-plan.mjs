@@ -300,7 +300,7 @@ export function settle(row, legs, { ground = null, blend = 0.3, over = [] } = {}
   const toes = legs.map(leg => shown.map((pose, k) => { const l = legIn(leg, pose), at = row[k].at, q = yawed(at.h); return { p: add(at.p, qrot(q, l[5].p)), h: at.h + yawOf(l[5].q), up: l[5].p[2] }; }));
   // Heights are those of a person's middle when they stand. stand: what the floor is there; floor: what the piece takes it to be. In a clip that
   // sits down the person sinks and the floor stays.
-  const stand = row.map(f => f.floor ?? f.at.p[2]), floor = row.map(f => f.at.p[2] - (f.sunk ?? 0));
+  const stand = row.map(f => f.floor ?? f.at.p[2]), floor = row.map((f, k) => (f.hangs ? stand[k] : f.at.p[2] - (f.sunk ?? 0)));
   const zAt = (x, y, f) => { const z = stand[(f.from + f.to) >> 1], g = ground?.(x, y); return Number.isFinite(g) && Math.abs(g - z) < STEP ? g : z; };
   const steps = standing(row, toes, zAt), wants = legs.map(() => []);
   steps.forEach((list, s) => {
@@ -327,10 +327,10 @@ export function settle(row, legs, { ground = null, blend = 0.3, over = [] } = {}
     return { p: add(toe, qrot(turn, sub(l[4].p, l[5].p))), q: qmul(turn, l[4].q) };
   };
   // Hips come down where a leg would not reach, evenly over the frames around it.
-  const drop = shown.map((pose, k) => Math.max(0, ...legs.map((leg, s) => {
+  const drop = shown.map((pose, k) => (row[k].seated === 1 ? 0 : Math.max(0, ...legs.map((leg, s) => {
     const w = wantOf(s, k), l = legIn(leg, pose), long = Math.hypot(...sub(l[3].p, l[2].p)) + Math.hypot(...sub(l[4].p, l[3].p)), full = Math.min(long * 0.998, Math.max(long * SOFT, Math.hypot(...sub(l[4].p, l[2].p)))), d = sub(w.p, l[2].p), flat = Math.hypot(d[0], d[1]);
     return Math.hypot(...d) <= full ? 0 : Math.min(0.25, -Math.sqrt(Math.max(0, full * full - flat * flat)) - d[2]);
-  })));
+  }))));
   // (Someone who sits or lies has a foot in the way of nothing: there the hips stay.)
   const wide = 5, most = drop.map((_, k) => Math.max(...drop.slice(Math.max(0, k - wide), k + wide + 1))), soft = most.map((_, k) => { let t = 0, w = 0; for (let j = -wide; j <= wide; j++) { const q = 1 + Math.cos(Math.PI * j / (wide + 1)); t += q * most[Math.max(0, Math.min(n - 1, k + j))]; w += q; } return t / w; });
   let worst = 0;
@@ -414,23 +414,23 @@ export function lay(steps, begin, { height = null } = {}) {
       // A clip that belongs to a thing (a seat) has its places seen from there; others go on from where the person is.
       // stands: how high the person's middle is in the clip when they stand. loop: seconds, again and again.
       const { src, from = 0, to = src.n - 1, rate = 1, seat = null, loop = 0 } = step, whole = to - from, n = Math.max(1, Math.round(loop ? loop * FPS : whole / rate)), a = cur, first = src.at(from), stands = step.stands ?? first.p[2];
-      const at = k => (seat ? place(seat, src.at(k)) : place(a, seen(first, src.at(k)))), off = { p: sub(a.p, at(from).p), h: wrap(a.h - at(from).h) }, way = Math.min(36, n / 2);
+      const at = k => (seat ? place(seat, src.at(k)) : place(a, seen(first, src.at(k)))), off = step.set ? { p: [0, 0, 0], h: 0 } : { p: sub(a.p, at(from).p), h: wrap(a.h - at(from).h) }, way = Math.min(36, n / 2);
       // Who comes out of a seat stands on the floor at the end, whatever the height of the seat.
       const end = at(to), up = step.up ? floorOf(end, a.floor) - end.p[2] : 0;
-      let turned = null;
+      let turned = step.set ? at(from).h : null;
       frames = Array.from({ length: n + 1 }, (_, i) => {
         const k = loop ? from + (i * rate) % whole : from + whole * i / n, p = at(k), w = loop || step.stay ? 1 : 1 - ease(i / way), h = p.h + off.h * w, z = loop || step.stay ? off.p[2] : off.p[2] * w + up * ease((i - n + way) / way);
         turned = turned === null ? a.h : turned + wrap(h - turned);
         const now = [p.p[0] + off.p[0] * w, p.p[1] + off.p[1] * w, p.p[2] + z], sunk = src.at(k).p[2] - stands, low = floorOf({ p: now }, a.floor);
         const base = !seat && now[2] < low - 0.02 ? { p: [now[0], now[1], low], h: turned } : null;
-        return { src, k, at: { p: now, h: turned }, ...(base && { base }), ...(seat && { seated: Math.max(0, Math.min(1, -sunk / stands)) }), sunk, floor: a.floor, apart: true };
+        return { src, k, at: { p: now, h: turned }, ...(base && { base }), ...(seat && { seated: step.sits ? 1 : Math.max(0, Math.min(1, -sunk / stands)) }), ...(step.hangs && { hangs: true }), sunk, floor: a.floor, apart: true };
       });
     }
     if (step.seat) {
       // Where the game has the person meanwhile: they go along until the body leaves for the seat, stay there while it is away, out of the seat's
       // own shape, and once it stands again they come to it. How they turn is up to steady().
       const { src, seat } = step, first = src.at(step.from ?? 0), leaves = k => { const m = src.at(k); return Math.hypot(...sub(m.p, first.p)) > 0.015 || Math.abs(m.h - first.h) > 2; }, z = frames[0].floor, there = frames.at(-1).at.p;
-      let held = cur.base?.p ?? null;
+      let held = cur.base?.p ?? (step.set ? [cur.p[0], cur.p[1], z] : null);
       if (step.up) {
         let up = frames.length - 1;
         while (up > 1 && Math.hypot(...sub(frames[up - 1].at.p, there)) < 0.02 && frames.length - up < 45) up--;
@@ -471,6 +471,9 @@ export const showing = (t, from, to, fade) => Math.min(ease((t - from) / Math.ma
 // The game was measured to have moved the person already where the pose goes next (33 ms at 30 frames a second), so a foot that stands slides a
 // little while they walk faster or slower. LATE, in frames of the clip, holds the way back by 23 ms: between what 30 and 60 frames a second need.
 export const LATE = 0.7;
+// A number in each of the game's clips: 1 and the game moves the hips up or down by how the person differs from the one the clip was made on. Here the
+// bones are already worked out for this person, and it did so again: a woman was 5.5 cm too low in every such clip, a man 2.9.
+const REFIT = 0xfa019324;
 export function clipFrom(base, { poses: shown, move, steps }, begin, size = 1, name = 'performance') {
   const frames = shown.length, seconds = (frames - 1) / FPS, from = { p: begin.p, h: begin.h };
   const ways = move.map((at, k) => { const b = move[Math.max(0, k - 1)]; return seen(from, { p: mix(at.p, b.p, LATE), h: at.h + (b.h - at.h) * LATE }); }), has = kind => base.some(b => b.tracks.some(t => t.kind === kind));
@@ -479,6 +482,7 @@ export function clipFrom(base, { poses: shown, move, steps }, begin, size = 1, n
     values: b.tracks.map((t, k) => {
       if (t.kind === KINDS.movetranslation) return { frames: ways.map(w => w.p.map(v => v / size)) };
       if (t.kind === KINDS.moverotation) return { frames: ways.map(w => yawed(w.h)) };
+      if (t.bone === REFIT) return { still: [0] };
       const key = t.bone + ':' + t.kind;
       return shown[0].has(key) ? { frames: shown.map(p => (t.kind === PLACE ? p.get(key).map(v => v / size) : p.get(key))) } : { still: b.values[k].still };
     }) }));

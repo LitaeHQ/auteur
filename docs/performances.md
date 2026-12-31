@@ -30,8 +30,8 @@ return await r.play({ measure: true }); // plays it, and says how far the game w
 | `{ turn: "left" }` | Also `"right"`, `"around"` or degrees, left positive. |
 | `{ face: point }` | Turns to a point, a person or a heading. |
 | `{ stand: 2 }` | Seconds. After a `sit` they stay seated. |
-| `{ sit: point, heading, seconds }` | Walks to the seat, sits down and stays. `heading` is where they look when they sit. The point is the top of the seat, or the seat's own place on the floor. A free bench of `(await world.activity()).free` is taken as it is, with its heading. |
-| `{ clip: { dict, clip } }` | A clip of the game with the whole body, from `from` for `seconds`, at `rate`. `arrive: { at, heading }` is where it has to begin: they walk there first. |
+| `{ sit: point, heading, seconds }` | Walks to the seat, sits down and stays. `heading` is where they look when they sit. The point is the top of the seat, or the seat's own place on the floor. A free bench of `(await world.activity()).free` is taken as it is, with its heading. `on: true` as the first step: they sit there from the beginning. |
+| `{ clip: { dict, clip } }` | A clip of the game with the whole body, from `from` for `seconds`, at `rate`. `arrive: { at, heading }` is where it has to begin: they walk there first. After a `sit` it is played on that seat, see below. |
 
 - `pace` of a walk: `"very slow"`, `"slow"`, `"normal"`, `"fast"` or metres a second. Walks behind each other are one walk.
 - A point is `[x, y, z]` in the world, an entity, or `{ ahead: 3, left: 1 }` in metres from where the performance begins.
@@ -82,6 +82,12 @@ game's own word for a foot that comes down.
 
 The game keeps the middle of a person over the floor and out of furniture. So who sits is drawn on the seat, while `pos()` still says the
 place before it where they stood. `r.at(t)` is where the body is.
+
+**Any clip, on any seat.** The origin of a clip is not the same for all: the game's sitting scenarios have it on top of the seat, its gestures for
+people who sit 0.57 m or 1 m above something else. So after a `sit` a clip is placed by the body: the thighs rest where they rest in the
+game's own clip of somebody on a bench. Feet that end within 15 cm of the floor are put on it; on a bar stool they hang as in the clip.
+`ped.sitOn(seat, { clip })` does this on any prop. It feels how high the seat is, where its back and its front edge are, and measures on the body
+how far the thighs are over the surface (`offCm`).
 
 The game also cannot turn a person as fast as a body turns. When a clip asked for 170 degrees a second and one picture of the game came a few
 thousandths of a second late, the person stopped moving for the rest of the clip. So the person never turns faster than 75 degrees a second. They begin before the body

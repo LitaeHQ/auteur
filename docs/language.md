@@ -401,6 +401,10 @@ and confirms that it stopped. Some clips end after one pass even with `loop: tru
 a person takes no clip for some seconds; `anim.layer` then orders it up to three times (`orders` says how many)
 and answers `failed` or `partial` when that was not enough.
 
+`layer: "rightArm"` and `layer: "leftArm"` move one arm. The game has no filter for that, so the clip is made again with only that arm
+in it. A driver with the engine on has both hands held on the wheel whatever a clip does; the new clip carries the tag with which the
+game's own driver clips let go of one hand. So they wave with one hand, steer with the other, and hold the wheel again when the clip ends.
+
 The addon forwards `rate`, `phase`, a bone filter and three flag words to `PLAY_ENTITY_SCRIPTED_ANIM`.
 `layer: "upper"` and `layer: "arms"` pass the filters the game's own scripts pass. With `confirm: true` the
 call measures which bones moved against a whole-body reference of the same clip and reports
